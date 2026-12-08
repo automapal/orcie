@@ -89,7 +89,7 @@ function exchange(t: T, inst: { id: string; key: KeyObject }, body: Record<strin
 }
 
 describe("C0 sign-in at the cloud", () => {
-  it("/signin -> Google -> the instance's callback with a code; the exchange returns an assertion the instance accepts, once", async () => {
+  it("/signin -> Google -> the instance's callback with a code; the exchange returns an assertion the instance accepts, once, and Google's token (D94)", async () => {
     const t = await boot();
     const inst = instance(t);
     const { start, back, loc } = await signIn(t, inst);
@@ -105,7 +105,10 @@ describe("C0 sign-in at the cloud", () => {
 
     const r = await exchange(t, inst, { code, nonce: "n".repeat(32) });
     expect(r.status).toBe(200);
-    const { assertion } = await r.json() as { assertion: string };
+    const { assertion, id_token } = await r.json() as { assertion: string; id_token?: string };
+    // D94: Google was asked with the instance's own nonce, and Google's token comes back unchanged next to the assertion.
+    expect(new URL(start.headers.get("location")!).searchParams.get("nonce")).toBe("n".repeat(32));
+    expect(JSON.parse(Buffer.from(id_token!.split(".")[1]!, "base64url").toString())).toMatchObject({ sub: "google-sub-1", nonce: "n".repeat(32) });
     const used = new Set<string>();
     const v = verifyAssertion(assertion, { keys: t.keys, instanceId: inst.id, purpose: "signin", nonce: "n".repeat(32), nowS: now, useJti: (j) => !used.has(j) && !!used.add(j) });
     expect(v.ok && v.value).toMatchObject({ email: "owner@example.com", emailVerified: true, name: "Owner", sub: instanceSub(t.subSecret, "google-sub-1", inst.id) });

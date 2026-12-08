@@ -1691,7 +1691,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (!r.ok && r.reason === "cloud_unreachable") { audit.record({ kind: "google.signin_failed", detail: "cloud_unreachable" }, clock.now()); return land("/?signin=cloud_unreachable"); }
             if (!r.ok) return fail(`cloud: ${r.reason}`);
             // Kept apart from a direct Google sub in the same column (QA on C0): a cloud sub is pairwise per instance.
-            claims = { ...r.value, sub: `cloud:${r.value.sub}` };
+            const { idToken, ...assertion } = r.value;
+            claims = { ...assertion, sub: `cloud:${assertion.sub}` };
+            // D94 (d84-connect.md): the owner is bound by Google's own sub, so the owner is recognised only through Google's token,
+            // checked here with this browser's flow nonce (spent with the flow). A token that fails any check, or names another
+            // account, leaves the person as the assertion says: never the owner by email or by the cloud's word.
+            if (idToken) {
+              const t = await googleKeys.check(idToken, { clientId: GOOGLE_CLIENT_ID, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+              const ownerSub = people.get(OWNER_ID)?.googleSub;
+              if (t.ok && ownerSub && t.value.sub === ownerSub) claims = { ...assertion, sub: t.value.sub };
+              else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
+            }
           } else {
           const client = googleClient();
           if (!client) return fail("sign-in is not configured");
@@ -2052,7 +2062,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!flow || flow.via !== "cloud" || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@")) return send(res, 400, { error: "bad_request" });
           const over: Record<string, unknown> = {};
           for (const [k, v] of url.searchParams) if (k.startsWith("over.")) over[k.slice(5)] = /^-?[0-9]+$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
-          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over });
+          const gsub = url.searchParams.get("google_sub");
+          const gover: Record<string, unknown> = {};
+          for (const [k, v] of url.searchParams) if (k.startsWith("gover.")) gover[k.slice(6)] = /^-?[0-9]+$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
+          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over }, gsub && /^[0-9]{1,64}$/.test(gsub) ? { sub: gsub, over: gover } : undefined);
           return send(res, 200, { callback: `/api/auth/cloud/callback?${new URLSearchParams({ code, state })}` });
         }
         case "GET /api/system/vm": {

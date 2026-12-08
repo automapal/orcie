@@ -43,7 +43,7 @@ type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
   | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
-interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number }
+interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string }
 
 export interface WebOptions {
   readonly google: GoogleClient;
@@ -151,7 +151,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     for (let i = 0; i <= mine.length - MAX_FLOWS_PER_ADDR; i++) flows.delete(mine[i]![0]);
     const id = rand(32), verifier = rand(48);
     // D84: a signed registration's Google step carries the instance's own nonce, so the ID token the instance gets back names it.
-    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : undefined;
+    // D94: a sign-in's Google step carries the instance's own nonce too, so the instance can check Google's token for the owner.
+    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : f.kind === "signin" ? f.nonce : undefined;
     const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: instanceNonce ?? rand(24), verifier };
     flows.set(id, held);
     res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
@@ -173,7 +174,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const issueCode = (res: ServerResponse, f: Extract<Flow, { kind: "signin" }>, who: GoogleIdentity, extra: Record<string, string>): void => {
     sweep();
     const c = rand(32);
-    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS });
+    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}) });
     const to = new URL(f.redirectUri);
     to.searchParams.set("code", c);
     to.searchParams.set("state", f.state);
@@ -428,7 +429,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const head = enc({ alg: "EdDSA", typ: "orcie-signin+jwt", kid: key.kid });
         const body = enc({ iss: CLOUD_ISSUER, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name });
         const assertion = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.key).toString("base64url")}`;
-        h.json(res, 200, { assertion });
+        // D94 (d84-connect.md): Google's own ID token goes along, unchanged; the instance matches its owner only on that.
+        h.json(res, 200, { assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
         return true;
       }
       return false;

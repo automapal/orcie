@@ -29,7 +29,8 @@ export interface CloudSignIn {
   /** Where to send the browser to sign in or link. */
   authorizeUrl(p: { purpose: Purpose; state: string; nonce: string; redirectUri: string }): string;
   /** Trades the one-time code for the assertion and checks it. `cloud_unreachable` if the cloud can't be reached. */
-  exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims>>;
+  /** `idToken`: Google's own ID token when the cloud passed it along (D94); the caller checks it before trusting any of it. */
+  exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims & { idToken?: string }>>;
   /** Fetches the key list: at most once in 5 minutes (the background job and an unknown kid share that window). */
   refreshKeys(): Promise<void>;
   /**
@@ -284,7 +285,7 @@ export function createCloudSignIn(o: {
       if (!instanceId) return { ok: false, reason: "not_registered" };
       // The nonce goes too: the cloud refuses a code whose /signin was given another one (the instance still checks the assertion's).
       const body = JSON.stringify({ instance_id: instanceId, code: p.code, nonce: p.nonce, iat: o.nowS() });
-      let assertion: unknown;
+      let assertion: unknown, idToken: unknown;
       try {
         const r = await doFetch(`${base}/api/v1/signin/exchange`, {
           method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
@@ -293,7 +294,8 @@ export function createCloudSignIn(o: {
         });
         if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return { ok: false, reason: r.status >= 500 ? "cloud_unreachable" : "exchange_refused" }; }
         const text = await capped(r);
-        assertion = text === undefined ? undefined : (JSON.parse(text) as { assertion?: unknown }).assertion;
+        const j = text === undefined ? undefined : JSON.parse(text) as { assertion?: unknown; id_token?: unknown };
+        assertion = j?.assertion; idToken = j?.id_token;
       } catch (e) {
         return { ok: false, reason: e instanceof SyntaxError ? "exchange_refused" : "cloud_unreachable" };
       }
@@ -302,7 +304,7 @@ export function createCloudSignIn(o: {
       let r = check(held());
       // An unknown kid: one refetch of the list (at most once in the refresh window), then once more.
       if (!r.ok && r.reason === "unknown_kid") { await api.refreshKeys(); r = check(held()); }
-      return r;
+      return r.ok && typeof idToken === "string" && idToken.length <= 8192 ? { ok: true, value: { ...r.value, idToken } } : r;
     },
   };
   return api;

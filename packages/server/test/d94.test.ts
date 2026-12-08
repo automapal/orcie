@@ -268,3 +268,43 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect((await json(await call(w.owner, "GET", "/api/session")))["owner"]).toBeUndefined();
   });
 });
+
+describe("D94: on a new device the owner signs in through the cloud and is recognised by Google's own token", () => {
+  let nowMs = 0;
+  async function world() {
+    nowMs = Date.now();
+    const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "111222333", "owner@example.com");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
+    const reg = await (await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { result: string };
+    expect(reg.result).toBe("registered");
+  }
+  async function signIn(q: Record<string, string>) {
+    const st = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    const pre = (st.headers.getSetCookie().find((c) => c.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const state = new URL(st.headers.get("location")!).searchParams.get("state")!;
+    const a = await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, ...q })}`, { headers: { authorization: `Bearer ${token()}` } });
+    const cb = await fetch(`${srv!.url}${((await a.json()) as { callback: string }).callback}`, { redirect: "manual", headers: { cookie: pre } });
+    const cookie = (cb.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    return (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as Record<string, unknown>;
+  }
+
+  it("Google's token for the owner's sub, with this browser's nonce: the owner (who still enters the code if one is set up)", async () => {
+    await world();
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", google_sub: "111222333" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+  });
+
+  it("without Google's token, with another flow's nonce, or another Google account: a stranger, never the owner", async () => {
+    await world();
+    for (const q of [
+      { sub: "pairwise-o", email: "owner@example.com" },
+      { sub: "pairwise-o2", email: "owner@example.com", google_sub: "111222333", "gover.nonce": "n".repeat(32) },
+      { sub: "pairwise-o3", email: "owner@example.com", google_sub: "111222333", "gover.iat": String(Math.floor(nowMs / 1000) - 11 * 60) },
+      { sub: "pairwise-e", email: "eve@example.com", google_sub: "999" },
+    ]) {
+      const s = await signIn(q);
+      expect([q, s["role"]]).not.toEqual([q, "owner"]);
+      expect(s["personId"]).toEqual(expect.stringMatching(/^p_|^[A-Za-z0-9_-]+$/));
+      expect(s["personId"]).not.toBe(OWNER_ID);
+    }
+  });
+});

@@ -58,7 +58,7 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  */
 export function createInProcessCloud(nowS: () => number) {
   const cloud = createTestCloud(nowS);
-  const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string }>();
+  const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
   // D94: Google's stand-in. ID tokens are RS256 with this key, as Google signs them; the instance gets the key through `googleKeys`.
   const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -88,7 +88,7 @@ export function createInProcessCloud(nowS: () => number) {
       if (typeof b.code === "string") codes.delete(b.code);
       // As the cloud does: the code's own instance, the nonce /signin was given, and an iat within 30 s.
       if (!c || c.exp < nowS() || b.nonce !== c.nonce || b.instance_id !== c.instanceId || typeof b.iat !== "number" || Math.abs(b.iat - nowS()) > 30) return new Response("", { status: 400 });
-      return Response.json({ assertion: c.assertion });
+      return Response.json({ assertion: c.assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
     }
     // Registration: the owner's approval is taken as given; the key proof is checked as the cloud does.
     if (u.pathname === "/api/v1/instances" && init?.method === "POST") {
@@ -225,9 +225,12 @@ export function createInProcessCloud(nowS: () => number) {
       lastRegister(): Record<string, unknown> | undefined { return state.lastRegister; },
     },
     googleKeys,
-    authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
+    /** `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it. */
+    authorize(p: Parameters<TestCloud["assertion"]>[0], google?: { sub: string; over?: Record<string, unknown> }): string {
       const code = randomBytes(18).toString("base64url");
-      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId });
+      const t = nowS();
+      const tok = google ? idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: google.sub, email: p.email, email_verified: true, nonce: p.nonce, iat: t, exp: t + 3600, ...google.over }) : undefined;
+      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId, ...(tok ? { idToken: tok } : {}) });
       return code;
     },
   };
