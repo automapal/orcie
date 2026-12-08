@@ -7,7 +7,12 @@ import type { SensitiveAction } from "../domain/sensitive.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-export interface Notice { readonly id: number; readonly type: "access.unusual_device"; readonly action: SensitiveAction; readonly room?: string; readonly person?: string; readonly device: string; readonly createdAt: string }
+/**
+ * `device` is a label from the User-Agent (can be faked; shown, never decided on). `deviceId` is the acting session's id in
+ * `GET /api/sessions` (for "Sign out" on that session). `roomId` comes with `room` when a room is named (names are not unique).
+ * `room` and `person` are user-supplied names, already stripped of control and bidi characters and capped.
+ */
+export interface Notice { readonly id: number; readonly type: "access.unusual_device"; readonly action: SensitiveAction; readonly room?: string; readonly roomId?: string; readonly person?: string; readonly device: string; readonly deviceId?: string; readonly createdAt: string }
 export interface NoticeStore {
   add(n: Omit<Notice, "id" | "createdAt">, at: Date): Notice;
   /** Open ones, newest first (at most 200). */
@@ -28,11 +33,11 @@ export function openSqliteNotices(dataDir: string, workspaceId: string): NoticeS
   `);
   const view = (r: { id: number; type: string; payload: string; created: string }): Notice => {
     const p = JSON.parse(r.payload) as Record<string, unknown>;
-    return { id: Number(r.id), type: "access.unusual_device", action: p["action"] as SensitiveAction, ...(typeof p["room"] === "string" ? { room: p["room"] } : {}), ...(typeof p["person"] === "string" ? { person: p["person"] } : {}), device: String(p["device"] ?? ""), createdAt: r.created };
+    return { id: Number(r.id), type: "access.unusual_device", action: p["action"] as SensitiveAction, ...(typeof p["room"] === "string" ? { room: p["room"] } : {}), ...(typeof p["roomId"] === "string" ? { roomId: p["roomId"] } : {}), ...(typeof p["person"] === "string" ? { person: p["person"] } : {}), device: String(p["device"] ?? ""), ...(typeof p["deviceId"] === "string" ? { deviceId: p["deviceId"] } : {}), createdAt: r.created };
   };
   return {
     add(n, at) {
-      const payload = JSON.stringify({ action: n.action, ...(n.room !== undefined ? { room: n.room } : {}), ...(n.person !== undefined ? { person: n.person } : {}), device: n.device });
+      const payload = JSON.stringify({ action: n.action, ...(n.room !== undefined ? { room: n.room } : {}), ...(n.roomId !== undefined ? { roomId: n.roomId } : {}), ...(n.person !== undefined ? { person: n.person } : {}), device: n.device, ...(n.deviceId !== undefined ? { deviceId: n.deviceId } : {}) });
       const r = db.prepare("INSERT INTO notices (workspace_id, type, payload, created) VALUES (?,?,?,?)").run(workspaceId, n.type, payload, at.toISOString());
       return view({ id: Number(r.lastInsertRowid), type: n.type, payload, created: at.toISOString() });
     },

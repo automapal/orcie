@@ -40,3 +40,13 @@ export function widensAccess(before: AccessState, after: AccessState): Array<{ a
   if (after.canSend && !(wasLive && before.canSend)) for (const r of after.rooms) out.push({ action: "can_send_granted", room: r });
   return out;
 }
+
+/** Control, format (zero-width, bidi marks, embeddings, overrides, isolates), private-use and unassigned characters, and line breaks. */
+const NOT_SHOWN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]/gu;
+export const NOTICE_NAME_MAX = 80;
+/** A user-supplied name (room, person) as a notice shows it: plain, one line, at most NOTICE_NAME_MAX characters. */
+export function noticeName(v: string): string {
+  const t = v.replace(NOT_SHOWN, " ").replace(/\s+/g, " ").trim();
+  const cs = [...t];
+  return cs.length > NOTICE_NAME_MAX ? `${cs.slice(0, NOTICE_NAME_MAX - 1).join("")}\u2026` : t;
+}

@@ -31,7 +31,7 @@ import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
 import { openSqliteNotices } from "../sqlite-notices.js";
-import { deviceLabel, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
+import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
@@ -731,18 +731,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    * D94: the one place every sensitive action reports to. Always an audit row; and a Needs-you notice when the session it comes
    * from was made in the last 24 hours on a device that had never signed in before (lead's rule, never by IP address).
    */
-  const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean }, action: SensitiveAction, what: { room?: string; person?: string } = {}) => {
+  const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean; publicId?: string }, action: SensitiveAction, what: { roomId?: string; person?: string } = {}) => {
     const unusual = unusualDevice(s, clock.now().getTime());
-    audit.record({ kind: "access.sensitive", detail: `${action}${what.room ? ` room ${what.room}` : ""}${what.person ? ` person ${what.person}` : ""}${unusual ? " (new device)" : ""}` }, clock.now());
+    const room = what.roomId !== undefined ? noticeName(roomTitle(what.roomId)) : undefined;
+    const person = what.person !== undefined ? noticeName(what.person) : undefined;
+    audit.record({ kind: "access.sensitive", detail: `${action}${room ? ` room ${room}` : ""}${person ? ` person ${person}` : ""}${unusual ? " (new device)" : ""}` }, clock.now());
     if (!unusual) return;
-    notices.add({ type: "access.unusual_device", action, ...(what.room !== undefined ? { room: what.room } : {}), ...(what.person !== undefined ? { person: what.person } : {}), device: s.device || "unknown device" }, clock.now());
+    notices.add({ type: "access.unusual_device", action, ...(room !== undefined ? { room, roomId: what.roomId! } : {}), ...(person !== undefined ? { person } : {}), device: s.device || "unknown device", ...(s.publicId ? { deviceId: s.publicId } : {}) }, clock.now());
     store.publishEvent({ type: "notices", open: notices.open().length });
   };
   /** The room's title for a notice (never its id when it has a name). */
   const roomTitle = (id: string) => store.conversation(id)?.title ?? id;
   /** Reports what a change to one person's access opens up, through recordSensitive. */
   const reportWidening = (s: Parameters<typeof recordSensitive>[0], person: { displayName: string }, before: { state: string; canSend: boolean; rooms: readonly string[] }, after: { state: string; canSend: boolean; rooms: readonly string[] }) => {
-    for (const w of widensAccess(before, after)) recordSensitive(s, w.action, { person: person.displayName, ...(w.room ? { room: roomTitle(w.room) } : {}) });
+    for (const w of widensAccess(before, after)) recordSensitive(s, w.action, { person: person.displayName, ...(w.room ? { roomId: w.room } : {}) });
   };
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
@@ -3201,7 +3203,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (key.endsWith("/peers")) {
               const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
               r = roomHost.share(id!, b.peerId);
-              if (r.ok) recordSensitive(session!, "peer_added", { room: roomTitle(id!) });
+              if (r.ok) recordSensitive(session!, "peer_added", { roomId: id! });
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
               r = roomGuest.addAgent(id!, b.agentId);
