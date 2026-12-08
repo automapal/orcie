@@ -130,3 +130,18 @@ describe("D91: a mirror always gives null", () => {
     expect(o.at(-1).unreviewed).toBeNull();
   });
 });
+
+describe("D91: the marker is a view field, not a stored line", () => {
+  it("viewing, listing and the live event add no message, so nothing reaches read_room or an agent's memory (mutation: store a notice line)", async () => {
+    const w = await world();
+    peerLine(w.room);
+    const count = async () => ((await json(await call(w.owner, "GET", `/api/conversations/${w.room}/messages`))).messages as any[]);
+    const before = await count();
+    await viewOf(w.owner, w.room); await call(w.owner, "GET", "/api/conversations");
+    const o = listen(w.owner, w.room); await new Promise((r) => setTimeout(r, 150)); peerLine(w.room); await until(() => o.length >= 1);
+    const after = await count();
+    expect(after.length).toBe(before.length + 1);                 // only the second peer line
+    expect(after.some((m) => /not yet reviewed|unreviewed/i.test(m.text))).toBe(false);
+    expect(after.every((m) => m.senderRole !== "system")).toBe(true);
+  });
+});

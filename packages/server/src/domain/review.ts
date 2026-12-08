@@ -47,7 +47,8 @@ export function createReview(d: ReviewDeps): Review {
     return out;
   }
   const memberOf = (agentId: string): Member[] => { const name = d.agentName(agentId); return name ? [{ id: agentId, name }] : []; };
-  const labelOf = (key: string) => key.startsWith("label:") ? key.slice(6) || "another Orcie" : d.peerLabel(key) ?? "another Orcie";
+  // D91 (lead, 2026-12-08): only names we control. A legacy row (no paired id) has only the text the peer sent, so it reads "another Orcie".
+  const labelOf = (key: string) => key.startsWith("label:") ? "another Orcie" : d.peerLabel(key) ?? "another Orcie";
   return {
     mentionSeq: (c, a) => mentionSeqs(c, memberOf(a)).get(a) ?? 0,
     tainting(conversationId, agentId) {

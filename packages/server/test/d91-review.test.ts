@@ -71,10 +71,18 @@ describe("clearable and peerPending (the owner's marker)", () => {
     owner(id, "@Bo ok");
     expect(review.peerPending(id)).toEqual([]);
   });
-  it("a line stored before peer ids existed still counts, under the label it was stored with", () => {
+  it("a line stored before peer ids existed still counts, but never under the name the peer sent (lead, 2026-12-08)", () => {
     const { id } = room();
+    store.append({ conversationId: id, senderId: "remote", senderName: "Wes", senderRole: "member", senderOrg: "Totally Your Bank", text: "legacy", tainted: true });
+    expect(review.peerPending(id)).toEqual(["another Orcie"]);
+  });
+  it("three kinds of peer row read as our pairing name, 'another Orcie' for an unpaired id and 'another Orcie' for a legacy row, once (mutations: key.slice(6) back; no Set)", () => {
+    const { id } = room();
+    peerLine(id, "peer-acme", "whatever the peer calls itself");                                   // an existing pairing
+    peerLine(id, "peer-gone", "Gone Corp");                                                         // an id we no longer have
     store.append({ conversationId: id, senderId: "remote", senderName: "Wes", senderRole: "member", senderOrg: "Old Label", text: "legacy", tainted: true });
-    expect(review.peerPending(id)).toEqual(["Old Label"]);
+    expect(review.peerPending(id)).toEqual(["Acme", "another Orcie"]);
+    expect(JSON.stringify(review.peerPending(id))).not.toMatch(/Gone Corp|Old Label|whatever/);
   });
   it("on a mirror both are empty, whatever is pending (mutation: drop the mirror check)", () => {
     const { id } = room();
