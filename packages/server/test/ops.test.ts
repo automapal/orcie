@@ -214,6 +214,21 @@ describe("up, down, status", () => {
     expect(code).toBe(0);
     expect(w.logs.join("\n")).toMatch(/running/); expect(w.logs.join("\n")).toContain("0.0.1"); expect(w.logs.join("\n")).toContain(`Data:      ${dataDir}`); expect(w.logs.join("\n")).toContain("http://127.0.0.1:8088");
   });
+  it("D97: status prints the relay trust line only while this Orcie holds a cloud name, not for the cloudflared stopgap", async () => {
+    const ops = await import("../src/cli/ops.js");
+    const line = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+    const w = world(); await setup(w.deps, { fake: true });
+    w.logs.length = 0; await ops.printStatus(w.deps);
+    expect(w.logs.join("\n")).not.toMatch(/Automapal cloud/);
+    await ops.publicCommand(w.deps, ["on", "app.example.com"]);
+    w.logs.length = 0; await ops.printStatus(w.deps);
+    expect(w.logs.join("\n")).not.toMatch(/Automapal cloud/);
+    w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => undefined });
+    expect(w.logs.join("\n")).not.toMatch(/Automapal cloud/);
+    w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme" });
+    expect(w.logs).toContain("Cloud:     acme");
+    expect(w.logs.map((l) => l.trim())).toContain(line);
+  });
   it("up refuses when the port is taken by something else and when the server is not built; Claude signed out still starts (D59)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
     w.busyPorts.add(8088); expect(await up(w.deps)).toBe(1); expect(w.logs.at(-1)).toMatch(/in use/); w.busyPorts.clear();

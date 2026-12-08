@@ -59,6 +59,8 @@ export interface Deps {
   readonly runtime: ContainerRuntime;
   /** `paste`: skip the Claude tool and ask for the token directly. */
   readonly signInClaude: (paste?: boolean) => Promise<void>;
+  /** C1: this Orcie's active name at the Automapal cloud, if it holds one. Only reads: never creates a database (D97 status line). */
+  readonly cloudName?: () => string | undefined;
   /** Which Orcie this is: "<version>+<commit>" for a release (RELEASE), "dev+<commit>" for a clone. Images are labelled with it. */
   readonly buildId?: string;
   /** P1: asks for an OpenAI API key (hidden), checks it with OpenAI and stores it. API keys only (request #7). */
@@ -242,6 +244,9 @@ export async function status(d: Deps): Promise<Status> {
   return { setUp: true, running, ...(running && pid !== undefined ? { pid } : {}), port: s.port, ...(running ? { url: url(s.port) } : {}), mode: s.mode, ...(version ? { version } : {}), ...(build ? { build } : {}), providers };
 }
 
+/** D97 (b): the same sentence as the web's (CloudSection), the D97 row and the docs. It comes out when TLS passthrough ships. */
+export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+
 export async function printStatus(d: Deps): Promise<number> {
   const st = await status(d);
   if (!st.setUp) { d.log(`Not set up yet in ${d.dataDir}. Run \`./orcie setup\`.`); return 1; }
@@ -251,6 +256,9 @@ export async function printStatus(d: Deps): Promise<number> {
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
   if (st.version) d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
   d.log(`Providers: ${st.providers.length ? st.providers.join(", ") : "none signed in"}`);
+  // D97 (b): only a cloud name means the public address runs through our relay. The cloudflared stopgap (`publicHost`) doesn't.
+  const cloud = d.cloudName?.();
+  if (cloud) { d.log(`Cloud:     ${cloud}`); d.log(`           ${RELAY_TRUST_LINE}`); }
   const vm = readVmHardening(d.dataDir);
   if (vm?.own && vm.gateway !== "on") d.log("Warning:   agents can reach this computer's localhost (Orcie's VM firewall rule isn't set). Run `orcie doctor`.");
   if (vm?.own && vm.profile !== "loaded") d.log("Warning:   the agents' browser is off (its security profile isn't loaded in Orcie's VM). Run `orcie doctor`.");

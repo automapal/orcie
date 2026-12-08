@@ -251,3 +251,21 @@ describe("deregister (Disconnect's signed delete)", () => {
     expect((await ask(() => Response.json({ error: "x" }, { status: 403 }))).result).toEqual({ result: "retry", reason: "cloud_refused" });
   });
 });
+
+describe("D97: the cloud name `orcie status` reads", () => {
+  it("is the active name, nothing for a pending claim, and nothing (no database made) when the folder is empty", async () => {
+    const { readCloudName } = await import("../src/adapters/sqlite-cloud.js");
+    const { existsSync } = await import("node:fs");
+    const dir = mkdtempSync(join(tmpdir(), "orcie-d97-"));
+    try {
+      expect(readCloudName(dir)).toBeUndefined();
+      expect(existsSync(join(dir, "orcie.db"))).toBe(false);
+      const s = openSqliteCloud(dir);
+      s.setNameState({ pending: { name: "acme", requestId: "r1", approveUrl: "https://example.test/a", until: 1 } });
+      expect(readCloudName(dir)).toBeUndefined();
+      s.setNameState({ active: "acme" });
+      expect(readCloudName(dir)).toBe("acme");
+      s.close();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});

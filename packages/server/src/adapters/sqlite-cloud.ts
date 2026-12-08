@@ -2,7 +2,7 @@
 // id), the last root-verified signing-key list with the highest version accepted (no rollback), and the assertion ids already
 // used (single use until they expire).
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -79,4 +79,11 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
     close: () => db.close(),
   };
+}
+
+/** D97: the active cloud name for `orcie status`, read only. With no database yet it returns nothing and creates nothing. */
+export function readCloudName(dataDir: string): string | undefined {
+  if (!existsSync(join(dataDir, "orcie.db"))) return undefined;
+  const store = openSqliteCloud(dataDir);
+  try { return store.nameState().active; } finally { store.close(); }
 }
