@@ -246,6 +246,28 @@ describe("D94 inline name check (as the name is typed)", () => {
     expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveClass("error");
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
   });
+  it("a late 'not free' answer for an earlier name doesn't hold back the name now in the field", async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const nameAvailability = vi.fn((n: string) => (n === "old1" ? new Promise((r) => { release = r; }) : new Promise(() => undefined)) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("old1");
+    await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
+    await typeName("new1");
+    await act(async () => { release({ available: false, reason: "taken" }); });
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+  });
+  it("when the check fails or gives no answer, Connect stays on and the server decides", async () => {
+    for (const fails of [async () => { throw new Error("rate_limited"); }, async () => undefined]) {
+      const nameAvailability = vi.fn(fails);
+      const { unmount } = render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+      await typeName("ann1");
+      await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("ann1"));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+      unmount();
+    }
+  });
   it("the name claim after connecting is held back the same way", async () => {
     const nameAvailability = vi.fn(async () => ({ available: false as const, reason: "held" as const }));
     render(<CloudSection api={{ ...fake([{ offered: true, registered: true, signInReady: true, nameState: "none" } as CloudStatus]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
