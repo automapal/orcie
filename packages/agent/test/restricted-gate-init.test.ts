@@ -146,6 +146,15 @@ describe("a tool call written as plain text is stripped, never stored (commander
     const sizes = [["<invoke>".repeat(130_000)], ["<inv<invoke>".repeat(90_000)], ["< ".repeat(500_000)], ["<invoke name=\"".repeat(70_000)], ["<a<b<c</invoke".repeat(70_000)], ["<invoke>x</invoke".repeat(60_000)]];
     for (const [big] of sizes) { const t0 = Date.now(); const r = strip(big!); expect(Date.now() - t0, big!.slice(0, 12)).toBeLessThan(2000); expect(markup(r.text)).toBe(false); }
   });
+  it("a call split across text blocks is stripped as one text, and the reply is posted once", async () => {
+    const l = await run(`${init([])}; ${text("Sure <")}; ${text("invoke name=x>ls</invoke> done")}; ${result}`, true);
+    expect(texts(l)).toEqual(["Sure  done"]);
+    const l2 = await run(`${init([])}; ${text("<inv")}; ${text("oke>")}; ${text("tail")}`, true);
+    expect(texts(l2).length).toBe(1); expect(markup(texts(l2)[0]!)).toBe(false);
+  });
+  it("two clean blocks are posted as one text, in order", async () => {
+    expect(texts(await run(`${init([])}; ${text("First.")}; ${text("Second.")}; ${result}`, true))).toEqual(["First.\n\nSecond."]);
+  });
   it("a text still changing when the pass cap is reached is not ok, and gives back no text", () => {
     const joined = '<inv<invoke>j</invoke>oke name="x">gone'; // two passes change it, a third confirms
     expect(stripFakeCalls(joined, 1)).toEqual({ text: "", ok: false });

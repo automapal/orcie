@@ -318,7 +318,7 @@ function tagAt(s: string, i: number): TagAt | undefined {
   const name = s.slice(n0, j).toLowerCase();
   const local = name.slice(name.lastIndexOf(":") + 1);
   if (j >= s.length) { // the text ends inside what could be a tag name
-    return FAKE_CALL_TAGS.some((t) => t.startsWith(local)) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
+    return local !== "" && FAKE_CALL_TAGS.some((t) => t.startsWith(local)) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
   }
   if (!(FAKE_CALL_TAGS as readonly string[]).includes(local)) return undefined;
   const gt = s.indexOf(">", j);
@@ -391,7 +391,15 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     // A restricted turn runs only if the init line confirms an empty tool list. Until it does, nothing from the CLI is passed on.
     let confirmed = input.restricted !== true;
     let refused = false;
-    let stripped = false, postedText = false;
+    const heldText: string[] = [];
+    // What a restricted turn posts: the held text with any written tool call removed; the fixed line when nothing clean is left (or `force`).
+    const flush = (force: boolean): TurnLine | undefined => {
+      const joined = heldText.join("\n\n").trim(); heldText.length = 0;
+      if (joined === "") return force ? { type: "text", text: RESTRICTED_NO_TOOLS_REPLY } : undefined;
+      if (!hasFakeCall(joined)) return { type: "text", text: joined };
+      const r = stripFakeCalls(joined);
+      return { type: "text", text: r.ok && r.text !== "" && !hasFakeCall(r.text) ? r.text : RESTRICTED_NO_TOOLS_REPLY };
+    };
     try {
       try {
       for await (const chunk of child.stdout) {
@@ -409,19 +417,16 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
           }
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
           for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) {
-            if (input.restricted === true && l.type === "text") {
-              // No tools exist in a restricted turn, so a written call is never real: strip it and post what is left.
-              if (hasFakeCall(l.text)) { stripped = true; const r = stripFakeCalls(l.text); if (r.ok && r.text) { postedText = true; yield { ...l, text: r.text }; } continue; }
-              if (l.text.trim()) postedText = true;
-            }
+            // A restricted reply is held and checked as one text (a call can be split across blocks), then posted once at the end.
+            if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
             if (l.type === "error") failed = true; yield l;
           }
         }
       }
       } catch (e) { if (limitHit === undefined) throw e; } // a read cut short by our own limit is the limit, not a failure
       if (limitHit !== undefined && !signal.aborted) {
-        // Nothing the CLI had not finished is posted; what was already posted stays, and a turn that posted nothing says it can't answer here.
-        if (!postedText) yield { type: "text", text: RESTRICTED_NO_TOOLS_REPLY };
+        // What the CLI had finished is posted (cleaned); a turn with nothing says it can't answer here.
+        yield flush(true)!;
         return;
       }
       if (!confirmed && !refused) {
@@ -434,14 +439,11 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         return;
       }
       if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) {
-        if (input.restricted === true && l.type === "text") {
-          if (hasFakeCall(l.text)) { stripped = true; const r = stripFakeCalls(l.text); if (r.ok && r.text) { postedText = true; yield { ...l, text: r.text }; } continue; }
-          if (l.text.trim()) postedText = true;
-        }
+        if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
         if (l.type === "error") failed = true; yield l;
       }
+      { const f = signal.aborted ? undefined : flush(false); if (f) yield f; }
       const code = await exited;
-      if (stripped && !postedText && !failed && !signal.aborted && code === 0) yield { type: "text", text: RESTRICTED_NO_TOOLS_REPLY };
       if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
       else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
     } finally {
