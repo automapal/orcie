@@ -46,6 +46,9 @@ message SessionFeatures {
   // Settings -> Docker VM (D75/D79): on only when Orcie's engine is its own Colima profile "orcie", which GET/PUT /api/system/vm read
   // and resize. Off with Docker Desktop, OrbStack, Linux or any other Docker: the page shows no VM screen and no Home warning.
   bool vm = 5;
+  // D98: Orcie-to-Orcie invites by name (GET /api/peers/invites and the rest). On for the owner once the pairing record is wired;
+  // off, those routes answer 501/503 and the page never calls them, so it shows no invite section, card or bell count.
+  bool invites = 6;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

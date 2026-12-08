@@ -28,14 +28,15 @@ function fakeApi(features: unknown) {
     authMethods: vi.fn(async () => ({ google: false })),
     csrfToken: () => "t",
     version: vi.fn(async () => undefined),
-  } as unknown as Api & { requests: ReturnType<typeof vi.fn>; people: ReturnType<typeof vi.fn> };
+    peerInvites: vi.fn(async () => [{ id: "inv_1", direction: "in", name: "ann", state: "code", code: "123 456" }]),
+  } as unknown as Api & { requests: ReturnType<typeof vi.fn>; people: ReturnType<typeof vi.fn>; peerInvites: ReturnType<typeof vi.fn> };
 }
 
 describe("session features", () => {
   it("reads only a literal true as on", () => {
-    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false });
-    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes", vault: "on", vm: "on" } } as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false });
-    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true, vault: true, vm: true } } as never)).toEqual({ requests: true, files: true, browser: true, vault: true, vm: true });
+    expect(Api.features(undefined as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false });
+    expect(Api.features({ ...base, features: { requests: "true", files: 1, browser: "yes", vault: "on", vm: "on", invites: "true" } } as never)).toEqual({ requests: false, files: false, browser: false, vault: false, vm: false, invites: false });
+    expect(Api.features({ ...base, features: { requests: true, files: true, browser: true, vault: true, vm: true, invites: true } } as never)).toEqual({ requests: true, files: true, browser: true, vault: true, vm: true, invites: true });
   });
   it.each([["missing", undefined], ["off", { requests: false, files: false }]])("never calls /api/requests when the field is %s, and shows no bell", async (_n, f) => {
     const api = fakeApi(f);
@@ -44,6 +45,17 @@ describe("session features", () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(api.requests).not.toHaveBeenCalled();
     expect(screen.queryByTestId("open-needs")).toBeNull();
+  });
+  it("D98: calls /api/peers/invites only when features.invites is on (off, it would answer 501 on every page)", async () => {
+    const off = fakeApi({ requests: true, files: false });
+    const r = render(<App api={off} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(off.people).toHaveBeenCalled());
+    await new Promise((res) => setTimeout(res, 20));
+    expect(off.peerInvites).not.toHaveBeenCalled();
+    r.unmount();
+    const on = fakeApi({ requests: true, files: false, invites: true });
+    render(<App api={on} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(on.peerInvites).toHaveBeenCalled());
   });
   it("/needs with requests off has the owner-page header and a way back", async () => {
     window.history.pushState({}, "", "/needs");

@@ -280,10 +280,21 @@ describe("D98 owner API: invites", () => {
     expect(theirs.filter((e) => e.type === "invites")).toEqual([]);
   });
 
+  it("features.invites: on for the owner once the invite record is wired, off for a member (the page calls the routes only when on)", async () => {
+    const { owner } = await world();
+    const feats = async (x: S) => (await json(await fetch(`${srv!.url}/api/session`, { headers: { cookie: x.cookie } }))).features;
+    expect((await feats(owner)).invites).toBe(true);
+    const mia = await login({ as: "person", email: "mia@example.com" });
+    expect((await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" })).status).toBe(200);
+    expect((await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [], agents: [] })).status).toBe(200);
+    expect((await feats(mia)).invites).toBe(false);
+  });
+
   it("with no invite record wired, GET answers 501 (the page hides the section) and the four writes 503, both invites_unavailable", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-d98o-"));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
     const owner = await ownerSession(srv.url, dir, true);
+    expect((await json(await fetch(`${srv.url}/api/session`, { headers: { cookie: owner.cookie } }))).features.invites).toBe(false);
     const g = await call(owner, "GET", "/api/peers/invites");
     expect([g.status, await json(g)]).toEqual([501, { error: "invites_unavailable", code: "invites_unavailable" }]);
     for (const [m, p, body] of ROUTES.slice(1)) {

@@ -50,6 +50,37 @@ export function normalizePeer(p: unknown): PeerView | undefined {
     createdAt: isIso(o["createdAt"]) ? o["createdAt"] : "",
   };
 }
+// D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
+// own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
+// The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
+export type InviteOutState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
+export type InviteInState = "code" | "confirming" | "paired" | "failed" | "declined";
+export type InviteView =
+  | { id: string; direction: "out"; name: string; state: InviteOutState; code?: string; expiresAt?: string }
+  | { id: string; direction: "in"; name: string; state: InviteInState; code?: string; expiresAt?: string };
+const OUT_STATES = new Set<string>(["waiting", "code", "paired", "not_accepted", "failed", "cancelled"]);
+const IN_STATES = new Set<string>(["code", "confirming", "paired", "failed", "declined"]);
+/** "123456" or "123 456" becomes "123 456"; anything else is dropped. */
+export function inviteCode(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const m = /^(\d{3}) ?(\d{3})$/.exec(v);
+  return m ? `${m[1]} ${m[2]}` : undefined;
+}
+export function normalizeInvite(v: unknown): InviteView | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o["id"] !== "string" || !isValidId(o["id"])) return undefined;
+  const name = typeof o["name"] === "string" && checkName(o["name"]) === "ok" ? o["name"] : undefined;
+  if (!name || typeof o["state"] !== "string") return undefined;
+  // The code shows only where D98 shows it: the sender's `code` state and the receiver's `code` state.
+  const code = o["state"] === "code" ? inviteCode(o["code"]) : undefined;
+  const expiresAt = isIso(o["expiresAt"]) ? o["expiresAt"] : undefined;
+  const extra = { ...(code ? { code } : {}), ...(expiresAt ? { expiresAt } : {}) };
+  if (o["direction"] === "out" && OUT_STATES.has(o["state"])) return { id: o["id"], direction: "out", name, state: o["state"] as InviteOutState, ...extra };
+  if (o["direction"] === "in" && IN_STATES.has(o["state"])) return { id: o["id"], direction: "in", name, state: o["state"] as InviteInState, ...extra };
+  return undefined;
+}
+
 function normalizePendingCode(c: unknown): PendingCodeView | undefined {
   if (!c || typeof c !== "object") return undefined;
   const o = c as Record<string, unknown>;
@@ -111,6 +142,8 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
 
 /** Refusals of a member's post that carry their code in `error`. */
 const MEMBER_SEND_CODES = ["cannot_send"] as const;
+/** D98 invite refusals: the owner API sends `{error, code}`, but a body with only `error` must still read as the agreed code. */
+const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended", "rate_limited", "cloud_unreachable", "no_name", "invites_unavailable"] as const;
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
@@ -119,7 +152,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
     const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
-    const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
+    const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES, ...INVITE_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
     const code = body?.code !== undefined ? word(body.code) : fromError;
     const field = PROFILE_FIELDS.find((f) => f === body?.field);
     // The server's global gate (server.ts, before any route) answers {error: "2fa_required"} or {error: "pending"} with no
@@ -463,9 +496,10 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown } } | undefined)?.features;
-    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true };
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown } } | undefined)?.features;
+    // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
+    return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -1183,6 +1217,28 @@ export class Api {
   async rejectPeer(id: string): Promise<PeerView> {
     return this.peerCall("POST", `/api/peers/${Api.id(id)}/reject`, {});
   }
+  /** D98: this Orcie's invites, both directions. `undefined` when the server has no invite routes yet (404/501). */
+  async peerInvites(): Promise<readonly InviteView[] | undefined> {
+    try {
+      const r = await this.call<{ invites?: unknown }>("GET", "/api/peers/invites");
+      return (Array.isArray(r?.invites) ? r.invites : []).map(normalizeInvite).filter((i): i is InviteView => i !== undefined);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined;
+      throw e;
+    }
+  }
+  /** D98: invite another Orcie by its cloud name. */
+  async sendInvite(name: string): Promise<InviteView> {
+    if (checkName(name) !== "ok") throw new ApiError(400, "name_invalid");
+    const r = await this.call<{ invite?: unknown }>("POST", "/api/peers/invites", { name });
+    const i = normalizeInvite(r?.invite);
+    if (!i) throw new Error("bad response");
+    return i;
+  }
+  async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
+  async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
+  /** Sender only: cancel an open invite (the route answers 404 `invite_ended` for an incoming id). */
+  async cancelInvite(id: string): Promise<void> { await this.call("DELETE", `/api/peers/invites/${Api.id(id)}`); }
   async cutPeer(id: string): Promise<void> {
     await this.call("DELETE", `/api/peers/${Api.id(id)}`);
   }
