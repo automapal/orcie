@@ -90,21 +90,10 @@ export interface PostMessageBody {
   readonly attachmentIds?: readonly string[];
 }
 
-/**
- * D88a: a member's agent turns per room. Each agent a member's message would wake counts as one turn, all or nothing: a message that
- * would go over starts no turn at all (it is still stored) and is not counted. The owner is never capped.
- */
-export const MEMBER_ROOM_TURNS = { max: 200, windowMs: 60 * 60 * 1000 } as const;
-/** The only notice a post may carry, word for word: a member's message was stored but woke no agent because of MEMBER_ROOM_TURNS. */
-export const ROOM_LIMIT_NOTICE = "You've reached this room's limit for now. Try again later.";
-/**
- * 201/200 body of POST /api/conversations/:id/messages. `notice` is set only for the sender of a member message that hit the room
- * limit; it is never stored or streamed.
- */
+/** 201/200 body of POST /api/conversations/:id/messages. */
 export interface PostMessageResult {
   readonly message: MessageView;
   readonly thread?: ThreadSummary;
-  readonly notice?: typeof ROOM_LIMIT_NOTICE;
 }
 
 /** Fields a post body may carry. Anything else is a 400. */

@@ -25,7 +25,6 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
-import { MEMBER_ROOM_TURNS, ROOM_LIMIT_NOTICE } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -2197,18 +2196,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
-          // D88a: a member's agent turns are capped per room (MEMBER_ROOM_TURNS), all or nothing; the owner is never capped.
-          let capped = false;
-          const gate = isOwner ? undefined : (turns: number) => {
-            if (people.takeRoomTurns(me.id, id!, turns, clock.now(), MEMBER_ROOM_TURNS.max, MEMBER_ROOM_TURNS.windowMs)) return true;
-            capped = true;
-            audit.record({ kind: "member.room_limit", detail: `${me.id} in ${id}: ${turns} turn(s) refused` }, clock.now());
-            return false;
-          };
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }), ...(gate ? { gate } : {}) });
+          // D88 (owner 2026-12-08): no member room limit; agents that have nothing to add end with NO_REPLY.
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(capped ? { notice: ROOM_LIMIT_NOTICE } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);

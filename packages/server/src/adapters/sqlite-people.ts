@@ -41,13 +41,6 @@ export interface PeopleStore {
   dayUsage(id: string, day: string): { turns: number; tokens: number };
   addUsage(id: string, day: string, turns: number, tokens: number): void;
   takePost(id: string, at: Date, limits: ReadonlyArray<{ max: number; windowMs: number }>): number | undefined;
-  /**
-   * D88a: takes `n` agent turns for a member's message in a room, all or nothing. True when the turns fit under `max` in the window
-   * and are recorded; false when they don't, and then nothing is recorded (a refused message is not counted). Rows survive a restart.
-   */
-  takeRoomTurns(id: string, roomId: string, n: number, at: Date, max: number, windowMs: number): boolean;
-  /** D88a: the member's agent turns in the room within the window. */
-  roomTurns(id: string, roomId: string, at: Date, windowMs: number): number;
   /** D78 part (b): the pending requests. A denial blocks the same person until `until`; the row stays so the waiting page can say so. */
   denial(id: string, now: Date): number | undefined;
   deny(id: string, until: Date): void;
@@ -87,8 +80,6 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
-    CREATE TABLE IF NOT EXISTS member_room_turns (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, room_id TEXT NOT NULL, at_ms INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS member_room_turns_by_person ON member_room_turns (workspace_id, person_id, room_id, at_ms);
   `);
   try { db.exec("ALTER TABLE people ADD COLUMN requested_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN approved_at TEXT"); } catch { /* already there */ }
@@ -135,22 +126,6 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         db.exec("COMMIT");
         return undefined;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
-    },
-    takeRoomTurns(id, roomId, n, at, max, windowMs) {
-      const now = at.getTime();
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        q("DELETE FROM member_room_turns WHERE workspace_id=? AND person_id=? AND at_ms<=?").run(workspaceId, id, now - windowMs);
-        const used = Number((q("SELECT COUNT(*) AS c FROM member_room_turns WHERE workspace_id=? AND person_id=? AND room_id=? AND at_ms>?").get(workspaceId, id, roomId, now - windowMs) as { c: number }).c);
-        if (used + n > max) { db.exec("ROLLBACK"); return false; }
-        const ins = q("INSERT INTO member_room_turns (workspace_id, person_id, room_id, at_ms) VALUES (?,?,?,?)");
-        for (let i = 0; i < n; i++) ins.run(workspaceId, id, roomId, now);
-        db.exec("COMMIT");
-        return true;
-      } catch (e) { db.exec("ROLLBACK"); throw e; }
-    },
-    roomTurns(id, roomId, at, windowMs) {
-      return Number((q("SELECT COUNT(*) AS c FROM member_room_turns WHERE workspace_id=? AND person_id=? AND room_id=? AND at_ms>?").get(workspaceId, id, roomId, at.getTime() - windowMs) as { c: number }).c);
     },
     seen(id, at) { q("UPDATE people SET last_seen_at=? WHERE workspace_id=? AND id=?").run(at.toISOString(), workspaceId, id); },
     grants(id) {
