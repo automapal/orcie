@@ -257,6 +257,15 @@ describe("D94 inline name check (as the name is typed)", () => {
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
     expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
   });
+  it("a 'taken' answer that already arrived doesn't keep Connect off once the name is edited and the new answer is slow", async () => {
+    const nameAvailability = vi.fn((n: string) => (n === "taken1" ? Promise.resolve({ available: false, reason: "taken" }) : new Promise(() => undefined)) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("taken1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect")).toBeDisabled());
+    await typeName("new1");
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+  });
   it("when the check fails or gives no answer, Connect stays on and the server decides", async () => {
     for (const fails of [async () => { throw new Error("rate_limited"); }, async () => undefined]) {
       const nameAvailability = vi.fn(fails);
