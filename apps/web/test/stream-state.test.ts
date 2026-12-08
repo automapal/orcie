@@ -138,4 +138,13 @@ describe("typing indicators", () => {
     s = applyEvent(s, ev(2, msg("r", 1, { senderId: "a1", senderRole: "agent" })));
     expect(s.typing["r"] ?? []).toEqual([]);
   });
+  it("D91: a conversation event carrying unreviewed sets it, null clears it, and one without the key leaves it alone", () => {
+    let s = applyEvent(initialState(), { id: 1, type: "conversation", conversationId: "r", unread: 0, unreviewed: { kind: "peer", orgs: ["Acme"] } });
+    expect(s.unreviewed["r"]).toEqual({ kind: "peer", orgs: ["Acme"] });
+    s = applyEvent(s, { id: 2, type: "conversation", conversationId: "r", unread: 1 });
+    expect(s.unreviewed["r"]).toEqual({ kind: "peer", orgs: ["Acme"] });
+    s = applyEvent(s, { id: 3, type: "conversation", conversationId: "r", unread: 1, unreviewed: null });
+    expect(s.unreviewed["r"]).toBeNull();
+    expect("q" in s.unreviewed).toBe(false);
+  });
 });

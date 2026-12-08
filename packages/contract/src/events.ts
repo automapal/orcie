@@ -1,4 +1,4 @@
-import type { ThreadSummary } from "./conversations.js";
+import type { ThreadSummary, Unreviewed } from "./conversations.js";
 import type { RequestView } from "./requests.js";
 import type { BrowserState } from "./browser.js";
 import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
@@ -123,7 +123,7 @@ export type StreamEvent =
    * produces a `conversation` event, because it changes neither unread nor the last message.
    */
   | (Base & { readonly type: "message"; readonly message: MessageView; readonly thread?: ThreadSummary })
-  | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number })
+  | (Base & { readonly type: "conversation"; readonly conversationId: string; readonly unread: number; /** D91: set per recipient, on the owner's streams only. */ readonly unreviewed?: Unreviewed })
   /** Sent when the status or the set of conversations it works in changes. `workingIn` as on AgentView. Live only, not replayed. */
   | (Base & { readonly type: "agent"; readonly agentId: string; readonly status: AgentStatus; readonly workingIn?: readonly string[]; readonly browserStatus?: AgentBrowserStatus })
   /**

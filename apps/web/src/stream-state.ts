@@ -12,6 +12,8 @@ export interface StreamState {
   /** Messages per conversation, unique by seq and sorted ascending. Thread replies are included. */
   readonly messages: Readonly<Record<string, readonly MessageView[]>>;
   readonly unread: Readonly<Record<string, number>>;
+  /** D91, owner streams only: what is waiting on the owner per room, as of the last conversation event (null = nothing). Absent = ask the list. */
+  readonly unreviewed: Readonly<Record<string, unknown>>;
   readonly agents: Readonly<Record<string, AgentStatus>>;
   /** D58(d)/D62: the latest browser status an agent event carried, by agent id. */
   readonly agentBrowser?: Readonly<Record<string, AgentBrowserStatus>>;
@@ -68,7 +70,7 @@ export function clearLive(state: StreamState): StreamState {
 }
 
 export function initialState(): StreamState {
-  return { messages: {}, unread: {}, agents: {}, agentWorkingIn: {}, typing: {}, activity: {}, lastEventId: 0, needsResync: false, revoked: false };
+  return { messages: {}, unread: {}, unreviewed: {}, agents: {}, agentWorkingIn: {}, typing: {}, activity: {}, lastEventId: 0, needsResync: false, revoked: false };
 }
 
 function insertMessage(list: readonly MessageView[], m: MessageView): readonly MessageView[] {
@@ -104,7 +106,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       return { ...base, messages: { ...state.messages, [id]: list }, typing: { ...state.typing, [id]: typingHere }, activity: setCalls(state, id, ev.message.senderId, []) };
     }
     case "conversation":
-      return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread } };
+      return { ...base, unread: { ...state.unread, [ev.conversationId]: ev.unread },
+        ...("unreviewed" in ev ? { unreviewed: { ...state.unreviewed, [ev.conversationId]: (ev as { unreviewed?: unknown }).unreviewed ?? null } } : {}) };
     case "agent":
     {
       const workingIn = ev.workingIn !== undefined ? ev.workingIn.filter(isValidId) : ev.status === "idle" || ev.status === "stopped" ? [] : undefined;

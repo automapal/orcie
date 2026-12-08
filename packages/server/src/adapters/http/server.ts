@@ -24,7 +24,7 @@ import { openSqliteWebSessions } from "../sqlite-web-sessions.js";
 import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
-import type { MemberStatus, ConversationView } from "@orcie/contract";
+import type { MemberStatus, ConversationView, Unreviewed } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -548,7 +548,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror };
     const h = roomHost.view(c.id);
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : c;
+    const un = unreviewedOf(c.id);
+    const base = un ? { ...c, unreviewed: un } : c;
+    return h.sharedWith.length || h.remoteMembers.length ? { ...base, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : base;
+  };
+  /**
+   * D91: what is waiting on the owner in a room, from the one `review` the router uses (a mirror gives nothing there). `peer` lists our
+   * pairing labels; `members` is a member's line the owner's next post clears. Owner views only: callers never use this for members.
+   */
+  const unreviewedOf = (cid: string): Unreviewed => {
+    const orgs = review.peerPending(cid);
+    if (orgs.length) return { kind: "peer", orgs };
+    return review.clearable(cid) ? { kind: "members" } : null;
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -1200,11 +1211,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!streamsByKey.has(sessionKey)) streamsByKey.set(sessionKey, new Set());
     streamsByKey.get(sessionKey)!.add(res);
     // Every event passes canSend, on the live path and on replay, before it is written to this stream.
-    const send1 = (id: number, json: string) => {
+    const send1 = (id: number, json: string, live = false) => {
       let ev: unknown;
       try { ev = JSON.parse(json); } catch { return; }
       if (typeof ev !== "object" || ev === null) return;
       const out = eventForViewer(viewer, ev as Record<string, unknown>);
+      // D91: the owner's stream carries what is waiting on them in that room, worked out now (so a replay is as current as live). Never members'.
+      if (out && person.role === "owner" && out.type === "conversation" && typeof out.conversationId === "string" && store.conversation(out.conversationId)?.kind === "room") {
+        const cid = out.conversationId, base = out;
+        // A live event is published inside the append's transaction, and the review reads through its own connection: wait a microtask, which
+        // runs after the COMMIT but before any other event can be written.
+        const write = () => { if (!res.writableEnded) res.write(frame(id, JSON.stringify({ ...base, unreviewed: unreviewedOf(cid) }))); };
+        if (live) queueMicrotask(write); else write();
+        return;
+      }
       if (out) res.write(frame(id, out === ev ? json : JSON.stringify(out)));
     };
     const frame = (id: number, json: string) => `id: ${id}\ndata: ${json}\n\n`;
@@ -1212,7 +1232,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const last = typeof lastRaw === "string" && /^\d{1,15}$/.test(lastRaw) ? Number(lastRaw) : undefined;
     let live = true;
     const queue: Array<[number, string]> = [];
-    const off = store.onEvent((id, json) => { if (live) send1(id, json); else queue.push([id, json]); });
+    const off = store.onEvent((id, json) => { if (live) send1(id, json, true); else queue.push([id, json]); });
     live = false;
     const max = store.maxEventId();
     if (last !== undefined) {

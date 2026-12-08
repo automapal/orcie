@@ -35,7 +35,12 @@ export interface ConversationView {
   readonly sharedWith?: readonly SharedWithView[];
   /** C4, host owner's view of a room only: the other Orcies' agents in it. Never sent to members or viewers. */
   readonly remoteMembers?: readonly RemoteMemberView[];
+  /** D91, owner's view of a room only (absent for members, viewers and DMs): what is waiting on the owner's review. */
+  readonly unreviewed?: Unreviewed;
 }
+
+/** `peer`: another Orcie's lines no agent here has been told to act on (`orgs` are our pairing labels). `members`: a member's lines the owner's next post clears. */
+export type Unreviewed = null | { readonly kind: "peer"; readonly orgs: readonly string[] } | { readonly kind: "members" };
 
 /** Longest lastPreview, in characters. */
 export const PREVIEW_MAX = 80;
