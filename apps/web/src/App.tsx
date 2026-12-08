@@ -9,6 +9,7 @@ import { ActivityRow } from "./ActivityRow";
 import { DetailLoader } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
+import { UnreviewedMarker } from "./UnreviewedMarker";
 import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
@@ -1047,6 +1048,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
+            {isOwner ? <UnreviewedMarker unreviewed={(selected as { unreviewed?: unknown }).unreviewed} mirror={!!selected.mirror} /> : null}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
