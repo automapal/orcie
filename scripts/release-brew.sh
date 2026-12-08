@@ -114,6 +114,11 @@ rm -rf "$work/pkg/.git"
 # Every package is checked before it ships (lead's rule): no data, tokens or test files, the content scan, and no test
 # controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
 if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
+# D95: the cask as it will be published must not link to a private repo. Checked before anything is pushed, so a
+# failure leaves no tag, no release files and no tap change behind (QA). The url line is the one written below.
+gh repo clone "$TAP_REPO" "$work/tap" -- -q
+sed -e "s|^  url .*|  url \"https://github.com/$REL_REPO.git\", using: :git, tag: \"v#{version}\"|" "$work/tap/Casks/orcie.rb" > "$work/cask-preview.rb"
+if ! bash "$work/src/tools/check-closed-source.sh" --links "$work/cask-preview.rb"; then echo "The cask for $ver links to a private repo; not releasing."; exit 1; fi
 ( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && cp "$work/src/scripts/install.sh" install.sh && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
@@ -126,14 +131,11 @@ rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
   && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
        "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST >/dev/null ) \
   || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
-cp "$work/src/tools/check-closed-source.sh" "$work/check-closed-source.sh"  # D95: kept for the cask check below
 git worktree remove --force "$work/src"
 
-gh repo clone "$TAP_REPO" "$work/tap" -- -q
 ( cd "$work/tap" && sed -i.bak -e "s/^  version \".*\"/  version \"$ver\"/" \
     -e "s|^  url .*|  url \"https://github.com/$REL_REPO.git\", using: :git, tag: \"v#{version}\", revision: \"$rel_sha\"|" Casks/orcie.rb \
   && rm Casks/orcie.rb.bak \
-  && { bash "$work/check-closed-source.sh" --links Casks/orcie.rb || { echo "The cask links to a private repo; not updating the tap (the release files are up, but no one is offered $ver)."; false; }; } \
   && git commit -q -s -am "orcie $ver" && git push -q origin HEAD:main )
 # D50: each release is also tagged v<version> (annotated) at its commit in the source repo. A tag that already exists
 # there is left alone and reported, never moved.

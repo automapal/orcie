@@ -116,9 +116,13 @@ describe("closed-source package check", () => {
     put("Casks/orcie.rb", 'cask "orcie" do\n  homepage "https://github.com/automapal/orcie"\nend\n');
     expect(links()).toBe(false);
   });
-  it("release-brew.sh checks the cask's links before updating the tap", () => {
+  it("release-brew.sh checks the cask's links before anything is pushed (QA: a failure leaves nothing behind)", () => {
     const rb = readFileSync(join(root, "scripts", "release-brew.sh"), "utf8");
-    expect(rb).toMatch(/check-closed-source\.sh" --links Casks\/orcie\.rb \|\|[^\n]*false; \}; \} \\\n  && git commit/);
+    const check = rb.indexOf('check-closed-source.sh" --links "$work/cask-preview.rb"; then');
+    const firstPush = Math.min(...["git push -q origin HEAD:main \"v$ver\"", "gh release create", "git commit -q -s -am \"orcie $ver\""].map((p) => rb.indexOf(p)).filter((i) => i >= 0));
+    expect(check).toBeGreaterThan(0);
+    expect(check).toBeLessThan(firstPush);
+    expect(rb.slice(check, check + 200)).toMatch(/exit 1/);
   });
   it("check-release-package.sh runs it", async () => {
     const { readFileSync } = await import("node:fs");
