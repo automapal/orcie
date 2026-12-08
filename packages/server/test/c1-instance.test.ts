@@ -19,12 +19,15 @@ afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); rela
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 
+/** The relay's view of one name, when a test needs it to differ from the cloud's (a lookup cached before the name moved). */
+let relayAs: { name: string; instanceId: string; key: string } | undefined;
 async function boot(keepDir = false, keep?: InProcessCloudKeep) {
   if (!keepDir) dir = mkdtempSync(join(tmpdir(), "orcie-c1-"));
   if (!relay) {
     const lookups = { get: async (name: string): Promise<Lookup> => {
       if (cloudDown) return { kind: "unreachable" };
       if (unknownTimes > 0) { unknownTimes--; return { kind: "unknown" }; } // the cloud hasn't caught up yet
+      if (relayAs?.name === name) return { kind: "ok", rec: { name, instanceId: relayAs.instanceId, publicKey: rawKey(relayAs.key)!, revoked: false } };
       const r = srv?.testCloudNames?.lookup(name);
       const key = r ? rawKey(r.publicKey) : undefined;
       return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
@@ -409,8 +412,23 @@ describe("Connect with a name (the name is typed once)", () => {
     await srv!.stop(); srv = undefined;
     const cs = openSqliteCloud(dir); cs.setNameState({ active: "ann" }); cs.close();
     keep.names.set("inst_other", { name: "ann", revoked: false }); // someone else claimed it meanwhile
-    await boot(true, keep);
-    await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
+    // The relay still routes `ann` to this instance (a cached lookup), so its tunnel opens before the cloud answers the check.
+    relayAs = { name: "ann", instanceId: "inst_test", key: keep.instances.get("inst_test")! };
+    keep.nameCheckDelayMs = 1500;
+    try {
+      await boot(true, keep);
+      await until(() => relay!.tunnels().join() === "ann");
+      const health = () => new Promise<number>((resolve) => {
+        const u = new URL(srv!.publicListenUrl!);
+        const r = request({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: `ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1" } }, (res) => { res.resume(); resolve(res.statusCode!); });
+        r.on("error", () => resolve(0)); r.end();
+      });
+      expect(await health()).toBe(200); // the public address answers while the name is still believed to be ours
+      await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
+      // QA: the tunnel closes and the public listener no longer answers for the name.
+      await until(() => relay!.tunnels().length === 0);
+      expect(await health()).not.toBe(200);
+    } finally { relayAs = undefined; keep.nameCheckDelayMs = 0; }
     expect(await cloudState(o.cookie)).toMatchObject({ nameState: "refused", nameError: "name_taken" });
     expect((await cloudState(o.cookie))["address"]).toBeUndefined();
     expect(relay!.tunnels()).toEqual([]);
