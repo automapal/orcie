@@ -37,6 +37,7 @@ export function inviteErrorText(e: unknown): string {
     if (e.code === "rate_limited" || e.status === 429) return "Too many invites today. Try again tomorrow.";
     if (e.code === "cloud_unreachable") return "The Automapal cloud can't be reached right now. Try again in a minute.";
     if (e.code === "not_registered") return "Connect this Orcie to the Automapal cloud first.";
+    if (e.code === "no_name") return "Link this Orcie and claim a name in Settings before you invite another Orcie.";
   }
   return "That didn't work. Try again.";
 }

@@ -93,6 +93,7 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
   it("refusals use D98's words; a bad name is caught before sending", async () => {
     expect(inviteErrorText(new ApiError(409, "invite_blocked"))).toBe("You can't invite this name right now.");
     expect(inviteErrorText(new ApiError(409, "invite_ended"))).toBe("This invite is no longer open.");
+    expect(inviteErrorText(new ApiError(409, "no_name"))).toBe("Link this Orcie and claim a name in Settings before you invite another Orcie.");
     const { api } = fake([], { send: async () => { throw new ApiError(409, "invite_blocked"); } });
     render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
     fireEvent.change(await screen.findByTestId("invite-name"), { target: { value: "x" } });
