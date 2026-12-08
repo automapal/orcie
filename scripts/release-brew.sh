@@ -6,7 +6,13 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REL_REPO="automapal/orcie-releases"; TAP_REPO="automapal/homebrew-tap"; SRC_REPO="automapal/orcie"
 export GIT_AUTHOR_NAME="automapal inc" GIT_AUTHOR_EMAIL="automapal.dev@gmail.com" GIT_COMMITTER_NAME="automapal inc" GIT_COMMITTER_EMAIL="automapal.dev@gmail.com"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+work="$(mktemp -d)"
+# The release lock for tools/e2e.sh's guard (af611e2e): while a release runs here, nobody else's e2e starts on this Mac,
+# since two full suites at once made 0.0.141's local CI time out. This run's own e2e is a descendant of $$, so it goes ahead.
+# ORCIE_RELEASE_LOCK names another file; set empty, no lock is written. The file is removed on exit only while it is still ours.
+rel_lock="${ORCIE_RELEASE_LOCK-${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release/release.pid}"
+if [ -n "$rel_lock" ]; then mkdir -p "$(dirname "$rel_lock")"; echo "$$" > "$rel_lock"; fi
+trap 'if [ -n "$rel_lock" ] && [ "$(cat "$rel_lock" 2>/dev/null)" = "$$" ]; then rm -f "$rel_lock"; fi; rm -rf "$work"' EXIT
 # Paths printed to the log or the room show ~ for the home folder: never the machine's user name (rule 6, lead).
 tilde() { local t='~'; printf '%s' "${1/#$HOME/$t}"; }
 # Log lines shown on a refusal: indented, with the home folder as ~ (QA: vitest errors carry absolute paths).
