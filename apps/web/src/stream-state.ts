@@ -33,6 +33,8 @@ export interface StreamState {
   /** D78: how many access requests are waiting, and a counter that bumps on every `access` event (the page refetches). */
   readonly access?: { readonly waiting: number; readonly changes: number } | undefined;
   readonly needs?: { readonly openCount: number; readonly changes: number } | undefined;
+  /** D94: how many security notices are open, and a counter that bumps on every `notices` event (the page refetches). */
+  readonly notices?: { readonly open: number; readonly changes: number } | undefined;
   /** Each agent's browser (B3), from the owner-only `browser` event, sent whenever it changes. */
   readonly browsers?: Readonly<Record<string, BrowserState>> | undefined;
   /** HR's latest proposed plan per HR DM (owner only), for the onboarding window. */
@@ -151,8 +153,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       // D78: the waiting-requests count; the page refetches GET /api/people/requests.
       return { ...base, access: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.access?.waiting ?? 0), changes: (state.access?.changes ?? 0) + 1 } };
     case "notices":
-      // D94: the owner's security notices changed (GET /api/notices); the Needs-you page reads them (web part to come).
-      return base;
+      // D94: the owner's security notices changed; the bell takes `open`, the Needs-you page refetches GET /api/notices.
+      return { ...base, notices: { open: typeof ev.open === "number" && Number.isSafeInteger(ev.open) && ev.open >= 0 ? ev.open : (state.notices?.open ?? 0), changes: (state.notices?.changes ?? 0) + 1 } };
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

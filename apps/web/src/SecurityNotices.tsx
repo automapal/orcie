@@ -1,0 +1,93 @@
+// D94 Needs you: the owner's security notices (`access.unusual_device`). Each says, in one of the nine lead-approved
+// sentences, what was done from a device this person hadn't used before. The owner can sign that device out (it revokes
+// exactly the session in the notice's `deviceId`, never the one in use here), open the room it names, or dismiss it.
+// Owner only: the route answers 404 to anyone else, and then this shows nothing.
+import { useCallback, useEffect, useState } from "react";
+import { unusualDeviceText } from "./account";
+import { ApiError, SignedOutError, type Api } from "./api";
+import type { NoticeView } from "./notices-d94";
+import { ago } from "./relativeTime";
+
+export const NOTICE_TEXT = {
+  heading: "New devices",
+  signOut: "Sign out that device",
+  signedOut: "That device is signed out.",
+  thisDevice: "That's the device you're using now.",
+  openRoom: "Open room",
+  dismiss: "Dismiss",
+  failed: "That didn't work. Try again.",
+} as const;
+
+export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversation, onSignedOut }: {
+  api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession">;
+  /** Bumps on every `notices` stream event, so the list reloads. */
+  changes: number;
+  /** Rooms the owner can open; a notice links only to one of these. */
+  rooms: readonly { id: string }[];
+  onCount: (open: number) => void;
+  onOpenConversation: (id: string) => void;
+  onSignedOut: () => void;
+}) {
+  const [list, setList] = useState<NoticeView[]>([]);
+  const [current, setCurrent] = useState<string | undefined>(undefined);
+  // Shown above the list, so it stays after the signed-out device's notice is gone.
+  const [done, setDone] = useState<string | undefined>(undefined);
+  const load = useCallback(async () => {
+    try {
+      const n = await api.notices();
+      setList(n); onCount(n.length);
+      if (n.some((x) => x.deviceId)) {
+        try { setCurrent((await api.sessions()).find((s) => s.current)?.id); } catch { setCurrent(undefined); }
+      }
+    } catch (e) {
+      if (e instanceof SignedOutError) { onSignedOut(); return; }
+      setList([]); onCount(0);
+    }
+  }, [api, onCount, onSignedOut]);
+  useEffect(() => { void load(); }, [load, changes]);
+  if (list.length === 0 && !done) return null;
+  return (
+    <section className="security-notices" data-testid="notices" aria-label={NOTICE_TEXT.heading}>
+      <h2 className="plans-h">{NOTICE_TEXT.heading}</h2>
+      {done ? <p className="admin-sub" role="status" data-testid="notices-done">{done}</p> : null}
+      <ol className="needs-list">
+        {list.map((n) => <NoticeCard key={n.id} n={n} api={api} current={current} canOpenRoom={!!n.roomId && rooms.some((r) => r.id === n.roomId)} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} reload={load} onDone={setDone} />)}
+      </ol>
+    </section>
+  );
+}
+
+function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSignedOut, reload, onDone }: {
+  n: NoticeView; api: Pick<Api, "dismissNotice" | "revokeSession">; current: string | undefined; canOpenRoom: boolean;
+  onOpenConversation: (id: string) => void; onSignedOut: () => void; reload: () => Promise<void>; onDone: (text: string | undefined) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
+  async function run(f: () => Promise<void>, done?: string) {
+    setBusy(true); setFailed(false); onDone(undefined);
+    try { await f(); onDone(done); await reload(); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setFailed(true); }
+    finally { setBusy(false); }
+  }
+  // A session that has already ended (404) counts as signed out; the notice is dismissed once the device is out.
+  const signOut = (id: string) => run(async () => {
+    try { await api.revokeSession(id); } catch (e) { if (!gone(e)) throw e; }
+    try { await api.dismissNotice(n.id); } catch (e) { if (!gone(e)) throw e; }
+  }, NOTICE_TEXT.signedOut);
+  const dismiss = () => run(async () => { try { await api.dismissNotice(n.id); } catch (e) { if (!gone(e)) throw e; } });
+  const isHere = n.deviceId !== undefined && n.deviceId === current;
+  return (
+    <li className="req-card notice-card" data-testid="notice" data-id={n.id}>
+      <p className="req-title" data-testid="notice-text">{unusualDeviceText(n)}</p>
+      <p className="req-meta">{ago(n.createdAt)}</p>
+      {isHere ? <p className="req-meta" data-testid="notice-this-device">{NOTICE_TEXT.thisDevice}</p> : null}
+      <div className="req-tools">
+        {n.deviceId && !isHere ? <button type="button" className="danger" data-testid="notice-sign-out" disabled={busy} onClick={() => void signOut(n.deviceId!)}>{NOTICE_TEXT.signOut}</button> : null}
+        {canOpenRoom ? <button type="button" className="gs-link" data-testid="notice-room" onClick={() => onOpenConversation(n.roomId!)}>{NOTICE_TEXT.openRoom}</button> : null}
+        <button type="button" className="gs-link" data-testid="notice-dismiss" disabled={busy} onClick={() => void dismiss()}>{NOTICE_TEXT.dismiss}</button>
+      </div>
+      {failed ? <p className="error" role="alert" data-testid="notice-error">{NOTICE_TEXT.failed}</p> : null}
+    </li>
+  );
+}

@@ -7,6 +7,7 @@ import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
 import { ago } from "./relativeTime";
 import { AccessRequests } from "./AccessRequests";
+import { SecurityNotices } from "./SecurityNotices";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; label: string }[] = [
@@ -33,7 +34,7 @@ export function answerWords(r: RequestView): string {
   return o ? `You chose: ${o}` : "Answered";
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, onOpenConversation, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, onOpenConversation, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -41,6 +42,9 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   /** Bumps on every `access` stream event. */
   accessChanges?: number;
   onAccessCount?: ((waiting: number) => void) | undefined;
+  /** D94: bumps on every `notices` stream event; the security notices show (and report their count) when this is given. */
+  noticesChanges?: number;
+  onNoticesCount?: ((open: number) => void) | undefined;
   /** Bumps on every `request` stream event, so the list reloads. */
   changes: number;
   onOpenConversation: (id: string) => void;
@@ -89,6 +93,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         ))}
       </div>
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={onNoticesCount} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
       <ol className="needs-list">

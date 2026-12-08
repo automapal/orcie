@@ -58,3 +58,20 @@ describe("D94 account switcher", () => {
     expect(screen.queryByTestId("more-switch-note")).toBeNull();
   });
 });
+
+describe("D94 switcher before the server has it", () => {
+  it("held sessions answering 404: no switch rows, no Add another account, no note, and sign-out stays", async () => {
+    const { ApiError } = await import("../src/api");
+    const load = vi.fn(async () => { throw new ApiError(404); });
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined}
+      me={{ email: "x@example.test", role: "owner" }} switcher={{ load, onSwitch: vi.fn(async () => undefined), returnPath: () => "/" }} />);
+    fireEvent.click(screen.getByTestId("tools-more"));
+    await waitFor(() => expect(load).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId("more-add-account")).toBeNull();
+    expect(screen.queryByTestId("more-switch-owner")).toBeNull();
+    expect(screen.queryByTestId("more-switch-member")).toBeNull();
+    expect(screen.queryByTestId("more-switch-note")).toBeNull();
+    expect(screen.getByTestId("more-sign-out")).toBeInTheDocument();
+  });
+});

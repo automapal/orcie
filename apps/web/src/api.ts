@@ -2,6 +2,7 @@
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
+import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
@@ -559,6 +560,13 @@ export class Api {
   async revokeSession(sessionId: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
     await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
+  }
+  /** D94: the owner's security notices (new-device alerts). Owner only; anyone else gets 404. */
+  async notices(): Promise<NoticeView[]> { return parseNotices(await this.call<unknown>("GET", "/api/notices")); }
+  /** D94: dismiss one notice. 404 when it is unknown or already dismissed. */
+  async dismissNotice(id: number): Promise<void> {
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("invalid notice id");
+    await this.call("POST", `/api/notices/${id}/dismiss`, {});
   }
   async unlinkGoogle(): Promise<void> { await this.call("POST", "/api/auth/google/unlink", {}); }
   /** Finishes linking in the tab that started it (same-site, with the CSRF token). */
