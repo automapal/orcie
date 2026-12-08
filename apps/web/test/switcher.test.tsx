@@ -41,5 +41,7 @@ describe("D94 account switcher", () => {
     fireEvent.click(await screen.findByTestId("more-switch-member"));
     expect(await screen.findByTestId("more-switch-note")).toHaveTextContent("That account's session has ended.");
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId("more-switch-member")).toBeNull();
   });
 });

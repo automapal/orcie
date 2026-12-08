@@ -249,7 +249,9 @@ function AccountMenu({ onSignOut, version, me, switcher }: { onSignOut?: (() => 
     setSwitching(true); setSwitchNote(undefined);
     switcher.onSwitch(slot).catch(() => {
       setSwitchNote("That account's session has ended. Sign in to it again to use it.");
-      void switcher.load().then(setHeld, () => undefined);
+      // Lead (D94): the ended account leaves the held list at once, even if a reread still names it.
+      setHeld((h) => h?.filter((x) => x.slot !== slot));
+      void switcher.load().then((h) => setHeld(h.filter((x) => x.slot !== slot)), () => undefined);
     }).finally(() => setSwitching(false));
   };
   const others = (held ?? []).filter((h) => !h.current);
