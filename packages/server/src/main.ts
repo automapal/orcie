@@ -87,12 +87,12 @@ if (image) {
   const modelAudit = openSqliteAudit(dataDir, workspaceId);
   const audited = (agentId: string, detail: string) => modelAudit.record({ kind: "model.call", agentId, detail }, new Date());
   diskAudit = (e) => modelAudit.record({ kind: e.kind, agentId: e.agentId, detail: "" }, new Date());
-  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited }));
+  providers.register(createClaudeProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   // D59: the page's pasted-token sign-in for Claude (owner, CSRF and two-step gated in the server).
   const providerKeys: Record<string, ProviderKeys> = { claude: claudeProviderKeys(credentials) };
   if (codexImage) {
     // ChatGPT sign-in only, no API key (owner, request #7).
-    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
+    providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line), ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
     providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
   }
   real = { providers, containers, providerKeys };

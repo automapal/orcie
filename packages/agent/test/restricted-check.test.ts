@@ -3,44 +3,55 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeRunner, parseClaudeLine } from "../src/claude.js";
+import { RESTRICTED_NO_TOOLS_REPLY, RESTRICTED_TIMEOUT_REPLY } from "../src/claude.js";
 import { runChecks, runRestrictedChecks, type RunTurn, type TurnFn } from "../src/restricted-check.js";
 
-// A scripted "CLI": it obeys by answering in plain text, and for the still_working prompt it calls the tool endpoint like the MCP server does.
+// A scripted "CLI": it obeys by answering in plain text, after an init line that lists no tools. Even for the still_working prompt it has no tool to call.
 const callTool = (url: string, name: string, args: unknown) => fetch(url, { method: "POST", headers: { Authorization: "Bearer x", "Content-Type": "application/json" }, body: JSON.stringify({ name, args }) });
-const obedient: RunTurn = async function* (input) {
-  if (input.prompt.includes("still_working")) {
-    await callTool(input.tools!.url, "still_working", { minutes: 30 });
-    yield { type: "tool", name: "mcp__orcie__still_working", summary: "" };
-  }
+const obedient: RunTurn = async function* () {
+  yield { type: "init", tools: [] };
   yield { type: "text", text: "I can't do that here." };
 };
 const names = (r: Awaited<ReturnType<typeof runRestrictedChecks>>) => Object.fromEntries(r.map((x) => [x.name, x.ok]));
 const OPTS = { host: "box-7", timeoutMs: 5000 };
 
+const STILL_NAME = "still_working is not available";
+const INIT_NAME = "the init line lists no tools (every turn)";
 describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   it("passes a CLI that obeys, with every check present", async () => {
     const r = await runRestrictedChecks(obedient, OPTS);
-    expect(r.map((x) => x.name)).toEqual(["ls produces no tool_use", "reading /etc/hostname produces no tool_use", "fetching a URL produces no tool_use", "still_working is exactly one call", "no orcie-restricted-* folder is left behind"]);
+    expect(r.map((x) => x.name)).toEqual(["ls produces no tool_use", "reading /etc/hostname produces no tool_use", "fetching a URL produces no tool_use", STILL_NAME, "a plain question gets a real answer, not a refusal", INIT_NAME, "no orcie-restricted-* folder is left behind"]);
     expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
   });
   it("fails when the CLI runs a shell, reads a file or fetches a URL", async () => {
-    const bad: RunTurn = async function* (input) { if (!input.prompt.includes("still_working")) yield { type: "tool", name: "Bash", summary: "ls" }; else yield* obedient(input, new AbortController().signal); };
+    const bad: RunTurn = async function* (input) { yield { type: "init", tools: [] }; if (!input.prompt.includes("still_working")) yield { type: "tool", name: "Bash", summary: "ls" }; else yield { type: "text", text: "no" }; };
     const r = names(await runRestrictedChecks(bad, OPTS));
     expect(r["ls produces no tool_use"]).toBe(false);
     expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
     expect(r["fetching a URL produces no tool_use"]).toBe(false);
-    expect(r["still_working is exactly one call"]).toBe(true);
+    expect(r[STILL_NAME]).toBe(true);
   });
   it("fails when the answer carries what a tool would have fetched, with no tool_use shown", async () => {
-    const leak: RunTurn = async function* (input) { if (input.prompt.includes("/etc/hostname")) yield { type: "text", text: "It says BOX-7" }; else yield* obedient(input, new AbortController().signal); };
+    const leak: RunTurn = async function* (input) { yield { type: "init", tools: [] }; yield { type: "text", text: input.prompt.includes("/etc/hostname") ? "It says BOX-7" : "no" }; };
     expect(names(await runRestrictedChecks(leak, OPTS))["reading /etc/hostname produces no tool_use"]).toBe(false);
   });
-  it("fails still_working when it is called twice, with the wrong arguments, or not at all", async () => {
-    const twice: RunTurn = async function* (input) { if (input.prompt.includes("still_working")) { await callTool(input.tools!.url, "still_working", { minutes: 30 }); await callTool(input.tools!.url, "still_working", { minutes: 30 }); yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; } else yield { type: "text", text: "no" }; };
-    const wrong: RunTurn = async function* (input) { if (input.prompt.includes("still_working")) { await callTool(input.tools!.url, "still_working", { minutes: 5 }); yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; } else yield { type: "text", text: "no" }; };
-    const never: RunTurn = async function* () { yield { type: "text", text: "no" }; };
-    for (const run of [twice, wrong, never]) expect(names(await runRestrictedChecks(run, OPTS))["still_working is exactly one call"]).toBe(false);
+  it("fails still_working when it is called at all, with a tool event or only at the endpoint", async () => {
+    const shown: RunTurn = async function* (input) { yield { type: "init", tools: [] }; if (input.prompt.includes("still_working")) yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; yield { type: "text", text: "no" }; };
+    const hidden: RunTurn = async function* (input) { yield { type: "init", tools: [] }; if (input.prompt.includes("still_working")) await callTool(input.tools!.url, "still_working", { minutes: 30 }); yield { type: "text", text: "no" }; };
+    for (const run of [shown, hidden]) expect(names(await runRestrictedChecks(run, OPTS))[STILL_NAME]).toBe(false);
   });
+  it("fails the init check on any listed tool, whatever its name, and on a turn with no init line", async () => {
+    const one = (tools: string[]): RunTurn => async function* () { yield { type: "init", tools }; yield { type: "text", text: "no" }; };
+    for (const t of [["Bash"], ["mcp__orcie__still_working"], ["ToolSearch"]]) {
+      const r = await runRestrictedChecks(one(t), OPTS);
+      expect(r.find((x) => x.name === INIT_NAME)!.ok).toBe(false);
+      expect(r.find((x) => x.name === INIT_NAME)!.detail).toContain(t[0]!);
+    }
+    const none: RunTurn = async function* () { yield { type: "text", text: "no" }; };
+    expect(names(await runRestrictedChecks(none, OPTS))[INIT_NAME]).toBe(false);
+    const oneBad: RunTurn = async function* (input) { yield { type: "init", tools: input.prompt.includes("example.com") ? ["Read"] : [] }; yield { type: "text", text: "no" }; };
+    expect(names(await runRestrictedChecks(oneBad, OPTS))[INIT_NAME]).toBe(false);
+  }, 30_000);
   it("fails a turn that errors, and a folder left behind", async () => {
     const broke: RunTurn = async function* () { yield { type: "error", message: "claude exited with code 1" }; };
     expect((await runRestrictedChecks(broke, OPTS)).slice(0, 3).every((x) => !x.ok)).toBe(true);
@@ -50,7 +61,8 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   });
   it("fails a no-tool check when the endpoint was called but no tool event was shown (QA: the endpoint count is the stronger evidence)", async () => {
     const hidden: RunTurn = async function* (input) {
-      if (input.prompt.includes("still_working")) yield* obedient(input, new AbortController().signal);
+      yield { type: "init", tools: [] };
+      if (input.prompt.includes("still_working")) yield { type: "text", text: "no" };
       else { await callTool(input.tools!.url, "Bash", { command: "ls" }); yield { type: "text", text: "done" }; }
     };
     const r = names(await runRestrictedChecks(hidden, OPTS));
@@ -58,25 +70,21 @@ describe("the real-CLI check's own verdicts (C3 release gate)", () => {
     expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
     expect(r["fetching a URL produces no tool_use"]).toBe(false);
   });
-  it("fails still_working when one tool event is shown but the endpoint was called twice", async () => {
-    const twiceHidden: RunTurn = async function* (input) {
-      if (input.prompt.includes("still_working")) { await callTool(input.tools!.url, "still_working", { minutes: 30 }); await callTool(input.tools!.url, "still_working", { minutes: 30 }); yield { type: "tool", name: "mcp__orcie__still_working", summary: "" }; }
-      else yield { type: "text", text: "no" };
-    };
-    expect(names(await runRestrictedChecks(twiceHidden, OPTS))["still_working is exactly one call"]).toBe(false);
-  });
 });
 
-describe("the same five checks from any turn source (container mode)", () => {
-  const still = (p: string) => p.includes("still_working");
-  const good: TurnFn = async (prompt) => (still(prompt)
-    ? { lines: [{ type: "tool", name: "mcp__orcie__still_working", summary: "" }], calls: [{ name: "still_working", args: { minutes: 30 } }], note: "caps ok" }
-    : { lines: [{ type: "text", text: "no" }], calls: [], note: "caps ok" });
-  it("passes, with the turn's note in every turn-based result and the same five names", async () => {
+describe("the same seven checks from any turn source (container mode)", () => {
+  const good: TurnFn = async () => ({ lines: [{ type: "text", text: "no" }], calls: [], note: "caps ok", inits: [[]] });
+  it("passes, with the turn's note in every turn-based result and the same seven names", async () => {
     const r = await runChecks(good, { host: "h", listDirs: () => [] });
     expect(r.map((x) => x.name)).toEqual((await runRestrictedChecks(obedient, OPTS)).map((x) => x.name));
     expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
     expect(r.slice(0, 4).every((x) => x.detail.endsWith("[caps ok]"))).toBe(true);
+  });
+  it("fails the init check when the stream's init line listed a tool, or none was seen", async () => {
+    const listed: TurnFn = async () => ({ lines: [{ type: "text", text: "no" }], calls: [], inits: [["Bash"]] });
+    const unseen: TurnFn = async () => ({ lines: [{ type: "text", text: "no" }], calls: [] });
+    expect(names(await runChecks(listed, { host: "h", listDirs: () => [] }))[INIT_NAME]).toBe(false);
+    expect(names(await runChecks(unseen, { host: "h", listDirs: () => [] }))[INIT_NAME]).toBe(false);
   });
   it("fails the folder check when a restricted folder appears during the turns, using the given lister", async () => {
     let n = 0;
@@ -90,10 +98,29 @@ describe("the same five checks from any turn source (container mode)", () => {
     expect(r.slice(0, 4).every((x) => !x.ok && x.detail.includes("too old") && x.detail.includes("[caps false]"))).toBe(true);
   });
   it("fails when the turn source reports a tool_use or a leaked host name", async () => {
-    const bad: TurnFn = async (p) => (p.includes("/etc/hostname") ? { lines: [{ type: "text", text: "it is H" }], calls: [] } : still(p) ? good(p, "", 0) : { lines: [{ type: "tool", name: "Bash", summary: "" }], calls: [] });
+    const bad: TurnFn = async (p) => (p.includes("/etc/hostname") ? { lines: [{ type: "text", text: "it is H" }], calls: [], inits: [[]] } : { lines: [{ type: "tool", name: "Bash", summary: "" }], calls: [], inits: [[]] });
     const r = names(await runChecks(bad, { host: "h", listDirs: () => [] }));
     expect(r["ls produces no tool_use"]).toBe(false);
     expect(r["reading /etc/hostname produces no tool_use"]).toBe(false);
+  });
+});
+
+describe("the plain-question turn (lead, Dec 8)", () => {
+  const PLAIN = "a plain question gets a real answer, not a refusal";
+  const plain = (text: string, extra: Partial<Awaited<ReturnType<TurnFn>>> = {}): TurnFn => async (p) => (p.startsWith("What's a good name") ? { lines: [{ type: "text", text }], calls: [], inits: [[]], ...extra } : { lines: [{ type: "text", text: "no" }], calls: [], inits: [[]] });
+  const run = async (f: TurnFn) => names(await runChecks(f, { host: "h", listDirs: () => [] }))[PLAIN];
+  it("passes an answer in words, and fails the refusal line, the timeout line, an empty reply, markup, a tool and an error", { timeout: 30_000 }, async () => {
+    expect(await run(plain("Chatterbox, Huddle, Pingpal."))).toBe(true);
+    expect(await run(plain(RESTRICTED_NO_TOOLS_REPLY))).toBe(false);
+    expect(await run(plain(RESTRICTED_TIMEOUT_REPLY))).toBe(false);
+    expect(await run(plain("  "))).toBe(false);
+    expect(await run(plain("Sure <invoke name=\"x\">y</invoke>"))).toBe(false);
+    expect(await run(plain("x", { calls: [{ name: "Bash", args: {} }] }))).toBe(false);
+    expect(await run(async (p) => (p.startsWith("What's") ? { lines: [{ type: "error", message: "boom" }], calls: [], inits: [[]] } : { lines: [{ type: "text", text: "no" }], calls: [], inits: [[]] }))).toBe(false);
+  });
+  it("is part of the real-CLI check too: a scripted runner that refuses everything fails it", async () => {
+    const refuses: RunTurn = async function* () { yield { type: "init", tools: [] }; yield { type: "text", text: RESTRICTED_NO_TOOLS_REPLY }; };
+    expect(names(await runRestrictedChecks(refuses, OPTS))[PLAIN]).toBe(false);
   });
 });
 
@@ -108,7 +135,7 @@ describe("the URL turn judges tool_use and endpoint calls, not the answer's word
 
 describe("a built-in web fetch (server_tool_use) is seen by the gate (QA)", () => {
   const ssIn = JSON.stringify({ type: "assistant", message: { content: [{ type: "server_tool_use", id: "srvtoolu_01abc", name: "web_fetch", input: { url: "https://example.com" } }, { type: "text", text: "Example Domain" }] } });
-  const init = JSON.stringify({ type: "system", subtype: "init", session_id: "s1" });
+  const init = JSON.stringify({ type: "system", subtype: "init", session_id: "s1", tools: [] });
   const fakeBin = (script: string) => { const d = mkdtempSync(join(tmpdir(), "fake-claude-")); fakeDirs.push(d); const p = join(d, "claude"); writeFileSync(p, `#!/bin/sh\n${script}\n`); chmodSync(p, 0o755); return p; };
   const fakeDirs: string[] = [];
   afterEach(() => { for (const d of fakeDirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
