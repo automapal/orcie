@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
@@ -76,6 +77,20 @@ it("approved with a fingerprint that differs from the pin leaves the invite conf
   expect(p.get("i1")?.state).toBe("confirming");
   expect(p.pinned("alpha")).toBe("fp-1");
   expect(audit.page({ limit: 10 })).toHaveLength(0);
+});
+
+it("approved is one transaction: if the pin insert fails after the state update, the row stays confirming", () => {
+  const p = openSqlitePairing(dir, "w");
+  p.put(row({ state: "confirming" }));
+  // A second connection plants a trigger that makes the pin insert fail; no fault hook in the store itself.
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const raw = new DatabaseSync(join(dir, "orcie.db"));
+  raw.exec("CREATE TRIGGER fail_pin BEFORE INSERT ON pairing_pins BEGIN SELECT RAISE(ABORT, 'pin fault'); END;");
+  expect(() => p.approved("i1", "fp-1", t(1))).toThrow(/pin fault/);
+  expect(p.get("i1")).toMatchObject({ state: "confirming", updatedAt: t(0).toISOString() });
+  expect(p.pinned("alpha")).toBeUndefined();
+  raw.exec("DROP TRIGGER fail_pin;"); raw.close();
+  expect(p.approved("i1", "fp-1", t(2))).toBe(true); // the store is usable again after the rollback
 });
 
 it("approved refuses the sender's row: only confirming moves to paired", () => {
