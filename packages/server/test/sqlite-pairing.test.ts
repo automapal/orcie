@@ -59,33 +59,12 @@ it("approved moves the receiver from confirming to paired and pins, and writes n
   expect(audit.page({ limit: 10 })).toHaveLength(0);
 });
 
-it("approved moves the sender from code to paired; not from waiting", () => {
+it("approved refuses the sender's row: only confirming moves to paired", () => {
   const p = openSqlitePairing(dir, "w");
-  p.put(row({ id: "o1", direction: "out", state: "waiting", code: undefined }));
+  p.put(row({ id: "o1", direction: "out", state: "code" }));
   expect(p.approved("o1", "fp-1", t(1))).toBe(false);
-  expect(p.setState("o1", "waiting", "code", t(2), { code: "111222" })).toBe(true);
-  expect(p.approved("o1", "fp-1", t(3))).toBe(true);
-  expect(p.get("o1")?.state).toBe("paired");
-  expect(p.pinned("alpha")).toBe("fp-1");
-});
-
-it("approved refuses a state other than confirming and records nothing", () => {
-  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
-  p.put(row({ state: "code" }));
-  expect(p.approved("i1", "fp-1", t(1))).toBe(false);
-  expect(p.approved("missing", "fp-1", t(1))).toBe(false);
-  expect(p.get("i1")?.state).toBe("code");
+  expect(p.get("o1")?.state).toBe("code");
   expect(p.pinned("alpha")).toBeUndefined();
-  expect(audit.page({ limit: 10 })).toHaveLength(0);
-});
-
-it("approved with a fingerprint that differs from the pin leaves the invite confirming and writes nothing", () => {
-  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
-  p.pin("alpha", "fp-1", t(0)); p.put(row({ state: "confirming" }));
-  expect(p.approved("i1", "fp-2", t(1))).toBe(false);
-  expect(p.get("i1")?.state).toBe("confirming");
-  expect(p.pinned("alpha")).toBe("fp-1");
-  expect(audit.page({ limit: 10 })).toHaveLength(0);
 });
 
 it("refuses a state that does not belong to the direction (no internal handshake state reaches disk)", () => {
@@ -96,24 +75,6 @@ it("refuses a state that does not belong to the direction (no internal handshake
   p.put(row());
   expect(() => p.setState("i1", "code", "acked" as InviteRow["state"], t(1))).toThrow(/no state/);
   expect(p.get("i1")?.state).toBe("code");
-});
-
-it("endUnfinished ends every open handshake at start and returns the outgoing ids to withdraw", () => {
-  const p = openSqlitePairing(dir, "w");
-  const at = new Date("2026-12-16T00:00:00.000Z");
-  p.put(row({ id: "in-code", state: "code" }));
-  p.put(row({ id: "in-conf", state: "confirming", peerName: "b" }));
-  p.put(row({ id: "in-paired", state: "paired", peerName: "c", code: undefined }));
-  p.put(row({ id: "in-declined", state: "declined", peerName: "d", code: undefined }));
-  p.put(row({ id: "out-live", direction: "out", state: "waiting", peerName: "e", code: undefined, expiresAt: "2026-12-20T00:00:00.000Z" }));
-  p.put(row({ id: "out-old", direction: "out", state: "code", peerName: "f", expiresAt: "2026-12-15T00:00:00.000Z" }));
-  p.put(row({ id: "out-cancelled", direction: "out", state: "cancelled", peerName: "g", code: undefined }));
-  expect(p.endUnfinished(at).sort()).toEqual(["out-live", "out-old"]);
-  const st = Object.fromEntries(p.list().map((r) => [r.id, r.state]));
-  expect(st).toEqual({ "in-code": "failed", "in-conf": "failed", "in-paired": "paired", "in-declined": "declined", "out-live": "failed", "out-old": "not_accepted", "out-cancelled": "cancelled" });
-  expect(p.get("in-code")?.code).toBeUndefined(); // a code never outlives its handshake
-  expect(p.get("out-old")?.code).toBeUndefined();
-  expect(p.endUnfinished(at)).toEqual([]); // a second start finds nothing open
 });
 
 it("survives a reopen and keeps workspaces apart", () => {

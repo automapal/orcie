@@ -1,5 +1,5 @@
 // D98: the sqlite record behind pairing (invites and pinned key fingerprints). Rows hold fingerprints only, never a key, a nonce or
-// a commit (lead's ruling in the D98 row, 82f5bf23): a handshake does not resume after a restart; `endUnfinished` ends it.
+// a commit (lead's ruling in the D98 row, 82f5bf23): a handshake does not resume after a restart (the adapter's sweepOnStart ends it).
 // It writes no audit rows: `pairing_approved` is the Accept route's (with the device), `peer.invite_accepted` the state machine's.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
@@ -12,21 +12,9 @@ type Row = { id: string; direction: string; peer_name: string; state: string; co
 
 const OUT_STATES: readonly InviteSenderState[] = ["waiting", "code", "paired", "not_accepted", "failed", "cancelled"];
 const IN_STATES: readonly InviteReceiverState[] = ["code", "confirming", "paired", "failed", "declined"];
-const OUT_DONE: readonly string[] = ["paired", "not_accepted", "failed", "cancelled"];
-const IN_DONE: readonly string[] = ["paired", "failed", "declined"];
 const allowed = (direction: string, state: string) => (direction === "out" ? (OUT_STATES as readonly string[]) : direction === "in" ? (IN_STATES as readonly string[]) : []).includes(state);
 
-export type SqlitePairing = Omit<PairingRecord, "pin"> & {
-  /** Pins `peerName` to `fingerprint` unless it is already pinned. True when the pin is (now) that fingerprint; false on a conflict. */
-  pin(peerName: string, fingerprint: string, at: Date): boolean;
-  /**
-   * At start: ends every unfinished invite (no handshake resumes). Incoming ones become `failed` with nothing sent (a decline
-   * would count toward the other side's block); outgoing ones `not_accepted` once past `expiresAt`, else `failed`. Returns the
-   * outgoing ids it ended, for the adapter to withdraw at the cloud.
-   */
-  endUnfinished(at: Date): string[];
-  close(): void;
-};
+export type SqlitePairing = PairingRecord & { close(): void };
 
 export function openSqlitePairing(dataDir: string, workspaceId: string): SqlitePairing {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -79,29 +67,16 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): SqliteP
     pin(peerName, fingerprint, at) {
       return tx(() => { insertPin(peerName, fingerprint, at); return pinnedFp(peerName) === fingerprint; });
     },
-    // The receiver reaches `paired` from `confirming` (on ack), the sender from `code` (on ready); either way the move and the pin
-    // are one transaction. No audit row here (lead's ruling 1).
+    // `confirming` to `paired` and the pin, in one transaction (the port's contract). No audit row here (lead's ruling 1).
     approved(id, peerFingerprint, at) {
       return tx(() => {
-        const row = q("SELECT peer_name FROM pairing_invites WHERE workspace_id=? AND id=? AND ((direction='in' AND state='confirming') OR (direction='out' AND state='code'))").get(workspaceId, id) as { peer_name: string } | undefined;
+        const row = q("SELECT peer_name FROM pairing_invites WHERE workspace_id=? AND id=? AND state='confirming'").get(workspaceId, id) as { peer_name: string } | undefined;
         if (!row) return false;
         const existing = pinnedFp(row.peer_name);
         if (existing !== undefined && existing !== peerFingerprint) return false; // pinned to another key: refuse, leave `confirming`
         q("UPDATE pairing_invites SET state='paired', updated_at=? WHERE workspace_id=? AND id=?").run(at.toISOString(), workspaceId, id);
         insertPin(row.peer_name, peerFingerprint, at);
         return true;
-      });
-    },
-    endUnfinished(at) {
-      return tx(() => {
-        const now = at.toISOString(); const ended: string[] = [];
-        for (const r of q("SELECT id, direction, state, expires_at FROM pairing_invites WHERE workspace_id=?").all(workspaceId) as Array<{ id: string; direction: string; state: string; expires_at: string | null }>) {
-          if ((r.direction === "out" ? OUT_DONE : IN_DONE).includes(r.state)) continue;
-          const to = r.direction === "out" && r.expires_at !== null && Date.parse(r.expires_at) <= at.getTime() ? "not_accepted" : "failed";
-          q("UPDATE pairing_invites SET state=?, code=NULL, updated_at=? WHERE workspace_id=? AND id=?").run(to, now, workspaceId, r.id);
-          if (r.direction === "out") ended.push(r.id);
-        }
-        return ended;
       });
     },
     close: () => db.close(),
