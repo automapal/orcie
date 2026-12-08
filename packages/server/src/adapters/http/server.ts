@@ -750,7 +750,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   /** Trust (request #87): any new voice in a trusted room ends the trust; the owner can press Trust again. Audited. */
   const TRUST_ENDERS: ReadonlySet<SensitiveAction> = new Set<SensitiveAction>(["room_granted", "can_send_granted", "room_shared", "peer_added"]);
   const clearTrust = (roomId: string, why: string) => {
-    if (delivery.setTrusted(roomId, false, clock.now())) audit.record({ kind: "room.trust_ended", detail: `${roomId}: ${why}` }, clock.now());
+    if (delivery.setTrusted(roomId, false, clock.now())) audit.record({ kind: "room.trust_cleared", detail: `${roomId}: ${why}` }, clock.now());
   };
   /** The room's title for a notice (never its id when it has a name). */
   const roomTitle = (id: string) => store.conversation(id)?.title ?? id;

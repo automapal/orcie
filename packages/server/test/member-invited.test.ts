@@ -103,7 +103,7 @@ describe("an invited email (D78 part c)", () => {
     const view = async (r: string) => (await (await local(w.owner, "GET", `/api/conversations/${r}`)).json() as any).trusted;
     expect(await view(a)).toBeFalsy();
     expect(await view(b)).toBe(true);
-    const ended = ((await (await local(w.owner, "GET", "/api/audit")).json() as any).entries as any[]).filter((e) => e.kind === "room.trust_ended").map((e) => e.detail);
+    const ended = ((await (await local(w.owner, "GET", "/api/audit")).json() as any).entries as any[]).filter((e) => e.kind === "room.trust_cleared").map((e) => e.detail);
     expect(ended).toEqual([`${a}: invite_accepted`]);
   });
   it("is approved at once with exactly the invite's grants, signs in with Google alone and is not a pending request", async () => {

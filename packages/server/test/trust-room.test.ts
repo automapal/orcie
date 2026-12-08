@@ -42,7 +42,7 @@ async function member(x: I, email: string, rooms: string[] = [], canSend = false
   return { s, id };
 }
 const trusted = async (x: I, room: string) => (await x.get(`/api/conversations/${room}`)).trusted;
-const ended = async (x: I) => (await x.audits()).filter((e) => e.kind === "room.trust_ended").map((e) => e.detail).reverse(); // oldest first
+const ended = async (x: I) => (await x.audits()).filter((e) => e.kind === "room.trust_cleared").map((e) => e.detail).reverse(); // oldest first
 
 describe("Trust: the route", () => {
   it("the owner trusts and untrusts a room; the view says so, the audit has a row for each, and doing either twice is harmless", async () => {

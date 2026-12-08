@@ -50,7 +50,7 @@ export function cloudLine(c: AccountView["cloud"]): string | undefined {
   return c.email ? `Connected as ${c.name} with ${c.email}` : `Connected as ${c.name}`;
 }
 
-// D94 Needs-you item `access.unusual_device` (lead, 2026-12-08): the nine approved sentences, word for word. A sentence
+// D94 Needs-you item `access.unusual_device` (lead, 2026-12-08): the approved sentences (nine, plus D93's room_trusted), word for word. A sentence
 // whose room or person is missing falls back to the last one, so a blank is never shown.
 export interface UnusualDevice { action: string; room?: string | undefined; person?: string | undefined; device: string }
 
@@ -69,6 +69,8 @@ export function unusualDeviceText(i: UnusualDevice): string {
     case "vault_used": return `The vault was opened from a new device (${d}).`;
     case "room_shared": return room ? `${room} was made shareable from a new device (${d}).` : FALLBACK(d);
     case "peer_added": return room ? `${room} was shared with another Orcie from a new device (${d}).` : FALLBACK(d);
+    // D93 Trust (#87, lead 2026-12-08): only turning trust on raises a notice; turning it off is audit-only.
+    case "room_trusted": return room ? `Trust was turned on for ${room} from a new device (${d}).` : FALLBACK(d);
     default: return FALLBACK(d);
   }
 }
