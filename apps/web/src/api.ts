@@ -50,6 +50,37 @@ export function normalizePeer(p: unknown): PeerView | undefined {
     createdAt: isIso(o["createdAt"]) ? o["createdAt"] : "",
   };
 }
+// D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
+// own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
+// The route and field names follow orcie-backend-dev's D98 owner API (pending its Dec 9 post; adjust here only).
+export type InviteOutState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
+export type InviteInState = "code" | "confirming" | "paired" | "failed" | "declined";
+export type InviteView =
+  | { id: string; direction: "out"; name: string; state: InviteOutState; code?: string; expiresAt?: string }
+  | { id: string; direction: "in"; name: string; state: InviteInState; code?: string; expiresAt?: string };
+const OUT_STATES = new Set<string>(["waiting", "code", "paired", "not_accepted", "failed", "cancelled"]);
+const IN_STATES = new Set<string>(["code", "confirming", "paired", "failed", "declined"]);
+/** "123456" or "123 456" becomes "123 456"; anything else is dropped. */
+export function inviteCode(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const m = /^(\d{3}) ?(\d{3})$/.exec(v);
+  return m ? `${m[1]} ${m[2]}` : undefined;
+}
+export function normalizeInvite(v: unknown): InviteView | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o["id"] !== "string" || !isValidId(o["id"])) return undefined;
+  const name = typeof o["name"] === "string" && checkName(o["name"]) === "ok" ? o["name"] : undefined;
+  if (!name || typeof o["state"] !== "string") return undefined;
+  // The code shows only where D98 shows it: the sender's `code` state and the receiver's `code` state.
+  const code = o["state"] === "code" ? inviteCode(o["code"]) : undefined;
+  const expiresAt = isIso(o["expiresAt"]) ? o["expiresAt"] : undefined;
+  const extra = { ...(code ? { code } : {}), ...(expiresAt ? { expiresAt } : {}) };
+  if (o["direction"] === "out" && OUT_STATES.has(o["state"])) return { id: o["id"], direction: "out", name, state: o["state"] as InviteOutState, ...extra };
+  if (o["direction"] === "in" && IN_STATES.has(o["state"])) return { id: o["id"], direction: "in", name, state: o["state"] as InviteInState, ...extra };
+  return undefined;
+}
+
 function normalizePendingCode(c: unknown): PendingCodeView | undefined {
   if (!c || typeof c !== "object") return undefined;
   const o = c as Record<string, unknown>;
@@ -1183,6 +1214,28 @@ export class Api {
   async rejectPeer(id: string): Promise<PeerView> {
     return this.peerCall("POST", `/api/peers/${Api.id(id)}/reject`, {});
   }
+  /** D98: this Orcie's invites, both directions. `undefined` when the server has no invite routes yet (404/501). */
+  async peerInvites(): Promise<readonly InviteView[] | undefined> {
+    try {
+      const r = await this.call<{ invites?: unknown }>("GET", "/api/peers/invites");
+      return (Array.isArray(r?.invites) ? r.invites : []).map(normalizeInvite).filter((i): i is InviteView => i !== undefined);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined;
+      throw e;
+    }
+  }
+  /** D98: invite another Orcie by its cloud name. */
+  async sendInvite(name: string): Promise<InviteView> {
+    if (checkName(name) !== "ok") throw new ApiError(400, "name_invalid");
+    const r = await this.call<{ invite?: unknown }>("POST", "/api/peers/invites", { name });
+    const i = normalizeInvite(r?.invite);
+    if (!i) throw new Error("bad response");
+    return i;
+  }
+  async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
+  async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
+  /** Sender: cancel an open invite. Receiver in `confirming`: drop the local pin. */
+  async cancelInvite(id: string): Promise<void> { await this.call("DELETE", `/api/peers/invites/${Api.id(id)}`); }
   async cutPeer(id: string): Promise<void> {
     await this.call("DELETE", `/api/peers/${Api.id(id)}`);
   }

@@ -8,6 +8,7 @@ import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
 import { ago } from "./relativeTime";
 import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
+import { IncomingInvites } from "./PeerInvites";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
 const TABS: readonly { id: NeedsTab; label: string }[] = [
@@ -95,6 +96,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
           <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
+      {tab === "open" && onAccessCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
