@@ -311,6 +311,8 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/test/google/authorize", access: "local" },
   { method: "GET", pattern: "/api/test/cloud/authorize", access: "local" },
   { method: "POST", pattern: "/api/test/cloud/register", access: "local" },
+  /** D94: stands in for the owner's Google sign-in on the Connect in flight (the in-process cloud then registers at once). */
+  { method: "POST", pattern: "/api/test/cloud/connect", access: "local" },
   { method: "GET", pattern: "/api/test/turns", access: "local" },
   { method: "POST", pattern: "/api/test/script", access: "local" },
   { method: "POST", pattern: "/api/test/block", access: "local" },
@@ -2099,6 +2101,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           };
           void poll();
           return send(res, 200, { approveUrl: r.approveUrl });
+        }
+        case "POST /api/test/cloud/connect": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!testCloud || !local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> : undefined;
+          if (!b || typeof b["sub"] !== "string" || !/^[0-9]{1,64}$/.test(b["sub"]) || typeof b["email"] !== "string" || !b["email"].includes("@")) return send(res, 400, { error: "send {sub, email}" });
+          return send(res, testCloud.names.approveConnect({ sub: b["sub"], email: b["email"] }) ? 200 : 404, {});
         }
         case "POST /api/test/cloud/register":
         case "GET /api/test/cloud/authorize": {
