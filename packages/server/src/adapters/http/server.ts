@@ -200,7 +200,7 @@ export interface ServerOptions {
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
-  /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: the list is empty and the other invite routes answer 503 `invites_unavailable`. */
+  /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: GET answers 501 and the other invite routes 503, both `invites_unavailable`. */
   readonly pairing?: PairingStore;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
@@ -2774,7 +2774,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/peers/invites/:id/decline":
         case "DELETE /api/peers/invites/:id": {
           const pairing = opts.pairing;
-          if (!pairing) { req.resume(); return key === "GET /api/peers/invites" ? send(res, 200, { invites: [] }) : send(res, 503, { error: "invites_unavailable", code: "invites_unavailable" }); }
+          // No record wired: GET answers 501 so the page hides the section (frontend-dev); the writes answer 503.
+          if (!pairing) { req.resume(); return send(res, key === "GET /api/peers/invites" ? 501 : 503, { error: "invites_unavailable", code: "invites_unavailable" }); }
           const refuse = (e: unknown) => { const r = inviteRefusal(e); return send(res, r.status, { error: r.code, code: r.code }); };
           const ended = () => send(res, 404, { error: "invite_ended", code: "invite_ended" });
           if (key === "GET /api/peers/invites") return send(res, 200, { invites: pairing.list().map((v) => ownerInviteView(v, clock.now())) });
@@ -2790,9 +2791,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (key !== "DELETE /api/peers/invites/:id" && (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0)) return send(res, 400, { error: "bad_body", code: "bad_body" });
           try {
             if (key === "POST /api/peers/invites/:id/accept") {
+              const was = pairing.list().find((x) => x.id === id && x.direction === "in")?.state;
               const v = await pairing.accept(id!);
               if (!v) return ended();
-              recordSensitive(session!, "pairing_approved", { name: v.name }); // who pressed Accept, from which device
+              // Who pressed Accept, from which device: once, on the move out of `code` (a second press while confirming is not a new approval).
+              if (was === "code") recordSensitive(session!, "pairing_approved", { name: v.name });
               return send(res, 200, { invite: ownerInviteView(v, clock.now()) });
             }
             const ok = key === "DELETE /api/peers/invites/:id" ? await pairing.cancel(id!) : await pairing.decline(id!);
