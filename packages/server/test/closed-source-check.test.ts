@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // package folder that passes, then adds one thing the owner doesn't want shipped and expects the check to fail on it.
 const root = join(__dirname, "..", "..", "..");
 const script = join(root, "tools", "check-closed-source.sh");
+const MIN = `!function(){${"var a=1,b=2;".repeat(60)}}();\n`;
 const licence = readFileSync(join(root, "scripts", "package-LICENSE.txt"), "utf8");
 let pkg: string;
 const put = (rel: string, body = "x") => { mkdirSync(dirname(join(pkg, rel)), { recursive: true }); writeFileSync(join(pkg, rel), body); };
@@ -20,9 +21,9 @@ beforeEach(() => {
   pkg = mkdtempSync(join(tmpdir(), "orcie-ccs-"));
   put("RELEASE", "0.0.0\n");
   put("LICENSE", licence);
-  put("packages/server/dist/orcie-server.js", "console.log(1) // mail you@example.com\n");
-  put("packages/agent/dist/orcie-agent.js", "console.log(2)\n");
-  put("apps/web/dist/assets/index-abc123.js", "x");
+  put("packages/server/dist/orcie-server.js", `/*! licence: see LICENSE */\n${MIN}var m="you@example.com";\n`.replace("\nvar", "var"));
+  put("packages/agent/dist/orcie-agent.js", MIN);
+  put("apps/web/dist/assets/index-abc123.js", MIN);
   put("packages/agent/Dockerfile", "FROM node:22\nCOPY packages/agent/dist/orcie-agent.js /app/\n");
   put("apps/web/dist/index.html", "<!doctype html>");
   put("apps/web/dist/third-party/novnc/LICENSE.txt", "Apache License\nVersion 2.0\n");
@@ -47,10 +48,18 @@ describe("closed-source package check", () => {
   });
   it("fails on our C source (the reaper)", () => { put("packages/agent/reaper/reaper.c", "int main(){}"); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("C source") }); });
   it("fails on one .map file", () => { put("packages/server/dist/main.js.map", "{}"); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("source maps") }); });
-  it("fails on a sourceMappingURL comment", () => { put("packages/server/dist/orcie-server.js", "x\n//# sourceMappingURL=main.js.map\n"); expect(run().ok).toBe(false); });
+  it("fails on a sourceMappingURL comment", () => { put("packages/server/dist/orcie-server.js", `${MIN}//# sourceMappingURL=main.js.map\n`); expect(run().ok).toBe(false); });
   it("fails on an inline source map far from the end of the file (QA 1)", () => {
-    put("packages/server/dist/orcie-server.js", `x\n//# sourceMappingURL=data:application/json;base64,${"A".repeat(5000)}\n${"y".repeat(2000)}\n`);
+    put("packages/server/dist/orcie-server.js", `${MIN}//# sourceMappingURL=data:application/json;base64,${"A".repeat(5000)}\n${"y".repeat(2000)}\n`);
     expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("sourceMappingURL") });
+  });
+  it("fails on an allowed bundle that isn't minified (QA, round 2)", () => {
+    put("packages/server/dist/orcie-server.js", "// the server\nexport function signIn(user) {\n  return check(user);\n}\n");
+    expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("isn't minified") });
+    put("packages/server/dist/orcie-server.js", "export function signIn(user) {\n  return check(user);\n}\nexport function check(u) {\n  return !!u;\n}\n");
+    expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("average line") });
+    put("apps/web/dist/third-party/novnc/rfb.js", "// third-party, readable\nexport class RFB {\n}\n");
+    put("packages/server/dist/orcie-server.js", MIN); expect(run().ok).toBe(true);
   });
   it("fails on readable compiled JS of ours that isn't a bundle file (QA 2)", () => {
     put("packages/server/dist/domain/cloud-signin.js", "export function signin() {}");
@@ -84,13 +93,13 @@ describe("closed-source package check", () => {
     rmSync(join(pkg, "LICENSE")); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("no LICENSE") });
   });
   it("fails on an email address that isn't allowlisted (example domains are allowed)", () => {
-    put("apps/web/dist/assets/index-abc123.js", "a='login.example@evil.example'; b='you@example.com'");
+    put("apps/web/dist/assets/index-abc123.js", `${MIN}a='login.example@evil.example';b='you@example.com';`);
     expect(run().ok).toBe(true);
-    put("packages/server/dist/orcie-server.js", "const owner = 'someone@realmail.com';");
+    put("packages/server/dist/orcie-server.js", `${MIN}const owner='someone@realmail.com';`);
     expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("someone@realmail.com") });
   });
   it("fails when THIRD_PARTY_NOTICES lists one of our @orcie packages", () => {
-    put("THIRD_PARTY_NOTICES", "somelib 1.0.0 MIT\n"); expect(run().ok).toBe(true);
+    put("THIRD_PARTY_NOTICES", "somelib 1.0.0 MIT\nCopyright (c) Someone <someone@realmail.com>\n"); expect(run().ok).toBe(true);
     put("THIRD_PARTY_NOTICES", "somelib 1.0.0 MIT\n@orcie/contract 0.0.1\n");
     expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("THIRD_PARTY_NOTICES") });
   });

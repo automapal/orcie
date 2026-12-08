@@ -4,7 +4,8 @@
 # Fails if the package carries our source or something only source would need:
 #   - TypeScript (.ts .tsx .d.ts .mts .cts) or C (.c .h .cc .cpp .hpp) of ours;
 #   - a source map, or a sourceMappingURL anywhere in a JS file (an inline map carries the full source);
-#   - any JS of ours that isn't one of the bundle files allowed in tools/closed-source-allow.txt (readable compiled JS);
+#   - any JS of ours that isn't one of the bundle files allowed in tools/closed-source-allow.txt, or a bundle that
+#     isn't minified (readable compiled JS);
 #   - a src/ folder of ours, or a Dockerfile that copies a src/ path from the package (any form: JSON, lowercase,
 #     continuation lines);
 #   - a LICENSE that isn't exactly scripts/package-LICENSE.txt;
@@ -45,6 +46,18 @@ allowed="$(globs "$allow_js")"
 stray="$(while IFS= read -r f; do [ -n "$f" ] && ! matches "$f" <<<"$allowed" && echo "$f"; done <<<"$js")"
 [ -n "$stray" ] && bad "JS that isn't an allowed bundle file (tools/closed-source-allow.txt): $(some <<<"$stray")($(wc -l <<<"$stray" | tr -d ' ') in all)"
 
+# Each allowed bundle of ours must be minified (QA): no comment lines except licence ones (/*! //! @license @preserve),
+# and an average line length of at least CLOSED_SOURCE_MIN_AVG (default 300) characters. Third-party files are exempt.
+minavg="${CLOSED_SOURCE_MIN_AVG:-300}"
+hits="$(while IFS= read -r f; do
+  [ -n "$f" ] || continue; matches "$f" <<<"$allowed" || continue; [[ "$f" == */third-party/* ]] && continue
+  awk -v min="$minavg" -v f="$f" '
+    { n++; len += length($0) }
+    /^[[:space:]]*(\/\/|\/\*|\*)/ && $0 !~ /(\/\*!|\/\/!|@license|@preserve)/ { c++ }
+    END { if (c > 0) print f " (" c " comment lines)"; else if (n > 1 && len / n < min) print f " (average line " int(len / n) " < " min ")" }' "$pkg/$f"
+done <<<"$js" | some)"
+[ -n "$hits" ] && bad "a bundle that isn't minified: $hits"
+
 hits="$(ourdirs | some)"
 [ -n "$hits" ] && bad "a src/ folder: $hits"
 
@@ -68,9 +81,9 @@ elif [ ! -f "$pkg/LICENSE" ]; then bad "the package has no LICENSE"
 elif [ "$(shasum -a 256 < "$pkg/LICENSE")" != "$(shasum -a 256 < "$licence")" ]; then bad "LICENSE is not scripts/package-LICENSE.txt"
 fi
 
-# Email addresses in our text files, except the allowed ones.
+# Email addresses in our text files, except the allowed ones. THIRD_PARTY_NOTICES keeps its authors' addresses (QA).
 mails="$(globs "$allow_mail")"
-hits="$(while IFS= read -r f; do [ -n "$f" ] && grep -IohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' "$pkg/$f" 2>/dev/null; done <<<"$list" \
+hits="$(while IFS= read -r f; do [ -n "$f" ] && [ "$f" != THIRD_PARTY_NOTICES ] && grep -IohE '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}' "$pkg/$f" 2>/dev/null; done <<<"$list" \
   | sort -u | while IFS= read -r m; do matches "$(tr 'A-Z' 'a-z' <<<"$m")" <<<"$mails" || echo "$m"; done | some)"
 [ -n "$hits" ] && bad "an email address that isn't allowed (tools/closed-source-emails.txt): $hits"
 
