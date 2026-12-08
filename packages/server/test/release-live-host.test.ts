@@ -41,11 +41,11 @@ describe("release-brew.sh with a red live check (stub repo)", () => {
     const repo = join(t, "repo"), bin = join(t, "bin"), cache = join(t, "cache"), mark = join(t, "docker-job-ran");
     mkdirSync(repo); sh(repo, "init", "-q", "-b", "main");
     cpSync(join(root, "scripts", "release-brew.sh"), join(repo, "scripts", "release-brew.sh"));
-    put(join(repo, "tools", "local-ci.sh"), '#!/bin/bash\necho "local CI passed $(git rev-parse HEAD) (with e2e)"\n');
+    put(join(repo, "tools", "local-ci.sh"), '#!/bin/bash\necho " FAIL  test/x.test.ts at $HOME/repo/x.test.ts:1"\necho "local CI passed $(git rev-parse HEAD) (with e2e)"\n');
     put(join(repo, "tools", "local-ci-docker.sh"), `#!/bin/bash\nsleep 2; touch "${mark}"; echo "docker CI passed $1"\n`);
     put(join(repo, "tools", "check-pass-lines.sh"), `#!/bin/bash\n${ciPasses === "docker" ? '[ $# -ge 3 ] && exit 1' : ""}\nexit ${ciPasses === false ? 1 : 0}\n`);
     put(join(repo, "tools", "ci-ledger.sh"), "#!/bin/bash\nexit 1\n");
-    put(join(repo, "tools", "browser-live-host.sh"), live === "red" ? '#!/bin/bash\necho "stub line 1"; echo "browser-live (host) FAILED: Chromium did not draw the photo page"; exit 1\n'
+    put(join(repo, "tools", "browser-live-host.sh"), live === "red" ? '#!/bin/bash\necho "stub line 1 at $HOME/live.ts"; echo "browser-live (host) FAILED: Chromium did not draw the photo page"; exit 1\n'
       : '#!/bin/bash\necho "stub line 1"; echo "browser-live (host) passed 0123456789abcdef0123456789abcdef01234567: stub"; exit 0\n');
     put(join(repo, "node_modules", ".keep"), ""); put(join(repo, "packages", "contract", "dist", "src", "index.js"), "");
     writeFileSync(join(repo, ".gitignore"), "");
