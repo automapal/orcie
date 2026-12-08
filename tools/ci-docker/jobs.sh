@@ -108,7 +108,7 @@ if [ -f packages/e2e/live/photo.spec.ts ]; then
     fail "the browser sidecar did not come up"
   else
   (cd packages/e2e && npx playwright install --with-deps chromium >/dev/null 2>&1) || fail "Playwright's Chromium did not install"
-  (cd packages/e2e && ORCIE_LIVE_SIDECAR=orcie-live-browser npx playwright test -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
+  (ORCIE_LIVE_SIDECAR=orcie-live-browser tools/e2e.sh -c live/playwright.config.ts --reporter=list 2>&1 | tee /tmp/live.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view photo check failed"
   grep -q "2 passed" /tmp/live.log && ! grep -qE "skipped|failed" /tmp/live.log || fail "the live-view photo check and its probe did not both run and pass"
   docker rm -f orcie-live-browser >/dev/null; docker volume rm orcie-live-browser-sock >/dev/null
   fi

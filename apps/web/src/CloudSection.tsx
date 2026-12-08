@@ -7,6 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
+// D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
+export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "2fa_required") return "Turn on two-step sign-in first: connecting to the cloud lets you sign in from anywhere, so it needs it.";
@@ -153,6 +156,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
           <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
+          <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
           {s.nameState === "active" && s.name ? (
             <div data-testid="cloud-address-block">
               <p className="cloud-address">Your address: {s.address
@@ -204,6 +208,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
             <p className="notice" role="status" data-testid="cloud-disconnected">Disconnected. Your address no longer works, and the name stays reserved for you for 30 days.</p>
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
+          <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
           <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>

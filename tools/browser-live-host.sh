@@ -29,6 +29,6 @@ for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){let a;try{a=f
  if(a.includes("--type=renderer")){r++;try{if(fs.readlinkSync("/proc/"+p+"/ns/user")!==init)own++}catch{}}}
 process.stdout.write(r>0&&own===r&&nosb===0?"sandbox on ("+r+" renderers in their own user namespace)":"sandbox OFF: renderers="+r+" own-userns="+own+" no-sandbox="+nosb)')
 case "$sb" in "sandbox on"*) ;; *) fail "$sb" ;; esac
-(cd packages/e2e && ORCIE_LIVE_SIDECAR="$name" npx playwright test -c live/playwright.config.ts --reporter=line 2>&1 | tee /tmp/orcie-live-host.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view check failed"
+(ORCIE_LIVE_SIDECAR="$name" tools/e2e.sh -c live/playwright.config.ts --reporter=line 2>&1 | tee /tmp/orcie-live-host.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view check failed"
 grep -q "2 passed" /tmp/orcie-live-host.log && ! grep -qE "skipped|failed" /tmp/orcie-live-host.log || fail "the photo check and its probe did not both run and pass"
 echo "browser-live (host) passed $(git rev-parse HEAD): $name: $attr; $sb"
