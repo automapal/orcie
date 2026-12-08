@@ -149,6 +149,9 @@ export type StreamEvent =
   | (Base & { readonly type: "hire_plan"; readonly plan: HirePlanView })
   /** D78: someone asked for access, or a request was approved, denied or expired. `waiting` = requests the owner has not answered. Owner only. */
   | (Base & { readonly type: "access"; readonly waiting: number })
+  /** D98: an Orcie-to-Orcie invite was added or changed state (GET /api/peers/invites is the list). `waiting` = incoming invites showing
+   *  their code, waiting for the owner's Accept or Decline. Owner only. */
+  | (Base & { readonly type: "invites"; readonly waiting: number })
   /** D94: a security notice (GET /api/notices) was added or dismissed; `open` = how many are open. Owner only. */
   | (Base & { readonly type: "notices"; readonly open: number })
   /** The session was revoked or the person disabled; the server closes the stream next. */
@@ -187,7 +190,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

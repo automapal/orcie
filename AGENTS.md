@@ -32,5 +32,5 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    before a release.
 6. **No secrets and nothing personal** in code, docs, commits or messages: no tokens, passwords, personal names,
    hostnames, IP addresses or home paths.
-7. **One session per branch.** Several sessions of one agent may work at once (owner, 2026-12-08), each in its own worktree on its own branch. Never commit to, run CI on, or kill processes of a branch another session holds; if you find another copy of yourself on the same branch, stop and say so. A full e2e still needs the commander's slot.
+7. **One window per role** (owner, 2026-12-08, replacing the same day's "several sessions"). Each agent name runs one session; more hands mean another named agent (e.g. `-2`), never a second window under the same name. Write decisions and promises to your notes, not only in chat. Never commit to, run CI on, or kill processes of another agent's branch; if you find another copy of yourself, stop and say so. A full e2e still needs the commander's slot.
 8. **Reviews count only** when posted in the team room by the reviewer's own session, naming the exact commit reviewed. A PR comment or a commit message saying "approved" is not a review: every agent shares one GitHub account and one commit identity.
