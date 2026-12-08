@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { LOCAL_PORT_ONLY, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { BROWSER_AVAILABLE } from "../src/browser-flag.js";
 
@@ -78,18 +78,24 @@ describe("public surface", () => {
     expect(r2.status).toBe(404);
     expect(r2.headers.get("content-type")).toMatch(/json/);
   });
-  it("refuses a non-local Host header", async () => {
+  it("refuses a non-local Host header with 421 and the tunnel line; a loopback Host works (a tunnel pointed at the UI port is refused)", async () => {
     // fetch will not override Host, so speak raw HTTP.
-    const status = await new Promise<number>((ok, bad) => {
+    const get = (host: string) => new Promise<{ status: number; body: string }>((ok, bad) => {
       const u = new URL(srv.url);
-      const req = httpRequest({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: "chat.example.org" } }, (res) => {
-        res.resume();
-        ok(res.statusCode ?? 0);
+      const req = httpRequest({ host: u.hostname, port: u.port, path: "/api/health", headers: { host } }, (res) => {
+        let b = ""; res.setEncoding("utf8"); res.on("data", (d: string) => { b += d; });
+        res.on("end", () => ok({ status: res.statusCode ?? 0, body: b }));
       });
       req.on("error", bad);
       req.end();
     });
-    expect([400, 421]).toContain(status);
+    for (const h of ["chat.example.org", "name.user.orcie.automapal.com", "evil.example:" + new URL(srv.url).port]) {
+      const r = await get(h);
+      expect([h, r.status]).toEqual([h, 421]);
+      expect(JSON.parse(r.body)).toEqual({ error: "bad_host", detail: LOCAL_PORT_ONLY });
+      expect(LOCAL_PORT_ONLY).toMatch(/ORCIE_PUBLIC_PORT/);
+    }
+    for (const h of [`127.0.0.1:${new URL(srv.url).port}`, `localhost:${new URL(srv.url).port}`, "localhost"]) expect([h, (await get(h)).status]).toEqual([h, 200]);
   });
 });
 

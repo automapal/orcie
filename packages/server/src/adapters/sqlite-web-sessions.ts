@@ -35,7 +35,9 @@ export interface WebSessionStore {
   /** Disconnect: ends every sign-in made through a public address (a non-empty Host); local ones stay. Returns their key hashes. */
   deletePublic(): string[];
   /** D94: records a device id (its hash) and says whether it had signed in before (the install's first device counts as known). */
-  knownDevice(idHash: string, at: number): boolean;
+  /** Records the device; true when it signed in before. `firstIsKnown`: the install's very first device counts as known (lead:
+   * only when it signs in on 127.0.0.1; a headless install's first sign-in through the public address raises the notice). */
+  knownDevice(idHash: string, at: number, firstIsKnown: boolean): boolean;
   /** Removes every sign-in past the idle or absolute limit. */
   purge(now: number, idleMs: number, maxMs: number): void;
   close(): void;
@@ -83,11 +85,11 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>? AND key_hash NOT IN
            (SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=? ORDER BY rowid DESC LIMIT ?)`).run(workspaceId, s.personId, keyHash, workspaceId, s.personId, Math.max(1, max));
     },
-    knownDevice(idHash, at) {
-      // The first device an install ever sees (its owner's, at setup) has nothing to be new against: it counts as known.
+    knownDevice(idHash, at, firstIsKnown) {
+      // The first device an install ever sees (its owner's, at setup on this computer) has nothing to be new against.
       const first = !q("SELECT 1 FROM web_devices WHERE workspace_id=? LIMIT 1").get(workspaceId);
       const added = Number(q("INSERT OR IGNORE INTO web_devices (workspace_id, id_hash, first_seen) VALUES (?,?,?)").run(workspaceId, idHash, at).changes) === 1;
-      return first || !added;
+      return (first && firstIsKnown) || !added;
     },
     touch(keyHash, last) { q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash); },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },
