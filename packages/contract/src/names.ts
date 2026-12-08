@@ -6,6 +6,14 @@ export const NAME_MAX = 32;
 /** The public suffix the names live under: `{name}.user.orcie.automapal.com` (owner's rule). Infrastructure (the cloud, `relay.`,
  *  the site) stays directly under orcie.automapal.com, so no name can ever be an infrastructure host. */
 export const NAME_DOMAIN = "user.orcie.automapal.com";
+/**
+ * D101 (c4-rooms.md §3.2): the cloud's name statement, `GET /api/v1/names/{name}/statement`: a compact JWS with this `typ`,
+ * signed by a key in the root-signed list, payload `{iss, name, instance_id, public_key, iat, exp}`. The `typ` sits in the
+ * signed header and every verifier requires its own, so a statement can't pass as a sign-in assertion or a key list.
+ */
+export const NAME_STATEMENT_TYP = "orcie-name+jwt";
+/** A statement lives at most this long (and never past its signing key's expiry). */
+export const NAME_STATEMENT_TTL_S = 3600;
 
 /** Names nobody may claim: the obvious impersonation targets and operational words (kept as a second guard; the `user.`
  *  suffix already keeps names off infrastructure hosts). */

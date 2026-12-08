@@ -8,6 +8,7 @@
 //     interchangeable), the flow's nonce, `jti` used once, `exp - iat` at most 120 s, 30 s allowed for drift.
 // Any failed check is a refusal with a short reason for the audit row; there is no weaker fallback.
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
+import { checkName, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 
 export const CLOUD_ISSUER = "https://orcie.automapal.com";
 export const KEY_MAX_LIFETIME_S = 8 * 24 * 3600;
@@ -142,4 +143,34 @@ export function verifyAssertion(token: string, o: { keys: readonly CloudKey[]; i
   const name = typeof b["name"] === "string" && b["name"].trim() ? b["name"].trim().slice(0, 80) : email.split("@")[0]!;
   if (!o.useJti(b["jti"], exp + DRIFT_S)) return no("replay");
   return { ok: true, value: { sub: b["sub"], email: email.toLowerCase(), emailVerified: b["email_verified"], name, jti: b["jti"], exp } };
+}
+
+export interface NameStatement { readonly name: string; readonly instanceId: string; readonly publicKey: string; readonly iat: number; readonly exp: number }
+
+/**
+ * D101 (c4-rooms.md §3.2): the cloud's name statement for `name`, checked through the same chain as a sign-in assertion: a
+ * key from a live root-signed list (`liveKeys`), its `kid` required and never a key from the header. Refused: another `typ`,
+ * an unknown or expired key, a bad signature, another issuer or name, a malformed instance id or public key, a lifetime over
+ * an hour or past the signing key's expiry, issued in the future or expired. The caller pins `instanceId` and `publicKey`.
+ */
+export function verifyNameStatement(token: string, o: { keys: readonly CloudKey[]; name: string; nowS: number }): Checked<NameStatement> {
+  const p = parseJws(token, NAME_STATEMENT_TYP);
+  if (!p.ok) return p;
+  const kid = p.value.header["kid"];
+  if (typeof kid !== "string" || !KID.test(kid)) return no("kid");
+  const key = o.keys.find((k) => k.kid === kid && k.exp > o.nowS);
+  if (!key) return no("unknown_kid");
+  if (!verify(null, p.value.signed, key.key, p.value.sig)) return no("signature");
+  const b = p.value.payload;
+  if (b["iss"] !== CLOUD_ISSUER) return no("iss");
+  if (b["name"] !== o.name || checkName(o.name) !== "ok") return no("name");
+  const instanceId = b["instance_id"], publicKey = b["public_key"];
+  if (typeof instanceId !== "string" || !INSTANCE.test(instanceId)) return no("instance_id");
+  if (typeof publicKey !== "string" || !ed25519Key(publicKey)) return no("public_key");
+  const { iat, exp } = b;
+  if (!int(iat) || !int(exp)) return no("time");
+  if (exp <= iat || exp - iat > NAME_STATEMENT_TTL_S || exp > key.exp) return no("lifetime");
+  if (iat > o.nowS + DRIFT_S) return no("not_yet_valid");
+  if (exp + DRIFT_S <= o.nowS) return no("expired");
+  return { ok: true, value: { name: o.name, instanceId, publicKey, iat, exp } };
 }

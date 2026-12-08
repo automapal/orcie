@@ -2,7 +2,7 @@
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
-import { checkName } from "@orcie/contract";
+import { checkName, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
 import type { GoogleKeys } from "./google-keys.js";
@@ -45,6 +45,14 @@ export function createTestCloud(nowS: () => number) {
         iss: CLOUD_ISSUER, aud: p.instanceId, purpose: p.purpose, nonce: p.nonce, jti: randomBytes(18).toString("base64url"),
         iat, nbf: iat, exp: iat + 120, sub: p.sub, email: p.email, email_verified: true, name: p.name ?? p.email.split("@")[0], ...p.over,
       }, k.priv, kid, p.header);
+    },
+    /** D101: a name statement, as `GET /api/v1/names/{name}/statement` returns it. `over` replaces any claim. */
+    statement(p: { name: string; instanceId: string; publicKey: string; kid?: string; typ?: string; over?: Record<string, unknown> }) {
+      const kid = p.kid ?? first;
+      const k = signing.get(kid);
+      if (!k) throw new Error("no such key");
+      const iat = nowS();
+      return jws(p.typ ?? NAME_STATEMENT_TYP, { iss: CLOUD_ISSUER, name: p.name, instance_id: p.instanceId, public_key: p.publicKey, iat, exp: iat + NAME_STATEMENT_TTL_S, ...p.over }, k.priv, kid);
     },
   };
 }
