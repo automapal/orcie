@@ -120,7 +120,8 @@ export function createInProcessCloud(nowS: () => number) {
         if (!r.d94.idToken) return Response.json({ status: "waiting" }, { status: 202 });
         requests.delete(m[1]!);
         instances.set("inst_test", r.pk);
-        names.set("inst_test", { name: r.d94.name, revoked: false });
+        // As the real cloud: approving the Connect writes no `names` row. The instance claims the name next (D84 first-name
+        // auto-approve); until then the relay doesn't know it.
         return Response.json({ instance_id: "inst_test", name: r.d94.name, id_token: r.d94.idToken });
       }
       requests.delete(m[1]!);
@@ -206,6 +207,8 @@ export function createInProcessCloud(nowS: () => number) {
         for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
         return undefined;
       },
+      /** Whether the cloud still holds this instance's registration (a delete it took removes it). */
+      registered(instanceId: string): boolean { return instances.has(instanceId); },
       revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
       /** Another instance already holds `name`, so a claim for it is refused as taken. */
       take(name: string) { names.set("inst_other", { name, revoked: false }); },

@@ -356,7 +356,7 @@ describe("Connect with a name (the name is typed once)", () => {
     fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: JSON.stringify(body) });
   const audit = () => { const a = openSqliteAudit(dir, "default"); try { return a.recent(200).map((e) => `${e.kind} ${e.detail}`); } finally { a.close(); } };
 
-  it("D94: the name from Connect is registered with the Orcie at Google's return; no second name screen, no separate claim", async () => {
+  it("D94: the name from Connect is claimed at Google's return, with no second name screen; the relay then knows it", async () => {
     await boot();
     const o = await owner(false);
     const r = await connect(o, { name: "ann" });
@@ -366,7 +366,9 @@ describe("Connect with a name (the name is typed once)", () => {
     await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
     expect(await cloudState(o.cookie)).toMatchObject({ registered: true, name: "ann", nameState: "active" });
     expect(audit().filter((l) => l.startsWith("cloud.name_active"))).toEqual(["cloud.name_active ann"]);
-    expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
+    // The registration alone writes no name at the cloud (the relay answered name_unknown): the claim does.
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
+    expect(srv!.testCloudNames!.lookup("ann")?.instanceId).toBe("inst_test");
   });
 
   it("D94: a name taken first by someone else: Connect ends with name_taken and nothing is registered; the owner picks another", async () => {

@@ -182,8 +182,10 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
     const owner = await login({ as: "owner" });
     const cloudOf = async (s: S) => { nowMs += 2500; return json(await call(s, "GET", "/api/cloud")); };
+    /** After Google's return the instance claims the name; the first claim is approved at once, but a poll later. */
+    const settled = async (s: S) => { let c = await cloudOf(s); for (let i = 0; i < 40 && c["nameState"] === "pending"; i++) { await new Promise((r) => setTimeout(r, 25)); c = await cloudOf(s); } return c; };
     const audits = async () => ((await json(await call(owner, "GET", "/api/audit"))).entries as Array<{ kind: string; detail: string }>);
-    return { owner, cloudOf, audits, names: srv.testCloudNames! };
+    return { owner, cloudOf, settled, audits, names: srv.testCloudNames! };
   }
 
   it("Connect with a name: Google once, then registered, the name active, the owner bound by Google's sub, no confirm step", async () => {
@@ -196,7 +198,7 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(w.names.lastRegister()).toMatchObject({ name: "alice", nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), sig: expect.any(String) });
     expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, approveUrl: approveUrl.toString() });
     expect(w.names.approveConnect({ sub: "111222333", email: "owner@example.com" })).toBe(true);
-    const after = await w.cloudOf(w.owner);
+    const after = await w.settled(w.owner);
     expect(after).toMatchObject({ registered: true, nameState: "active", name: "alice" });
     expect(after["approveUrl"]).toBeUndefined();
     const s = await json(await call(w.owner, "GET", "/api/session"));
@@ -243,7 +245,8 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     w.names.failDelete(true);
     w.names.approveConnect({ sub: "999", email: "eve@example.com", over: { nonce: "x".repeat(43) } });
     expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "token_invalid", disconnectPending: true });
-    expect(w.names.lookup("alice")).toBeDefined();
+    expect(w.names.registered("inst_test")).toBe(true); // the delete is still owed
+    expect(w.names.lookup("alice")).toBeUndefined(); // and no name was ever claimed for it
   });
 
   it("an owner already bound to another Google account is not replaced (owner_linked_elsewhere)", async () => {
@@ -259,7 +262,7 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     const w = await world({ ownerSub: "cloud:pairwise-old-123" });
     await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
     w.names.approveConnect({ sub: "111", email: "owner@example.com" });
-    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true, name: "alice" });
+    expect(await w.settled(w.owner)).toMatchObject({ registered: true, name: "alice" });
     const rows = (await w.audits()).filter((e) => e.kind === "owner.rebound");
     expect(rows).toEqual([expect.objectContaining({ detail: "from a cloud pairwise sub to Google's sub" })]);
     expect(JSON.stringify(await w.audits())).not.toContain("pairwise-old-123");
@@ -284,7 +287,8 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "name_taken" });
     await call(w.owner, "POST", "/api/cloud/register", { name: "alice2" });
     w.names.approveConnect({ sub: "111", email: "owner@example.com" });
-    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true, name: "alice2" });
+    expect(await w.settled(w.owner)).toMatchObject({ registered: true, name: "alice2" });
+    expect(w.names.lookup("alice2")?.instanceId).toBe("inst_test");
   });
 
   it("the Connect expires after 10 minutes; a token arriving later binds nothing", async () => {

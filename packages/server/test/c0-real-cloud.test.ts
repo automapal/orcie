@@ -66,6 +66,15 @@ async function world() {
       const r = await fetch(`${base}/approve`, { method: "POST", headers: { cookie: `${FLOW_COOKIE}=${cookie}`, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, decision: "approve" }).toString() });
       expect(r.status).toBe(200);
     },
+    /** D94: the web Connect's one-time link through Google; the cloud registers right after Google, with no approve page. */
+    async connect(url: string, claims: Record<string, unknown> = {}) {
+      const start = await fetch(url, { redirect: "manual" });
+      expect(start.status).toBe(302);
+      const cookie = /__Host-orcie-flow=([^;]+)/.exec(start.headers.get("set-cookie")!)![1]!;
+      const page = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      expect(page.status).toBe(200);
+      expect(await page.text()).not.toContain('name="csrf"');
+    },
     /** Follows a sign-in link through Google; returns where the cloud sends the browser back. */
     async signIn(url: string, claims: Record<string, unknown> = {}) {
       const start = await fetch(url, { redirect: "manual" });
@@ -81,7 +90,7 @@ async function world() {
       return new URL(back.headers.get("location")!);
     },
   };
-  return { client, browser, subSecret, base, registry };
+  return { client, browser, subSecret, base, registry, names, istore };
 }
 
 describe("C0 and C1 against the real cloud", () => {
@@ -108,6 +117,27 @@ describe("C0 and C1 against the real cloud", () => {
     const n2 = randomBytes(24).toString("base64url");
     const b2 = await w.browser.signIn(w.client.authorizeUrl({ purpose: "link", state, nonce: n2, redirectUri: "http://127.0.0.1:7821/api/auth/cloud/callback" }));
     expect(await w.client.exchange({ code: b2.searchParams.get("code")!, purpose: "signin", nonce: n2 })).toEqual({ ok: false, reason: "purpose" });
+  });
+
+  it("D94 Connect with a name: the registration alone gives the relay no name; the instance's first claim is approved at once", async () => {
+    const w = await world();
+    const nonce = randomBytes(32).toString("base64url");
+    const c = await w.client.connect("newcomer", nonce);
+    if (!c.ok) throw new Error(c.reason);
+    await w.browser.connect(c.approveUrl, { nonce });
+    const out = await c.finish();
+    if (out.kind !== "registered") throw new Error(out.kind);
+    expect(out.name).toBe("newcomer");
+    // Kept by the server only after Google's token passes its checks (server.ts); here, as it does then.
+    w.istore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date().toISOString() });
+    // What the relay asks: nothing yet. This is the state a live Connect was left in before the instance claimed (name_unknown).
+    expect(w.names.activeName(out.instanceId)).toBeUndefined();
+    // The instance claims exactly that name: approved with no second page (the D84 first-name grant).
+    const claim = await w.client.claimName("newcomer");
+    if (!claim.ok) throw new Error(claim.code);
+    expect(await w.client.completeName(claim.requestId)).toEqual({ kind: "approved", name: "newcomer", changed: false });
+    expect(w.names.activeName(out.instanceId)).toBe("newcomer");
+    expect(w.names.audit().map((a) => a.kind)).toEqual(["claim.auto_approved"]);
   });
 
   it("C1: claims a name, the owner approves it on /approve, the instance completes; then its public address is a valid sign-in return", async () => {

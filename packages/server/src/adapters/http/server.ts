@@ -224,7 +224,7 @@ export interface RunningServer {
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
   readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -638,7 +638,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // C0 registration in progress: the approval page the owner opens, and a poll of the completion until approved (10 minutes).
   let cloudPending: { approveUrl: string; until: number } | undefined;
   /** C1: makes `name` this Orcie's active name and opens the tunnel (bound once the C1 part below is set up). */
-  let c1NameActive: (name: string) => void = () => undefined;
   /**
    * D94: the one Connect in flight. Its nonce is made here, kept here, and polled only by the local owner session that pressed
    * Connect (`sessionKey`); it expires after 10 minutes and is used once. A token whose nonce wasn't issued to that session
@@ -684,7 +683,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
       audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
       connectFlow = undefined;
-      c1NameActive(out.name);
+      // The registration carries the name the owner saw, but the cloud's `names` row (what the relay looks up) is written only by a
+      // claim: the instance's first claim for exactly that name is approved at once (D84 first-name grant). Marking it active
+      // without the claim left a public address the relay answered with name_unknown. Active only once the claim is approved.
+      const c = await c1ClaimName(out.name).catch(() => ({ ok: false as const, code: "cloud_unreachable" as const }));
+      if (!c.ok) { const prev = cloudStore.nameState(); cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), error: c.code }); }
     } finally { f.polling = false; }
   };
   const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? openGoogleKeys();
@@ -3597,14 +3600,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         await new Promise((ok) => setTimeout(ok, 3000).unref());
       }
     } finally { c1Polling = false; }
-  };
-  c1NameActive = (name) => {
-    cloudStore.setNameState({ active: name });
-    c1ApprovedAt = clock.now().getTime();
-    publicHost = c1PublicHost(name);
-    audit.record({ kind: "cloud.name_active", detail: name }, clock.now());
-    c1Reset();
-    void c1Connect();
   };
   c1ClaimName = async (name) => {
     const r = await cloud!.claimName(name);
