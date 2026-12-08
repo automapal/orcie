@@ -31,7 +31,7 @@ export function inviteErrorText(e: unknown): string {
     if (e.code === "invite_ended") return INVITE_TEXT.ended;
     if (e.code === "invite_blocked") return INVITE_TEXT.blocked;
     if (e.code === "already_open") return "You already have an open invite with this Orcie.";
-    if (e.code === "name_invalid") return "Use the other Orcie's name: 3 to 32 characters, a-z, 0-9 and -.";
+    if (e.code === "name_invalid") return "Use the other Orcie's name: 3 to 32 characters, a-z, 0-9 and -, not starting or ending with -.";
     if (e.code === "name_unknown" || e.code === "not_found") return "No Orcie uses that name.";
     if (e.code === "self_invite") return "That's this Orcie's own name.";
     if (e.code === "rate_limited" || e.status === 429) return "Too many invites today. Try again tomorrow.";
@@ -157,7 +157,9 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
     e.preventDefault();
     const n = name.trim().toLowerCase();
     setError(undefined);
-    if (checkName(n) !== "ok") { setError(inviteErrorText(new ApiError(400, "name_invalid"))); return; }
+    // The contract's own rule, the one the cloud applies. A reserved name can't belong to any Orcie, so it reads as unknown.
+    const check = checkName(n);
+    if (check !== "ok") { setError(inviteErrorText(new ApiError(400, check === "name_reserved" ? "name_unknown" : "name_invalid"))); return; }
     setBusy(true);
     try { await api.sendInvite(n); setName(""); await load(); }
     catch (err) { if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(inviteErrorText(err)); }

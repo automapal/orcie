@@ -98,7 +98,15 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
     render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
     fireEvent.change(await screen.findByTestId("invite-name"), { target: { value: "x" } });
     fireEvent.click(screen.getByTestId("invite-send"));
-    expect(await screen.findByTestId("invite-form-error")).toBeInTheDocument();
+    expect(await screen.findByTestId("invite-form-error")).toHaveTextContent("Use the other Orcie's name: 3 to 32 characters, a-z, 0-9 and -, not starting or ending with -.");
+    for (const bad of ["-ann", "ann-", "xn--ann"]) {
+      fireEvent.change(screen.getByTestId("invite-name"), { target: { value: bad } });
+      fireEvent.click(screen.getByTestId("invite-send"));
+      await waitFor(() => expect(screen.getByTestId("invite-form-error")).toHaveTextContent("not starting or ending with -."));
+    }
+    fireEvent.change(screen.getByTestId("invite-name"), { target: { value: "admin" } }); // reserved: no Orcie can hold it
+    fireEvent.click(screen.getByTestId("invite-send"));
+    await waitFor(() => expect(screen.getByTestId("invite-form-error")).toHaveTextContent("No Orcie uses that name."));
     expect(api.sendInvite).not.toHaveBeenCalled();
     fireEvent.change(screen.getByTestId("invite-name"), { target: { value: "ann" } });
     fireEvent.click(screen.getByTestId("invite-send"));
