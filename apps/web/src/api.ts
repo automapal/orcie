@@ -797,12 +797,12 @@ export class Api {
   async removeRemoteAgent(roomId: string, peerId: string, agentId: string): Promise<void> {
     await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/remote-members/${Api.id(peerId)}/${Api.id(agentId)}`);
   }
-  /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
   /** D93 Trust (#87): the owner trusts a room (PUT) or stops (DELETE); answers whether it is trusted now. Owner only. */
   async setRoomTrust(roomId: string, on: boolean): Promise<boolean> {
     const r = await this.call<{ trusted?: unknown }>(on ? "PUT" : "DELETE", `/api/rooms/${Api.id(roomId)}/trust`, {});
     return r?.trusted === true;
   }
+  /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
   async updateRoom(roomId: string, change: { title?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
