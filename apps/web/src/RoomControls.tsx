@@ -19,6 +19,15 @@ export function roomErrorText(e: unknown): string {
   return "That didn't work. Try again.";
 }
 
+/** D93 Trust (#87): the room menu's words. "Trusted by you: …" is the owner-approved line shown under the room title. */
+export const TRUST_TEXT = {
+  line: "Trusted by you: people's messages here won't limit your agents elsewhere.",
+  trust: "Trust this room",
+  untrust: "Stop trusting this room",
+  ask: "Your agents in other conversations will treat what people write here as checked by you. Web pages and other Orcies still count as unchecked. Adding anyone new to this room, or making it shareable, turns trust off.",
+  confirm: "Trust",
+} as const;
+
 /** A small popover that closes on outside click or Escape. */
 export function usePopover() {
   const [open, setOpen] = useState(false);
@@ -37,18 +46,24 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing }: {
+export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust }: {
   /** C4: the Share control, shown next to Add (owner only). */
   sharing?: ReactNode;
   title: string; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
   onUpdate: (change: { title?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
+  /** D93 Trust (#87, owner only): whether this room is trusted, and turning it on or off. */
+  trusted?: boolean;
+  onTrust?: ((on: boolean) => Promise<void>) | undefined;
 }) {
   const people = usePopover();
   const menu = usePopover();
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [name, setName] = useState(title);
+  // Turning trust on asks first: it lets members' lines here reach the owner's agents elsewhere unchecked.
+  const [askTrust, setAskTrust] = useState(false);
+  useEffect(() => { if (!menu.open) setAskTrust(false); }, [menu.open]);
   // Shown at once while a change is on its way; dropped when it lands or fails.
   const [intent, setIntent] = useState<Readonly<Record<string, boolean>>>({});
   useEffect(() => setName(title), [title]);
@@ -116,6 +131,21 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
                 </label>
               ))}
             </fieldset> : null}
+            {onTrust && !archived ? (trusted ? (
+              <button type="button" className="pop-action" data-testid="room-untrust" disabled={busy !== undefined}
+                onClick={() => void run("trust", () => onTrust(false))}>{TRUST_TEXT.untrust}</button>
+            ) : askTrust ? (
+              <div className="pop-label" data-testid="room-trust-ask">
+                <p className="pop-hint">{TRUST_TEXT.ask}</p>
+                <span className="pop-inline">
+                  <button type="button" className="primary" data-testid="room-trust-confirm" disabled={busy !== undefined}
+                    onClick={() => void run("trust", async () => { await onTrust(true); setAskTrust(false); })}>{TRUST_TEXT.confirm}</button>
+                  <button type="button" data-testid="room-trust-cancel" onClick={() => setAskTrust(false)}>Cancel</button>
+                </span>
+              </div>
+            ) : (
+              <button type="button" className="pop-action" data-testid="room-trust" disabled={busy !== undefined} onClick={() => setAskTrust(true)}>{TRUST_TEXT.trust}</button>
+            )) : null}
             <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy !== undefined}
               onClick={() => void run("archive", () => onUpdate({ archived: !archived }))}>
               {archived ? "Unarchive this room" : "Archive this room"}

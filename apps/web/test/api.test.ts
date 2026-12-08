@@ -24,6 +24,17 @@ describe("api client", () => {
     expect(calls[0]!.url).toBe("/api/session");
     expect(api.csrfToken()).toBe("tok_1");
   });
+  it("D93 Trust: trusting sends PUT, stopping sends DELETE, both with {} to the room's trust route", async () => {
+    const { f, calls } = fake([{ body: session }, { body: { trusted: true } }, { body: { trusted: false } }]);
+    const api = new Api({ fetch: f });
+    await api.session();
+    expect(await api.setRoomTrust("room_1", true)).toBe(true);
+    expect(await api.setRoomTrust("room_1", false)).toBe(false);
+    expect(calls.slice(1).map((c) => [c.init.method, c.url, c.init.body])).toEqual([
+      ["PUT", "/api/rooms/room_1/trust", "{}"],
+      ["DELETE", "/api/rooms/room_1/trust", "{}"],
+    ]);
+  });
   it("treats a 401 from any call as signed out", async () => {
     const { f } = fake([{ status: 401 }]);
     await expect(new Api({ fetch: f }).session()).rejects.toBeInstanceOf(SignedOutError);
