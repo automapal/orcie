@@ -91,7 +91,7 @@ export function SettingsPage({ account = {}, api, vm = false, version, onSignedO
         <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
-      <CloudSection api={api} onSignedOut={onSignedOut} />
+      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>

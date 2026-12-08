@@ -1,22 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { cloudLine, parseAccount, unusualDeviceText } from "../src/account";
+import { CLOUD_LINKED_NO_ADDRESS, cloudLine, maskAccount, parseAccount, unusualDeviceText } from "../src/account";
 
 describe("D94 account lines (owner and email shown to the owner only)", () => {
   it("a member never gets the owner or cloud fields, even if the server sends them", () => {
-    const a = parseAccount({ me: { email: "m@example.test", role: "member" }, owner: { email: "o@example.test" }, cloud: { name: "x.user.orcie.automapal.com", email: "o@example.test" } });
+    const a = parseAccount({ me: { email: "m@example.test", role: "member" }, owner: { email: "o@example.test" }, cloud: { name: "x.user.orcie.automapal.com", email: "o@example.test", linked: true, nameState: "active" } });
     expect(a).toEqual({ me: { email: "m@example.test", role: "member" } });
     expect(JSON.stringify(a)).not.toContain("o@example.test");
   });
   it("the owner gets all three", () => {
-    const a = parseAccount({ me: { email: "o@example.test", role: "owner" }, owner: { email: "o@example.test" }, cloud: { name: "x.user.orcie.automapal.com", email: "o@example.test" } });
+    const a = parseAccount({ me: { email: "o@example.test", role: "owner" }, owner: { email: "o@example.test" }, cloud: { name: "x.user.orcie.automapal.com", email: "o@example.test", linked: true, nameState: "active" } });
     expect(a.owner).toEqual({ email: "o@example.test" });
     expect(cloudLine(a.cloud)).toBe("Connected as x.user.orcie.automapal.com with o@example.test");
   });
   it("cloud line: not connected, name without email, and never null or undefined", () => {
     expect(cloudLine({ name: null, email: null })).toBe("Not connected to Automapal cloud yet.");
-    expect(cloudLine({ name: "x.user.orcie.automapal.com", email: null })).toBe("Connected as x.user.orcie.automapal.com");
+    expect(cloudLine({ name: "x.user.orcie.automapal.com", email: null, nameState: "active" })).toBe("Connected as x.user.orcie.automapal.com");
     expect(cloudLine(undefined)).toBeUndefined();
     expect(cloudLine(parseAccount({ me: { email: "o@e.t", role: "owner" }, cloud: {} }).cloud)).toBe("Not connected to Automapal cloud yet.");
+  });
+  it("D99: the address only while the cloud says the name is active; a linked Orcie without one says so", () => {
+    const name = "x.user.orcie.automapal.com";
+    // A server that sends no nameState shows no address.
+    expect(cloudLine({ name, email: null })).toBe("Not connected to Automapal cloud yet.");
+    for (const nameState of ["pending", "refused"] as const) expect(cloudLine({ name, email: null, linked: true, nameState })).toBe(CLOUD_LINKED_NO_ADDRESS);
+    expect(cloudLine({ name: null, email: null, linked: true })).toBe(CLOUD_LINKED_NO_ADDRESS);
+    const a = parseAccount({ me: { email: "o@e.t", role: "owner" }, cloud: { name, email: "o@e.t", linked: true, account: "o@e.t", nameState: "active" } }).cloud;
+    expect(a).toEqual({ name, email: "o@e.t", linked: true, account: "o@e.t", nameState: "active" });
+    const bad = parseAccount({ me: { email: "o@e.t", role: "owner" }, cloud: { name, email: null, linked: "yes", account: "<b>", nameState: "live" } }).cloud;
+    expect(bad).toEqual({ name, email: null });
+    expect(cloudLine(bad)).toBe("Not connected to Automapal cloud yet.");
+  });
+  it("D99: the linked account is masked to its first letter and domain", () => {
+    expect(maskAccount("ann@example.com")).toBe("a\u2022\u2022\u2022@example.com");
+    expect(maskAccount("nope")).toBe("\u2022\u2022\u2022");
   });
   it("drops malformed values and hidden characters", () => {
     expect(parseAccount({ me: { email: "nope", role: "owner" } })).toEqual({});
@@ -39,6 +55,12 @@ describe("D94 access.unusual_device: the nine approved sentences", () => {
     expect(unusualDeviceText({ action: "peer_added", room: "Ops", device: d })).toBe("Ops was shared with another Orcie from a new device (Chrome on Android).");
     expect(unusualDeviceText({ action: "room_trusted", room: "Ops", device: d })).toBe("Trust was turned on for Ops from a new device (Chrome on Android).");
     expect(unusualDeviceText({ action: "something_new", device: d })).toBe("Something sensitive was done from a new device (Chrome on Android).");
+  });
+  it("D99: the two lead-approved sentences, the name from the notice's own field", () => {
+    expect(unusualDeviceText({ action: "name_claimed", name: "ann", device: d })).toBe("The name ann was claimed from a new device (Chrome on Android).");
+    expect(unusualDeviceText({ action: "name_claimed", device: d })).toBe("Something sensitive was done from a new device (Chrome on Android).");
+    expect(unusualDeviceText({ action: "name_claimed", room: "ann", device: d })).toBe("Something sensitive was done from a new device (Chrome on Android).");
+    expect(unusualDeviceText({ action: "cloud_unlinked", device: d })).toBe("This Orcie was unlinked from its Automapal account from a new device (Chrome on Android).");
   });
   it("a missing room or person uses the fallback, never a blank or a raw value", () => {
     for (const action of ["room_granted", "can_send_granted", "person_approved", "room_shared", "peer_added", "room_trusted"]) {

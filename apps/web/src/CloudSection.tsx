@@ -6,9 +6,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
+import { maskAccount } from "./account";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
+// D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
+export const LINK_TEXT = "Sign in with Google to link this Orcie";
+
 export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
 
 /** An address with a line-break chance before each dot, so a phone wraps it at ".user…" rather than mid-word. Text only. */
@@ -116,7 +120,9 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number }) {
+export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
+  /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
+  account?: string | undefined }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string } | undefined>(undefined);
@@ -154,13 +160,20 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
 
   async function connect() {
     setBusy(true); setError(undefined);
-    try { const approveUrl = await api.cloudRegister(name || undefined); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
+    // D99: link first. The name is claimed afterwards, from the linked Orcie, with no Google step.
+    try { const approveUrl = await api.cloudRegister(); setStarted(true); setS((o) => ({ ...(o ?? { offered: true, registered: false, signInReady: false }), approveUrl })); }
     catch (e) { fail(e); }
     finally { setBusy(false); }
   }
   async function claim() {
     setBusy(true); setError(undefined);
-    try { const nameApproveUrl = await api.cloudClaimName(name); setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(nameApproveUrl ? { nameApproveUrl } : {}) } : o)); }
+    try {
+      const r = await api.cloudClaimName(name);
+      // D99: the address shows only once GET /api/cloud says active, so an active answer reloads rather than trusting this reply.
+      if (r.state === "active") { setName(""); await load(); }
+      else if (r.state === "refused") setError({ text: nameRefusal(r.code) });
+      else setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o));
+    }
     catch (e) { fail(e, true); }
     finally { setBusy(false); }
   }
@@ -184,6 +197,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
       <h2>Automapal cloud</h2>
       {s.registered ? (
         <>
+          {account ? <p data-testid="cloud-linked">Linked to {maskAccount(account)}</p> : null}
           <p data-testid="cloud-connected">Connected. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
@@ -207,7 +221,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
               <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
               <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" availability={availability} />
-              <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim this name"}</button></div>
+              <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim name"}</button></div>
             </div>
           )}
           {api.cloudDisconnect ? (confirming ? (
@@ -229,7 +243,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
           <p>Almost there: approve this Orcie at the Automapal cloud. Sign in with Google there, then approve. This page updates by itself.</p>
           <p><a className="google-signin" data-testid="cloud-approve" href={s.approveUrl} target="_blank" rel="noopener noreferrer">Approve at the Automapal cloud</a></p>
           <KeyLine prefix={s.keyPrefix} testId="cloud-key" />
-          <p className="admin-sub">The approval expires after 10 minutes. Then start again here.{name ? <> The name <code>{name}</code> is claimed right after.</> : null}</p>
+          <p className="admin-sub">The approval expires after 10 minutes. Then start again here.</p>
         </div>
       ) : (
         <>
@@ -240,9 +254,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
           <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
-          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" availability={availability} />
+          {/* D99: no name field until the Orcie is linked. */}
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : LINK_TEXT}</button></div>
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}

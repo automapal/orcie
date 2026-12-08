@@ -5,7 +5,7 @@
 // an odd answer can only drop a notice or a button, never show a raw value.
 import { isValidId } from "./contract";
 
-export interface NoticeView { id: number; action: string; room?: string; roomId?: string; person?: string; device: string; deviceId?: string; createdAt: string }
+export interface NoticeView { id: number; action: string; room?: string; roomId?: string; person?: string; name?: string; device: string; deviceId?: string; createdAt: string }
 
 const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const SESSION_ID = /^[A-Za-z0-9_-]{16,64}$/;
@@ -32,6 +32,9 @@ function one(v: unknown): NoticeView | undefined {
   if (typeof o["roomId"] === "string" && isValidId(o["roomId"])) out.roomId = o["roomId"];
   const person = plain(o["person"], 80);
   if (person) out.person = person;
+  // D99 name_claimed: the claimed cloud name.
+  const name = plain(o["name"], 80);
+  if (name) out.name = name;
   if (typeof o["deviceId"] === "string" && SESSION_ID.test(o["deviceId"])) out.deviceId = o["deviceId"];
   return out;
 }

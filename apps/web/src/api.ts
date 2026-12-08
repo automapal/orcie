@@ -63,6 +63,8 @@ export class SignedOutError extends Error {
 }
 /** C1 (GET /api/cloud): the instance's name, its address and the tunnel. `nameState` "pending" waits for the cloud's approve. */
 export type CloudNameState = "none" | "pending" | "active" | "refused";
+/** D99: what POST /api/cloud/name answered. */
+export interface CloudClaim { state: "active" | "pending" | "refused"; approveUrl?: string; code?: string }
 export type CloudTunnel = "off" | "connecting" | "on" | "error";
 export interface CloudStatus {
   offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
@@ -904,10 +906,16 @@ export class Api {
     const reason = disconnectReason(r?.reason);
     return { cloud: r?.cloud === "deleted" ? "deleted" : "pending", ...(reason ? { reason } : {}) };
   }
-  /** C1: claim (or change) this Orcie's name; the owner approves it at the returned cloud address. Throws ApiError with a refusal code. */
-  async cloudClaimName(name: string): Promise<string | undefined> {
+  /** D99: claim (or change) this Orcie's name. The reply is the cloud's first answer: a first name is `active` at once, a rename is
+   * `pending` with the cloud's approve address, a refusal carries its code. An answer without a known state counts as pending, so
+   * the page never shows an address the cloud hasn't confirmed. Throws ApiError with 2fa_required or a refusal code. */
+  async cloudClaimName(name: string): Promise<CloudClaim> {
     const r = await this.call<Record<string, unknown>>("POST", "/api/cloud/name", { name });
-    return cloudUrl(r?.approveUrl);
+    const n = r?.name && typeof r.name === "object" ? (r.name as Record<string, unknown>) : {};
+    const state = n["state"] === "active" || n["state"] === "refused" ? n["state"] : "pending";
+    const approveUrl = state === "pending" ? cloudUrl(r?.approveUrl) : undefined;
+    const code = state === "refused" && typeof r?.code === "string" && /^[a-z_]{1,40}$/.test(r.code) ? r.code : undefined;
+    return { state, ...(approveUrl ? { approveUrl } : {}), ...(code ? { code } : {}) };
   }
   /** C0: start connecting; the owner approves at the returned cloud address. Throws ApiError with 2fa_required, cloud_unavailable, already_registered or cloud_unreachable. */
   async cloudRegister(name?: string): Promise<string> {

@@ -1,13 +1,13 @@
 // C0 on the page: Settings → Automapal cloud. Hidden unless this build offers it; Connect gives an approve link (https only),
 // the page follows until connected, says so when the approval lapses, and turns server refusals into words.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { CloudSection } from "../src/CloudSection";
-import { ApiError, safeHttpsUrl, type CloudStatus } from "../src/api";
+import { CloudSection, LINK_TEXT } from "../src/CloudSection";
+import { ApiError, safeHttpsUrl, type CloudClaim, type CloudStatus } from "../src/api";
 import { NAME_DOMAIN } from "../src/contract";
 
 const APPROVE = "https://orcie.automapal.com/approve/r1";
-function fake(states: CloudStatus[], register: (name?: string) => Promise<string> = async () => APPROVE, claim: (name: string) => Promise<string | undefined> = async () => NAME_APPROVE) {
+function fake(states: CloudStatus[], register: (name?: string) => Promise<string> = async () => APPROVE, claim: (name: string) => Promise<CloudClaim> = async () => ({ state: "pending", approveUrl: NAME_APPROVE })) {
   let i = 0;
   return { cloudStatus: vi.fn(async () => states[Math.min(i++, states.length - 1)]!), cloudRegister: vi.fn(register), cloudClaimName: vi.fn(claim) };
 }
@@ -15,7 +15,7 @@ function fake(states: CloudStatus[], register: (name?: string) => Promise<string
 const ADDR = `https://ann.${NAME_DOMAIN}`;
 const NAME_APPROVE = "https://orcie.automapal.com/approve/n1";
 /** C1: Connect is off until a name is typed that passes the early check. */
-async function typeName(name = "ann", id = "cloud-connect-name") { fireEvent.change(await screen.findByTestId(id), { target: { value: name } }); }
+async function typeName(name = "ann", id = "cloud-name") { fireEvent.change(await screen.findByTestId(id), { target: { value: name } }); }
 
 describe("Settings: Automapal cloud", () => {
   it("shows nothing when this Orcie doesn't offer the cloud", async () => {
@@ -32,7 +32,6 @@ describe("Settings: Automapal cloud", () => {
       { offered: true, registered: true, signInReady: true, instanceId: "inst_1" },
     ]);
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={10} />);
-    await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
     const link = await screen.findByTestId("cloud-approve");
     expect(link).toHaveAttribute("href", APPROVE);
@@ -46,7 +45,6 @@ describe("Settings: Automapal cloud", () => {
       { offered: true, registered: false, signInReady: false },
     ]);
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={10} />);
-    await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
     expect(await screen.findByTestId("cloud-expired")).toBeInTheDocument();
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
@@ -55,27 +53,51 @@ describe("Settings: Automapal cloud", () => {
   it("D94: a stray 2fa_required on Connect is not worded as a two-step prompt", async () => {
     const api = fake([{ offered: true, registered: false, signInReady: false }], async () => { throw new ApiError(403, "2fa_required"); });
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-    await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
     expect((await screen.findByTestId("cloud-error")).textContent).not.toMatch(/two-step/i);
     expect(screen.queryByTestId("cloud-2fa")).toBeNull();
   });
 
-  it("Connect asks for the name first: off until it looks right, the early check in words, the address previewed, and the name sent along", async () => {
+  it("D99: link first. No name field until linked; the button signs in with Google, and the register call carries no name", async () => {
     const api = fake([{ offered: true, registered: false, signInReady: false }]);
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-    expect(await screen.findByTestId("cloud-connect")).toBeDisabled();
-    await typeName("A b");
-    expect((screen.getByTestId("cloud-connect-name") as HTMLInputElement).value).toBe("a b");
-    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("Use 3 to 32 characters");
-    expect(screen.getByTestId("cloud-connect")).toBeDisabled();
-    await typeName("admin");
-    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is reserved");
-    await typeName("Ann-Lab");
-    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent(`Your address will be https://ann-lab.${NAME_DOMAIN}`);
-    fireEvent.click(screen.getByTestId("cloud-connect"));
-    await waitFor(() => expect(api.cloudRegister).toHaveBeenCalledWith("ann-lab"));
-    expect(await screen.findByTestId("cloud-waiting")).toHaveTextContent("The name ann-lab is claimed right after");
+    const go = await screen.findByTestId("cloud-connect");
+    expect(go).toHaveTextContent(LINK_TEXT);
+    expect(go).toBeEnabled();
+    expect(screen.queryByTestId("cloud-connect-name")).toBeNull();
+    expect(screen.queryByTestId("cloud-name")).toBeNull();
+    fireEvent.click(go);
+    await waitFor(() => expect(api.cloudRegister).toHaveBeenCalledWith());
+    expect(await screen.findByTestId("cloud-waiting")).not.toHaveTextContent("claimed right after");
+  });
+
+  it("D99: once linked, the section says which Google account, masked, and offers the name field with Claim name", async () => {
+    const api = fake([{ offered: true, registered: true, signInReady: true, nameState: "none" }]);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} account="ann@example.com" />);
+    expect(await screen.findByTestId("cloud-linked")).toHaveTextContent("Linked to a\u2022\u2022\u2022@example.com");
+    expect(screen.getByTestId("cloud-linked")).not.toHaveTextContent("ann@");
+    expect(screen.getByTestId("cloud-name")).toBeInTheDocument();
+    expect(screen.getByTestId("cloud-name-claim")).toHaveTextContent("Claim name");
+  });
+
+  it("D99: a first name answered active shows the address only after GET /api/cloud says so; refused says why; no Google step", async () => {
+    const base = { offered: true, registered: true, signInReady: true } as const;
+    const api = fake([{ ...base, nameState: "none" }, { ...base, nameState: "active", name: "ann", address: ADDR, tunnel: "on" }], undefined, async () => ({ state: "active" }));
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("ann");
+    expect(screen.queryByTestId("cloud-address")).toBeNull();
+    fireEvent.click(screen.getByTestId("cloud-name-claim"));
+    expect(await screen.findByTestId("cloud-address")).toHaveAttribute("href", ADDR);
+    expect(api.cloudStatus).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("cloud-name-approve")).toBeNull();
+    expect(api.cloudRegister).not.toHaveBeenCalled();
+    cleanup();
+    const api2 = fake([{ ...base, nameState: "none" }], undefined, async () => ({ state: "refused", code: "name_taken" }));
+    render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("ann");
+    fireEvent.click(screen.getByTestId("cloud-name-claim"));
+    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("That name is taken. Pick another.");
+    expect(screen.queryByTestId("cloud-address")).toBeNull();
   });
 
   it("connected without a name: pick one, claim it, approve it at the cloud, then the address with Copy and the tunnel state", async () => {
@@ -133,7 +155,6 @@ describe("Settings: Automapal cloud", () => {
       { offered: true, registered: false, signInReady: false, keyPrefix: "UTJtsqwK", approveUrl: APPROVE },
     ]);
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-    await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
     expect(await screen.findByTestId("cloud-key")).toHaveTextContent("This Orcie's key begins with UTJt sqwK. Approve only if the cloud's page shows the same.");
     const { Api } = await import("../src/api");
@@ -215,7 +236,6 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     const api2 = fake([{ ...OFF, disconnectPending: true, disconnectReason: "cloud_not_updated" }], async () => { throw new ApiError(409, "disconnect_pending"); });
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
     expect(await screen.findByTestId("cloud-disconnect-pending")).toHaveTextContent("doesn't take disconnects yet");
-    await typeName();
     fireEvent.click(screen.getByTestId("cloud-connect"));
     expect(await screen.findByTestId("cloud-error")).toHaveTextContent("still telling the cloud about the last disconnect");
   });
@@ -233,18 +253,19 @@ describe("Settings: Automapal cloud, Disconnect", () => {
 });
 
 describe("D94 inline name check (as the name is typed)", () => {
-  const status: CloudStatus = { offered: true, registered: false, signInReady: false };
+  // D99: the name field exists only once linked, so the check runs there.
+  const status: CloudStatus = { offered: true, registered: true, signInReady: true, nameState: "none" };
   it("a name the cloud says isn't free can't be sent: Connect is off and the reason shows as an error, until the name changes", async () => {
     const nameAvailability = vi.fn(async (n: string) => (n === "free1" ? { available: true as const } : { available: false as const, reason: "taken" as const }));
     render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
     await typeName("taken1");
-    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is taken."));
-    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveClass("error");
-    expect(screen.getByTestId("cloud-connect")).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("That name is taken."));
+    expect(screen.getByTestId("cloud-name-hint")).toHaveClass("error");
+    expect(screen.getByTestId("cloud-name-claim")).toBeDisabled();
     await typeName("free1");
-    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
-    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveClass("error");
-    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("That name is free."));
+    expect(screen.getByTestId("cloud-name-hint")).not.toHaveClass("error");
+    expect(screen.getByTestId("cloud-name-claim")).toBeEnabled();
   });
   it("a late 'not free' answer for an earlier name doesn't hold back the name now in the field", async () => {
     let release: (v: unknown) => void = () => undefined;
@@ -254,17 +275,17 @@ describe("D94 inline name check (as the name is typed)", () => {
     await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
     await typeName("new1");
     await act(async () => { release({ available: false, reason: "taken" }); });
-    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
-    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+    expect(screen.getByTestId("cloud-name-claim")).toBeEnabled();
+    expect(screen.getByTestId("cloud-name-hint")).not.toHaveTextContent("taken");
   });
   it("a 'taken' answer that already arrived doesn't keep Connect off once the name is edited and the new answer is slow", async () => {
     const nameAvailability = vi.fn((n: string) => (n === "taken1" ? Promise.resolve({ available: false, reason: "taken" }) : new Promise(() => undefined)) as never);
     render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
     await typeName("taken1");
-    await waitFor(() => expect(screen.getByTestId("cloud-connect")).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("cloud-name-claim")).toBeDisabled());
     await typeName("new1");
-    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
-    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+    expect(screen.getByTestId("cloud-name-claim")).toBeEnabled();
+    expect(screen.getByTestId("cloud-name-hint")).not.toHaveTextContent("taken");
   });
   it("when the check fails or gives no answer, Connect stays on and the server decides", async () => {
     for (const fails of [async () => { throw new Error("rate_limited"); }, async () => undefined]) {
@@ -273,7 +294,7 @@ describe("D94 inline name check (as the name is typed)", () => {
       await typeName("ann1");
       await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("ann1"));
       await act(async () => { await Promise.resolve(); });
-      expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+      expect(screen.getByTestId("cloud-name-claim")).toBeEnabled();
       unmount();
     }
   });
@@ -288,7 +309,7 @@ describe("D94 inline name check (as the name is typed)", () => {
     const answers: Record<string, unknown> = { taken1: { available: false, reason: "taken" }, held1: { available: false, reason: "held" }, resv1: { available: false, reason: "reserved" }, bad1: { available: false, reason: "invalid" }, free1: { available: true } };
     const nameAvailability = vi.fn(async (n: string) => answers[n] as never);
     render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
-    const hint = () => screen.getByTestId("cloud-connect-name-hint");
+    const hint = () => screen.getByTestId("cloud-name-hint");
     for (const [n, text] of [["taken1", "That name is taken."], ["held1", "That name was released recently and is held for its owner."], ["resv1", "That name is reserved."], ["bad1", "Use lowercase letters, digits and hyphens."], ["free1", "That name is free."]] as const) {
       await typeName(n);
       await waitFor(() => expect(hint()).toHaveTextContent(text));
@@ -300,11 +321,11 @@ describe("D94 inline name check (as the name is typed)", () => {
       const nameAvailability = vi.fn(async () => ({ available: true as const }));
       render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
       await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-      for (const n of ["a", "an", "ann", "anna"]) { fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: n } }); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
+      for (const n of ["a", "an", "ann", "anna"]) { fireEvent.change(screen.getByTestId("cloud-name"), { target: { value: n } }); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
       await act(async () => { await vi.advanceTimersByTimeAsync(400); });
       expect(nameAvailability).toHaveBeenCalledTimes(1);
       expect(nameAvailability).toHaveBeenCalledWith("anna");
-      fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: "a b" } });
+      fireEvent.change(screen.getByTestId("cloud-name"), { target: { value: "a b" } });
       await act(async () => { await vi.advanceTimersByTimeAsync(400); });
       expect(nameAvailability).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
@@ -316,9 +337,9 @@ describe("D94 inline name check (as the name is typed)", () => {
     await typeName("old1");
     await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
     await typeName("new1");
-    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("That name is free."));
     await act(async () => { release({ available: false, reason: "taken" }); });
-    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+    expect(screen.getByTestId("cloud-name-hint")).not.toHaveTextContent("taken");
   });
 });
 

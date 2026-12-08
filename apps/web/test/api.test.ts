@@ -35,6 +35,26 @@ describe("api client", () => {
       ["DELETE", "/api/rooms/room_1/trust", "{}"],
     ]);
   });
+  it("D99: the name claim reads the cloud's answer, and 2fa_required sends the owner to the two-step screen", async () => {
+    const approve = "https://orcie.automapal.com/approve/n1";
+    const { f, calls } = fake([{ body: session },
+      { body: { name: { value: "ann", state: "active" }, approveUrl: approve } },
+      { body: { name: { value: "ann", state: "pending" }, approveUrl: approve } },
+      { body: { name: { value: "ann", state: "refused" }, code: "name_taken" } },
+      { body: { name: { value: "ann", state: "weird" } } },
+      { status: 403, body: { error: "2fa_required" } }]);
+    const api = new Api({ fetch: f });
+    const twoStep = vi.fn();
+    api.onSecondFactorRequired(twoStep);
+    await api.session();
+    expect(await api.cloudClaimName("ann")).toEqual({ state: "active" });
+    expect(await api.cloudClaimName("ann")).toEqual({ state: "pending", approveUrl: approve });
+    expect(await api.cloudClaimName("ann")).toEqual({ state: "refused", code: "name_taken" });
+    expect(await api.cloudClaimName("ann")).toEqual({ state: "pending" });
+    expect([calls[1]!.init.method, calls[1]!.url, calls[1]!.init.body]).toEqual(["POST", "/api/cloud/name", JSON.stringify({ name: "ann" })]);
+    await expect(api.cloudClaimName("ann")).rejects.toMatchObject({ status: 403, code: "2fa_required" });
+    expect(twoStep).toHaveBeenCalledTimes(1);
+  });
   it("treats a 401 from any call as signed out", async () => {
     const { f } = fake([{ status: 401 }]);
     await expect(new Api({ fetch: f }).session()).rejects.toBeInstanceOf(SignedOutError);

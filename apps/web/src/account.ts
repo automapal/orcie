@@ -7,7 +7,9 @@ export type AccountRole = "owner" | "member" | "viewer";
 export interface AccountView {
   me?: { email: string; role: AccountRole };
   owner?: { email: string };
-  cloud?: { name: string | null; email: string | null };
+  /** D99: `linked` once this Orcie has an approved registration; `account` is that Google account; `nameState` is the claim as the
+   * cloud answered it (only `active` has an address). Older servers send none of the three. */
+  cloud?: { name: string | null; email: string | null; linked?: boolean; account?: string; nameState?: "active" | "pending" | "refused" };
 }
 
 const EMAIL_MAX = 320;
@@ -34,7 +36,15 @@ export function parseAccount(s: unknown): AccountView {
   const ownerEmail = owner && typeof owner === "object" ? email(owner["email"]) : undefined;
   if (ownerEmail) out.owner = { email: ownerEmail };
   const cloud = o["cloud"] as Record<string, unknown> | undefined;
-  if (cloud && typeof cloud === "object") out.cloud = { name: text(cloud["name"], NAME_MAX) ?? null, email: email(cloud["email"]) ?? null };
+  if (cloud && typeof cloud === "object") {
+    const c: NonNullable<AccountView["cloud"]> = { name: text(cloud["name"], NAME_MAX) ?? null, email: email(cloud["email"]) ?? null };
+    if (typeof cloud["linked"] === "boolean") c.linked = cloud["linked"];
+    const acct = email(cloud["account"]);
+    if (acct) c.account = acct;
+    const st = cloud["nameState"];
+    if (st === "active" || st === "pending" || st === "refused") c.nameState = st;
+    out.cloud = c;
+  }
   return out;
 }
 
@@ -44,15 +54,27 @@ export function signedInLine(me: AccountView["me"]): string | undefined {
 }
 
 /** The cloud line, or undefined when there is nothing to say (no cloud field). */
+// D99: the address shows only while the cloud says the name is active; a server that sends no `nameState` shows no address.
 export function cloudLine(c: AccountView["cloud"]): string | undefined {
   if (!c) return undefined;
-  if (!c.name) return "Not connected to Automapal cloud yet.";
-  return c.email ? `Connected as ${c.name} with ${c.email}` : `Connected as ${c.name}`;
+  if (c.name && c.nameState === "active") return c.email ? `Connected as ${c.name} with ${c.email}` : `Connected as ${c.name}`;
+  if (c.linked) return CLOUD_LINKED_NO_ADDRESS;
+  return "Not connected to Automapal cloud yet.";
+}
+
+/** D99 (proposed, awaiting the lead): Settings' line for a linked Orcie whose name isn't active. */
+export const CLOUD_LINKED_NO_ADDRESS = "Linked to the Automapal cloud. No public address yet.";
+
+/** D99 "Linked to {masked account}": the first character of the mailbox, then dots, then the domain. Text only. */
+export function maskAccount(a: string): string {
+  const at = a.lastIndexOf("@");
+  if (at <= 0) return "\u2022\u2022\u2022";
+  return `${a[0]}\u2022\u2022\u2022${a.slice(at)}`;
 }
 
 // D94 Needs-you item `access.unusual_device` (lead, 2026-12-08): the approved sentences (nine, plus D93's room_trusted), word for word. A sentence
 // whose room or person is missing falls back to the last one, so a blank is never shown.
-export interface UnusualDevice { action: string; room?: string | undefined; person?: string | undefined; device: string }
+export interface UnusualDevice { action: string; room?: string | undefined; person?: string | undefined; name?: string | undefined; device: string }
 
 const FALLBACK = (d: string) => `Something sensitive was done from a new device (${d}).`;
 
@@ -71,6 +93,9 @@ export function unusualDeviceText(i: UnusualDevice): string {
     case "peer_added": return room ? `${room} was shared with another Orcie from a new device (${d}).` : FALLBACK(d);
     // D93 Trust (#87, lead 2026-12-08): only turning trust on raises a notice; turning it off is audit-only.
     case "room_trusted": return room ? `Trust was turned on for ${room} from a new device (${d}).` : FALLBACK(d);
+    // D99 (lead-approved 2026-12-08): the name carries the claimed cloud name.
+    case "name_claimed": { const name = text(i.name, 200); return name ? `The name ${name} was claimed from a new device (${d}).` : FALLBACK(d); }
+    case "cloud_unlinked": return `This Orcie was unlinked from its Automapal account from a new device (${d}).`;
     default: return FALLBACK(d);
   }
 }

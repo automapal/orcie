@@ -41,6 +41,12 @@ describe("D94 notices: parsing", () => {
     expect(n[1]).toEqual({ id: 12, action: "vault_used", device: "y", createdAt: at });
     expect(parseNotices(null)).toEqual([]);
   });
+  it("D99: keeps a name_claimed notice's name, cleaned like the other names", () => {
+    const hidden = String.fromCharCode(0x200b);
+    const [n] = parseNotices({ notices: [{ id: 3, type: "access.unusual_device", action: "name_claimed", name: `an${hidden}n`, device: "x", createdAt: at }] });
+    expect(n).toEqual({ id: 3, action: "name_claimed", name: "ann", device: "x", createdAt: at });
+    expect(parseNotices({ notices: [{ id: 4, type: "access.unusual_device", action: "name_claimed", name: 5, device: "x", createdAt: at }] })[0]).not.toHaveProperty("name");
+  });
   it("strips hidden characters from names and caps them", () => {
     const hidden = String.fromCharCode(0x202e);
     const [n] = parseNotices({ notices: [{ id: 1, type: "access.unusual_device", action: "person_approved", person: `A${hidden}da${"x".repeat(200)}`, device: "d", createdAt: at }] });
