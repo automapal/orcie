@@ -1934,6 +1934,63 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     owner(ada.dmId, "look up the other one, then remember"); await router.idle();
     const m2 = openSqliteMemory(dir, "w"); expect(m2.notes(ada.id)).not.toContain("after the lemur"); m2.close();
   });
+  /** Thirty newer lines in a room of their own push older lines out of the block's digest, so only a tool result or a ranked "related" line can show them. */
+  const pushOut = (agentId: string, title = "Filler") => {
+    const filler = store.createRoom({ title, agentIds: [agentId] }); if (filler === "no-agent") throw new Error("room");
+    for (let i = 0; i < 30; i++) store.append({ conversationId: filler.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: `filler line ${i} wombat` });
+    return filler;
+  };
+  it("QA: a recall that shows an unreviewed member line taints the turn, so the next gated tool is refused (mutation: no pulledIn in recall)", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "RECALLPULL-ocelot plan", tainted: true });
+    pushOut(ada.id);
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["recall", { query: "ocelot" }], ["remember", { text: "after the ocelot recall" }]] } : "NO_REPLY");
+    calls.length = 0;
+    owner(ada.dmId, "ping"); await router.idle();
+    expect(calls.find((c) => c.agentId === "ada")!.prompt).not.toContain("RECALLPULL-ocelot"); // not in the block: only the recall result shows it
+    const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).not.toContain("after the ocelot recall"); m.close();
+  });
+  it("QA: a recall that shows an unreviewed peer line taints the turn and puts the org in taint_orgs (mutation: no pulledIn in recall)", async () => {
+    const { ada, room } = world();
+    peerLine(room.id, "RECALLPEER-ocelot plan");
+    pushOut(ada.id);
+    script = ({ agentId }) => (agentId === "ada" ? { text: "RECALLPEER-REPLY", tools: [["recall", { query: "ocelot" }]] } : "NO_REPLY");
+    calls.length = 0;
+    owner(ada.dmId, "ping"); await router.idle();
+    expect(calls.find((c) => c.agentId === "ada")!.prompt).not.toContain("RECALLPEER-ocelot");
+    expect(orgsOf(ada.dmId, "RECALLPEER-REPLY")).toBe(JSON.stringify(["peer-acme"]));
+  });
+  it("QA: an unreviewed line that reaches the block only as 'Possibly related' taints the turn (mutation: only the meanwhile lines count as sources)", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "RELATEDPULL narwhal plan", tainted: true });
+    pushOut(ada.id); // older than the 25 newest lines, so not in the digest; the prompt's word finds it by ranking
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["remember", { text: "after the narwhal block" }]] } : "NO_REPLY");
+    calls.length = 0;
+    owner(ada.dmId, "what about the narwhal?"); await router.idle();
+    const p = calls.find((c) => c.agentId === "ada")!.prompt;
+    expect(p).toContain("Possibly related"); expect(p).toContain("RELATEDPULL narwhal");
+    const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).not.toContain("after the narwhal block"); m.close();
+  });
+  it("QA, D91 cross-turn: a turn the block peer-tainted after it started is seen by the agent's other running turn: its post carries the org (mutation: register orgs only when non-empty at start)", async () => {
+    const { ada, room } = world();
+    peerLine(room.id, "XTURN-ACME-line");
+    const other = store.createRoom({ title: "Other", agentIds: [ada.id] }); if (other === "no-agent") throw new Error("room");
+    // The DM holds thirty newer lines, so the Other room's block (which includes the DM) is full of them and never shows the Acme line;
+    // the DM's own block excludes the DM and does show it.
+    for (let i = 0; i < 30; i++) store.append({ conversationId: ada.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: `dm filler ${i} wombat` });
+    seen(ada.id, ada.dmId);
+    let release!: () => void; const gate = new Promise<void>((r) => (release = r));
+    script = async ({ agentId, prompt }) => {
+      if (agentId !== "ada") return "NO_REPLY";
+      if (prompt.includes("T1-GO")) { await gate; return "T1-REPLY"; }
+      return "T2-REPLY";
+    };
+    owner(ada.dmId, "T1-GO"); await new Promise((r) => setTimeout(r, 40)); // turn 1 is running, held, and its block has peer-tainted it
+    owner(other.id, "Ada, hello"); await new Promise((r) => setTimeout(r, 60));
+    expect(calls.find((c) => c.prompt.includes("Ada, hello"))!.prompt).not.toContain("XTURN-ACME-line"); // turn 2's own block doesn't show it
+    expect(orgsOf(other.id, "T2-REPLY")).toBe(JSON.stringify(["peer-acme"]));
+    release(); await router.idle();
+  });
   it("a member-tainted turn still has the gated tools refused: remember, recall and read_room", async () => {
     const { ada, room } = world();
     script = ({ agentId }) => (agentId === "ada" ? { text: "done", tools: [["remember", { text: "MEMBER-NOTE" }], ["recall", { query: "x" }], ["read_room", { conversationId: ada.dmId }]] } : "NO_REPLY");

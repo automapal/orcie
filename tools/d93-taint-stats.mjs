@@ -18,6 +18,7 @@ if (existsSync(join(src, "orcie.db-wal")) || existsSync(join(src, "orcie.db-shm"
 // The argument is never opened for writing: the script works on its own temp copy of orcie.db and deletes it at the end.
 const dir = mkdtempSync(join(tmpdir(), "d93-stats-"));
 process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => process.exit(130)); // "exit" then removes the copy
 copyFileSync(join(src, "orcie.db"), join(dir, "orcie.db"));
 const raw = new DatabaseSync(join(dir, "orcie.db"), { readOnly: true });
 const ws = process.argv[3] ?? raw.prepare("SELECT workspace_id AS w FROM agents LIMIT 1").get()?.w;
