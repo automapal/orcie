@@ -43,7 +43,7 @@ type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
   | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
-interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number }
+interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string }
 
 export interface WebOptions {
   readonly google: GoogleClient;
@@ -151,7 +151,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     for (let i = 0; i <= mine.length - MAX_FLOWS_PER_ADDR; i++) flows.delete(mine[i]![0]);
     const id = rand(32), verifier = rand(48);
     // D84: a signed registration's Google step carries the instance's own nonce, so the ID token the instance gets back names it.
-    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : undefined;
+    // D94: a sign-in's Google step carries the instance's own nonce too, so the instance can check Google's token for the owner.
+    const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : f.kind === "signin" ? f.nonce : undefined;
     const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: instanceNonce ?? rand(24), verifier };
     flows.set(id, held);
     res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
@@ -173,12 +174,27 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const issueCode = (res: ServerResponse, f: Extract<Flow, { kind: "signin" }>, who: GoogleIdentity, extra: Record<string, string>): void => {
     sweep();
     const c = rand(32);
-    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS });
+    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}) });
     const to = new URL(f.redirectUri);
     to.searchParams.set("code", c);
     to.searchParams.set("state", f.state);
     res.writeHead(302, { location: to.toString(), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra });
     res.end();
+  };
+
+  /** Approves a registration for `owner` and answers the page; the name (D84) is checked again first. */
+  const approveRegister = (res: ServerResponse, request: string, owner: string, idToken: string | undefined, clear: Record<string, string>, done: string): void => {
+    // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
+    const want = o.registry.d84Name(request);
+    if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
+      o.registry.nameTaken(request);
+      page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
+      return;
+    }
+    const r = o.registry.approve(request, owner, idToken);
+    const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
+    if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return; }
+    page(res, 200, "Approved", `<p>${esc(done)}</p>`, clear);
   };
 
   /** What the owner is asked to approve, or why it can't be. */
@@ -308,6 +324,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         }
         const d = describe(f, who);
         if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(d.text)}</p>`, clear); return true; }
+        // D94: the web Connect's signed request (opened by its own one-time link, not a typed code) is registered right after
+        // Google, with no approve page. The stranger check is the instance's: the token carries the nonce only the local owner
+        // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
+        if (f.what === "register" && f.via !== "link" && o.registry.nonceOf(f.request)) {
+          flows.delete(cur.id);
+          approveRegister(res, f.request, ownerOf(who), who.idToken, clear, "Your Orcie is connected. You can close this page and go back to it.");
+          return true;
+        }
         // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
         cur.f.who = who;
         cur.f.csrf = rand(32);
@@ -335,17 +359,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = cur.f, owner = ownerOf(cur.f.who);
         if (f.what === "register") {
           if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", "<p>The Orcie was not registered.</p>", clear); return true; }
-          // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
-          const want = o.registry.d84Name(f.request);
-          if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
-            o.registry.nameTaken(f.request);
-            page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
-            return true;
-          }
-          const r = o.registry.approve(f.request, owner, cur.f.who.idToken);
-          const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
-          if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return true; }
-          page(res, 200, "Approved", "<p>Your Orcie is registered. You can close this page and go back to it.</p>", clear);
+          approveRegister(res, f.request, owner, cur.f.who.idToken, clear, "Your Orcie is registered. You can close this page and go back to it.");
           return true;
         }
         // A name: checked again now (the owner of the instance, the request still pending).
@@ -415,7 +429,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const head = enc({ alg: "EdDSA", typ: "orcie-signin+jwt", kid: key.kid });
         const body = enc({ iss: CLOUD_ISSUER, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name });
         const assertion = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.key).toString("base64url")}`;
-        h.json(res, 200, { assertion });
+        // D94 (d84-connect.md): Google's own ID token goes along, unchanged; the instance matches its owner only on that.
+        h.json(res, 200, { assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
         return true;
       }
       return false;

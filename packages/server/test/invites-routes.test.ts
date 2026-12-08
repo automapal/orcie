@@ -55,12 +55,11 @@ describe("invite routes (D78 part (c))", () => {
     expect((await call("POST", "/api/invites", { email: "a@x.org", canSend: "yes" })).status).toBe(400);
     expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
   });
-  it("an owner without two-step can list but not create (403 2fa_required), and nothing is created", async () => {
+  it("D94: an owner with no code set up creates an invite (no second-factor gate after sign-in)", async () => {
     const { call } = await owner(false);
     const r = await call("POST", "/api/invites", { email: "a@x.org" });
-    expect(r.status).toBe(403);
-    expect(((await r.json()) as any).code).toBe("2fa_required");
-    expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
+    expect(r.status).toBeLessThan(300);
+    expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(1);
   });
   it("revoking a used invite is 409 invite_used and the row stays", async () => {
     const { call } = await owner();

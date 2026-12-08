@@ -202,6 +202,20 @@ describe("signing in on the public address", () => {
     expect(made.status).toBe(201);
     expect((await owner("DELETE", `/api/invites/${JSON.parse(made.body).id as string}`)).status).toBe(204);
   });
+  it("D94 (lead): local or public is the listener a request came in on, never its source address: from 127.0.0.1 the public listener still asks the owner for the code, and gives no vault or browser without a session", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    expect(new URL(srv!.publicListenUrl!).hostname).toBe("127.0.0.1"); // every request below comes from loopback, as a tunnel's does
+    for (const p of ["/api/vault", "/api/agents/a1/browser/live", "/api/conversations"]) expect([p, (await pub("GET", p)).status]).toEqual([p, 401]);
+    const half = await publicSession(srv!);
+    for (const p of ["/api/vault", "/api/agents/a1/browser/live"]) {
+      const r = await pub("GET", p, [["Cookie", half.cookie]]);
+      expect([p, r.status, JSON.parse(r.body).error]).toEqual([p, 403, "2fa_required"]);
+    }
+    expect(JSON.parse((await pub("GET", "/api/session", [["Cookie", half.cookie]])).body)).toMatchObject({ publicAddress: true, secondFactorRequired: true, secondFactorPassed: false });
+    const full = await publicSession(srv!, key);
+    expect((await pub("GET", "/api/vault", [["Cookie", full.cookie]])).status).toBe(200);
+  });
   it("D85: the public deny list is exactly this; any change shows up in review", () => {
     expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"]);
   });
@@ -391,5 +405,41 @@ describe("D85: first-time two-step setup on the public address", () => {
     await start();
     const key = await enrolLocally(srv!);
     expect(key.length).toBeGreaterThan(8);
+  });
+
+  it("D94 (lead): a headless install's first sign-in comes through the public address: that first device is new, so its first sensitive action raises the notice; dismissed once, it stays gone", async () => {
+    await start();
+    const a = await publicSession(srv!);
+    const { body } = await issue(srv!);
+    const secret = base32Decode(JSON.parse((await enrolPublic(a, body.code!)).body).secret as string);
+    const c = await pub("POST", "/api/2fa/confirm", hdr(a), JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000)) }));
+    expect(c.status).toBe(200);
+    const cookie = cookieOf(c) || a.cookie;
+    const csrf = (JSON.parse((await pub("GET", "/api/session", [["Cookie", cookie]])).body) as { csrfToken: string }).csrfToken;
+    const s = { cookie, csrf };
+    expect((await pub("POST", "/api/invites", hdr(s), JSON.stringify({ email: "guest@example.com" }))).status).toBe(201);
+    const open = async () => (JSON.parse((await pub("GET", "/api/notices", [["Cookie", s.cookie]])).body) as { notices: Array<{ id: number; action: string; deviceId?: string }> }).notices;
+    const n = await open();
+    expect(n.map((x) => x.action)).toEqual(["invite_created"]);
+    const mine = (JSON.parse((await pub("GET", "/api/sessions", [["Cookie", s.cookie]])).body) as { sessions: Array<{ id: string; current: boolean }> }).sessions.find((x) => x.current)!;
+    expect(n[0]!.deviceId).toBe(mine.id);
+    expect((await pub("POST", `/api/notices/${n[0]!.id}/dismiss`, hdr(s))).status).toBe(204);
+    expect(await open()).toEqual([]);
+  });
+});
+
+describe("D94: the cookies on the public address, pinned", () => {
+  it("the session cookie is __Host-, Secure, HttpOnly, SameSite=Strict, Path=/, no Domain; the device cookie is __Host-, Secure, HttpOnly, Lax", async () => {
+    const s = await start();
+    const link = new URL(await publicLink(s));
+    const r = await pub("GET", link.pathname + link.search);
+    expect(r.status).toBe(303);
+    const set = [r.headers["set-cookie"]].flat().map(String);
+    const sid = set.find((c) => c.startsWith("__Host-sid="))!;
+    expect(sid).toMatch(/^__Host-sid=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+    const dev = set.find((c) => c.startsWith("__Host-orcie_dev="))!;
+    expect(dev).toMatch(/^__Host-orcie_dev=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=34560000; Secure$/);
+    for (const c of set) expect(c).not.toMatch(/domain=/i);
+    expect(set.every((c) => c.startsWith("__Host-"))).toBe(true);
   });
 });

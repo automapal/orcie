@@ -99,7 +99,7 @@ describe("C0: Google through the cloud", () => {
     expect((await get(cb)).headers.get("location")).toBe("/?signin=failed");
   });
 
-  it("the owner connects from Settings: two-step needed, the cloud's approval page returned, registered once approved", async () => {
+  it("the owner connects from Settings with no second-factor gate (D94), the cloud's approval page returned, registered once approved", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-c0-"));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true }); // real time: the two-step code is made from it
     const plain = await ownerSession(srv.url, dir, false);
@@ -108,8 +108,7 @@ describe("C0: Google through the cloud", () => {
     expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false, keyPrefix: expect.stringMatching(/^[A-Za-z0-9_-]{8}$/), nameState: "none", tunnel: "off" });
     // The key prefix is this instance's own key, as the cloud's approve page shows it, so the owner can compare the two.
     expect((await status(plain))["keyPrefix"]).toBe(loadPeerIdentity(dir).publicKey.toString("base64url").slice(0, 8));
-    expect((await post(plain)).status).toBe(403);
-    const owner = await ownerSession(srv.url, dir, true);
+    const owner = plain; // D94: no second-factor gate after sign-in
     const r = await post(owner);
     expect(r.status).toBe(200);
     expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\//);

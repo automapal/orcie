@@ -229,6 +229,42 @@ describe("Root", () => {
     expect(await screen.findByTestId("recovery-low")).toHaveTextContent("Only 2 recovery codes left");
     expect(screen.queryByTestId("twofa-setup")).toBeNull();
   });
+  it("D94: a member never sees the recovery-codes banner, even with a leftover enrolment", async () => {
+    const f = routedFetch({
+      "GET /api/session": () => json(sess({ role: "member", status: "approved", secondFactorRequired: false, secondFactorEnrolled: true, secondFactorPassed: true })),
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 1 }),
+      "GET /api/conversations": () => json({ conversations: [] }),
+      "GET /api/agents": () => json({ agents: [] }),
+    });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("sidebar-footer")).toBeInTheDocument();
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/api/2fa"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("recovery-low")).toBeNull();
+  });
+  it("D94: signing out with another held session reloads into it; with none, shows the signed-out page", async () => {
+    const assign = vi.fn();
+    const loc = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...loc, assign, href: loc.href, pathname: loc.pathname, search: loc.search } });
+    try {
+      for (const next of [{ slot: "owner", name: "Owner", role: "owner" }, null]) {
+        assign.mockClear();
+        const f = routedFetch({
+          "GET /api/session": () => json(sess({ role: "member", status: "approved" })),
+          "GET /api/conversations": () => json({ conversations: [] }),
+          "GET /api/agents": () => json({ agents: [] }),
+          "POST /api/session/logout": () => json({ next }),
+          "GET /api/auth/methods": () => json({ google: true }),
+        });
+        const { unmount } = render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+        fireEvent.click(await screen.findByTestId("tools-more"));
+        fireEvent.click(await screen.findByTestId("more-sign-out"));
+        if (next) await waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+        else { expect(await screen.findByTestId("signed-out")).toBeInTheDocument(); expect(assign).not.toHaveBeenCalled(); }
+        unmount();
+      }
+    } finally { Object.defineProperty(window, "location", { configurable: true, value: loc }); }
+  });
   it("signed out: shows the sign-in screen itself, without loading the app (bundle ruling)", async () => {
     const f = routedFetch({ "GET /api/session": () => json({ error: "unauthenticated" }, 401), "GET /api/auth/methods": () => json({ google: false }) });
     render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);

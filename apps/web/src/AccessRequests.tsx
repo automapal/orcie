@@ -12,7 +12,6 @@ export function accessErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 409) return "That request was already answered.";
     if (e.status === 404) return "That request no longer exists.";
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
     if (e.code === "bad_grants" || e.status === 400) return "Those choices weren't accepted. Check them and try again.";
   }
   return "That didn't work. Try again.";

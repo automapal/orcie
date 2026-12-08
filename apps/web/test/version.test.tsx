@@ -43,3 +43,14 @@ describe("version", () => {
     expect(screen.getByTestId("settings-version").textContent).toBe("Version unknown.");
   });
 });
+
+describe("Settings > Account: the cloud line on a phone", () => {
+  it("has one line-break chance before each dot, and the same words", () => {
+    const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []) } as unknown as Api;
+    render(<SettingsPage api={api} account={{ me: { email: "owner@example.com", role: "owner" }, cloud: { name: "demo-orcie.user.orcie.automapal.com", email: "owner@example.com" } }} onSignedOut={() => undefined} linkPending={false} />);
+    const line = screen.getByTestId("settings-cloud");
+    expect(line.textContent).toBe("Connected as demo-orcie.user.orcie.automapal.com with owner@example.com");
+    expect(line.querySelectorAll("wbr").length).toBe(line.textContent!.split(".").length - 1);
+    expect(line.querySelector("wbr")!.nextSibling?.textContent?.startsWith(".user")).toBe(true);
+  });
+});

@@ -33,6 +33,8 @@ test.describe("Settings: connect to the Automapal cloud", () => {
         const approve = page.getByTestId("cloud-approve");
         await expect(approve.or(page.getByTestId("cloud-connected"))).toBeVisible();
         if (await approve.count()) expect(await approve.getAttribute("href")).toMatch(/^https:\/\//);
+        // D94: the owner's one Google sign-in, stood in for by the test cloud; the cloud then registers the name at once.
+        expect((await srv.control("POST", "/api/test/cloud/connect", { sub: "111222333", email: "owner@example.com" })).status).toBe(200);
       }
       await expect(page.getByTestId("cloud-connected")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("cloud-connected")).toContainText("Connected");

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -231,6 +231,20 @@ describe("up, down, status", () => {
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme" });
     expect(w.logs).toContain("Cloud:     acme");
     expect(w.logs.map((l) => l.trim())).toContain(line);
+  });
+  it("status writes nothing: a bare data dir gains no new path (commander: it made credentials/default/provider/)", async () => {
+    const ops = await import("../src/cli/ops.js");
+    const tree = (dir: string): string[] => !existsSync(dir) ? [] : readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => `${join(e.parentPath, e.name)}${e.isDirectory() ? "/" : ""}`).sort();
+    const w = world();
+    expect(await ops.printStatus(w.deps)).toBe(1);
+    expect(existsSync(dataDir)).toBe(false);
+    await setup(w.deps, { fake: true }); await down(w.deps);
+    rmSync(join(dataDir, "credentials"), { recursive: true, force: true });
+    const before = tree(root);
+    w.logs.length = 0; await ops.printStatus(w.deps);
+    expect(w.logs.join("\n")).toMatch(/Providers: none signed in/);
+    expect(tree(root)).toEqual(before);
+    expect(existsSync(join(dataDir, "credentials"))).toBe(false);
   });
   it("up refuses when the port is taken by something else and when the server is not built; Claude signed out still starts (D59)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
@@ -495,6 +509,30 @@ describe("D48: two installs on one machine never touch each other", () => {
   it("each data folder gets its own namespace, the same one every time", () => {
     const a = namespaceFor("/x/one"), b = namespaceFor("/x/two");
     expect(a).toMatch(/^[0-9a-f]{12}$/); expect(a).not.toBe(b); expect(namespaceFor("/x/one")).toBe(a);
+  });
+  it("a data folder behind a symlink gets the same namespace before and after it exists (macOS: /var -> /private/var)", () => {
+    const real = mkdtempSync(join(tmpdir(), "orcie-ns-real-")), links = mkdtempSync(join(tmpdir(), "orcie-ns-link-"));
+    try {
+      const link = join(links, "home");
+      symlinkSync(real, link);
+      const data = join(link, "orcie", "data");
+      const before = namespaceFor(data);
+      mkdirSync(data, { recursive: true });
+      expect(namespaceFor(data)).toBe(before);
+      expect(before).toBe(namespaceFor(join(real, "orcie", "data")));
+    } finally { rmSync(real, { recursive: true, force: true }); rmSync(links, { recursive: true, force: true }); }
+  });
+  it("setup on a data folder behind a symlink records the namespace a later read computes (main's red on the Mac)", async () => {
+    const links = mkdtempSync(join(tmpdir(), "orcie-ns-link-"));
+    try {
+      symlinkSync(root, join(links, "root"));
+      dataDir = join(links, "root", ".data"); // not made yet: setup makes it
+      const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
+      expect(await setup(w.deps)).toBe(0);
+      const ns = readSettings(w.deps)!.dockerNamespace;
+      expect(ns).toBe(namespaceFor(dataDir));
+      expect(ns).toBe(namespaceFor(join(root, ".data")));
+    } finally { rmSync(links, { recursive: true, force: true }); }
   });
   it("setup records the namespace; up passes it, the build-tagged images and the browser image to the server", async () => {
     const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });

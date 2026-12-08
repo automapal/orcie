@@ -166,15 +166,14 @@ describe("browser routes (B3)", () => {
     expect(sc.s.calls).toEqual([]);
   });
 
-  it("controlling or watching needs 2FA set up and passed, even when the gate doesn't require it yet (QA on ca26f1b); state stays open", async () => {
+  it("D94: an owner session with no code set up controls the browser; no route asks for two-step after sign-in", async () => {
     const { sc, call } = await boot(true, false);
     await call("POST", "/api/agents", { name: "Cy", providerId: "fake", web: true, browser: true });
     expect((await call("GET", "/api/agents/cy/browser")).status).toBe(200);
-    for (const [m, p, b] of [["POST", "/take", {}], ["POST", "/release", {}], ["POST", "/type", { text: "x" }], ["POST", "/restart", {}], ["GET", "/screenshot", undefined]] as const) {
-      const r = await call(m, `/api/agents/cy/browser${p}`, b);
-      expect([p, r.status, (await r.json() as { code: string }).code]).toEqual([p, 403, "2fa_required"]);
-    }
-    expect(sc.s.calls.filter((c) => c !== "state")).toEqual([]);
+    const t = await call("POST", "/api/agents/cy/browser/take", {});
+    expect([t.status, ((await t.json()) as { holder: string }).holder]).toEqual([200, "owner"]);
+    expect((await call("POST", "/api/agents/cy/browser/type", { text: "x" })).status).toBe(200);
+    expect(sc.s.typed).toEqual([{ cmd: "type", text: "x" }]);
   });
 
   it("a sidecar's out-of-range since can't crash the server (QA on ca26f1b)", async () => {

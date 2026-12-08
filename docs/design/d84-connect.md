@@ -4,6 +4,20 @@ Status: design for review (automapal-backend-dev), per the lead's ruling: the in
 the owner by Google's `sub`. The cloud passes the token through and never vouches for who owns an instance. The name is
 part of the same flow (this replaces the separate Connect-with-name plan).
 
+## D94 changes (owner, 2026-12-07/08; built in the `d94-server` hash)
+
+- **No confirm screens.** Settings checks the name as the owner types (`GET /api/connect/name`, the cloud's public
+  `GET /api/v1/name-check`), and **Connect** (`POST /api/cloud/register {name}`, local owner session only) opens Google once.
+  The cloud registers the Orcie and the name on Google's return, with no approve page, for a request opened by its own
+  one-time link (`?t=`); the typed-code path (`/link`, D86) keeps its page.
+- **Stranger protection:** the nonce is made by, kept for and polled only by the local owner session that pressed Connect
+  (`GET /api/cloud` from that session runs the poll), used once, 10 minutes. The owner is bound with no confirm step, by
+  Google's `sub`, only from a token that passes every check below with that nonce; any failure deletes the registration again.
+  Audit `owner.linked` carries the email. Step 3 below and `GET/POST /api/cloud/connect*` are not built.
+- **Owner on a new device through the cloud:** `/signin` now gives Google the instance's flow nonce and the exchange returns
+  Google's token next to the assertion; the instance recognises the owner only through that token (same checks, this browser's
+  nonce). Members keep the pairwise `sub` from the assertion.
+
 ## What the owner does
 
 1. Settings → Automapal cloud, on the local address (owner session, two-step passed if set up): types the name

@@ -4,6 +4,8 @@
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
 import { checkName } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
+import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
+import type { GoogleKeys } from "./google-keys.js";
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const rawX = (k: KeyObject) => k.export({ format: "jwk" }).x as string;
@@ -56,8 +58,19 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  */
 export function createInProcessCloud(nowS: () => number) {
   const cloud = createTestCloud(nowS);
-  const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string }>();
-  const requests = new Map<string, { pk: string; challenge: string }>();
+  const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
+  const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
+  // D94: Google's stand-in. ID tokens are RS256 with this key, as Google signs them; the instance gets the key through `googleKeys`.
+  const google = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const googleKid = randomBytes(8).toString("hex");
+  const googleKeys: GoogleKeys = {
+    check: async (token, c) => verifyGoogleIdToken(token, { keys: new Map([[googleKid, google.publicKey]]), clientId: c.clientId, nonce: c.nonce, nowS: c.nowS }),
+    fetches: () => 0,
+  };
+  const idToken = (claims: Record<string, unknown>) => {
+    const head = b64u({ alg: "RS256", kid: googleKid, typ: "JWT" }), body = b64u(claims);
+    return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), google.privateKey).toString("base64url")}`;
+  };
   const instances = new Map<string, string>(); // instance id -> raw public key, once registered
   const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
@@ -75,13 +88,23 @@ export function createInProcessCloud(nowS: () => number) {
       if (typeof b.code === "string") codes.delete(b.code);
       // As the cloud does: the code's own instance, the nonce /signin was given, and an iat within 30 s.
       if (!c || c.exp < nowS() || b.nonce !== c.nonce || b.instance_id !== c.instanceId || typeof b.iat !== "number" || Math.abs(b.iat - nowS()) > 30) return new Response("", { status: 400 });
-      return Response.json({ assertion: c.assertion });
+      return Response.json({ assertion: c.assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
     }
     // Registration: the owner's approval is taken as given; the key proof is checked as the cloud does.
     if (u.pathname === "/api/v1/instances" && init?.method === "POST") {
-      let pk: unknown; try { const b = JSON.parse(String(init.body)) as { public_key?: unknown }; pk = b.public_key; state.lastRegister = b as Record<string, unknown>; } catch { pk = undefined; }
+      let b: Record<string, unknown> = {}; try { b = JSON.parse(String(init.body)) as Record<string, unknown>; state.lastRegister = b; } catch { /* below */ }
+      const pk = b["public_key"];
       if (typeof pk !== "string") return new Response("", { status: 400 });
       const id = randomBytes(9).toString("base64url"), challenge = randomBytes(32).toString("base64url");
+      // D84/D94: a signed register (as the cloud checks it: the instance key over the label and fields, iat within 5 minutes).
+      if (b["sig"] !== undefined) {
+        const { name, nonce, iat, sig } = b;
+        if (typeof name !== "string" || checkName(name) !== "ok" || typeof nonce !== "string" || nonce.length !== 43 || typeof iat !== "number" || Math.abs(iat - nowS()) > 300 || typeof sig !== "string") return Response.json({ error: "malformed" }, { status: 400 });
+        const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" });
+        if (!verify(null, Buffer.from(`orcie-d84-register\n${pk}\n${name}\n${nonce}\n${iat}`), key, Buffer.from(sig, "base64url"))) return Response.json({ error: "bad_request" }, { status: 400 });
+        requests.set(id, { pk, challenge, d94: { name, nonce } });
+        return Response.json({ request_id: id, challenge, user_code: "BCDF-GHJK", link_url: `${base}/link`, approve_url: `${base}/approve?t=${randomBytes(32).toString("base64url")}`, expires_in: 600, interval: 5 });
+      }
       requests.set(id, { pk, challenge });
       return Response.json({ request_id: id, challenge, approve_url: `${base}/approve/${id}` });
     }
@@ -92,6 +115,14 @@ export function createInProcessCloud(nowS: () => number) {
       if (!r || typeof sig !== "string") return new Response("", { status: 400 });
       const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
       if (!verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
+      if (r.d94) {
+        if (r.d94.taken) { requests.delete(m[1]!); return Response.json({ error: "name_taken" }, { status: 409 }); }
+        if (!r.d94.idToken) return Response.json({ status: "waiting" }, { status: 202 });
+        requests.delete(m[1]!);
+        instances.set("inst_test", r.pk);
+        names.set("inst_test", { name: r.d94.name, revoked: false });
+        return Response.json({ instance_id: "inst_test", name: r.d94.name, id_token: r.d94.idToken });
+      }
       requests.delete(m[1]!);
       instances.set("inst_test", r.pk);
       return Response.json({ instance_id: "inst_test" });
@@ -108,6 +139,15 @@ export function createInProcessCloud(nowS: () => number) {
       nonces.add(b["nonce"]);
       return b;
     };
+    // D94: the Connect screen's check, answered as the cloud does (taken, reserved or invalid; this instance's own name is free).
+    if (u.pathname === "/api/v1/name-check" && (init?.method ?? "GET") === "GET") {
+      const name = u.searchParams.get("name") ?? "", key = u.searchParams.get("key") ?? "";
+      const c = checkName(name);
+      if (c !== "ok") return Response.json({ name, available: false, reason: c === "name_reserved" ? "reserved" : "invalid" });
+      const owner = [...names].find(([, v]) => v.name === name);
+      if (owner && instances.get(owner[0]) !== key) return Response.json({ name, available: false, reason: "taken" });
+      return Response.json({ name, available: true });
+    }
     if (u.pathname === "/api/v1/names" && init?.method === "POST") {
       const b = signedBody();
       if (!b) return new Response("", { status: 404 });
@@ -169,12 +209,28 @@ export function createInProcessCloud(nowS: () => number) {
       revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
       /** Another instance already holds `name`, so a claim for it is refused as taken. */
       take(name: string) { names.set("inst_other", { name, revoked: false }); },
+      /**
+       * D94: the owner's Google sign-in for the Connect in flight: the cloud registers it at once and holds Google's ID token
+       * (with the instance's nonce unless `over` replaces a claim). `taken`: the name went to someone else first.
+       */
+      approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean {
+        const r = [...requests.values()].reverse().find((x) => x.d94 && !x.d94.idToken && !x.d94.taken);
+        if (!r?.d94) return false;
+        if (p.taken) { r.d94.taken = true; return true; }
+        const t = nowS();
+        r.d94.idToken = idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, azp: GOOGLE_CLIENT_ID, sub: p.sub, email: p.email, email_verified: p.verified ?? true, nonce: r.d94.nonce, iat: t, exp: t + 3600, name: p.email.split("@")[0], ...p.over });
+        return true;
+      },
       /** The body of the last register request (what the instance sent the cloud). */
       lastRegister(): Record<string, unknown> | undefined { return state.lastRegister; },
     },
-    authorize(p: Parameters<TestCloud["assertion"]>[0]): string {
+    googleKeys,
+    /** `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it. */
+    authorize(p: Parameters<TestCloud["assertion"]>[0], google?: { sub: string; over?: Record<string, unknown> }): string {
       const code = randomBytes(18).toString("base64url");
-      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId });
+      const t = nowS();
+      const tok = google ? idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: google.sub, email: p.email, email_verified: true, nonce: p.nonce, iat: t, exp: t + 3600, ...google.over }) : undefined;
+      codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId, ...(tok ? { idToken: tok } : {}) });
       return code;
     },
   };

@@ -476,3 +476,36 @@ describe("the first name, approved with the registration (D84 fix 2, QA's four c
     expect(s.ok && w.registry.pending(s.requestId)).toEqual({ fingerprint: expect.any(String), name: "alice" });
   });
 });
+
+describe("D94: name availability for the Connect screen", () => {
+  const own = (w: ReturnType<typeof world>, i: Inst, name: string) => { const c = claim(w, i, name); expect(w.names.approve(rid(c), "o1")).toMatchObject({ ok: true }); };
+  it("free, taken, held, reserved and invalid; an instance's own name and hold count as free for its own key only", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
+    expect(w.names.availability("alice")).toEqual({ available: true });
+    own(w, i, "alice");
+    expect(w.names.availability("alice")).toEqual({ available: false, reason: "taken" });
+    expect(w.names.availability("alice", j.x)).toEqual({ available: false, reason: "taken" });
+    expect(w.names.availability("alice", i.x)).toEqual({ available: true });
+    expect(w.names.release(i.id)).toBe("alice");
+    expect(w.names.availability("alice")).toEqual({ available: false, reason: "held" });
+    expect(w.names.availability("alice", j.x)).toEqual({ available: false, reason: "held" });
+    expect(w.names.availability("alice", i.x)).toEqual({ available: true });
+    expect(w.names.availability("admin")).toEqual({ available: false, reason: "reserved" });
+    for (const bad of ["a", "Bad_Name", "ab--cd", "x".repeat(40)]) expect(w.names.availability(bad)).toEqual({ available: false, reason: "invalid" });
+  });
+
+  it("GET /api/v1/name-check answers without a signature and never says whose name it is", async () => {
+    const w = world(); const i = w.enroll("o1"); own(w, i, "alice");
+    const { server } = createCloudServer({ store: makeCloud().store, registry: w.registry, names: w.names, nowMs: () => clock.s * 1000 });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const get = async (q: string) => { const r = await fetch(`${base}/api/v1/name-check?${q}`); return [r.status, await r.json()]; };
+      expect(await get("name=alice")).toEqual([200, { name: "alice", available: false, reason: "taken" }]);
+      expect(await get(`name=alice&key=${i.x}`)).toEqual([200, { name: "alice", available: true }]);
+      expect(await get("name=bobby")).toEqual([200, { name: "bobby", available: true }]);
+      expect(await get("name=x&key=short")).toEqual([400, { error: "malformed" }]);
+      expect((await fetch(`${base}/api/v1/name-check?name=alice`, { method: "POST" })).status).toBe(405);
+    } finally { server.close(); }
+  });
+});

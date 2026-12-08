@@ -14,7 +14,6 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
     if (e.code === "invite_exists") return "There's already an open invite for that email.";
     if (e.code === "bad_email") return "That email address isn't one we can invite.";
     if (e.code === "bad_grants") return "Those choices weren't accepted. Check them and try again.";
-    if (e.code === "2fa_required") return "Confirm with your two-factor code first.";
     if (e.code === "invite_used") return "That invite was already used, so there is nothing to revoke.";
     if (e.status === 404) return "That invite no longer exists.";
   }

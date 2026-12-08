@@ -573,6 +573,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .more-menu { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; padding: 4px; border-radius: 10px; background: var(--side, #fff); border: 1px solid var(--side-soft); box-shadow: 0 8px 28px rgb(0 0 0 / 30%); }
 .more-menu > button { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--side-title); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .more-menu > button:hover, .more-menu > button:focus-visible { background: var(--side-soft); outline: none; }
+.more-menu > a.more-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--side-title); font-size: 15px; text-decoration: none; }
+.more-menu > a.more-link:hover, .more-menu > a.more-link:focus-visible { background: var(--side-soft); outline: none; }
+.more-menu > .more-note { margin: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.more-menu > button:disabled { opacity: .6; cursor: default; }
 .more-menu > button.attention::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e01e5a; margin-left: auto; }
 .more-menu .themes-grid { padding: 4px 12px 8px; }
 /* U5 message box, adapted from the earlier Orcie composer (D38): a rounded box, the text on top, a tool bar below. */
@@ -719,6 +723,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-meta { color: var(--muted); font-size: 12px; }
 .req-urgent { color: #e01e5a; font-weight: 600; }
 .req-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* D94 notices: one card gap between lines, no paragraph margins (they would add a band on the this-device card). */
+.notice-card .req-meta { margin: 0; }
 .req-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .req-action { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .req-action code { display: block; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1030,6 +1036,8 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .sidebar .account-btn { margin-left: auto; }
 .sidebar .account-btn .ic:last-child { width: 12px; height: 12px; opacity: .7; }
 .more-heading { padding: 8px 12px 6px; font-size: 12px; font-weight: 600; color: var(--side-muted); }
+.more-who { padding: 8px 12px 6px; font-size: 12px; color: var(--side-muted); overflow-wrap: anywhere; }
+.account-lines p { overflow-wrap: anywhere; margin: 4px 0; }
 .more-menu .themes-name { padding: 0 12px 8px; margin: 0; color: var(--side-muted); }
 @media (max-width: 640px) {
   .sidebar .nav-row { min-height: 44px; }
@@ -1316,6 +1324,7 @@ select:disabled { opacity: .55; cursor: default; }
 .cloud-name { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
 .cloud-name label { font-weight: 600; }
 .cloud-name p { margin: 0; overflow-wrap: anywhere; }
+.cloud-name p.error { color: var(--bad, #c0392b); }
 .cloud-address { overflow-wrap: anywhere; }
 .to-cloud { display: inline-block; margin-top: 8px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--accent); font: inherit; cursor: pointer; }
 @media (max-width: 700px) { .to-cloud { min-height: 44px; } }

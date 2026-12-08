@@ -14,8 +14,6 @@ export interface BrowserPanelProps {
   /** The latest state from the owner stream's `browser` event, if any. */
   streamState?: BrowserState | undefined;
   /** Two-step sign-in is on: the server refuses the live view, screenshots and control without it. */
-  twoFactorOk: boolean;
-  onSetUpTwoFactor?: (() => void) | undefined;
   onClose: () => void;
   onSignedOut: () => void;
   liveDeps?: LiveDeps;
@@ -72,7 +70,6 @@ function errorText(e: unknown, name: string): string {
     if (e.code === "browser_down") return `${name}'s browser isn't answering. Try again, or restart it.`;
     if (e.code === "browser_busy") return `${name}'s browser is running but isn't answering. It's left alone; this panel tries again by itself.`;
     if (e.code === "not_holding") return "Take control first.";
-    if (e.code === "2fa_required") return "Turn on two-step sign-in to control the browser.";
   }
   return "That didn't work. Try again.";
 }
@@ -86,7 +83,7 @@ function downOf(e: unknown): "off" | "down" | "busy" | undefined {
 /** How often a panel whose browser is down tries again. */
 export const DOWN_RETRY_MS = 15_000;
 
-export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk, onSetUpTwoFactor, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs }: BrowserPanelProps) {
+export function BrowserPanel({ api, agentId, agentName, streamState, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs }: BrowserPanelProps) {
   const [view, setView] = useState<BrowserView | undefined>();
   const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
   const [attempt, setAttempt] = useState(0); // bump to reconnect
@@ -119,7 +116,6 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
   useEffect(() => { setDown(undefined); setError(undefined); }, [agentId]);
 
   useEffect(() => {
-    if (!twoFactorOk) return;
     let alive = true;
     api.browserView(agentId).then((v) => {
       if (!alive) return;
@@ -131,21 +127,21 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       fail(e);
     });
     return () => { alive = false; };
-  }, [api, agentId, twoFactorOk, fail, check, attempt]);
+  }, [api, agentId, fail, check, attempt]);
 
   // The live view: one per open panel; reconnects on `attempt`.
   useEffect(() => {
-    if (!twoFactorOk || ended || !target.current) return;
+    if (ended || !target.current) return;
     const h = startLive(target.current, Api.browserLivePath(agentId), false, setLive, liveDeps, api.publicAddress === true);
     handle.current = h;
     return () => { h.stop(); if (handle.current === h) handle.current = undefined; };
-  }, [agentId, twoFactorOk, ended, attempt, liveDeps]);
+  }, [agentId, ended, attempt, liveDeps]);
 
   // Input goes out only while the owner holds control (the server enforces it too).
   useEffect(() => { handle.current?.setHolding(owner); }, [owner, live.kind]);
 
   // Screenshot fallback: a fresh same-origin image every few seconds (no blob or data URLs).
-  const shots = live.kind === "shots" && !ended && twoFactorOk;
+  const shots = live.kind === "shots" && !ended;
   useEffect(() => {
     if (!shots) return;
     // While the browser is down, ask less often (QA on e556a9e); the next good answer brings the normal pace back.
@@ -256,8 +252,8 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
 
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
   // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
-  const holderText = !twoFactorOk ? "Needs two-step sign-in" : down === "off" ? "Browser is off" : down === "busy" ? "Browser isn't answering" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
-  const mode = !twoFactorOk || down ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
+  const holderText = down === "off" ? "Browser is off" : down === "busy" ? "Browser isn't answering" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
+  const mode = down ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
 
   if (ended) {
     return (
@@ -278,19 +274,14 @@ export function BrowserPanel({ api, agentId, agentName, streamState, twoFactorOk
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
         <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
-        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running || !twoFactorOk ? "" : "Starting…")}</span>
-        <span className={`bp-mode mode-${twoFactorOk && !down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
-        {down === "down" && twoFactorOk ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>Restart</button> : null}
+        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : "Starting…")}</span>
+        <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
+        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>Restart</button> : null}
         <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
         <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
       </header>
-      {!twoFactorOk ? (
-        <p className="bp-msg" data-testid="browser-error">
-          Turn on two-step sign-in to watch and control {agentName}'s browser.{" "}
-          {onSetUpTwoFactor ? <button type="button" className="link" onClick={onSetUpTwoFactor}>Set up two-step sign-in</button> : null}
-        </p>
-      ) : (
+      {(
         <>
           {state?.helpPending && !owner ? (
             <div className="bp-help" data-testid="browser-help" role="alert">

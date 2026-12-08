@@ -23,6 +23,9 @@ export interface CloudStore {
   /** Disconnect: the instance id whose registration the cloud has not yet confirmed deleted. Survives a restart. */
   pendingDelete(): string | undefined;
   setPendingDelete(instanceId: string | undefined): void;
+  /** D94: the Google account this Orcie was connected with (shown to the owner only). Cleared on disconnect. */
+  accountEmail(): string | undefined;
+  setAccountEmail(email: string | undefined): void;
 }
 
 /** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
@@ -78,6 +81,8 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     setNameState(n) { put("c1_name", JSON.stringify(n)); },
     pendingDelete() { const v = get("pending_delete"); return v !== undefined && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : undefined; },
     setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
+    accountEmail: () => get("account_email"),
+    setAccountEmail(e) { if (e === undefined) del("account_email"); else put("account_email", e); },
     close: () => db.close(),
   };
 }

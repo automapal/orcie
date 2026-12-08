@@ -19,6 +19,7 @@
 - The secret is encrypted at rest with a key held outside the database: a randomly generated key file created on first start (owner-only permissions, outside the data and repository folders), overridable by an environment variable; an OS keystore may be added later. The same file holds the server secret; recovery codes stored only as keyed hashes. Neither appears in logs.
 - Lost phone: a local command on the machine resets 2FA (signs the owner out everywhere, audited).
 - Several devices can be signed in at once; passing 2FA ends only the owner's other sessions that have not passed it.
+- **D94: asked once, at sign-in.** The owner's code is asked only at sign-in (Google, then the code); members and viewers sign in with Google only. After sign-in no action asks again: there is no per-route second-factor gate and no re-auth. Instead every sensitive action (room granted, posting allowed, person approved, invite created, pairing approved, vault used, room made shareable, room shared with another Orcie) writes an audit row, and when it comes from a session made in the last 24 hours on a device that never signed in before (a random id in a long-lived HttpOnly cookie, known per person, never an IP address; the install's first device counts as known only when it signs in on 127.0.0.1; a headless install's first sign-in through the public address is new) it also raises the owner's Needs-you notice `access.unusual_device` (`GET /api/notices`); owner only, members and viewers get 404; dismissing an unknown or dismissed one is 404). Through the cloud, the owner is recognised or bound (also by `ORCIE_OWNER_EMAIL`) only from Google's own ID token checked on the instance, never from the cloud's assertion. Connect from a local owner session may re-bind an owner held by a pairwise `cloud:` sub to Google's sub, audited as `owner.rebound` with the old sub's kind only. A notice carries `action`, `device` (a User-Agent label, shown only, never decided on), `deviceId` (the acting session's id in `GET /api/sessions`, for "Sign out" on it), and `room` with `roomId` and `person` when named; room and person names are stripped of control and bidi characters and capped at 80.
 
 ## 3. Roles and grants
 | Role | Reads | Posts | Never |
@@ -34,7 +35,7 @@
 ## 4. Request protection
 - Host and Origin checks (rebinding and cross-site protection), a per-session anti-forgery token on every write from a browser, JSON-only bodies, strict content-type, no CORS headers ever, security headers (CSP, no-sniff, no-referrer, frame protection, HSTS on the public name only).
 - The local service token (for the operator's CLI) is accepted only from a loopback socket with a local Host and no proxy headers.
-- Unknown routes are owner-only (default deny). All owner writes require an owner session that passed 2FA.
+- Unknown routes are owner-only (default deny). All owner writes require an owner session that passed sign-in (and the owner's code wherever it is required), plus the session's anti-forgery token (D94: pinned by a test over every write route).
 
 ## 5. Messages from members and taint (prompt-injection boundary)
 - A member's message is stored with the real sender stamped by the platform. Body fields naming the sender, taint or extras are rejected (400). Members: text only, 1 to 8000 characters, 20 per minute and 200 per hour, counted durably.

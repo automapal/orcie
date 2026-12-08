@@ -138,7 +138,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -469,6 +469,8 @@ export interface JournalMessage {
 export interface MemoryStore {
   /** Conversations the agent takes part in: its own DM and the rooms it is a member of. */
   conversationIds(agentId: string): string[];
+  /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
+  dmOf(agentId: string): string | undefined;
   notes(agentId: string): string;
   /** When the notes last changed (ISO), if ever. */
   notesUpdatedAt(agentId: string): string | undefined;

@@ -92,12 +92,12 @@ describe("C4 routes", () => {
     expect((await a.call("POST", `/api/conversations/${rid}/mirror/leave`, { now: true })).status).toBe(400);
   });
 
-  it("an owner without 2FA is refused (403 2fa_required), and a request without the CSRF token is refused", async () => {
+  it("D94: an owner with no code set up is not asked for two-step; a request without the CSRF token is refused", async () => {
     const a = await instance("Alpha", false);
     const rid = await room(a);
     const r = await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: "peer_x" });
-    expect(r.status).toBe(403);
-    expect((await j(r)).code).toBe("2fa_required");
+    expect(r.status).not.toBe(403);
+    expect((await j(r)).code).not.toBe("2fa_required");
     const b = await instance("Beta");
     const rb = await room(b);
     const noCsrf = await b.call("POST", `/api/conversations/${rb}/peers`, { peerId: "peer_x" }, { "x-csrf-token": "" });

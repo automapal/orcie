@@ -25,7 +25,7 @@ function setup(o: Partial<BrowserPanelProps> = {}, first: BrowserView = view(), 
   };
   if (firstFails) api.browserView.mockRejectedValueOnce(firstFails);
   const onClose = vi.fn();
-  const r = render(<BrowserPanel api={api} agentId="a_1" agentName="Ada" twoFactorOk onClose={onClose} onSignedOut={() => undefined} quietMs={50}
+  const r = render(<BrowserPanel api={api} agentId="a_1" agentName="Ada" onClose={onClose} onSignedOut={() => undefined} quietMs={50}
     liveDeps={LIVE} {...o} />);
   return { api, log, onClose, r };
 }
@@ -67,7 +67,7 @@ describe("BrowserPanel (B3)", () => {
     const { r, api } = setup({}, view({ holder: "owner" }));
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("You have control"));
     const st: BrowserState = { active: true, holder: "agent", since: "2026-12-05T10:05:00.000Z", helpPending: false, session: 1 };
-    r.rerender(<BrowserPanel api={api} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} streamState={st} liveDeps={LIVE} />);
+    r.rerender(<BrowserPanel api={api} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} streamState={st} liveDeps={LIVE} />);
     expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control");
     expect(screen.queryByTestId("browser-type")).toBeNull();
   });
@@ -88,16 +88,11 @@ describe("BrowserPanel (B3)", () => {
     await waitFor(() => expect(log).toEqual(["restart"]));
   });
 
-  it("without two-step sign-in it asks for it and calls nothing", () => {
-    const onSetUp = vi.fn();
-    const { api } = setup({ twoFactorOk: false, onSetUpTwoFactor: onSetUp });
-    expect(screen.getByTestId("browser-error").textContent).toContain("Turn on two-step sign-in");
-    expect(api.browserView).not.toHaveBeenCalled();
-    expect(screen.queryByTestId("browser-live")).toBeNull();
-    // It says what's wrong, never "Connecting" (commander on #116).
-    expect(screen.getByTestId("browser-holder")).toHaveTextContent("Needs two-step sign-in");
-    expect(screen.getByTestId("browser-mode")).toHaveTextContent("Off");
-    expect(screen.getByTestId("browser-panel").textContent).not.toMatch(/Connecting|Starting/);
+  it("D94: no second-factor gate after sign-in; it connects at once and a stray 2fa_required isn't worded as one", () => {
+    const { api } = setup({});
+    expect(api.browserView).toHaveBeenCalled();
+    expect(screen.queryByTestId("browser-error")).toBeNull();
+    expect(screen.getByTestId("browser-panel").textContent).not.toMatch(/two-step|two-factor/i);
   });
 
   it("an error from the server reads as a sentence", async () => {
@@ -195,7 +190,7 @@ describe("BrowserPanel (B3)", () => {
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
     let answer: (v: BrowserView) => void = () => undefined;
     api.browserView.mockImplementationOnce(() => new Promise<BrowserView>((res) => { answer = res; }));
-    r.rerender(<BrowserPanel api={api} agentId="a_2" agentName="Bo" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} quietMs={50} liveDeps={LIVE} />);
+    r.rerender(<BrowserPanel api={api} agentId="a_2" agentName="Bo" onClose={() => undefined} onSignedOut={() => undefined} quietMs={50} liveDeps={LIVE} />);
     expect(screen.getByTestId("browser-holder").textContent).not.toBe("Browser not running");
     expect(screen.queryByTestId("browser-head-restart")).toBeNull();
     expect(screen.queryByTestId("browser-error")).toBeNull();
@@ -263,7 +258,7 @@ describe("BrowserPanel hand-back failure (QA on #64)", () => {
       browserTake: vi.fn(), browserRestart: vi.fn(), browserType: vi.fn(),
       browserRelease: vi.fn(async () => { throw new ApiError(503, "browser_down"); }),
     };
-    render(<BrowserPanel api={api as never} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} liveDeps={live} />);
+    render(<BrowserPanel api={api as never} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} liveDeps={live} />);
     await waitFor(() => expect(screen.getByTestId("browser-release")).toBeEnabled());
     await waitFor(() => expect(rfb.viewOnly).toBe(false));
     channel!.send(Uint8Array.from([..."RFB 003.008\n"].map((c) => c.charCodeAt(0)).concat([1, 1])));
@@ -351,7 +346,7 @@ describe("BrowserPanel picture in picture: size and memory", () => {
     vi.resetModules();
     window.localStorage.setItem("orcie.browserPip", JSON.stringify({ right: 40, bottom: 120, width: 520 }));
     const fresh = await import("../src/browser/BrowserPanel");
-    render(<fresh.BrowserPanel api={{ browserView: vi.fn(async () => view()) } as never} agentId="a_1" agentName="Ada" twoFactorOk onClose={() => undefined} onSignedOut={() => undefined} liveDeps={LIVE} />);
+    render(<fresh.BrowserPanel api={{ browserView: vi.fn(async () => view()) } as never} agentId="a_1" agentName="Ada" onClose={() => undefined} onSignedOut={() => undefined} liveDeps={LIVE} />);
     const panel = await screen.findByTestId("browser-panel");
     expect([panel.style.right, panel.style.bottom, panel.style.width]).toEqual(["40px", "120px", "520px"]);
     vi.resetModules();
