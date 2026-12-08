@@ -89,6 +89,7 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
     render(<InviteSection api={api} publicAddress={false} pollMs={0} onPaired={onPaired} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("invite-not-accepted")).toHaveTextContent("ann: Not accepted");
     expect(screen.getByTestId("invite-out-failed")).toHaveTextContent(`bob: ${INVITE_TEXT.failedSender}`);
+    expect(screen.getByTestId("invite-out-failed")).toHaveTextContent("bob: this pairing didn't work. Invite them again if you still want to connect.");
     expect(screen.getAllByTestId("invite-out")).toHaveLength(2);
     expect(screen.queryByTestId("invite-cancel")).toBeNull();
     await waitFor(() => expect(onPaired).toHaveBeenCalled());
@@ -155,6 +156,7 @@ describe("D98 invites: the receiver (Needs you)", () => {
     render(<IncomingInvites api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("invite-confirming")).toHaveTextContent("Waiting for ann to finish pairing.");
     expect(screen.getByTestId("invite-in-failed")).toHaveTextContent(`bob: ${INVITE_TEXT.failedReceiver}`);
+    expect(screen.getByTestId("invite-in-failed")).toHaveTextContent("bob: this pairing didn't work. Ask them to invite you again.");
     expect(screen.getAllByTestId("invite-in")).toHaveLength(2);
     expect(screen.queryByTestId("invite-accept")).toBeNull();
     expect(screen.getByTestId("invite-confirming").closest("li")!.querySelectorAll("button")).toHaveLength(0);

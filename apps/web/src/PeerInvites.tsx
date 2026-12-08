@@ -17,8 +17,8 @@ export const INVITE_TEXT = {
   publicAddress: "On your public address the cloud could change this code. It's a real check only when both of you read it at 127.0.0.1.",
   confirming: (name: string) => `Waiting for ${name} to finish pairing.`,
   notAccepted: "Not accepted",
-  failedSender: "This pairing didn't work. Invite them again if you still want to connect.",
-  failedReceiver: "This pairing didn't work. Ask them to invite you again.",
+  failedSender: "this pairing didn't work. Invite them again if you still want to connect.",
+  failedReceiver: "this pairing didn't work. Ask them to invite you again.",
   ended: "This invite is no longer open.",
   blocked: "You can't invite this name right now.",
 } as const;
