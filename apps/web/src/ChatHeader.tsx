@@ -5,6 +5,7 @@ import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
+import { TRUST_TEXT } from "./RoomControls";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -104,6 +105,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
         </p>
+        {isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
