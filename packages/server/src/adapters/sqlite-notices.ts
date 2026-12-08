@@ -1,0 +1,43 @@
+// D94: the owner's security notices (Needs you): today only `access.unusual_device`. Plain rows; the payload is stored as JSON
+// and only fixed fields come back out.
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { SensitiveAction } from "../domain/sensitive.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+export interface Notice { readonly id: number; readonly type: "access.unusual_device"; readonly action: SensitiveAction; readonly room?: string; readonly person?: string; readonly device: string; readonly createdAt: string }
+export interface NoticeStore {
+  add(n: Omit<Notice, "id" | "createdAt">, at: Date): Notice;
+  /** Open ones, newest first (at most 200). */
+  open(): Notice[];
+  /** False when there is no such open notice. */
+  dismiss(id: number): boolean;
+  close(): void;
+}
+
+export function openSqliteNotices(dataDir: string, workspaceId: string): NoticeStore {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL,
+      created TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0);
+  `);
+  const view = (r: { id: number; type: string; payload: string; created: string }): Notice => {
+    const p = JSON.parse(r.payload) as Record<string, unknown>;
+    return { id: Number(r.id), type: "access.unusual_device", action: p["action"] as SensitiveAction, ...(typeof p["room"] === "string" ? { room: p["room"] } : {}), ...(typeof p["person"] === "string" ? { person: p["person"] } : {}), device: String(p["device"] ?? ""), createdAt: r.created };
+  };
+  return {
+    add(n, at) {
+      const payload = JSON.stringify({ action: n.action, ...(n.room !== undefined ? { room: n.room } : {}), ...(n.person !== undefined ? { person: n.person } : {}), device: n.device });
+      const r = db.prepare("INSERT INTO notices (workspace_id, type, payload, created) VALUES (?,?,?,?)").run(workspaceId, n.type, payload, at.toISOString());
+      return view({ id: Number(r.lastInsertRowid), type: n.type, payload, created: at.toISOString() });
+    },
+    open: () => (db.prepare("SELECT id, type, payload, created FROM notices WHERE workspace_id=? AND dismissed=0 ORDER BY id DESC LIMIT 200").all(workspaceId) as Array<{ id: number; type: string; payload: string; created: string }>).map(view),
+    dismiss: (id) => Number(db.prepare("UPDATE notices SET dismissed=1 WHERE workspace_id=? AND id=? AND dismissed=0").run(workspaceId, id).changes) === 1,
+    close: () => db.close(),
+  };
+}

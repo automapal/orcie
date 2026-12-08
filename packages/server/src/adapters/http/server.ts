@@ -29,7 +29,9 @@ import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
-import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
+import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
+import { openSqliteNotices } from "../sqlite-notices.js";
+import { deviceLabel, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
@@ -721,6 +723,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // D78 part (b): who may ask, how many wait, how long a request or a denial lasts.
   const REQUEST_CAP = 20, REQUEST_TTL_MS = 14 * 86_400_000, DENY_MS = 7 * 86_400_000, SIGNUPS_PER_HOUR = 5;
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
+  const notices = openSqliteNotices(opts.dataDir, workspaceId);
+  /**
+   * D94: the one place every sensitive action reports to. Always an audit row; and a Needs-you notice when the session it comes
+   * from was made in the last 24 hours on a device that had never signed in before (lead's rule, never by IP address).
+   */
+  const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean }, action: SensitiveAction, what: { room?: string; person?: string } = {}) => {
+    const unusual = unusualDevice(s, clock.now().getTime());
+    audit.record({ kind: "access.sensitive", detail: `${action}${what.room ? ` room ${what.room}` : ""}${what.person ? ` person ${what.person}` : ""}${unusual ? " (new device)" : ""}` }, clock.now());
+    if (!unusual) return;
+    notices.add({ type: "access.unusual_device", action, ...(what.room !== undefined ? { room: what.room } : {}), ...(what.person !== undefined ? { person: what.person } : {}), device: s.device || "unknown device" }, clock.now());
+    store.publishEvent({ type: "notices", open: notices.open().length });
+  };
+  /** The room's title for a notice (never its id when it has a name). */
+  const roomTitle = (id: string) => store.conversation(id)?.title ?? id;
+  /** Reports what a change to one person's access opens up, through recordSensitive. */
+  const reportWidening = (s: Parameters<typeof recordSensitive>[0], person: { displayName: string }, before: { state: string; canSend: boolean; rooms: readonly string[] }, after: { state: string; canSend: boolean; rooms: readonly string[] }) => {
+    for (const w of widensAccess(before, after)) recordSensitive(s, w.action, { person: person.displayName, ...(w.room ? { room: roomTitle(w.room) } : {}) });
+  };
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
@@ -1127,9 +1147,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** A new cookie and CSRF token for this browser; the old cookie stops working (spec 04 section 2). */
   const rotate = (req: IncomingMessage, res: ServerResponse, oldKey: string, passed: boolean, personId: string = OWNER_ID) => {
+    const old = sessions.get(oldKey);
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
-    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId);
+    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}) } : undefined);
     res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
@@ -1294,9 +1315,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /** C1 (QA): a sign-in is stamped with the Host it was made on (the public name, or "" for the local address) and works only there. */
-  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID) => {
+  /**
+   * Adds a sign-in. D94: it also notes which device it comes from (the device cookie, made here when the browser has none) and
+   * whether that device had signed in before. Returns the device cookie to set when a new one was made. `carry`: a session that
+   * replaces another one in the same browser (the owner's code step) keeps the first one's device and time.
+   */
+  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean }): string | undefined => {
     const now = clock.now().getTime();
-    sessions.add(hash(sid), { csrf, created: now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "" }, MAX_SESSIONS);
+    let devCookie: string | undefined;
+    let device = carry?.device, deviceNew = carry?.deviceNew;
+    if (!carry) {
+      let dev = readCookie(req.headers.cookie, deviceCookieName(isPub(req)));
+      if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: isPub(req), value: dev }); }
+      deviceNew = !sessions.knownDevice(hash(dev), now);
+      device = deviceLabel(req.headers["user-agent"]);
+    }
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
   const liveViews = new Map<string, { ws: WsConn; stop: () => void; agentId: string; releaseKeys: () => void }>();
@@ -1443,8 +1478,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
-          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
         case "GET /api/fleet": {
@@ -1496,9 +1531,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           publicSignInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
           audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
-          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
         case "POST /api/test/peers/reconnect": {
@@ -1621,8 +1656,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             personId = found.id;
           }
           const token = randomBytes(32).toString("base64url");
-          addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
-          res.setHeader("Set-Cookie", `${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`);
+          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
+          res.setHeader("Set-Cookie", [`${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           return send(res, 200, { ok: true });
         }
         case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
@@ -1755,9 +1790,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
-          return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`]);
+          return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
         }
         case "POST /api/auth/google/link/complete": {
           req.resume();
@@ -1821,6 +1856,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
           people.setAccess(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
           const p = people.get(person.id)!;
@@ -1854,6 +1890,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const made = invites.create(email, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds }, clock.now());
           if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
           audit.record({ kind: "invite.created", detail: `${made.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          recordSensitive(session!, "invite_created");
           const { grants: _g, ...pub } = made;
           return send(res, 201, pub);
         }
@@ -1883,7 +1920,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const known = new Set(store.agents().map((a) => a.id));
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
+          const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
           people.setAccess(person.id, { role, canSend: can, rooms, agents: agentIds });
+          reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
@@ -1897,6 +1936,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
           people.setState(person.id, b["state"], clock.now());
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
+          { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
@@ -1982,6 +2022,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const r = await c1ClaimName(name);
           if (!r.ok) return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
           return send(res, 200, { approveUrl: r.approveUrl });
+        }
+        case "GET /api/notices": return send(res, 200, { notices: notices.open() });
+        case "POST /api/notices/:id/dismiss": {
+          req.resume();
+          const n = /^[0-9]{1,15}$/.test(id ?? "") ? Number(id) : NaN;
+          if (!Number.isSafeInteger(n) || !notices.dismiss(n)) return send(res, 404, { error: "not_found" });
+          store.publishEvent({ type: "notices", open: notices.open().length });
+          return send(res, 204);
         }
         case "GET /api/connect/name": {
           // D94: the inline check on the Connect screen. The format is checked here first, so only a well-formed name goes out;
@@ -2649,6 +2697,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             return send(res, 400, { error: isConfirm ? "send {fingerprint}" : "send {}", code: "bad_body" });
           }
           const r = isConfirm ? await peers!.confirm(id!, b["fingerprint"] as string) : await peers!.reject(id!);
+          if (r.ok && isConfirm) recordSensitive(session!, "pairing_approved");
           return r.ok ? send(res, 200, { peer: await peers!.view(r.value) }) : send(res, r.status, { error: r.error, code: r.code });
         }
         case "DELETE /api/peers/:id": {
@@ -3132,6 +3181,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (key.endsWith("/peers")) {
               const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
               r = roomHost.share(id!, b.peerId);
+              if (r.ok) recordSensitive(session!, "peer_added", { room: roomTitle(id!) });
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
               r = roomGuest.addAgent(id!, b.agentId);
@@ -3178,6 +3228,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!p.ok) return bad(p.code);
                 const e = v.create(p.value);
                 audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
+                recordSensitive(session!, "vault_used");
                 return send(res, 201, e);
               }
               case "PATCH /api/vault/:id": {
@@ -3187,12 +3238,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!p.ok) return bad(p.code);
                 const e = v.update(vid, p.value);
                 audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
+                recordSensitive(session!, "vault_used");
                 return send(res, 200, e);
               }
               case "DELETE /api/vault/:id": {
                 req.resume();
                 v.remove(vid);
                 audit.record({ kind: "vault.removed", detail: vid }, clock.now());
+                recordSensitive(session!, "vault_used");
                 res.writeHead(204).end();
                 return;
               }
@@ -3220,6 +3273,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
+                recordSensitive(session!, "vault_used");
                 return send(res, 200, e);
               }
             }
@@ -3629,7 +3683,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close();
+      reminders.close(); tasks.close(); notices.close();
       requests.close();
       control.close();
       activity.close();

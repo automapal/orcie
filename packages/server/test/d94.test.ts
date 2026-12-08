@@ -295,7 +295,7 @@ describe("D94: on a new device the owner signs in through the cloud and is recog
 
   it("without Google's token, with another flow's nonce, or another Google account: a stranger, never the owner", async () => {
     await world();
-    for (const q of [
+    for (const q of <Array<Record<string, string>>>[
       { sub: "pairwise-o", email: "owner@example.com" },
       { sub: "pairwise-o2", email: "owner@example.com", google_sub: "111222333", "gover.nonce": "n".repeat(32) },
       { sub: "pairwise-o3", email: "owner@example.com", google_sub: "111222333", "gover.iat": String(Math.floor(nowMs / 1000) - 11 * 60) },
@@ -306,5 +306,98 @@ describe("D94: on a new device the owner signs in through the cloud and is recog
       expect(s["personId"]).toEqual(expect.stringMatching(/^p_|^[A-Za-z0-9_-]+$/));
       expect(s["personId"]).not.toBe(OWNER_ID);
     }
+  });
+});
+
+describe("D94: sensitive actions write an audit row; a new device's first day also raises a Needs-you notice", () => {
+  let nowMs = 0;
+  const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+  /** A sign-in from a browser: `dev` is its device cookie (none: a browser that never signed in here). */
+  async function signIn(as: { as: "owner" } | { as: "person"; email: string }, dev?: string): Promise<S & { dev: string }> {
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}`, "user-agent": ANDROID, ...(dev ? { cookie: dev } : {}) }, body: JSON.stringify(as) });
+    const set = l.headers.getSetCookie();
+    const cookie = (set.find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const madeDev = (set.find((c) => c.startsWith("orcie_dev=")) ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    return { cookie, csrf, dev: dev ?? madeDev };
+  }
+  async function world() {
+    nowMs = Date.now();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) }, sessionIdleMs: 30 * 86_400_000, sessionMaxMs: 60 * 86_400_000 });
+    const usual = await signIn({ as: "owner" }); // the install's first device: the owner's usual one
+    const audits = async () => ((await json(await call(usual, "GET", "/api/audit"))).entries as Array<{ kind: string; detail: string }>).filter((e) => e.kind === "access.sensitive").map((e) => e.detail);
+    const open = async () => (await json(await call(usual, "GET", "/api/notices"))).notices as Array<Record<string, unknown>>;
+    return { usual, audits, open };
+  }
+
+  it("the device cookie: HttpOnly, SameSite=Lax, long-lived, set once; the same browser keeps it", async () => {
+    await world();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const dev = l.headers.getSetCookie().find((c) => c.startsWith("orcie_dev="))!;
+    expect(dev).toMatch(/^orcie_dev=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
+    const again = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}`, cookie: dev.split(";")[0]! }, body: JSON.stringify({ as: "owner" }) });
+    expect(again.headers.getSetCookie().some((c) => c.startsWith("orcie_dev="))).toBe(false);
+  });
+
+  it("the owner's usual device writes the row and raises nothing; a one-hour-old session on a device never seen raises the notice too", async () => {
+    const w = await world();
+    expect((await call(w.usual, "POST", "/api/invites", { email: "a@x.org" })).status).toBe(201);
+    expect(await w.audits()).toEqual(["invite_created"]);
+    expect(await w.open()).toEqual([]);
+    const phone = await signIn({ as: "owner" }); // a new phone
+    nowMs += 3600_000;
+    expect((await call(phone, "POST", "/api/invites", { email: "b@x.org" })).status).toBe(201);
+    expect((await w.audits())[0]).toBe("invite_created (new device)");
+    expect(await w.open()).toEqual([{ id: expect.any(Number), type: "access.unusual_device", action: "invite_created", device: "Chrome on Android", createdAt: expect.any(String) }]);
+  });
+
+  it("after 24 hours that session counts as usual; signing in again on the same phone is not a new device", async () => {
+    const w = await world();
+    const phone = await signIn({ as: "owner" });
+    nowMs += 25 * 3600_000;
+    await call(phone, "POST", "/api/invites", { email: "a@x.org" });
+    const again = await signIn({ as: "owner" }, phone.dev);
+    await call(again, "POST", "/api/invites", { email: "b@x.org" });
+    expect(await w.audits()).toEqual(["invite_created", "invite_created"]);
+    expect(await w.open()).toEqual([]);
+  });
+
+  it("approving a pending person who holds a room, from a new device: the approval and the room, by name; dismissing clears it", async () => {
+    const w = await world();
+    const room = (await json(await call(w.usual, "POST", "/api/rooms", { title: "Ops", agentIds: [] })))["id"] as string;
+    const mia = await signIn({ as: "person", email: "mia@example.com" });
+    const miaId = ((await json(await call(w.usual, "GET", "/api/people"))).people as Array<{ id: string; email: string }>).find((p) => p.email === "mia@example.com")!.id;
+    void mia;
+    const phone = await signIn({ as: "owner" });
+    expect((await call(phone, "POST", `/api/people/${miaId}/approve`, { role: "member", canSend: true, rooms: [room] })).status).toBe(200);
+    const open = await w.open();
+    expect(open.map((n) => [n["action"], n["room"], n["person"]])).toEqual(expect.arrayContaining([["person_approved", undefined, "mia"], ["room_granted", "Ops", "mia"], ["can_send_granted", "Ops", "mia"]]));
+    for (const n of open) expect((await call(w.usual, "POST", `/api/notices/${n["id"]}/dismiss`)).status).toBe(204);
+    expect(await w.open()).toEqual([]);
+    expect((await call(w.usual, "POST", `/api/notices/${open[0]!["id"]}/dismiss`)).status).toBe(404);
+    // Taking access away raises nothing.
+    expect((await call(phone, "PUT", `/api/people/${miaId}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
+    expect(await w.open()).toEqual([]);
+  });
+});
+
+describe("D94: widensAccess and the device label", () => {
+  it("what a change opens up", async () => {
+    const { widensAccess, deviceLabel, unusualDevice } = await import("../src/domain/sensitive.js");
+    expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
+    expect(widensAccess({ state: "disabled", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
+    expect(widensAccess({ state: "approved", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1", "r2"] })).toEqual([{ action: "room_granted", room: "r2" }]);
+    expect(widensAccess({ state: "approved", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: true, rooms: ["r1"] })).toEqual([{ action: "can_send_granted", room: "r1" }]);
+    expect(widensAccess({ state: "approved", canSend: true, rooms: ["r1", "r2"] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([]);
+    expect(widensAccess({ state: "approved", canSend: true, rooms: ["r1"] }, { state: "disabled", canSend: true, rooms: ["r1"] })).toEqual([]);
+    expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: [] })).toEqual([]);
+    expect(deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")).toBe("Safari on iOS");
+    expect(deviceLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0")).toBe("Edge on macOS");
+    expect(deviceLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0")).toBe("Firefox on Windows");
+    expect(deviceLabel("<script>alert(1)</script>")).toBe("a browser on an unknown system");
+    expect(deviceLabel(undefined)).toBe("a browser on an unknown system");
+    expect(unusualDevice({ created: 0, deviceNew: true }, 23 * 3600_000)).toBe(true);
+    expect(unusualDevice({ created: 0, deviceNew: true }, 24 * 3600_000)).toBe(false);
+    expect(unusualDevice({ created: 0, deviceNew: false }, 1)).toBe(false);
   });
 });

@@ -150,6 +150,9 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     case "access":
       // D78: the waiting-requests count; the page refetches GET /api/people/requests.
       return { ...base, access: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.access?.waiting ?? 0), changes: (state.access?.changes ?? 0) + 1 } };
+    case "notices":
+      // D94: the owner's security notices changed (GET /api/notices); the Needs-you page reads them (web part to come).
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);
