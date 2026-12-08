@@ -57,6 +57,7 @@ import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
+import { safeReturn } from "../../domain/return-path.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
@@ -629,7 +630,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
   const googleConfigured = () => viaCloud() || !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
-  type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean };
+  type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean; returnTo?: string };
   const FLOW_MS = 10 * 60_000;
   const flows = new Map<string, Flow>(); // keyed by the state value
   const newFlow = (f: Omit<Flow, "created" | "used" | "nonce" | "verifier">) => {
@@ -1595,7 +1596,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
           }
           const pre = randomBytes(24).toString("base64url");
-          const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, ...(cloudFlow ? { via: "cloud" as const } : {}) });
+          // D94: the page's own path comes back after sign-in, if it is a same-site path; anything else lands on "/".
+          const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, returnTo: safeReturn(url.searchParams.get("return")), ...(cloudFlow ? { via: "cloud" as const } : {}) });
           res.setHeader("Set-Cookie", preSigninCookie({ publicMode: isPub(req), value: pre, maxAgeSec: FLOW_MS / 1000 }));
           if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "signin", state, nonce: flow.nonce, redirectUri }));
           return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
@@ -1605,7 +1607,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           req.resume();
           const client0 = clientAddress(req);
           const clearPre = `${preSigninCookieName(isPub(req))}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isPub(req) ? "; Secure" : ""}`;
-          // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
+          // "/" or the checked return path stored at start (D94), or the settings page for a link, with a code from a fixed list.
           const land = (where: string, extra: string[] = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
           // A failure counts toward the client limit only once the callback has shown it belongs to this browser's own flow
           // (its state, and for a sign-in its pre-sign-in cookie). Junk callbacks cost nothing (no call to Google) and must not
@@ -1692,7 +1694,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const sid = randomBytes(32).toString("base64url");
           addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
-          return land("/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`]);
+          return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`]);
         }
         case "POST /api/auth/google/link/complete": {
           req.resume();

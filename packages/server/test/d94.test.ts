@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerSession } from "./browser-auth.js";
 import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { safeReturn } from "../src/domain/return-path.js";
 
 let dir = "", srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d94-")); });
@@ -107,5 +110,42 @@ describe("D94: GET /api/session says who is signed in; the owner also sees the o
     expect(b["me"]).toBeUndefined();
     expect(b["owner"]).toBeUndefined();
     expect(b["cloud"]).toEqual({ name: null, email: null });
+  });
+});
+
+describe("D94: Google's account chooser and the return path", () => {
+  it("the Google start URL asks Google to show the account chooser", () => {
+    const u = new URL(createGoogleIdp().authorizeUrl({ clientId: "c", redirectUri: "http://127.0.0.1:1/cb", state: "s", nonce: "n", codeChallenge: "x" }));
+    expect(u.searchParams.get("prompt")).toBe("select_account");
+  });
+
+  it("safeReturn keeps a same-site path and turns everything else into /", () => {
+    for (const ok of ["/", "/settings", "/c/room_1?x=1#m-3", "/people/p_1"]) expect(safeReturn(ok)).toBe(ok);
+    for (const bad of [null, undefined, "", "settings", "//evil.example", "/\\evil.example", "/\\/evil.example", "https://evil.example/", "/%2F%2Fevil.example",
+      "/%5Cevil.example", "/a%0d%0aSet-Cookie:x=1", "/a\r\nSet-Cookie: x", "/ spaced", "/caf\u00e9", "/api/auth/google/start", "/api", "/api?x", `/${"a".repeat(600)}`, "javascript:alert(1)"]) {
+      expect([bad, safeReturn(bad)]).toEqual([bad, "/"]);
+    }
+  });
+
+  it("a sign-in lands on the path the page asked for, and a foreign one lands on /", async () => {
+    const fake = createFakeIdp({ now: () => new Date() });
+    const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
+    const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
+    const c = openFileCredentials(dir, "default");
+    c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
+    srv = await startServer({ port: 0, dataDir: dir, googleIdp: idp });
+    const signIn = async (ret: string) => {
+      const st = await fetch(`${srv!.url}/api/auth/google/start?return=${encodeURIComponent(ret)}`, { redirect: "manual" });
+      const pre = (st.headers.getSetCookie().find((x) => x.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+      const state = new URL(st.headers.get("location")!, srv!.url).searchParams.get("state")!;
+      const a = asked.get(state);
+      if (!a) throw new Error(`start went to ${st.status} ${st.headers.get("location")}`);
+      const code = fake.issue({ clientId: a.clientId, redirectUri: a.redirectUri, challenge: a.codeChallenge, nonce: a.nonce, sub: "42", email: "mia@example.com", verified: true });
+      const cb = await fetch(`${srv!.url}/api/auth/google/callback?${new URLSearchParams({ code, state })}`, { redirect: "manual", headers: { cookie: pre } });
+      return cb.headers.get("location");
+    };
+    expect(await signIn("/c/room_1")).toBe("/c/room_1");
+    expect(await signIn("//evil.example/x")).toBe("/");
+    expect(await signIn("/\\evil.example")).toBe("/");
   });
 });
