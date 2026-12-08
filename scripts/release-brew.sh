@@ -7,6 +7,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REL_REPO="automapal/orcie-releases"; TAP_REPO="automapal/homebrew-tap"; SRC_REPO="automapal/orcie"
 export GIT_AUTHOR_NAME="automapal inc" GIT_AUTHOR_EMAIL="automapal.dev@gmail.com" GIT_COMMITTER_NAME="automapal inc" GIT_COMMITTER_EMAIL="automapal.dev@gmail.com"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+# Paths printed to the log or the room show ~ for the home folder: never the machine's user name (rule 6, lead).
+tilde() { local t='~'; printf '%s' "${1/#$HOME/$t}"; }
 
 git fetch -q origin main
 
@@ -76,18 +78,18 @@ wait "$docker_pid" || true
 rc=0; tools/check-pass-lines.sh "$sha" "$work/local-ci.log" >/dev/null || rc=$?
 if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
   keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release"; mkdir -p "$keep"; cp "$work/local-ci.log" "$keep/$short-local-ci.log"
-  echo "$short: local CI did not pass; not releasing. Full log: $keep/$short-local-ci.log"
-  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $live_keep"
+  echo "$short: local CI did not pass; not releasing. Full log: $(tilde "$keep/$short-local-ci.log")"
+  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $(tilde "$live_keep")"
   echo "  Failing lines:"; grep -nE '(^| )(FAIL|FAILED|✘|×)( |$)|Test Files .*failed|Tests .*failed|ERR!|error TS|local CI FAILED' "$keep/$short-local-ci.log" | grep -v 'getContext' | head -20 | sed 's/^/  /'
   echo "  Last lines:"; tail -15 "$work/local-ci.log" | sed 's/^/  /'; exit 1
 fi
 if ! tools/check-pass-lines.sh "$sha" "$work/local-ci.log" "$work/docker-ci.log" >/dev/null; then
   echo "$short: the Docker and Codex jobs did not pass; not releasing. Last lines:"; tail -15 "$work/docker-ci.log" | sed 's/^/  /'
-  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $live_keep"
+  [ -f "$live_keep" ] && { [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; } && echo "  The live browser check was red too: $(tilde "$live_keep")"
   exit 1
 fi
 if [ "$live_rc" != 0 ] || ! grep -q "^browser-live (host) passed $sha" "$work/live-host.log"; then
-  echo "$short: the live browser check on this host did not pass; not releasing. Full log: $live_keep"
+  echo "$short: the live browser check on this host did not pass; not releasing. Full log: $(tilde "$live_keep")"
   echo "  Last lines:"; tail -8 "$work/live-host.log" | sed 's/^/  /'; exit 1
 fi
 echo "$short: $(tail -1 "$work/local-ci.log") [local: $local_src]; $(tail -1 "$work/docker-ci.log")"
