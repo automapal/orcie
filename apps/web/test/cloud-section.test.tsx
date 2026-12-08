@@ -37,7 +37,7 @@ describe("Settings: Automapal cloud", () => {
     const link = await screen.findByTestId("cloud-approve");
     expect(link).toHaveAttribute("href", APPROVE);
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
-    expect(await screen.findByTestId("cloud-connected")).toHaveTextContent("Connected as inst_1. You can sign in with Google from anywhere");
+    expect(await screen.findByTestId("cloud-connected")).toHaveTextContent("Connected. You can sign in with Google from anywhere");
   });
 
   it("says so when the approval lapses without a connection", async () => {

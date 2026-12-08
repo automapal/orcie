@@ -150,7 +150,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
       <h2>Automapal cloud</h2>
       {s.registered ? (
         <>
-          <p data-testid="cloud-connected">Connected{s.instanceId ? <> as <code>{s.instanceId}</code></> : null}. {s.signInReady
+          <p data-testid="cloud-connected">Connected. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
           {s.nameState === "active" && s.name ? (
