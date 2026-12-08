@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign, randomBytes, type KeyObject } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -495,7 +496,7 @@ describe("D99: the first name is approved at once; a rename waits for the owner"
     expect(w.names.audit()).toEqual(withFirst);
   });
 
-  it("after a release the hold rules still apply: another instance's first claim is refused; the same instance's is active at once", () => {
+  it("after a release the hold rules still apply: another instance's first claim is refused; the same instance's claim waits", () => {
     try {
       const w = world(); const i = w.enroll("o1"), j = w.enroll("o2");
       expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
@@ -505,15 +506,43 @@ describe("D99: the first name is approved at once; a rename waits for the owner"
       clock.s += HOLD_S - 5;
       expect(claim(w, j, "alice")).toEqual({ status: 409, body: { error: "name_held" } });
       expect(w.names.audit()).toEqual([{ ...auto(i, "alice"), at: TEST_NOW }]);
-      // i has no row in `names` again: its claim is a first name, and its own hold doesn't stop it.
-      expect(poll(w, i, rid(claim(w, i, "alice")))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
-      expect(w.names.audit()).toEqual([auto(i, "alice"), { ...auto(i, "alice"), at: TEST_NOW }]);
-      // Once a hold has run out, another instance's first claim is active at once.
-      expect(w.names.release(i.id)).toBe("alice");
-      clock.s += HOLD_S + 10;
+      // i once held a name: even its own released name is not a first name again (QA). Its hold doesn't refuse it; it waits.
+      const back = claim(w, i, "alice");
+      expect(poll(w, i, rid(back))).toMatchObject({ status: 202 });
+      expect(w.names.audit()).toEqual([{ ...auto(i, "alice"), at: TEST_NOW }]);
+      // Once the hold has run out, another instance's first claim is active at once.
+      clock.s += 15;
       expect(poll(w, j, rid(claim(w, j, "alice")))).toEqual({ status: 200, body: { name: "alice", name_changed: false } });
       expect(w.names.audit()[0]).toEqual(auto(j, "alice"));
     } finally { clock.s = TEST_NOW; }
+  });
+
+  it("a registration that ever held a name gets no automatic name again: claim X, release X, claim Y waits (QA)", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+    expect(w.names.release(i.id)).toBe("alice");
+    const y = claim(w, i, "bobby");
+    expect(poll(w, i, rid(y))).toMatchObject({ status: 202 });
+    expect(w.names.activeName(i.id)).toBeUndefined();
+    expect(w.names.audit().map((a) => a.name)).toEqual(["alice"]); // no claim.auto_approved for bobby
+    // The owner can still approve it on /approve.
+    expect(w.names.approve(rid(y), "o1")).toEqual({ ok: true, name: "bobby" });
+  });
+
+  it("a cloud upgraded with names already approved counts those registrations as named (no new automatic name)", () => {
+    const w = world(); const i = w.enroll("o1");
+    expect(poll(w, i, rid(claim(w, i, "alice")))).toMatchObject({ status: 200 });
+    // As before the table existed: the record is gone, the `names` row stays; a restart seeds it again from `names`.
+    const db = new DatabaseSync(join(w.dir, "n.db")); db.exec("DELETE FROM named_instances"); db.close();
+    w.names.close();
+    const again = new Names({ dbPath: join(w.dir, "n.db"), registry: w.registry, relayPublic: relay.publicKey, nowMs: () => clock.s * 1000 });
+    try {
+      again.release(i.id);
+      const s = signed(i, claimBody(i, "bobby"));
+      const c = again.claim(s.raw, s.sig);
+      const p = signed(i, { instance_id: i.id, request_id: c.body["request_id"], nonce: nonce(), iat: clock.s });
+      expect(again.complete(c.body["request_id"] as string, p.raw, p.sig)).toMatchObject({ status: 202 });
+    } finally { again.close(); }
   });
 
   it("3: a reserved or invalid name can't even be put on the register page", () => {
