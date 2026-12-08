@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKcAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgiXgoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgSCgoCdm0YBSABKAgiWwoPVG9vTWFueUF0dGVtcHRzEigKBWVycm9yGAEgASgJQhmKtRgVChF0b29fbWFueV9hdHRlbXB0cyABEh4KC3JldHJ5X2FmdGVyGAIgASgNQgmKtRgFGIQHIAFiBnByb3RvMw", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKcAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgibwoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgSCgoCdm0YBSABKAgSDwoHaW52aXRlcxgGIAEoCCJbCg9Ub29NYW55QXR0ZW1wdHMSKAoFZXJyb3IYASABKAlCGYq1GBUKEXRvb19tYW55X2F0dGVtcHRzIAESHgoLcmV0cnlfYWZ0ZXIYAiABKA1CCYq1GAUYhAcgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -217,6 +217,14 @@ export type SessionFeatures = Message<"orcie.v1.SessionFeatures"> & {
    * @generated from field: bool vm = 5;
    */
   vm: boolean;
+
+  /**
+   * D98: Orcie-to-Orcie invites by name (GET /api/peers/invites and the rest). On for the owner once the pairing record is wired;
+   * off, those routes answer 501/503 and the page never calls them, so it shows no invite section, card or bell count.
+   *
+   * @generated from field: bool invites = 6;
+   */
+  invites: boolean;
 };
 
 /**
@@ -262,6 +270,14 @@ export type SessionFeaturesJson = {
    * @generated from field: bool vm = 5;
    */
   vm?: boolean;
+
+  /**
+   * D98: Orcie-to-Orcie invites by name (GET /api/peers/invites and the rest). On for the owner once the pairing record is wired;
+   * off, those routes answer 501/503 and the page never calls them, so it shows no invite section, card or bell count.
+   *
+   * @generated from field: bool invites = 6;
+   */
+  invites?: boolean;
 };
 
 /**
