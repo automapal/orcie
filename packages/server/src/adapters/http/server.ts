@@ -214,7 +214,7 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
-  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
   readonly store: Store;
@@ -3478,7 +3478,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
       roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
-    }, reply: () => { /* no guest turn yet */ } },
+    }, reply: (r) => {
+      // A remote agent's answer shows in the room as a peer line: stored tainted with the org and pairing from the pairing record
+      // (never from the frame), by `store.append` only. It never goes through the router, so it wakes nobody (no loop between Orcies).
+      const name = netRooms.member(r.roomId, r.peerId, r.agentRef)?.name ?? "Remote agent";
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: cleanPeerName(name).slice(0, 60), senderRole: "agent" as const,
+        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true };
+      const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
+      if (res.status === "no-parent") store.append(base);
+    } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });
   const offRoomEvents = store.onEvent((_id, json) => {
@@ -3505,7 +3513,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
       shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
       members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
-      link: () => roomLink!, guest: guestTap } } : {}),
+      link: () => roomLink!, tainting: (c, a) => review.tainting(c, a), guest: guestTap } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
