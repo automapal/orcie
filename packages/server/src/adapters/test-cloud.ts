@@ -57,7 +57,7 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  * assertion.
  */
 /** What a test keeps across restarts of the server (the cloud would): registered keys and names, by instance id. */
-export type InProcessCloudKeep = { instances: Map<string, string>; names: Map<string, { name: string; revoked: boolean }> };
+export type InProcessCloudKeep = { instances: Map<string, string>; names: Map<string, { name: string; revoked: boolean }>; /** name-check answers this much later (tests that need a tunnel open first) */ nameCheckDelayMs?: number };
 export const newInProcessCloudKeep = (): InProcessCloudKeep => ({ instances: new Map(), names: new Map() });
 
 export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep) {
@@ -146,6 +146,7 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
     };
     // D94: the Connect screen's check, answered as the cloud does (taken, reserved or invalid; this instance's own name is free).
     if (u.pathname === "/api/v1/name-check" && (init?.method ?? "GET") === "GET") {
+      if (keep?.nameCheckDelayMs) await new Promise((r) => setTimeout(r, keep.nameCheckDelayMs));
       const name = u.searchParams.get("name") ?? "", key = u.searchParams.get("key") ?? "";
       const c = checkName(name);
       if (c !== "ok") return Response.json({ name, available: false, reason: c === "name_reserved" ? "reserved" : "invalid" });
