@@ -12,11 +12,11 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-pair-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const t = (s: number) => new Date(Date.UTC(2026, 11, 8, 0, 0, s));
-const row = (over: Partial<InviteRow> = {}): InviteRow => ({ id: "i1", direction: "in", peerName: "alpha", state: "code", code: "123456", expiresAt: "2026-12-15T00:00:00.000Z", createdAt: t(0).toISOString(), updatedAt: t(0).toISOString(), ...over });
+const row = (over: Partial<InviteRow> = {}): InviteRow => ({ id: "i1", direction: "in", peerName: "alpha", state: "code", expiresAt: "2026-12-15T00:00:00.000Z", createdAt: t(0).toISOString(), updatedAt: t(0).toISOString(), ...over });
 
 it("stores, reads and lists invites; put replaces by id", () => {
   const p = openSqlitePairing(dir, "w");
-  p.put(row()); p.put(row({ id: "i2", direction: "out", peerName: "beta", state: "waiting", code: undefined, createdAt: t(1).toISOString() }));
+  p.put(row()); p.put(row({ id: "i2", direction: "out", peerName: "beta", state: "waiting", createdAt: t(1).toISOString() }));
   expect(p.get("i1")).toEqual(row());
   expect(p.get("i2")?.code).toBeUndefined();
   expect(p.list().map((r) => r.id)).toEqual(["i1", "i2"]);
@@ -31,8 +31,8 @@ it("setState is a compare-and-set: the second writer loses", () => {
   expect(p.setState("i1", "code", "confirming", t(5))).toBe(true);
   expect(p.setState("i1", "code", "declined", t(6))).toBe(false);
   expect(p.get("i1")).toMatchObject({ state: "confirming", updatedAt: t(5).toISOString() });
-  expect(p.setState("i1", "confirming", "code", t(7), { code: "654321", expiresAt: "2026-12-20T00:00:00.000Z" })).toBe(true);
-  expect(p.get("i1")).toMatchObject({ code: "654321", expiresAt: "2026-12-20T00:00:00.000Z" });
+  expect(p.setState("i1", "confirming", "code", t(7), { expiresAt: "2026-12-20T00:00:00.000Z" })).toBe(true);
+  expect(p.get("i1")).toMatchObject({ state: "code", expiresAt: "2026-12-20T00:00:00.000Z" });
   expect(p.setState("missing", "code", "failed", t(8))).toBe(false);
 });
 
@@ -109,6 +109,22 @@ it("refuses a state that does not belong to the direction (no internal handshake
   p.put(row());
   expect(() => p.setState("i1", "code", "acked" as InviteRow["state"], t(1))).toThrow(/no state/);
   expect(p.get("i1")?.state).toBe("code");
+});
+
+it("a code never reaches disk: put and setState refuse one, and no column holds it", () => {
+  const p = openSqlitePairing(dir, "w");
+  expect(() => p.put(row({ code: "123456" }))).toThrow(/never reaches disk/);
+  expect(() => p.put(row({ code: undefined }))).toThrow(/never reaches disk/); // the key alone is refused too
+  expect(p.get("i1")).toBeUndefined();
+  p.put(row());
+  expect(() => p.setState("i1", "code", "confirming", t(1), { code: "123456" })).toThrow(/never reaches disk/);
+  expect(p.get("i1")).toMatchObject({ state: "code", updatedAt: t(0).toISOString() });
+  expect(p.get("i1")).not.toHaveProperty("code");
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const raw = new DatabaseSync(join(dir, "orcie.db"));
+  const cols = (raw.prepare("PRAGMA table_info(pairing_invites)").all() as { name: string }[]).map((c) => c.name);
+  raw.close();
+  expect(cols).not.toContain("code");
 });
 
 it("survives a reopen and keeps workspaces apart", () => {
