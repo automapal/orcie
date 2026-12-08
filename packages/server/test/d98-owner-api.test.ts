@@ -258,10 +258,14 @@ describe("D98 owner API: invites", () => {
     expect(theirs.filter((e) => e.type === "invites")).toEqual([]);
   });
 
-  it("with no invite record wired, the five routes answer 503 invites_unavailable", async () => {
+  it("with no invite record wired, the list is empty and the four writes answer 503 invites_unavailable", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-d98o-"));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
     const owner = await ownerSession(srv.url, dir, true);
-    for (const [m, p, body] of ROUTES) expect([p, (await call(owner, m, p, body)).status]).toEqual([p, 503]);
+    expect(await json(await call(owner, "GET", "/api/peers/invites"))).toEqual({ invites: [] });
+    for (const [m, p, body] of ROUTES.slice(1)) {
+      const r = await call(owner, m, p, body);
+      expect([p, r.status, (await json(r)).error]).toEqual([p, 503, "invites_unavailable"]);
+    }
   });
 });
