@@ -159,7 +159,7 @@ export class KeyStore {
    * The key to sign an assertion with now: from the list being served, still valid for at least `marginS` more seconds (the
    * earliest-expiring such key, so keys are used up in order). Its private half is opened only here, in memory.
    */
-  signingKey(nowS: number, marginS = 300): { kid: string; key: KeyObject } | undefined {
+  signingKey(nowS: number, marginS = 300): { kid: string; key: KeyObject; exp: number } | undefined {
     const cur = this.currentList(nowS);
     if (!cur) return undefined;
     const list = parseList(cur.token, this.rootKey);
@@ -169,6 +169,6 @@ export class KeyStore {
     const row = this.db.prepare("SELECT sealed, wrap_id FROM signing_keys WHERE kid = ?").get(pick.kid) as { sealed: string; wrap_id: string } | undefined;
     if (!row || row.wrap_id !== this.wrappingId) return undefined;
     const opened = unseal(JSON.parse(row.sealed), { kid: pick.kid, exp: pick.exp }, this.wrapPriv, this.wrapPub);
-    return opened.ok ? { kid: pick.kid, key: ed25519FromSeed(opened.seed) } : undefined;
+    return opened.ok ? { kid: pick.kid, key: ed25519FromSeed(opened.seed), exp: pick.exp } : undefined;
   }
 }

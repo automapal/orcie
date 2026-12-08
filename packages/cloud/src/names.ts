@@ -317,6 +317,17 @@ export class Names {
     return verify(null, Buffer.from(`${SIGN_LOOKUP}${name}\n${iatHeader}`), key, sig) ? "ok" : "bad";
   }
 
+  /**
+   * D101 (c4-rooms.md §3.2): what the name statement says, for an active name whose instance isn't revoked; undefined for a
+   * name that isn't valid, isn't held, or whose instance is revoked (the route answers all three with the same 404).
+   */
+  statementFor(name: string): { instanceId: string; publicKey: string } | undefined {
+    if (checkName(name) !== "ok") return undefined;
+    const row = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
+    const inst = row ? this.o.registry.instance(row.instance_id) : undefined;
+    return row && inst ? { instanceId: row.instance_id, publicKey: inst.publicKey } : undefined;
+  }
+
   lookup(name: string, iatHeader: unknown, sigHeader: unknown, checked = this.relayCheck(name, iatHeader, sigHeader)): Reply {
     if (checked === "bad") return reply(401, { error: "relay_auth" });
     if (checked !== "ok") return NOT_FOUND;

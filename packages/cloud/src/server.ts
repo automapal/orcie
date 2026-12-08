@@ -1,8 +1,9 @@
 // The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
-import { NAME_DOMAIN } from "@orcie/contract";
+import { NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
+import { sign } from "node:crypto";
 import { isIP } from "node:net";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { KeyStore } from "./keystore.js";
+import { CLOUD_ISSUER, type KeyStore } from "./keystore.js";
 import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
 import type { Registry } from "./registry.js";
@@ -207,6 +208,20 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const name = url.searchParams.get("name") ?? "", key = url.searchParams.get("key") ?? undefined;
         if (name.length > 64 || (key !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(key))) return json(res, 400, { error: "malformed" });
         return json(res, 200, { name, ...nm.availability(name, key) });
+      }
+      // D101 (c4-rooms.md §3.2): the name statement, public and under the general per-address limit. A JWS `orcie-name+jwt`
+      // signed by the current key of the root-signed list, so another Orcie trusts it only through that chain, never the bare
+      // answer. `exp` is at most an hour away and never after the signing key's own expiry. Unknown, invalid and revoked: 404.
+      const st = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/statement$/.exec(path);
+      if (nm && st) {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const what = nm.statementFor(st[1]!);
+        if (!what) return json(res, 404, { error: "not_found" });
+        const key = o.store.signingKey(nowS);
+        if (!key) return json(res, 503, { error: "no_signing_key" });
+        const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
+        const head = `${enc({ alg: "EdDSA", typ: NAME_STATEMENT_TYP, kid: key.kid })}.${enc({ iss: CLOUD_ISSUER, name: st[1], instance_id: what.instanceId, public_key: what.publicKey, iat: nowS, exp: Math.min(nowS + NAME_STATEMENT_TTL_S, key.exp) })}`;
+        return send(res, 200, `${head}.${sign(null, Buffer.from(head), key.key).toString("base64url")}`, "application/jose", { "cache-control": "no-store" });
       }
       const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       if (nm && look) {
