@@ -320,14 +320,28 @@ describe("Google sign-in on the public address", () => {
     const cookie = String([r.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-sid=")) ?? "").split(";")[0]!;
     expect(cookie).not.toBe("");
     const mark = async () => (await pub("GET", "/api/conversations", [["Cookie", cookie]])).headers["orcie-auth"];
+    /** Whether a body-carrying request gets the early 100 Continue (lets the relay pass a body over 256 KB). */
+    const continued = () => new Promise<boolean>((resolve, reject) => {
+      const u = new URL(srv!.publicListenUrl!);
+      let got = false;
+      const r = request({ host: u.hostname, port: Number(u.port), method: "POST", path: "/api/nothing-here", setHost: false, headers: { host: HOST, origin: ORIGIN, "cf-connecting-ip": "192.0.2.10", "content-type": "application/json", "content-length": "2", cookie } }, (res) => { res.resume(); res.on("end", () => resolve(got)); });
+      r.on("continue", () => { got = true; });
+      r.on("error", reject); r.end("{}");
+    });
+    expect(await continued()).toBe(false);
     expect(await mark()).toBeUndefined(); // pending: still counted as no session at the relay
     const ppl = openSqlitePeople(dir, "default", new Date());
     const id = ppl.bySub("member-sub-2")!.id;
+    ppl.deny(id, new Date(Date.now() + 86_400_000));
+    expect(await mark()).toBeUndefined(); // denied: still not approved
+    ppl.clearDenial(id);
     ppl.setState(id, "approved", new Date());
     expect(await mark()).toBe("session");
     expect((await pub("GET", "/api/session", [["Cookie", cookie]])).headers["orcie-auth"]).toBe("session");
+    expect(await continued()).toBe(true); // intended: approved members upload files
     ppl.setState(id, "disabled", new Date());
-    expect(await mark()).toBeUndefined(); // disabled: no session at all
+    expect(await mark()).toBeUndefined(); // removed (disabled): its old cookie loses the mark on the very next response
+    // An early 100 Continue (the relay's sign to let a body past 256 KB) also goes to approved members: they attach files.
     expect((await pub("GET", "/api/conversations")).headers["orcie-auth"]).toBeUndefined(); // a stranger
   });
 
