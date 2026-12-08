@@ -174,7 +174,12 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
       else if (r.state === "refused") setError({ text: nameRefusal(r.code) });
       else setS((o) => (o ? { ...o, nameState: "pending", pendingName: name, ...(r.approveUrl ? { nameApproveUrl: r.approveUrl } : {}) } : o));
     }
-    catch (e) { fail(e, true); }
+    catch (e) {
+      // D99 (QA on 6e9f7bb2): 2fa_required means "verify your two-step code"; the app's two-step screen takes over and the name
+      // stays typed, so no refusal line is left on screen after the owner verifies.
+      if (e instanceof ApiError && e.code === "2fa_required") return;
+      fail(e, true);
+    }
     finally { setBusy(false); }
   }
   async function disconnect() {

@@ -100,6 +100,18 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.queryByTestId("cloud-address")).toBeNull();
   });
 
+  it("D99: a claim answered 2fa_required leaves no refusal on screen (the two-step screen takes over) and keeps the name typed", async () => {
+    const base = { offered: true, registered: true, signInReady: true } as const;
+    const api = fake([{ ...base, nameState: "none" }], undefined, async () => { throw new ApiError(403, "2fa_required"); });
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("ann");
+    fireEvent.click(screen.getByTestId("cloud-name-claim"));
+    await waitFor(() => expect(api.cloudClaimName).toHaveBeenCalledWith("ann"));
+    await waitFor(() => expect(screen.getByTestId("cloud-name-claim")).toBeEnabled());
+    expect(screen.queryByTestId("cloud-error")).toBeNull();
+    expect(screen.getByTestId("cloud-name")).toHaveValue("ann");
+  });
+
   it("connected without a name: pick one, claim it, approve it at the cloud, then the address with Copy and the tunnel state", async () => {
     const base = { offered: true, registered: true, signInReady: true, instanceId: "inst_1" } as const;
     const api = fake([
