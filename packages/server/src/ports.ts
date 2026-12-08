@@ -620,6 +620,31 @@ export interface PairingStore {
   onChange(f: () => void): () => void;
 }
 
+/**
+ * D98: the sqlite record behind PairingStore (orcie-backend-dev-2 implements it; the state machine and the signed mailbox
+ * client call it and keep no invite state of their own). Rows hold no key, only fingerprints; nothing here ever leaves the Mac.
+ * - `put` inserts or replaces by id; `get`/`open` read; `setState` is a compare-and-set on `from`, so two racing writers
+ *   cannot both move an invite (returns false if the state was not `from`).
+ * - `pin` stores the peer's key fingerprint at first confirmation; a later different fingerprint for the same peer is a
+ *   mismatch the caller refuses (`pinned` returns the stored one).
+ * - `approved` writes the `pairing_approved` audit entry in the same transaction as the move to `paired`.
+ */
+export interface PairingRecord {
+  put(row: InviteRow): void;
+  get(id: string): InviteRow | undefined;
+  list(): InviteRow[];
+  setState(id: string, from: InviteRow["state"], to: InviteRow["state"], at: Date, patch?: Partial<Pick<InviteRow, "code" | "expiresAt">>): boolean;
+  pinned(peerName: string): string | undefined;
+  pin(peerName: string, fingerprint: string, at: Date): void;
+  /** Moves `confirming` to `paired`, pins the peer and records `pairing_approved`, atomically. False if not `confirming`. */
+  approved(id: string, peerFingerprint: string, at: Date): boolean;
+}
+export interface InviteRow {
+  id: string; direction: "out" | "in"; peerName: string;
+  state: InviteSenderState | InviteReceiverState;
+  code?: string; expiresAt?: string; createdAt: string; updatedAt: string;
+}
+
 export interface TurnLog {
   begin(r: TurnRow): void;
   update(turnKey: string, patch: Partial<Pick<TurnRow, "upto" | "attempt" | "tainted" | "taintOrgs" | "chargedTokens" | "chargedActions">>): void;
