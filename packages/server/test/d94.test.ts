@@ -431,6 +431,19 @@ describe("D94: sensitive actions write an audit row; a new device's first day al
     }
   });
 
+  it("devices are known per person (QA): a browser that asked for access as a stranger is still new when it signs in as the owner", async () => {
+    const w = await world();
+    const stranger = await signIn({ as: "person", email: "eve@example.com" }); // a pending access request from this browser
+    nowMs += 3600_000;
+    const asOwner = await signIn({ as: "owner" }, stranger.dev); // same browser, now as the owner
+    expect((await call(asOwner, "POST", "/api/invites", { email: "a@x.org" })).status).toBe(201);
+    expect((await w.open()).map((n) => n["action"])).toEqual(["invite_created"]);
+    // And the owner's own device is still the owner's: signing in there again as the owner raises nothing new.
+    const again = await signIn({ as: "owner" }, w.usual.dev);
+    expect((await call(again, "POST", "/api/invites", { email: "b@x.org" })).status).toBe(201);
+    expect((await w.open()).length).toBe(1);
+  });
+
   it("after 24 hours that session counts as usual; signing in again on the same phone is not a new device", async () => {
     const w = await world();
     const phone = await signIn({ as: "owner" });
