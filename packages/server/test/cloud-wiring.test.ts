@@ -61,6 +61,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   clientAddressHeader: "only read with a fixed ORCIE_PUBLIC_HOST; defaults to CF-Connecting-IP",
   googleIdp: "test injection; production uses Google",
   googleKeys: "test injection; production fetches Google's keys from its fixed JWKS address (openGoogleKeys)",
+  testCloudKeep: "tests only: the in-process cloud's state across a restart; production has no in-process cloud",
   cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
   fakeScript: "test injection; works only with test login",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",

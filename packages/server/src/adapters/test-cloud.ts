@@ -56,7 +56,11 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  * the cloud would give); `authorize` stands in for the user at Google: it makes the one-time code the callback trades for the
  * assertion.
  */
-export function createInProcessCloud(nowS: () => number) {
+/** What a test keeps across restarts of the server (the cloud would): registered keys and names, by instance id. */
+export type InProcessCloudKeep = { instances: Map<string, string>; names: Map<string, { name: string; revoked: boolean }> };
+export const newInProcessCloudKeep = (): InProcessCloudKeep => ({ instances: new Map(), names: new Map() });
+
+export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep) {
   const cloud = createTestCloud(nowS);
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
@@ -71,8 +75,8 @@ export function createInProcessCloud(nowS: () => number) {
     const head = b64u({ alg: "RS256", kid: googleKid, typ: "JWT" }), body = b64u(claims);
     return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), google.privateKey).toString("base64url")}`;
   };
-  const instances = new Map<string, string>(); // instance id -> raw public key, once registered
-  const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
+  const instances = keep?.instances ?? new Map<string, string>(); // instance id -> raw public key, once registered
+  const names = keep?.names ?? new Map<string, { name: string; revoked: boolean }>(); // by instance id
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
   const nonces = new Set<string>();
   const state: { holdNames: boolean; failDelete: boolean; oldCloud: boolean; lastRegister?: Record<string, unknown> } = { holdNames: false, failDelete: false, oldCloud: false };

@@ -208,6 +208,19 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(w.names.lookup("alice")?.instanceId).toBe("inst_test");
   });
 
+  it("D99: a claim the cloud hasn't approved never makes the name active (no address, no tunnel name)", async () => {
+    const w = await world();
+    w.names.hold(true);
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    w.names.approveConnect({ sub: "111222333", email: "owner@example.com" });
+    const c = await w.settled(w.owner);
+    expect(c).toMatchObject({ registered: true, nameState: "pending", pendingName: "alice" });
+    expect(c["name"]).toBeUndefined();
+    expect(c["address"]).toBeUndefined();
+    expect(w.names.lookup("alice")).toBeUndefined();
+    expect((await w.audits()).some((e) => e.kind === "cloud.name_active")).toBe(false);
+  });
+
   it("only the session that pressed Connect sees the link and collects the result; another owner session changes nothing", async () => {
     const w = await world();
     await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
@@ -236,6 +249,8 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
       const s = await json(await call(w.owner, "GET", "/api/session"));
       expect(s["owner"]).toBeUndefined();
       expect((await w.audits()).some((e) => e.kind === "owner.linked")).toBe(false);
+      // D99: no claim before the token check, not even a refused one.
+      expect((await w.audits()).filter((e) => e.kind.startsWith("cloud.name_"))).toEqual([]);
     });
   }
 

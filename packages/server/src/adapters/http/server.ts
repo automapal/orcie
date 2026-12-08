@@ -52,7 +52,7 @@ import { loadPeerIdentity } from "../peer-identity.js";
 import { createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
-import { createInProcessCloud } from "../test-cloud.js";
+import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
@@ -175,6 +175,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
   readonly googleKeys?: GoogleKeys;
+  /** Tests: the in-process cloud's instances and names, kept by the caller so they survive a restart of this server. */
+  readonly testCloudKeep?: InProcessCloudKeep;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
   readonly cloudSignIn?: CloudSignIn;
   /** D75/D79: Orcie's own Colima profile, read and resized by GET/PUT /api/system/vm. Unset: no VM screen (features.vm off). */
@@ -615,7 +617,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
   const wiring = cloudWiring(opts);
-  const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000)) : undefined;
+  const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const peerId = loadPeerIdentity(opts.dataDir);
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
@@ -3624,6 +3626,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     };
   };
   if (cloudStore.nameState().pending) void c1Poll();
+  // D99 repair: an Orcie connected through the D94 Connect bug holds its name as active locally while the cloud has no `names`
+  // row for it, so the relay answers name_unknown. On start, if the cloud doesn't know the name at all (asked without this
+  // instance's key, so its own name would read taken), it is claimed once: the cloud approves an instance's first name at once.
+  // A pending or refused claim is kept in the name state, so a later start doesn't claim again; nor does one the cloud knows.
+  void (async () => {
+    const st = cloudStore.nameState();
+    if (!cloud?.instanceId() || !st.active || st.pending || st.error || staticPublic) return;
+    const a = await cloud.nameAvailable(st.active, { anonymous: true }).catch(() => undefined);
+    if (!a?.available) return;
+    audit.record({ kind: "cloud.name_repair", detail: st.active }, clock.now());
+    const c = await c1ClaimName(st.active).catch(() => ({ ok: false as const, code: "cloud_unreachable" as const }));
+    if (!c.ok && c.code !== "cloud_unreachable") cloudStore.setNameState({ ...cloudStore.nameState(), error: c.code });
+  })();
   void c1Connect();
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
   c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+import { newInProcessCloudKeep, type InProcessCloudKeep } from "../src/adapters/test-cloud.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
@@ -18,7 +19,7 @@ afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); rela
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 
-async function boot(keepDir = false) {
+async function boot(keepDir = false, keep?: InProcessCloudKeep) {
   if (!keepDir) dir = mkdtempSync(join(tmpdir(), "orcie-c1-"));
   if (!relay) {
     const lookups = { get: async (name: string): Promise<Lookup> => {
@@ -31,7 +32,7 @@ async function boot(keepDir = false) {
     relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
     relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
   }
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...(keep ? { testCloudKeep: keep } : {}), relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
 }
 /** Through the relay, as a visitor's browser would come (Origin set for writes, as browsers do). */
 function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string; origin?: string | null; auth?: string } = {}) {
@@ -369,6 +370,26 @@ describe("Connect with a name (the name is typed once)", () => {
     // The registration alone writes no name at the cloud (the relay answered name_unknown): the claim does.
     expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
     expect(srv!.testCloudNames!.lookup("ann")?.instanceId).toBe("inst_test");
+  });
+
+  it("D99 repair: an Orcie left holding a name the cloud doesn't know claims it once on start; a later start doesn't claim again", async () => {
+    const keep = newInProcessCloudKeep();
+    await boot(false, keep);
+    await owner(); // registered at the (kept) cloud, no name there
+    await srv!.stop(); srv = undefined;
+    // What the D94 Connect bug left: the name active locally, no `names` row at the cloud.
+    const cs = openSqliteCloud(dir); cs.setNameState({ active: "ann" }); cs.close();
+    await boot(true, keep);
+    await until(() => relay!.tunnels().join() === "ann");
+    expect(keep.names.get("inst_test")?.name).toBe("ann");
+    const claims = () => audit().filter((l) => l.startsWith("cloud.name_claimed") || l.startsWith("cloud.name_repair"));
+    expect(claims()).toEqual(["cloud.name_claimed ann", "cloud.name_repair ann"]);
+    // The cloud knows the name now: the next start claims nothing.
+    await srv!.stop(); srv = undefined;
+    await boot(true, keep);
+    await until(() => relay!.tunnels().join() === "ann");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(claims()).toEqual(["cloud.name_claimed ann", "cloud.name_repair ann"]);
   });
 
   it("D94: a name taken first by someone else: Connect ends with name_taken and nothing is registered; the owner picks another", async () => {
