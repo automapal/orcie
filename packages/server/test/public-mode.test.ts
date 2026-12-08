@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { M1_ROUTES } from "@orcie/contract";
 import { PUBLIC_DENY, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { createFakeIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
@@ -313,6 +314,37 @@ describe("Google sign-in on the public address", () => {
     };
     return { signIn };
   }
+  it("the relay's session mark: an approved member's responses carry orcie-auth, a pending person's don't (members were rate-limited as strangers)", async () => {
+    const { signIn } = await startWithGoogle();
+    const r = await signIn("member-sub-2", "mei@example.com");
+    const cookie = String([r.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-sid=")) ?? "").split(";")[0]!;
+    expect(cookie).not.toBe("");
+    const mark = async () => (await pub("GET", "/api/conversations", [["Cookie", cookie]])).headers["orcie-auth"];
+    /** Whether a body-carrying request gets the early 100 Continue (lets the relay pass a body over 256 KB). */
+    const continued = () => new Promise<boolean>((resolve, reject) => {
+      const u = new URL(srv!.publicListenUrl!);
+      let got = false;
+      const r = request({ host: u.hostname, port: Number(u.port), method: "POST", path: "/api/nothing-here", setHost: false, headers: { host: HOST, origin: ORIGIN, "cf-connecting-ip": "192.0.2.10", "content-type": "application/json", "content-length": "2", cookie } }, (res) => { res.resume(); res.on("end", () => resolve(got)); });
+      r.on("continue", () => { got = true; });
+      r.on("error", reject); r.end("{}");
+    });
+    expect(await continued()).toBe(false);
+    expect(await mark()).toBeUndefined(); // pending: still counted as no session at the relay
+    const ppl = openSqlitePeople(dir, "default", new Date());
+    const id = ppl.bySub("member-sub-2")!.id;
+    ppl.deny(id, new Date(Date.now() + 86_400_000));
+    expect(await mark()).toBeUndefined(); // denied: still not approved
+    ppl.clearDenial(id);
+    ppl.setState(id, "approved", new Date());
+    expect(await mark()).toBe("session");
+    expect((await pub("GET", "/api/session", [["Cookie", cookie]])).headers["orcie-auth"]).toBe("session");
+    expect(await continued()).toBe(true); // intended: approved members upload files
+    ppl.setState(id, "disabled", new Date());
+    expect(await mark()).toBeUndefined(); // removed (disabled): its old cookie loses the mark on the very next response
+    // An early 100 Continue (the relay's sign to let a body past 256 KB) also goes to approved members: they attach files.
+    expect((await pub("GET", "/api/conversations")).headers["orcie-auth"]).toBeUndefined(); // a stranger
+  });
+
   it("a person who isn't the owner becomes a pending request there: a member session with no grants (D78 part b)", async () => {
     const { signIn } = await startWithGoogle();
     const r = await signIn("member-sub-1", "ada@example.com");
