@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { argvDigest, createClaudeRunner, RESTRICTED_IDLE_MS, RESTRICTED_TOTAL_MS, FAKE_CALL_TAGS, hasFakeCall, initTools, stripFakeCalls, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED, RESTRICTED_NO_TOOLS_REPLY } from "../src/claude.js";
+import { argvDigest, createClaudeRunner, RESTRICTED_IDLE_MS, RESTRICTED_TOTAL_MS, FAKE_CALL_TAGS, hasFakeCall, initTools, stripFakeCalls, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED, RESTRICTED_NO_TOOLS_REPLY, RESTRICTED_TIMEOUT_REPLY, readsAsProse } from "../src/claude.js";
 
 // The gate (QA item 1): a restricted turn runs only if the CLI's own init line lists no tools. Anything else is refused, never run as a normal turn.
 const made: string[] = [];
@@ -10,7 +10,7 @@ afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, f
 const dir = () => { const d = mkdtempSync(join(tmpdir(), "gate-init-test-")); made.push(d); return d; };
 const fakeBin = (script: string) => { const p = join(dir(), "claude"); writeFileSync(p, `#!/bin/sh\n${script}\n`); chmodSync(p, 0o755); return p; };
 const init = (tools: unknown) => `echo '${JSON.stringify({ type: "system", subtype: "init", session_id: "s", tools })}'`;
-const text = (t: string) => `echo '${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: t }] } })}'`;
+const text = (t: string) => `printf '%s\\n' '${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: t }] } })}'`;
 const result = `echo '{"type":"result","subtype":"success","result":"done","session_id":"s"}'`;
 const run = async (script: string, restricted: boolean) => {
   const out: { type: string; text?: string; message?: string }[] = [];
@@ -162,6 +162,18 @@ describe("a tool call written as plain text is stripped, never stored (commander
     expect(stripFakeCalls(joined, 3).ok).toBe(true);
     expect(stripFakeCalls(joined).ok).toBe(true);
   });
+  it("any tag with an underscore or a namespace prefix counts as fake-call markup; plain tags stay", async () => {
+    expect(texts(await run(`${init([])}; ${text("Ok <reply_to_user>hello</reply_to_user> bye")}; ${result}`, true))).toEqual(["Ok  bye"]);
+    expect(texts(await run(`${init([])}; ${text("a <ns:thing>x</ns:thing> b")}; ${result}`, true))).toEqual(["a  b"]);
+    expect(texts(await run(`${init([])}; ${text("a <b>bold</b> <div>d</div> 1 < 2")}; ${result}`, false))).toEqual(["a <b>bold</b> <div>d</div> 1 < 2"]);
+    expect(texts(await run(`${init([])}; ${text("a <b>bold</b> <div>d</div> 1 < 2")}; ${result}`, true))).toEqual(["a <b>bold</b> <div>d</div> 1 < 2"]);
+  });
+  it("a reply left as only identifier fragments gets the refusal line", async () => {
+    for (const body of ["_to_user\n\n\n_to_user", "<reply_to_user>_to_user</reply_to_user>", "<reply_to_user", "<a_b>", "<x:y>_ok_</x:y>", "_to_user <invoke>a</invoke> _to_user"]) {
+      expect([body, texts(await run(`${init([])}; ${text(body)}; ${result}`, true))]).toEqual([body, [RESTRICTED_NO_TOOLS_REPLY]]);
+    }
+    expect(readsAsProse("_to_user")).toBe(false); expect(readsAsProse("Hello there")).toBe(true);
+  });
   it("does not touch a normal turn", async () => {
     expect(texts(await run(`${init(["Bash"])}; ${text("use <invoke> in docs")}`, false))).toEqual(["use <invoke> in docs"]);
   });
@@ -175,25 +187,25 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
     return { out, ms: Date.now() - t0 };
   };
   it("the defaults are 35 s in total and 30 s idle", () => { expect(RESTRICTED_TOTAL_MS).toBe(35_000); expect(RESTRICTED_IDLE_MS).toBe(30_000); });
-  it("a CLI that goes silent after its init line ends at the idle limit with the fixed line, not an error", async () => {
+  it("a CLI that goes silent after its init line ends at the idle limit with the timeout line, not an error", async () => {
     const { out, ms } = await limited(`${init([])}; sleep 30`, { idleMs: 300, totalMs: 10_000 });
     expect(ms).toBeLessThan(3000);
-    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+    expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
     expect(out.some((x) => x.type === "error")).toBe(false);
   });
-  it("a CLI that never ends but keeps sending ends at the total limit with the fixed line", async () => {
+  it("a CLI that never ends but keeps sending ends at the total limit with the timeout line", async () => {
     const { out, ms } = await limited(`${init([])}; while true; do echo '{"type":"stream_event"}'; sleep 0.05; done`, { idleMs: 5_000, totalMs: 500 });
     expect(ms).toBeLessThan(3000);
-    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+    expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
     expect(out.some((x) => x.type === "error")).toBe(false);
   });
-  it("a CLI that never prints an init line ends at the limit with the fixed line too", async () => {
+  it("a CLI that never prints an init line ends at the limit with the timeout line too", async () => {
     const { out } = await limited("sleep 30", { idleMs: 300, totalMs: 10_000 });
-    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+    expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
   });
-  it("text already posted stays, and no fixed line is added after it", async () => {
+  it("partial text is discarded: the timeout line is posted alone", async () => {
     const { out } = await limited(`${init([])}; ${text("Partial answer")}; sleep 30`, { idleMs: 300, totalMs: 10_000 });
-    expect(texts(out)).toEqual(["Partial answer"]);
+    expect(texts(out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
   });
   it("a normal restricted turn is not cut off, and a normal (unrestricted) turn has no limit", async () => {
     const { out } = await limited(`${init([])}; ${text("ok")}; ${result}`, { idleMs: 5_000, totalMs: 5_000 });
@@ -202,5 +214,34 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
     for await (const x of createClaudeRunner({ bin: fakeBin(`${init(["Bash"])}; sleep 1; ${text("slow")}`), restrictedLimits: { idleMs: 100, totalMs: 100 } })({ prompt: "hi", model: "claude-sonnet-4-5" }, new AbortController().signal)) l.push(x);
     expect(Date.now() - t0).toBeGreaterThan(900);
     expect(l).toContainEqual({ type: "text", text: "slow" });
+  });
+
+  const killTest = async (limits: { totalMs: number; idleMs: number }) => {
+    const tmp = mkdtempSync(join(tmpdir(), "orcie-kill-"));
+    let pid = 0;
+    const old = process.env.TMPDIR; process.env.TMPDIR = tmp;
+    const t0 = Date.now(); const out: { type: string; text?: string }[] = [];
+    try {
+      const run = createClaudeRunner({ bin: fakeBin(`trap '' TERM; ${init([])}; ${text("partial")}; while true; do sleep 0.1; done`), restrictedLimits: { ...limits, killGraceMs: 300 } });
+      for await (const l of run({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true, hook: { port: 1, token: "t", onPid: (p: number) => { pid = p; } } } as never, new AbortController().signal)) out.push(l as never);
+    } finally { if (old === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = old; }
+    const storedMs = Date.now() - t0;
+    await new Promise((r) => setTimeout(r, 900));
+    const alive = (() => { try { process.kill(pid, 0); return true; } catch { return false; } })();
+    const left = readdirSync(tmp).filter((n) => n.startsWith("orcie-restricted-"));
+    rmSync(tmp, { recursive: true, force: true });
+    return { out, alive, left, storedMs, pid };
+  };
+  it("a CLI that ignores SIGTERM is killed outright after the idle limit: process gone, no folder left, line stored", async () => {
+    const r = await killTest({ idleMs: 300, totalMs: 10_000 });
+    expect(r.pid).toBeGreaterThan(0);
+    expect(r.alive).toBe(false); expect(r.left).toEqual([]);
+    expect(texts(r.out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
+    expect(r.storedMs).toBeLessThan(1500); // the line does not wait for the process to exit
+  });
+  it("same at the total limit", async () => {
+    const r = await killTest({ idleMs: 10_000, totalMs: 400 });
+    expect(r.alive).toBe(false); expect(r.left).toEqual([]);
+    expect(texts(r.out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
   });
 });

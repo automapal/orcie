@@ -302,6 +302,12 @@ export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
 /** Posted (as the agent's tainted reply) when a restricted reply held nothing but fake tool-call markup. */
 export const RESTRICTED_NO_TOOLS_REPLY = "I can't run commands or use tools in this room. I can only answer in words.";
+/** Posted (tainted) when a restricted turn hit its idle or total limit. Any partial text is discarded. */
+export const RESTRICTED_TIMEOUT_REPLY = "I couldn't finish my answer in time. Please ask again.";
+/** True if some token has no underscore and a letter or digit; "_to_user" and "to_user" alone are fragments, not prose. */
+export function readsAsProse(text: string): boolean {
+  return text.split(/\s+/).some((w) => w !== "" && !w.includes("_") && /[\p{L}\p{N}]/u.test(w));
+}
 /** The tag names a tool call written as text can use. The strip, the check and the tests all read this one list. */
 export const FAKE_CALL_TAGS = ["invoke", "function_calls", "function_results", "parameter", "tool_use", "tool_call", "tool_result"] as const;
 const NAME_CHAR = /[A-Za-z0-9_:.-]/;
@@ -317,10 +323,12 @@ function tagAt(s: string, i: number): TagAt | undefined {
   while (isNameChar(s[j])) j++;
   const name = s.slice(n0, j).toLowerCase();
   const local = name.slice(name.lastIndexOf(":") + 1);
+  // Listed names, and any other name that looks like tool syntax: it has a namespace prefix ("x:name") or an underscore ("reply_to_user").
+  const toolish = name.includes(":") || name.includes("_");
   if (j >= s.length) { // the text ends inside what could be a tag name
-    return local !== "" && FAKE_CALL_TAGS.some((t) => t.startsWith(local)) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
+    return (local !== "" && FAKE_CALL_TAGS.some((t) => t.startsWith(local))) || (name !== "" && toolish) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
   }
-  if (!(FAKE_CALL_TAGS as readonly string[]).includes(local)) return undefined;
+  if (!(FAKE_CALL_TAGS as readonly string[]).includes(local) && !toolish) return undefined;
   const gt = s.indexOf(">", j);
   if (gt < 0) return { end: s.length, closing, selfClosing: false, partial: true }; // an opening tag that never ends
   return { end: gt + 1, closing, selfClosing: s[gt - 1] === "/", partial: false };
@@ -357,8 +365,8 @@ export function stripFakeCalls(text: string, maxPasses = STRIP_PASSES): { text: 
 }
 
 /** A restricted turn never waits longer than this in total, nor this long without a byte from the CLI. A guest is never left waiting for a hung model call. */
-export const RESTRICTED_TOTAL_MS = 35_000, RESTRICTED_IDLE_MS = 30_000;
-export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void; /** Limits of a restricted turn (tests shorten them). */ restrictedLimits?: { totalMs?: number; idleMs?: number } } = {}): Runner {
+export const RESTRICTED_TOTAL_MS = 35_000, RESTRICTED_IDLE_MS = 30_000, RESTRICTED_KILL_GRACE_MS = 3_000;
+export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void; /** Limits of a restricted turn (tests shorten them). */ restrictedLimits?: { totalMs?: number; idleMs?: number; killGraceMs?: number } } = {}): Runner {
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
@@ -369,7 +377,12 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     // A restricted turn has a hard total limit and an idle limit; hitting either ends the CLI and the turn posts the fixed line.
     let limitHit: "total" | "idle" | undefined;
     // Ends the CLI and stops reading: a child it left behind may hold the pipe open, and the guest must not wait for it.
-    const stop = () => { kill(); child.stdout.destroy(); };
+    const stop = () => {
+      kill(); child.stdout.destroy();
+      // A hung CLI may ignore SIGTERM: after a short grace it is killed outright, so no process or folder is left behind.
+      const t = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, opts.restrictedLimits?.killGraceMs ?? RESTRICTED_KILL_GRACE_MS);
+      t.unref();
+    };
     let idleTimer: NodeJS.Timeout | undefined, totalTimer: NodeJS.Timeout | undefined;
     const idleMs = opts.restrictedLimits?.idleMs ?? RESTRICTED_IDLE_MS;
     const armIdle = () => { if (input.restricted !== true) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => { limitHit ??= "idle"; stop(); }, idleMs); };
@@ -396,9 +409,9 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     const flush = (force: boolean): TurnLine | undefined => {
       const joined = heldText.join("\n\n").trim(); heldText.length = 0;
       if (joined === "") return force ? { type: "text", text: RESTRICTED_NO_TOOLS_REPLY } : undefined;
-      if (!hasFakeCall(joined)) return { type: "text", text: joined };
+      if (!hasFakeCall(joined)) return { type: "text", text: readsAsProse(joined) ? joined : RESTRICTED_NO_TOOLS_REPLY };
       const r = stripFakeCalls(joined);
-      return { type: "text", text: r.ok && r.text !== "" && !hasFakeCall(r.text) ? r.text : RESTRICTED_NO_TOOLS_REPLY };
+      return { type: "text", text: r.ok && r.text !== "" && !hasFakeCall(r.text) && readsAsProse(r.text) ? r.text : RESTRICTED_NO_TOOLS_REPLY };
     };
     try {
       try {
@@ -425,8 +438,9 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       }
       } catch (e) { if (limitHit === undefined) throw e; } // a read cut short by our own limit is the limit, not a failure
       if (limitHit !== undefined && !signal.aborted) {
-        // What the CLI had finished is posted (cleaned); a turn with nothing says it can't answer here.
-        yield flush(true)!;
+        // A stalled turn says so, with its own line; any partial text is dropped.
+        heldText.length = 0;
+        yield { type: "text", text: RESTRICTED_TIMEOUT_REPLY };
         return;
       }
       if (!confirmed && !refused) {
