@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
+import { newInProcessCloudKeep, type InProcessCloudKeep } from "../src/adapters/test-cloud.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 
@@ -18,12 +19,15 @@ afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); rela
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 
-async function boot(keepDir = false) {
+/** The relay's view of one name, when a test needs it to differ from the cloud's (a lookup cached before the name moved). */
+let relayAs: { name: string; instanceId: string; key: string } | undefined;
+async function boot(keepDir = false, keep?: InProcessCloudKeep) {
   if (!keepDir) dir = mkdtempSync(join(tmpdir(), "orcie-c1-"));
   if (!relay) {
     const lookups = { get: async (name: string): Promise<Lookup> => {
       if (cloudDown) return { kind: "unreachable" };
       if (unknownTimes > 0) { unknownTimes--; return { kind: "unknown" }; } // the cloud hasn't caught up yet
+      if (relayAs?.name === name) return { kind: "ok", rec: { name, instanceId: relayAs.instanceId, publicKey: rawKey(relayAs.key)!, revoked: false } };
       const r = srv?.testCloudNames?.lookup(name);
       const key = r ? rawKey(r.publicKey) : undefined;
       return r && key && !r.revoked ? { kind: "ok", rec: { name, instanceId: r.instanceId, publicKey: key, revoked: false } } : { kind: "unknown" };
@@ -31,7 +35,7 @@ async function boot(keepDir = false) {
     relay = createRelay({ tunnelHost: "relay.orcie.automapal.com", lookups, cap: new TrafficCap({ file: join(mkdtempSync(join(tmpdir(), "c1-cap-")), "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, recheckMs: 100 });
     relayPort = await new Promise<number>((r) => (relay!.server as Server).listen(0, "127.0.0.1", () => r((relay!.server.address() as { port: number }).port)));
   }
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ...(keep ? { testCloudKeep: keep } : {}), relay: { url: `http://127.0.0.1:${relayPort}`, tunnelHost: "relay.orcie.automapal.com" } });
 }
 /** Through the relay, as a visitor's browser would come (Origin set for writes, as browsers do). */
 function via(name: string, method: string, path: string, o: { cookie?: string; body?: string; csrf?: string; origin?: string | null; auth?: string } = {}) {
@@ -222,13 +226,24 @@ describe("C1 on the instance", () => {
     expect(status).toBe(401);
   });
 
-  it("names are refused with a fixed public host (L2.5), and before the cloud is joined", async () => {
+  it("names are refused before the cloud is joined; D99 2FA: none set up claims, set up and passed claims, set up and not passed gets 2fa_required", async () => {
     await boot();
     const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
-    const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
-    expect(r.status).toBe(409); // not joined yet; D94: never 2fa_required
+    const post = (h: Record<string, string>) => fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: h, body: JSON.stringify({ name: "ann" }) });
+    // D99 (lead): an owner with no second factor set up isn't asked for one; here the answer is about the cloud instead.
+    const r = await post({ "content-type": "application/json", cookie, "x-csrf-token": csrf });
+    expect([r.status, ((await r.json()) as Record<string, unknown>)["code"]]).toEqual([409, "not_registered"]);
+    // Set up and passed: the same.
+    const o = await owner(false);
+    expect((await post(o.h())).status).toBe(409);
+    // Set up but not passed (a new sign-in): refused before anything else is said.
+    const l2 = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const c2 = (l2.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const s2 = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: c2 } })).json()) as { csrfToken: string }).csrfToken;
+    const r3 = await post({ "content-type": "application/json", cookie: c2, "x-csrf-token": s2 });
+    expect([r3.status, await r3.json()]).toEqual([403, { error: "2fa_required" }]);
   });
 });
 
@@ -356,7 +371,7 @@ describe("Connect with a name (the name is typed once)", () => {
     fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: JSON.stringify(body) });
   const audit = () => { const a = openSqliteAudit(dir, "default"); try { return a.recent(200).map((e) => `${e.kind} ${e.detail}`); } finally { a.close(); } };
 
-  it("D94: the name from Connect is registered with the Orcie at Google's return; no second name screen, no separate claim", async () => {
+  it("D94: the name from Connect is claimed at Google's return, with no second name screen; the relay then knows it", async () => {
     await boot();
     const o = await owner(false);
     const r = await connect(o, { name: "ann" });
@@ -366,7 +381,85 @@ describe("Connect with a name (the name is typed once)", () => {
     await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
     expect(await cloudState(o.cookie)).toMatchObject({ registered: true, name: "ann", nameState: "active" });
     expect(audit().filter((l) => l.startsWith("cloud.name_active"))).toEqual(["cloud.name_active ann"]);
+    // The registration alone writes no name at the cloud (the relay answered name_unknown): the claim does.
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
+    expect(srv!.testCloudNames!.lookup("ann")?.instanceId).toBe("inst_test");
+  });
+
+  it("D99 claim route: a first name is active in the reply (no approve link), audited as name_claimed; a rename is pending with its link, then active once approved, with no second claim", async () => {
+    await boot();
+    const o = await owner(false);
+    expect((await connect(o, {})).status).toBe(200); // linked, no name
+    await until(async () => (await cloudState(o.cookie))["registered"] === true);
+    const s0 = (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).json()) as Record<string, unknown>;
+    expect(s0["cloud"]).toMatchObject({ linked: true, name: null });
+    expect((s0["cloud"] as Record<string, unknown>)["nameState"]).toBeUndefined();
+    const first = await claim(o, "ann");
+    expect([first.status, await first.json()]).toEqual([200, { name: { value: "ann", state: "active" } }]);
+    expect(audit().filter((l) => l.startsWith("access.sensitive"))).toEqual(["access.sensitive name_claimed name ann"]);
+    await until(() => relay!.tunnels().join() === "ann");
+    // A rename waits for the owner at the cloud: pending, with the link; the old name stays active meanwhile.
+    srv!.testCloudNames!.hold(true);
+    const re = await claim(o, "bea");
+    const rb = await re.json() as Record<string, unknown>;
+    expect(rb).toMatchObject({ name: { value: "bea", state: "pending" }, approveUrl: expect.any(String) });
+    const s1 = (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).json()) as Record<string, unknown>;
+    expect(s1["cloud"]).toMatchObject({ linked: true, nameState: "pending", name: `ann.${DOMAIN}` });
+    // The owner approves at the cloud: the poll picks it up, the name turns active and the tunnel moves, with no new claim.
+    srv!.testCloudNames!.hold(false);
+    await until(() => relay!.tunnels().join() === "bea", 10_000);
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed bea", "cloud.name_claimed ann"]);
+    expect(audit()).toContain("cloud.name_active ann -> bea");
+  });
+
+  it("D99 repair: a name another instance holds now is refused on start, not kept active; the tunnel stays down and nothing is claimed", async () => {
+    const keep = newInProcessCloudKeep();
+    await boot(false, keep);
+    const o = await owner(); // the session is kept in the data folder across the restart
+    await srv!.stop(); srv = undefined;
+    const cs = openSqliteCloud(dir); cs.setNameState({ active: "ann" }); cs.close();
+    keep.names.set("inst_other", { name: "ann", revoked: false }); // someone else claimed it meanwhile
+    // The relay still routes `ann` to this instance (a cached lookup), so its tunnel opens before the cloud answers the check.
+    relayAs = { name: "ann", instanceId: "inst_test", key: keep.instances.get("inst_test")! };
+    keep.nameCheckDelayMs = 1500;
+    try {
+      await boot(true, keep);
+      await until(() => relay!.tunnels().join() === "ann");
+      const health = () => new Promise<number>((resolve) => {
+        const u = new URL(srv!.publicListenUrl!);
+        const r = request({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: `ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1" } }, (res) => { res.resume(); resolve(res.statusCode!); });
+        r.on("error", () => resolve(0)); r.setTimeout(3000, () => { r.destroy(); resolve(-1); }); r.end();
+      });
+      expect(await health()).toBe(200); // the public address answers while the name is still believed to be ours
+      await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
+      // QA: the tunnel closes and the public listener no longer answers for the name.
+      await until(() => relay!.tunnels().length === 0);
+      expect(await health()).not.toBe(200);
+    } finally { relayAs = undefined; keep.nameCheckDelayMs = 0; }
+    expect(await cloudState(o.cookie)).toMatchObject({ nameState: "refused", nameError: "name_taken" });
+    expect((await cloudState(o.cookie))["address"]).toBeUndefined();
+    expect(relay!.tunnels()).toEqual([]);
     expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
+  }, 30_000); // lead: a broken version fails fast instead of stalling the run
+
+  it("D99 repair: an Orcie left holding a name the cloud doesn't know claims it once on start; a later start doesn't claim again", async () => {
+    const keep = newInProcessCloudKeep();
+    await boot(false, keep);
+    await owner(); // registered at the (kept) cloud, no name there
+    await srv!.stop(); srv = undefined;
+    // What the D94 Connect bug left: the name active locally, no `names` row at the cloud.
+    const cs = openSqliteCloud(dir); cs.setNameState({ active: "ann" }); cs.close();
+    await boot(true, keep);
+    await until(() => relay!.tunnels().join() === "ann");
+    expect(keep.names.get("inst_test")?.name).toBe("ann");
+    const claims = () => audit().filter((l) => l.startsWith("cloud.name_claimed") || l.startsWith("cloud.name_repair"));
+    expect(claims()).toEqual(["cloud.name_claimed ann", "cloud.name_repair ann"]);
+    // The cloud knows the name now: the next start claims nothing.
+    await srv!.stop(); srv = undefined;
+    await boot(true, keep);
+    await until(() => relay!.tunnels().join() === "ann");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(claims()).toEqual(["cloud.name_claimed ann", "cloud.name_repair ann"]);
   });
 
   it("D94: a name taken first by someone else: Connect ends with name_taken and nothing is registered; the owner picks another", async () => {
@@ -389,7 +482,7 @@ describe("Connect with a name (the name is typed once)", () => {
     await until(async () => (await cloudState(o.cookie))["nameState"] === "pending");
     const first = (await cloudState(o.cookie))["nameApproveUrl"];
     const again = await claim(o, "ann");
-    expect([again.status, await again.json()]).toEqual([200, { approveUrl: first }]);
+    expect([again.status, await again.json()]).toEqual([200, { name: { value: "ann", state: "pending" }, approveUrl: first }]);
     expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
     // another name is a new claim, as before
     expect((await claim(o, "bea")).status).toBe(200);

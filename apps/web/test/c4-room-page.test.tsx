@@ -49,12 +49,13 @@ describe("C4 on the room page", () => {
   it("a system line in the room (an agent left) refetches the list, so the header stops counting that agent without a reload", async () => {
     const shared = { ...base, sharedWith: [{ peerId: "p1", org: "Acme" }] };
     mount({ ...shared, remoteMembers: [{ peerId: "p1", agentId: "x", name: "Scout", org: "Acme" }] }, { ...shared, remoteMembers: [] });
-    expect(await screen.findByTestId("conversation-status")).toHaveTextContent("1 member");
+    // Explicit waits (release CI on 2272562e): under a loaded machine the mount and the refetch each took over a second.
+    expect(await screen.findByTestId("conversation-status", {}, { timeout: 10_000 })).toHaveTextContent("1 member");
     await act(async () => {
       FakeES.last.emit({ id: 1, type: "message", message: { conversationId: "room1", seq: 1, senderId: "system", senderName: "Orcie", senderRole: "system", text: "Scout (Acme) left the room.", createdAt: "2026-12-07T10:00:00Z", attachments: [], lastReplyAt: null } });
     });
-    expect(await screen.findByText("No agents yet", { exact: false, selector: "[data-testid='conversation-status'] *, [data-testid='conversation-status']" })).toBeInTheDocument();
-  });
+    expect(await screen.findByText("No agents yet", { exact: false, selector: "[data-testid='conversation-status'] *, [data-testid='conversation-status']" }, { timeout: 10_000 })).toBeInTheDocument();
+  }, 30_000);
 });
 
 describe("the message box's hint", () => {

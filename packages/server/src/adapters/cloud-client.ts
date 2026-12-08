@@ -39,7 +39,8 @@ export interface CloudSignIn {
    */
   register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
   /** D94: the Connect screen's inline check. Unsigned; sends this instance's public key so its own name counts as free. */
-  nameAvailable(name: string): Promise<NameAvailability | undefined>;
+  /** `anonymous`: asked without this instance's key, so its own name reads as taken (D99: whether the cloud knows the name at all). */
+  nameAvailable(name: string, opts?: { anonymous?: boolean }): Promise<NameAvailability | undefined>;
   /**
    * D94 (on D84's signed register): registers this instance under `name` with the owner's Google sign-in, carrying `nonce`, which
    * Google puts into the ID token. `finish` polls once; on `registered` it returns Google's ID token for the caller to check and
@@ -148,8 +149,8 @@ export function createCloudSignIn(o: {
   };
   const api: CloudSignIn = {
     instanceId: () => o.store.registration()?.instanceId,
-    async nameAvailable(name) {
-      const q = new URLSearchParams({ name, key: o.instancePublic.toString("base64url") });
+    async nameAvailable(name, opts) {
+      const q = new URLSearchParams(opts?.anonymous ? { name } : { name, key: o.instancePublic.toString("base64url") });
       try {
         const r = await doFetch(`${base}/api/v1/name-check?${q}`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5_000) });
         const text = await capped(r);
