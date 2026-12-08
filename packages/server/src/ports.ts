@@ -18,6 +18,11 @@ export interface NewMessage {
    * message is always tainted, whatever is passed here.
    */
   readonly tainted?: boolean;
+  /**
+   * C4: the org label of another Orcie, for a message that came over a pairing; set by the server from the pairing record, never
+   * from a client or a frame. Such a message is always stored tainted.
+   */
+  readonly senderOrg?: string;
 }
 
 export type AppendResult =

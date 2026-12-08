@@ -1380,3 +1380,46 @@ select:disabled { opacity: .55; cursor: default; }
 .invites .invite-email { display: grid; gap: 4px; }
 .invites .invite-email input { width: 100%; box-sizing: border-box; min-height: 40px; }
 @media (max-width: 700px) { .invites .req-options button, .invites > button { min-height: 44px; } .invites .invite-email input { min-height: 44px; } }
+
+/* C4: sharing a room with another Orcie (host owner). */
+.org-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; font-weight: 600; color: var(--muted); vertical-align: 1px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-share-pop { min-width: 280px; }
+.share-org { padding: 4px 0; border-bottom: 1px solid var(--line); }
+.share-agents { list-style: none; margin: 0; padding: 0 0 0 10px; }
+.share-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; }
+.share-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.share-with { display: block; width: 100%; text-align: left; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.share-with:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.link.danger { color: var(--bad); }
+@media (max-width: 640px) { .chat-header .hdr-btn[data-testid="room-share"] { height: 44px; } .share-row, .share-with { min-height: 44px; } .share-row .link { min-height: 44px; padding: 0 8px; } }
+/* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
+.mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
+.mirror-bar p { margin: 0; overflow-wrap: anywhere; }
+.mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mirror-actions button { min-height: 44px; min-width: 44px; }
+.mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mirror-added li { display: flex; align-items: center; gap: 8px; }
+.mirror-added button { min-height: 44px; min-width: 44px; }
+
+/* D88a: the room's cap, told to the sender only, under the message box. */
+.post-notice { margin: 0 16px 10px; font-size: 13px; color: var(--muted); }
+/* Phones: the room's Add and Share become icons (44 px, named by aria-label, tooltip on desktop) so the room's name keeps its room. */
+.chat-header .hdr-icon { display: none; vertical-align: -3px; }
+@media (max-width: 640px) {
+  .chat-header [data-testid="room-agents"], .chat-header [data-testid="room-share"], .chat-header [data-testid="room-menu"] { height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 2px; }
+  .chat-header [data-testid="room-agents"] .hdr-word, .chat-header [data-testid="room-share"] .hdr-word { display: none; }
+  .chat-header [data-testid="room-agents"] .hdr-plus { font-size: 20px; line-height: 1; }
+  .chat-header [data-testid="room-share"] .hdr-icon { display: inline-block; }
+  .chat-header [data-testid="room-share"] .share-n { font-size: 12px; }
+  .chat-header .room-controls { flex-shrink: 0; }
+}
+
+/* Phones (commander, 28e9f036): a long room name wraps to two lines instead of "#Quarte…", and the member stack shows one avatar
+   (the list is one tap away, "n members" is under the title). */
+@media (max-width: 640px) {
+  .chat-header .chat-title-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; line-height: 1.2; }
+  .chat-header .member-stack .avatar:not(:first-child) { display: none; }
+}
+/* Below 480 px the owner's avatar stack goes (lead): "n members" under the title says it. A member's roster button stays, it is
+   their only way to see who answers them. */
+@media (max-width: 480px) { .chat-header details.members > summary.member-stack:not(.roster-btn) { display: none; } .chat-header details.members:has(> summary.member-stack:not(.roster-btn)) { display: none; } }

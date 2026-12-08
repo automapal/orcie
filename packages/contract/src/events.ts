@@ -27,6 +27,11 @@ export interface MessageView {
    */
   readonly senderName: string;
   readonly senderRole: "owner" | "member" | "agent" | "system";
+  /**
+   * C4: set only on a reply from another Orcie's agent (`senderRole: "agent"`), to that Orcie's org label, stamped by the host
+   * from the pairing record, never from the frame. Clients show "name · org" and never link the name.
+   */
+  readonly senderOrg?: string;
   /** Raw markdown. Clients render it as text and sanitize; the server never sends HTML. */
   readonly text: string;
   readonly createdAt: string;

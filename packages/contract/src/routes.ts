@@ -123,6 +123,13 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/peers/:id/confirm", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/reject", access: "owner" },
   { method: "DELETE", pattern: "/api/peers/:id", access: "owner" },
+  /** C4 release 1 (room-views.ts): owner only; the handler also needs 2FA turned on. */
+  { method: "POST", pattern: "/api/conversations/:id/peers", access: "owner" },
+  { method: "DELETE", pattern: "/api/conversations/:id/peers/:peerId", access: "owner" },
+  { method: "DELETE", pattern: "/api/conversations/:id/remote-members/:peerId/:agentId", access: "owner" },
+  { method: "POST", pattern: "/api/conversations/:id/mirror/agents", access: "owner" },
+  { method: "DELETE", pattern: "/api/conversations/:id/mirror/agents/:agentId", access: "owner" },
+  { method: "POST", pattern: "/api/conversations/:id/mirror/leave", access: "owner" },
   { method: "GET", pattern: "/api/peers", access: "owner" },
   { method: "GET", pattern: "/api/peers/listener", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/browser", access: "owner" },

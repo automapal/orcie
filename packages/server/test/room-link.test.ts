@@ -1,0 +1,91 @@
+// C4: the room frames on the peer link: one registration, a role per room, and senders whose frames pass the strict parse.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parseRoomFrame } from "@orcie/contract";
+import type { PeerFrameHandler } from "../src/adapters/peer-link.js";
+import { openSqliteNetRooms, ORG_REF, type NetRoomStore } from "../src/adapters/sqlite-netrooms.js";
+import { createRoomLink, type RoomLink } from "../src/domain/room-link.js";
+
+let dir = "", store: (NetRoomStore & { close(): void }) | undefined;
+const handlers = new Map<string, PeerFrameHandler>();
+let sent: Array<{ peerId: string; type: string; body: Record<string, unknown> }> = [];
+let audits: string[] = [];
+let mirrors = new Set<string>();
+let guest: any[] = []; let hostEv: any[] = [];
+let link: RoomLink;
+const t0 = Date.parse("2026-12-08T10:00:00Z");
+let n = 0;
+const fr = (t: string, body: Record<string, unknown>) => ({ t, seq: ++n, ts: t0, ...body });
+const call = async (type: string, peerId: string, frame: Record<string, unknown>) => { await handlers.get(type)!({ peerId, frame }); };
+const refusals = () => audits.filter((a) => a.includes("refused"));
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-rl-")); store = openSqliteNetRooms(dir, "w");
+  handlers.clear(); sent = []; audits = []; mirrors = new Set(); guest = []; hostEv = []; n = 0;
+  link = createRoomLink({
+    peers: { register: (t, h) => { if (handlers.has(t)) throw new Error("dup"); handlers.set(t, h); }, sendFrame: (peerId, type, body) => { sent.push({ peerId, type, body }); return true; } },
+    store: store!, peer: (id) => ({ pA: { state: "active", name: "Alpha Org" }, pC: { state: "cut", name: "Cut Org" } } as Record<string, { state: string; name: string }>)[id],
+    audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
+    isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
+    host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); } },
+  });
+});
+afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
+
+describe("C4 link: registration and roles", () => {
+  it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.reply"]);
+  });
+
+  it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {
+    await call("room.invite", "pA", fr("room.invite", { roomId: "r1", roomName: "Plan", orgs: ["Alpha Org"] }));
+    expect(guest).toEqual([["invited", { peerId: "pA", org: "Alpha Org", roomId: "r1", roomName: "Plan", orgs: ["Alpha Org"] }]]);
+    await call("room.invite", "pA", fr("room.invite", { roomId: "r2", roomName: "Plan", orgs: [], agentId: "x" }));
+    await call("room.invite", "pC", fr("room.invite", { roomId: "r3", roomName: "Plan", orgs: [] }));
+    mirrors.add("pA/r1"); await call("room.invite", "pA", fr("room.invite", { roomId: "r1", roomName: "Again", orgs: [] }));
+    expect(guest).toHaveLength(1);
+    expect(refusals()).toEqual(["room.refused: pairing pA: room.invite refused: bad_frame", "room.refused: pairing pC: room.invite refused: pairing_not_active", "room.refused: pairing pA: room.invite refused: already_known"]);
+  });
+
+  it("a room.msg reaches the guest hook only for a mirror of that pairing, and never with this Orcie's own org as the sender (test 15)", async () => {
+    const msg = (sender: object, roomId = "r1", peerId = "pA") => call("room.msg", peerId, fr("room.msg", { roomId, roomSeq: 1, sender, text: "hi", wake: ["ag1"] }));
+    await msg({ org: "Alpha Org", displayName: "Dana", kind: "person" });
+    expect(guest).toEqual([]);
+    mirrors.add("pA/r1");
+    await msg({ org: "Home Org", displayName: "Dana", kind: "person" });
+    await msg({ org: "  home org".trim(), displayName: "Dana", kind: "person" });
+    expect(guest).toEqual([]);
+    await msg({ org: "Alpha Org", displayName: "Dana", kind: "person" });
+    expect(guest).toHaveLength(1); expect((guest[0] as any[])[1]).toMatchObject({ peerId: "pA", org: "Alpha Org", roomId: "r1", roomSeq: 1, wake: ["ag1"] });
+    expect(refusals()).toEqual(["not_a_mirror", "own_org", "own_org"].map((r) => `room.refused: pairing pA: room.msg refused: ${r}`));
+    await msg({ org: "Alpha Org", displayName: "Dana", kind: "person" }, "r1", "pB");
+    expect(refusals()).toHaveLength(4);
+  });
+
+  it("room.leave for a mirror is the host ending it; for a hosted room it is the guest leaving", async () => {
+    mirrors.add("pA/m1");
+    await call("room.leave", "pA", fr("room.leave", { roomId: "m1", agentId: "ag1" }));
+    await call("room.leave", "pA", fr("room.leave", { roomId: "m1" }));
+    expect(guest).toEqual([["ended", { peerId: "pA", org: "Alpha Org", roomId: "m1", agentId: "ag1" }], ["ended", { peerId: "pA", org: "Alpha Org", roomId: "m1" }]]);
+    store!.addInvite({ roomId: "h1", peerId: "pA", agentRef: ORG_REF, delivery: "all", createdAt: new Date(t0).toISOString(), expiresAt: new Date(t0 + 1e9).toISOString() });
+    store!.addMember({ roomId: "h1", peerId: "pA", agentRef: "ag1", name: "Scout", delivery: "all", joinedAt: new Date(t0).toISOString() }, { agentsPerRoom: 10, roomsPerPeer: 50 });
+    await call("room.leave", "pA", fr("room.leave", { roomId: "h1", agentId: "ag1" }));
+    expect(store!.member("h1", "pA", "ag1")).toBeUndefined(); expect(hostEv).toEqual([["left", { peerId: "pA", org: "Alpha Org", roomId: "h1", agentRef: "ag1", name: "Scout" }]]);
+    expect(guest).toHaveLength(2);
+  });
+});
+
+describe("C4 link: senders", () => {
+  it("every frame a sender builds passes the strict parse once the link adds seq and ts", () => {
+    link.sendInvite("pA", { roomId: "r1", roomName: "Plan", orgs: ["Home Org"] });
+    link.sendAgents("pA", "r1", { add: [{ agentId: "ag1", displayName: "Scout" }], remove: ["ag2"] });
+    link.sendLeave("pA", "r1"); link.sendLeave("pA", "r1", "ag1");
+    link.sendReply("pA", { roomId: "r1", agentId: "ag1", text: "ok", inReplyTo: 3 });
+    link.sendMsg("pA", { roomId: "r1", roomSeq: 4, sender: { org: "Home Org", displayName: "Dana", kind: "person" }, text: "hello", wake: ["ag1"], parentSeq: 2 });
+    expect(sent.map((s) => s.type)).toEqual(["room.invite", "room.agents", "room.leave", "room.leave", "room.reply", "room.msg"]);
+    for (const s of sent) expect(parseRoomFrame({ ...s.body, t: s.type, seq: 1, ts: 1 }), s.type).toBeDefined();
+  });
+});

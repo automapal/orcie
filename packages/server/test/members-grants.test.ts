@@ -135,13 +135,16 @@ describe("L2.3 member posting (S11, taint)", () => {
     expect((await json(await call(w.owner, "GET", "/api/session"))).canSend).toBeUndefined();
   });
 
-  it("a member's message wakes only the agents granted to them", async () => {
+  it("D88a: a member's message is answered by the room's agents even with no agent granted", async () => {
     const w = await world({ agents: [] });
     const r = await post(w, w.granted, { text: "anyone there?", clientMessageId: "e1" });
     expect(r.status).toBe(201);
+    expect((await json(r)).notice).toBeUndefined();
     await srv!.idle();
     const all = (await json(await call(w.owner, "GET", `/api/conversations/${w.granted}/messages`))).messages as any[];
-    expect(all.filter((x) => x.senderRole === "agent")).toEqual([]);
+    const reply = all.find((x) => x.senderRole === "agent" && x.senderId === "echo");
+    expect(reply).toBeDefined();
+    expect(reply.tainted).toBe(true); // the turn is still the member's restricted turn
   });
 
   it("a pending or disabled member gets nothing, and a member cannot reach owner routes or change their own access", async () => {

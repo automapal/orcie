@@ -406,7 +406,10 @@ export interface ProviderModels { readonly id: string; readonly name: string; re
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
-export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
+/** The notices a post may carry, word for word (D88a's cap). Any other text from the server is not shown, like the refusal reasons. */
+export const POST_NOTICES: ReadonlySet<string> = new Set(["You've reached this room's limit for now. Try again later."]);
+/** `notice` (D88a): set only when a member's message reached the room's cap; it was stored, but no agent turn started. Shown to the sender only. */
+export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary; readonly notice?: string }
 
 export class Api {
   private readonly doFetch: typeof fetch;
@@ -543,8 +546,8 @@ export class Api {
   async approveAccess(personId: string, grants: ApproveBody): Promise<PersonView> {
     return this.call<PersonView>("POST", `/api/people/${Api.id(personId)}/approve`, grants);
   }
-  /** Owner only (two-step): replace a person's role, posting right, rooms and agents. All four are required by the server. */
-  async setAccess(personId: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): Promise<void> {
+  /** Owner only (two-step): replace a person's role, posting right and rooms. D88a: no agent list; without `agents` the server keeps the stored list. */
+  async setAccess(personId: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[] }): Promise<void> {
     await this.call<unknown>("PUT", `/api/people/${Api.id(personId)}/access`, a);
   }
   async denyAccess(personId: string): Promise<void> {
@@ -589,6 +592,12 @@ export class Api {
     return raw.filter((h) => isValidId(h.conversationId) && isValidSeq(h.seq) && typeof h.snippet === "string" && typeof h.senderName === "string")
       .map((h) => ({ ...h, snippet: h.snippet.slice(0, SEARCH_LIMITS.snippetMax), marks: Array.isArray(h.marks) ? h.marks.filter((m) => Array.isArray(m) && m.length === 2 && Number.isInteger(m[0]) && Number.isInteger(m[1]) && m[0] >= 0 && m[0] < m[1] && m[1] <= h.snippet.length) : [] }));
   }
+  /** C4 guest: add one of my own agents to a shared room mirrored from another Orcie. This also accepts the share. */
+  async addMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents`, { agentId }); }
+  /** C4 guest: take one of my own agents out of a mirrored shared room again. */
+  async removeMirrorAgent(conversationId: string, agentId: string): Promise<void> { await this.call("DELETE", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/agents/${encodeURIComponent(agentId)}`); }
+  /** C4 guest: leave a mirrored shared room. */
+  async leaveMirror(conversationId: string): Promise<void> { await this.call("POST", `/api/conversations/${encodeURIComponent(conversationId)}/mirror/leave`, {}); }
   async logout(): Promise<void> { await this.call("POST", "/api/session/logout", {}); this.csrf = undefined; }
 
   async conversations(): Promise<readonly ConversationView[]> {
@@ -610,7 +619,8 @@ export class Api {
       closed["attachmentIds"] = [...body.attachmentIds];
     }
     const r = await this.call<PostResult>("POST", `/api/conversations/${Api.id(conversationId)}/messages`, closed);
-    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
+    const notice = typeof r.notice === "string" && POST_NOTICES.has(r.notice) ? r.notice : undefined;
+    return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}), ...(notice ? { notice } : {}) };
   }
 
   /** Providers the server has registered, and whether each has a working login. */
@@ -756,6 +766,18 @@ export class Api {
   }
   async removeRoomMember(roomId: string, agentId: string): Promise<void> {
     await this.call("DELETE", `/api/rooms/${Api.id(roomId)}/members/${Api.id(agentId)}`);
+  }
+  /** C4, owner only: share a room with a paired Orcie (sends it a room.invite). */
+  async shareRoom(roomId: string, peerId: string): Promise<void> {
+    await this.call("POST", `/api/conversations/${Api.id(roomId)}/peers`, { peerId });
+  }
+  /** C4, owner only: stop sharing a room with that Orcie; its agents leave the room. */
+  async unshareRoom(roomId: string, peerId: string): Promise<void> {
+    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/peers/${Api.id(peerId)}`);
+  }
+  /** C4, owner only: take one of the other Orcie's agents out of a room. */
+  async removeRemoteAgent(roomId: string, peerId: string, agentId: string): Promise<void> {
+    await this.call("DELETE", `/api/conversations/${Api.id(roomId)}/remote-members/${Api.id(peerId)}/${Api.id(agentId)}`);
   }
   /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
   async updateRoom(roomId: string, change: { title?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {

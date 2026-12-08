@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
 import { currentVm, GATEWAY_COMMENT, readConsent, readVmHardening } from "./vm-harden.js";
 import { COLIMA_PROFILE } from "./engine.js";
+import { memberReach, memberReachLine } from "./member-reach.js";
 
 const url = (port: number) => `http://127.0.0.1:${port}`;
 const serviceToken = (d: Deps): string => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } };
@@ -114,6 +115,8 @@ export async function doctor(d: Deps): Promise<number> {
           : { name: "Agents", level: "ok", detail: `${agents.length} agent${agents.length === 1 ? "" : "s"}, none stuck` });
       }
     }
+    const reach = memberReach(d.dataDir, d.workspaceId);
+    if (reach) add(memberReachLine(reach));
     if (s.mode === "docker") {
       const providers = d.credentials.list("provider");
       add(providers.length

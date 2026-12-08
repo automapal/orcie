@@ -1,0 +1,87 @@
+// C4 release 1 (D81, owner's "minimal C4 over today's pairing"): what the web sees of a network room, and the owner's routes that
+// drive it. The frames themselves are room-frames.ts (orcie-backend-dev's); these routes only call the frame senders.
+//
+// Host (the Orcie whose room it is), owner only, 2FA + CSRF like every owner write:
+//   POST   /api/conversations/:id/peers                        {peerId}  share the room with a paired Orcie: sends room.invite
+//   DELETE /api/conversations/:id/peers/:peerId                          take that Orcie out of this room: room.leave (no agentId)
+//   DELETE /api/conversations/:id/remote-members/:peerId/:agentId        take one of its agents out: room.leave {agentId}; final
+// Guest (the Orcie it was shared with), owner only, 2FA + CSRF:
+//   POST   /api/conversations/:id/mirror/agents                {agentId} add one of the guest's own agents: room.agents {add}
+//   DELETE /api/conversations/:id/mirror/agents/:agentId                 take it out again: room.agents {remove}
+//   POST   /api/conversations/:id/mirror/leave                 {}        leave the room: room.leave (no agentId); final
+//
+// Refusals: 404 for anything a member or viewer asks, for a conversation that isn't a room (host) or a mirror (guest), for a peer
+// that isn't an active pairing, and for an agent that isn't the caller's own (guest) or isn't in the room (host): the same 404 in
+// every case, so nothing tells whether a room, peer or agent exists. 400 for a bad body. 409 with a RoomRouteRefusal code otherwise.
+//
+// A shared room arriving on the guest is also a Needs-you item: a platform `fyi` request (requests.ts) titled
+// "Shared room from <host org>", with `conversationId` set to the mirror. There is no Approve step: adding an
+// agent is the guest owner's consent, and Leave is always there.
+
+/** Where a mirror stands. `ended` covers the host removing this Orcie, archiving or deleting the room, and the pairing being cut. */
+export type MirrorState = "active" | "ended";
+/** Why a mirror ended, for the line under its title. */
+export type MirrorEnd = "left" | "removed" | "room_ended" | "pairing_cut";
+
+/** On a ConversationView of kind "room" in the guest's own list, never on the host's: this room lives on another Orcie. */
+export interface MirrorInfo {
+  /** The host's org label, stamped from the pairing record, never from a frame. */
+  readonly hostOrg: string;
+  readonly state: MirrorState;
+  /** Set when `state` is "ended". */
+  readonly ended?: MirrorEnd;
+  /** The guest's own agents in this room, by id and name. Only the guest's owner sees this (the mirror is owner-only). */
+  readonly agents: readonly { readonly agentId: string; readonly name: string }[];
+}
+
+/** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */
+export interface SharedWithView {
+  readonly peerId: string;
+  /** From the pairing record. */
+  readonly org: string;
+}
+
+/** A remote agent in the host's room, owner's view only. `agentId` is the guest's own id for it, used only in the remove route. */
+export interface RemoteMemberView {
+  readonly peerId: string;
+  readonly agentId: string;
+  /** Cleaned like any display name (spec 04 section 5). */
+  readonly name: string;
+  readonly org: string;
+}
+
+export interface SharePeerBody { readonly peerId: string }
+export interface MirrorAddAgentBody { readonly agentId: string }
+export type MirrorLeaveBody = Record<string, never>;
+
+/** 409 codes. Everything that would reveal existence is a 404 instead (see the header). */
+export type RoomRouteRefusal =
+  /** POST …/peers for an Orcie already in the room. */
+  | "already_shared"
+  /** Over ROOM_LIMITS: Orcies per room, rooms per peer, or remote agents per room. */
+  | "limit"
+  /** The room is archived; nothing new is shared from it. */
+  | "archived"
+  /** A mirror that has ended takes no more adds. */
+  | "mirror_ended"
+  /** The agent is already in that mirror. */
+  | "already_added"
+  /** The host removed this agent from that room, which is final; the guest's own remove is not. */
+  | "agent_removed"
+  /** The other Orcie can't be reached right now; nothing was changed on either side. */
+  | "peer_unreachable";
+
+const ID = /^[A-Za-z0-9_-]{1,100}$/;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const exactly = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).length === keys.length && keys.every((k) => k in v);
+
+/** Strict body checks: exactly these keys, ids in the contract's id alphabet. Anything else is a 400. */
+export function parseSharePeerBody(v: unknown): SharePeerBody | undefined {
+  return isObj(v) && exactly(v, ["peerId"]) && typeof v["peerId"] === "string" && ID.test(v["peerId"]) ? { peerId: v["peerId"] } : undefined;
+}
+export function parseMirrorAddAgentBody(v: unknown): MirrorAddAgentBody | undefined {
+  return isObj(v) && exactly(v, ["agentId"]) && typeof v["agentId"] === "string" && ID.test(v["agentId"]) ? { agentId: v["agentId"] } : undefined;
+}
+export function parseMirrorLeaveBody(v: unknown): MirrorLeaveBody | undefined {
+  return isObj(v) && Object.keys(v).length === 0 ? {} : undefined;
+}

@@ -25,6 +25,7 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
+import { MEMBER_ROOM_TURNS, ROOM_LIMIT_NOTICE } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -52,6 +53,8 @@ import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
+import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
+import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
@@ -92,6 +95,11 @@ import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
 import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
+import { openSqliteMirrors } from "../sqlite-mirrors.js";
+import { cleanPeerName } from "../peer-link.js";
+import { createRoomGuest } from "../../domain/room-guest.js";
+import { createRoomHost } from "../../domain/room-host.js";
+import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -207,6 +215,8 @@ export interface RunningServer {
   readonly publicListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
+  /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
   readonly store: Store;
@@ -508,6 +518,41 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   if (opts.peer && opts.peer.port !== 0 && (opts.peer.port === opts.port || opts.peer.port === opts.external?.port)) throw new Error("peer listener: its port must differ from the UI's and the external listener's");
   const peerStore = openSqlitePeers(opts.dataDir, workspaceId);
   let peers: PeerLink | undefined;
+  // C4 release 1: the rooms this Orcie shares (host) and the rooms shared with it (guest mirrors). Frames go through `peers`.
+  const netRooms = openSqliteNetRooms(opts.dataDir, workspaceId);
+  const mirrors = openSqliteMirrors(opts.dataDir, workspaceId);
+  const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
+  const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
+  const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
+  const roomHost = createRoomHost({
+    store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
+    room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
+  });
+  const roomGuest = createRoomGuest({
+    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
+    ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
+    // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
+    createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
+    notify: ({ conversationId, hostOrg }) => {
+      roomLine(conversationId, `Shared room from ${hostOrg}. You can read it here; agents you add are listed for ${hostOrg}.`);
+      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `Shared room from ${hostOrg}`, urgency: "normal", conversationId }, true, clock.now());
+      if ("request" in r && r.request) publishRequest(r.request);
+    },
+    show: ({ conversationId, sender, text }) => {
+      store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
+        senderOrg: cleanPeerName(sender.org).slice(0, 60), text, tainted: true });
+    },
+    notice: (conversationId, text) => roomLine(conversationId, text),
+  });
+  /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
+  const withC4 = (c: ConversationView): ConversationView => {
+    if (c.kind !== "room") return c;
+    const mirror = roomGuest.view(c.id);
+    if (mirror) return { ...c, mirror };
+    const h = roomHost.view(c.id);
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : c;
+  };
+  let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
   let uiPort = 0;
   let externalSync: Promise<void> = Promise.resolve();
@@ -818,7 +863,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
-  const roomLine = (roomId: string, text: string) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text }); };
+  const roomLine = (roomId: string, text: string, tainted = false) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text, ...(tainted ? { tainted: true } : {}) }); };
   // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
   // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
   const signedOut = new Set<string>();
@@ -1098,7 +1143,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const canSee = (p: Person, cid: string): boolean => {
     if (p.role === "owner") return true;
     if (p.state !== "approved" || !people.grants(p.id).rooms.includes(cid)) return false;
-    return store.conversation(cid)?.kind === "room";
+    return store.conversation(cid)?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
   };
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
   const rosterOf = (cid: string): RosterEntry[] => [
@@ -1114,13 +1159,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
-  /** What a member sees of a room: no unread count (the owner's own read state), only the agents granted to them by id, and the people and agents by name. */
+  /**
+   * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
+   * in the room answers a member who can send, so all of them come with their ids; a read-only member is answered by none.
+   */
   const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
     const base = { ...c, unread: 0 };
     if (c.kind !== "room") return base;
-    const granted = new Set(people.grants(me.id).agents);
+    const answers = canPost(me);
     const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
-      .map((a) => granted.has(a.id) ? { name: a.name, answersYou: true, id: a.id } : { name: a.name, answersYou: false });
+      .map((a) => ({ name: a.name, answersYou: answers, id: a.id }));
     // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
     // block for agents may use the email's local part; other members may not).
     let generic = 0;
@@ -1129,10 +1177,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
     });
     const folk = [{ name: "Owner" }, ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
-    return { ...base, memberIds: c.memberIds.filter((id) => granted.has(id)), people: folk, agents };
+    return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
-  /** The agents a member may address: granted, and in the room. */
-  const addressableFor = (p: Person, cid: string): string[] => { const c = store.conversation(cid), g = new Set(people.grants(p.id).agents); return c ? c.memberIds.filter((a) => g.has(a)) : []; };
+  /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
+  const canPost = (p: Person): boolean => p.role === "member" && p.state === "approved" && p.canSend;
+  /**
+   * D88a: the agents a member may address in a conversation: every agent in that room when they can post there, otherwise none.
+   * Only this room's agents (a room the member can't see, or a DM, gives none), so a post in one room never wakes another room's agent.
+   */
+  const addressableFor = (p: Person, cid: string): string[] => {
+    const c = store.conversation(cid);
+    return c && c.kind === "room" && canPost(p) && canSee(p, cid) ? [...c.memberIds] : [];
+  };
 
   function sse(req: IncomingMessage, res: ServerResponse, sessionKey: string, person: Person) {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", Connection: "keep-alive" });
@@ -1746,18 +1802,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const strs = (v: unknown): string[] | undefined => (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "agents,canSend,role,rooms"
-            || (b["role"] !== "member" && b["role"] !== "viewer") || typeof b["canSend"] !== "boolean" || !strs(b["rooms"]) || !strs(b["agents"])) {
-            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer, canSend: boolean, rooms: string[], agents: string[]}" });
+          // D88a: `agents` may be left out (the web no longer lists agents); then the stored agent grants stay as they are.
+          const keys = b && typeof b === "object" && !Array.isArray(b) ? Object.keys(b).sort().join() : "";
+          if ((keys !== "agents,canSend,role,rooms" && keys !== "canSend,role,rooms")
+            || (b!["role"] !== "member" && b!["role"] !== "viewer") || typeof b!["canSend"] !== "boolean" || !strs(b!["rooms"]) || (b!["agents"] !== undefined && !strs(b!["agents"]))) {
+            return send(res, 400, { error: "bad_request", detail: "exactly {role: member|viewer, canSend: boolean, rooms: string[], agents?: string[]}" });
           }
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
-          const rooms = strs(b["rooms"])!, agentIds = strs(b["agents"])!;
+          const rooms = strs(b!["rooms"])!, agentIds = b!["agents"] === undefined ? people.grants(person.id).agents : strs(b!["agents"])!;
           if (!rooms.every((r) => store.conversation(r)?.kind === "room")) return send(res, 400, { error: "bad_request", detail: "rooms must be existing rooms (a DM can never be granted)" });
           const known = new Set(store.agents().map((a) => a.id));
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
-          const role = b["role"] as "member" | "viewer", can = b["canSend"] === true && role === "member"; // a viewer never sends
+          const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           people.setAccess(person.id, { role, canSend: can, rooms, agents: agentIds });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
@@ -2084,11 +2142,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/conversations": {
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations() : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
-          return c ? send(res, 200, session!.person.role === "owner" ? c : memberRoomView(session!.person, c)) : notFound(res);
+          return c ? send(res, 200, session!.person.role === "owner" ? withC4(c) : memberRoomView(session!.person, c)) : notFound(res);
         }
         case "GET /api/conversations/:id/messages": {
           if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404
@@ -2105,6 +2163,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "POST /api/conversations/:id/messages": {
           const me = session!.person, isOwner = me.role === "owner";
+          if (mirrors.byConversation(id!)) { req.resume(); return isOwner ? send(res, 409, { error: "this room belongs to another Orcie; you can read it here", code: "mirror_read_only" }) : notFound(res); }
           // L2.3: a member posts only where granted (else the same 404 as an unknown id), and only with every condition met. Checked before the body is read.
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
@@ -2138,10 +2197,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          // D88a: a member's agent turns are capped per room (MEMBER_ROOM_TURNS), all or nothing; the owner is never capped.
+          let capped = false;
+          const gate = isOwner ? undefined : (turns: number) => {
+            if (people.takeRoomTurns(me.id, id!, turns, clock.now(), MEMBER_ROOM_TURNS.max, MEMBER_ROOM_TURNS.windowMs)) return true;
+            capped = true;
+            audit.record({ kind: "member.room_limit", detail: `${me.id} in ${id}: ${turns} turn(s) refused` }, clock.now());
+            return false;
+          };
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }), ...(gate ? { gate } : {}) });
           if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(capped ? { notice: ROOM_LIMIT_NOTICE } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);
@@ -2935,6 +3002,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return room === "no-agent" ? notFound(res) : send(res, 201, room);
         }
         case "POST /api/rooms/:id/members": {
+          if (mirrors.byConversation(id!)) { req.resume(); return notFound(res); } // C4: add your agent to a mirror with POST …/mirror/agents
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const parsed = parseAddMember(body.value);
@@ -2957,6 +3025,42 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!room) return notFound(res);
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           return send(res, 200, room);
+        }
+        // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
+        // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
+        case "POST /api/conversations/:id/peers":
+        case "DELETE /api/conversations/:id/peers/:peerId":
+        case "DELETE /api/conversations/:id/remote-members/:peerId/:agentId":
+        case "POST /api/conversations/:id/mirror/agents":
+        case "DELETE /api/conversations/:id/mirror/agents/:agentId":
+        case "POST /api/conversations/:id/mirror/leave": {
+          if (session!.person.role !== "owner") { req.resume(); return notFound(res); } // also owner-only in the route table
+          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before sharing rooms with another Orcie", code: "2fa_required" }); }
+          const peerId = hit.params["peerId"], agentId = hit.params["agentId"];
+          if ((peerId !== undefined && !isValidId(peerId)) || (agentId !== undefined && !isValidId(agentId))) { req.resume(); return notFound(res); }
+          let r: { ok: true } | { ok: false; status: number; code: string };
+          if (req.method === "DELETE") {
+            req.resume();
+            r = key.startsWith("DELETE /api/conversations/:id/peers/") ? roomHost.removePeer(id!, peerId!)
+              : key.includes("/remote-members/") ? roomHost.removeAgent(id!, peerId!, agentId!)
+              : roomGuest.removeAgent(id!, agentId!);
+          } else {
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            if (key.endsWith("/peers")) {
+              const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+              r = roomHost.share(id!, b.peerId);
+            } else if (key.endsWith("/mirror/agents")) {
+              const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
+              r = roomGuest.addAgent(id!, b.agentId);
+            } else {
+              if (!parseMirrorLeaveBody(body.value)) return send(res, 400, { error: "send {}", code: "bad_body" });
+              r = roomGuest.leave(id!);
+            }
+          }
+          if (!r.ok) return r.status === 404 ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          const c = store.conversation(id!);
+          return c ? send(res, 200, withC4(c)) : send(res, 204);
         }
         case "DELETE /api/rooms/:id/members/:agentId": {
           const agentId = hit.params["agentId"] ?? "";
@@ -3355,13 +3459,54 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
-    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}) });
+    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}),
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
+  // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
+  // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
+  const selfOrg = roomLabel((opts.instanceName ?? "Orcie"), "Orcie");
+  // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
+  const guestTap = { isMirror: roomGuest.isMirror, ...roomGuest.hooks };
+  roomLink = createRoomLink({
+    peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
+    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrg,
+    isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
+    host: { joined: (j) => {
+      audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
+      // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
+      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, true); // the name is the guest's own text: stored tainted
+      // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
+      netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
+    }, left: (l) => {
+      audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
+      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
+    }, reply: () => { /* no guest turn yet */ } },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
+  });
+  const offRoomEvents = store.onEvent((_id, json) => {
+    // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
+    // (the other side treats every host text as untrusted).
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderName: string; senderRole: string; text: string; parentSeq?: number } };
+    try { ev = JSON.parse(json); } catch { return; }
+    const m = ev.type === "message" ? ev.message : undefined;
+    if (!m || m.senderRole === "system") return;
+    const c = store.conversation(m.conversationId);
+    if (!c || c.kind !== "room") return;
+    for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
+      const wake = netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+    }
+  });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
+    ...(opts.testLogin ? { roomsForTest: {
+      share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
+      shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
+      members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
+      link: () => roomLink!, guest: guestTap } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
@@ -3375,6 +3520,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
+      offRoomEvents(); netRooms.close(); mirrors.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

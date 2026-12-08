@@ -3,17 +3,19 @@ import { isRoomFrameType, parseRoomFrame, ROOM_FRAME_TYPES, ROOM_LIMITS } from "
 
 const base = { seq: 3, ts: 1_700_000_000_000 };
 const good: Record<string, Record<string, unknown>> = {
-  "room.invite": { t: "room.invite", ...base, roomId: "room_ab12", roomName: "Launch plan", agentId: "agent_x", delivery: "all", orgs: ["Acme", "Beta Co"] },
-  "room.invite.answer": { t: "room.invite.answer", ...base, roomId: "room_ab12", agentId: "agent_x", accept: true },
-  "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: true },
+  "room.invite": { t: "room.invite", ...base, roomId: "room_ab12", roomName: "Launch plan", orgs: ["Acme", "Beta Co"] },
+  "room.agents": { t: "room.agents", ...base, roomId: "room_ab12", add: [{ agentId: "agent_x", displayName: "Scout" }], remove: ["agent_y"] },
+  "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: ["agent_x"] },
   "room.reply": { t: "room.reply", ...base, roomId: "room_ab12", agentId: "agent_x", text: "ok", inReplyTo: 7 },
   "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
 };
 
+const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"] };
+
 describe("room frames (C4)", () => {
-  it("accepts exactly the seven frames of the design, each returned unchanged", () => {
+  it("accepts exactly the frames of the design, each returned unchanged", () => {
     expect(Object.keys(good).sort()).toEqual([...ROOM_FRAME_TYPES].sort());
     for (const [t, f] of Object.entries(good)) expect(parseRoomFrame(f), t).toEqual(f);
     expect(parseRoomFrame({ ...good["room.msg"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
@@ -30,7 +32,7 @@ describe("room frames (C4)", () => {
       for (const k of Object.keys(f)) {
         if (k === "t") continue;
         const { [k]: _gone, ...without } = f;
-        expect(parseRoomFrame(without), `${t} without ${k}`).toBeUndefined();
+        if (!(optional[t] ?? []).includes(k)) expect(parseRoomFrame(without), `${t} without ${k}`).toBeUndefined();
         expect(parseRoomFrame({ ...f, [k]: { x: 1 } }), `${t} ${k} as object`).toBeUndefined();
       }
       expect(parseRoomFrame({ ...f, extra: 1 }), `${t} extra`).toBeUndefined();
@@ -38,8 +40,21 @@ describe("room frames (C4)", () => {
     }
     expect(parseRoomFrame({ ...good["room.msg"], sender: { ...(good["room.msg"]!["sender"] as object), extra: 1 } })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.msg"], sender: { org: "Acme", displayName: "Dana", kind: "owner" } })).toBeUndefined();
-    expect(parseRoomFrame({ ...good["room.invite"], delivery: "everything" })).toBeUndefined();
-    expect(parseRoomFrame({ ...good["room.invite.answer"], accept: "yes" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.invite"], agentId: "agent_x" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], wake: true })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], wake: ["a", "a"] })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], wake: Array.from({ length: 11 }, (_, i) => `a${i}`) })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.msg"], wake: [] })).toBeDefined();
+    const { agentId: _a, ...leaveAll } = good["room.leave"]!;
+    expect(parseRoomFrame(leaveAll)).toEqual(leaveAll);
+    expect(parseRoomFrame({ ...leaveAll, agentId: "bad id" })).toBeUndefined();
+    const { add: _ad, remove: _rm, ...none } = good["room.agents"]!;
+    expect(parseRoomFrame(none)).toBeUndefined();
+    expect(parseRoomFrame({ ...none, add: [] })).toBeUndefined();
+    expect(parseRoomFrame({ ...none, add: [{ agentId: "x", displayName: "A", extra: 1 }] })).toBeUndefined();
+    expect(parseRoomFrame({ ...none, add: [{ agentId: "x", displayName: "A" }, { agentId: "x", displayName: "B" }] })).toBeUndefined();
+    expect(parseRoomFrame({ ...none, remove: ["x"] })).toBeDefined();
+    expect(parseRoomFrame({ ...none, remove: ["x", "x"] })).toBeUndefined();
   });
 
   it("checks seq, ts, ids, counters and the org list", () => {

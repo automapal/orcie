@@ -1,0 +1,152 @@
+// C4 release 1, guest side (the lead's flow, Dec 7): a room another Orcie shares with this one shows up as a read-only mirror and a
+// Needs-you notice. Nothing runs until this Orcie's owner adds one of their own agents ("Add my agent" is the consent), and only an
+// agent the owner added to that mirror can be woken by the host. Leave is always there and is final.
+//
+// Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
+// for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
+import { ROOM_LIMITS, type RoomRouteRefusal, type MirrorInfo } from "@orcie/contract";
+import { cleanPeerName } from "../adapters/peer-link.js";
+import type { GuestHooks } from "./room-link.js";
+import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
+
+export interface RoomGuestDeps {
+  store: MirrorStore;
+  /** The pairing as this Orcie's own record has it. Only an active pairing's frames are acted on. */
+  peer(id: string): { state: string; name: string } | undefined;
+  /** This Orcie's own agent, if it is one that can work (not retired). */
+  ownAgent(agentId: string): { name: string } | undefined;
+  /** Makes the local, owner-only conversation that shows the room; returns its id. */
+  createMirrorConversation(title: string): string;
+  /** The Needs-you item: a platform `fyi` request "Shared room from <org>", pointing at the mirror. */
+  notify(r: { conversationId: string; hostOrg: string; roomName: string }): void;
+  /** Shows a host message in the mirror (stored tainted: it is another Orcie's text). */
+  show(r: { conversationId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number }): void;
+  /** Starts the guest turn for these of the owner's own agents (the gated, tainted turn). Left out until it ships: then nothing runs. */
+  turn?(r: { conversationId: string; peerId: string; roomId: string; agentIds: readonly string[]; text: string; hostOrg: string; roomSeq: number; parentSeq?: number }): void;
+  /** A system line in the mirror ("<agent> was removed by <org>", "Removed by <org>", "Pairing cut"). */
+  notice(conversationId: string, text: string): void;
+  send(peerId: string, type: string, body: Record<string, unknown>): boolean;
+  audit(kind: string, detail: string): void;
+  now(): Date;
+}
+
+export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
+
+export interface RoomGuest {
+  /** room-link.ts's guest hooks: they only get frames that passed the strict parse on an active pairing, with the org from it. */
+  readonly hooks: GuestHooks;
+  /** For room-link.ts: this (room, pairing) is a mirror here, active or ended, so its frames are the guest's to judge. */
+  isMirror(roomId: string, peerId: string): boolean;
+  /** The view field for a conversation, or undefined when it is not a mirror. */
+  view(conversationId: string): MirrorInfo | undefined;
+  addAgent(conversationId: string, agentId: string): GuestResult;
+  removeAgent(conversationId: string, agentId: string): GuestResult;
+  leave(conversationId: string): GuestResult;
+  /** A cut pairing ends every mirror of it, with no frame needed. */
+  peerCut(peerId: string): void;
+}
+
+const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
+const refusal = (code: RoomRouteRefusal): GuestResult => ({ ok: false, status: 409, code });
+
+export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
+  const refuse = (peerId: string, type: string, reason: string) => d.audit("room.refused", `pairing ${peerId}: ${type} refused: ${reason}`);
+  // Turns a host may start here, per pairing per minute: past it the message is still shown, but nobody is woken.
+  const turns = new Map<string, number[]>();
+  const turnOk = (peerId: string, n: number): boolean => {
+    const t = d.now().getTime(), from = t - 60_000;
+    const list = (turns.get(peerId) ?? []).filter((x) => x > from);
+    if (list.length + n > ROOM_LIMITS.repliesPerMinute) { turns.set(peerId, list); return false; }
+    for (let i = 0; i < n; i++) list.push(t);
+    turns.set(peerId, list);
+    return true;
+  };
+  const active = (conversationId: string) => {
+    const m = d.store.byConversation(conversationId);
+    return m && m.state === "active" ? m : undefined;
+  };
+  return {
+    hooks: {
+      invited(f) {
+        // One mirror per room, ever: a share after Leave or a removal is refused (final), and so is a second share.
+        if (d.store.byRoom(f.peerId, f.roomId)) return refuse(f.peerId, "room.invite", "exists");
+        if (d.store.count(f.peerId) >= ROOM_LIMITS.roomsPerPeer) return refuse(f.peerId, "room.invite", "limit");
+        const roomName = cleanPeerName(f.roomName);
+        const conversationId = d.createMirrorConversation(roomName);
+        const m = d.store.create({ conversationId, peerId: f.peerId, roomId: f.roomId, roomName, hostOrg: f.org, createdAt: d.now().toISOString() });
+        if (!m) return refuse(f.peerId, "room.invite", "exists");
+        d.audit("room.shared_with_us", `pairing ${f.peerId} shared a room; mirror ${conversationId}`);
+        d.notify({ conversationId, hostOrg: f.org, roomName });
+      },
+      msg(f) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.msg", "no_mirror");
+        // Every agent to wake must be one this Orcie's owner added to this mirror; otherwise nothing is shown and nobody runs.
+        const added = new Set(d.store.agents(m.conversationId));
+        if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
+        d.show({ conversationId: m.conversationId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        if (f.wake.length === 0 || !d.turn) return;
+        if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
+        d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+      },
+      ended(f) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.leave", "no_mirror");
+        if (f.agentId === undefined) {
+          d.store.end(m.conversationId, "removed");
+          d.notice(m.conversationId, `Removed by ${m.hostOrg}`);
+          return;
+        }
+        const name = d.ownAgent(f.agentId)?.name;
+        if (!d.store.removeAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.leave", "not_added");
+        // The host's removal is final there, so it is final here too: both sides must agree (the guest's own remove is not).
+        d.store.markHostRemoved(m.conversationId, f.agentId);
+        d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`);
+      },
+    },
+    isMirror: (roomId, peerId) => d.store.byRoom(peerId, roomId) !== undefined,
+    view(conversationId) {
+      const m = d.store.byConversation(conversationId);
+      if (!m) return undefined;
+      const agents = d.store.agents(conversationId).map((agentId) => ({ agentId, name: d.ownAgent(agentId)?.name ?? agentId }));
+      return { hostOrg: m.hostOrg, state: m.state, ...(m.ended ? { ended: m.ended } : {}), agents };
+    },
+    addAgent(conversationId, agentId) {
+      const byId = d.store.byConversation(conversationId);
+      if (!byId) return NOT_FOUND;
+      if (byId.state !== "active") return refusal("mirror_ended");
+      const agent = d.ownAgent(agentId);
+      if (!agent) return NOT_FOUND;
+      if (d.store.hasAgent(conversationId, agentId)) return refusal("already_added");
+      if (d.store.hostRemoved(conversationId, agentId)) return refusal("agent_removed");
+      if (d.store.agents(conversationId).length >= ROOM_LIMITS.remoteAgentsPerRoom) return refusal("limit");
+      // Tell the host first: if it can't be told, nothing changes here either.
+      if (!d.send(byId.peerId, "room.agents", { roomId: byId.roomId, add: [{ agentId, displayName: cleanPeerName(agent.name).slice(0, ROOM_LIMITS.labelMax) }] })) return refusal("peer_unreachable");
+      d.store.addAgent(conversationId, agentId);
+      d.audit("room.agent_added", `mirror ${conversationId}: agent ${agentId} added`);
+      return { ok: true };
+    },
+    removeAgent(conversationId, agentId) {
+      const m = active(conversationId);
+      if (!m || !d.store.hasAgent(conversationId, agentId)) return NOT_FOUND;
+      // Taken out here even if the host can't be told now: the host's frames for it are refused from this moment.
+      d.store.removeAgent(conversationId, agentId);
+      d.send(m.peerId, "room.agents", { roomId: m.roomId, remove: [agentId] });
+      d.audit("room.agent_removed", `mirror ${conversationId}: agent ${agentId} removed`);
+      return { ok: true };
+    },
+    leave(conversationId) {
+      const m = active(conversationId);
+      if (!m) return NOT_FOUND;
+      // Leaving always works here, reachable host or not: the mirror ends now and every later frame for it is refused.
+      d.store.end(conversationId, "left");
+      d.send(m.peerId, "room.leave", { roomId: m.roomId });
+      d.audit("room.left", `mirror ${conversationId}: left`);
+      return { ok: true };
+    },
+    peerCut(peerId) {
+      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) d.notice(m.conversationId, "Ended: pairing cut");
+      turns.delete(peerId);
+    },
+  };
+}

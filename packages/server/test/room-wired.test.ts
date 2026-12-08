@@ -1,0 +1,128 @@
+// C4 over a real pairing of two instances: the room frames are registered by the server, the host forwards a shared room's messages, and
+// the host accepts a guest's frames only for a room shared with that pairing.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+
+let dirs: string[] = []; let servers: RunningServer[] = [];
+const now = Date.parse("2026-12-04T12:00:00Z");
+const clock = { now: () => new Date(now) };
+const j = (r: Response) => r.json() as Promise<any>;
+async function instance(name: string) {
+  const dir = mkdtempSync(join(tmpdir(), "orcie-reg-")); dirs.push(dir);
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  servers.push(srv);
+  const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
+  const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const csrf = (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string;
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const get = async (path: string) => j(await call("GET", path));
+  const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
+  return { srv, call, get, audit };
+}
+type I = Awaited<ReturnType<typeof instance>>;
+beforeEach(() => { dirs = []; servers = []; });
+afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+const until = async (f: () => Promise<boolean> | boolean, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
+
+/** Two paired instances; `active` also has both owners confirm. Returns A's and B's ids for the other. */
+async function pair(a: I, b: I, active = true) {
+  const code = await j(await a.call("POST", "/api/peers/codes", {}));
+  expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
+  await until(async () => (await peersOf(a)).length === 1 && (await peersOf(a))[0].connected === true);
+  const pa = (await peersOf(a))[0], pb = (await peersOf(b))[0];
+  if (active) {
+    await a.call("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
+    await b.call("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
+    await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active");
+  }
+  return { aToB: pa.id as string, bToA: pb.id as string };
+}
+
+
+const post = (x: I, path: string, body: unknown) => x.call("POST", path, body);
+const room = async (x: I) => { const ag = x.srv.store.agents()[0]; if (!ag) throw new Error("no agent in a fresh instance"); const r = x.srv.store.createRoom({ title: "Plan", agentIds: [ag.id] }); if (r === "no-agent") throw new Error("room"); return r.id; };
+
+describe("C4 rooms over a real link", () => {
+  it("a message in a shared room reaches the pairing as a room.msg with the host's org; an unshared room's does not", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const got: any[] = [];
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = (r: any) => { got.push(r); };
+    const shared = await room(a), other = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    await post(a, `/api/conversations/${shared}/messages`, { text: "hello there", clientMessageId: "m1" });
+    await post(a, `/api/conversations/${other}/messages`, { text: "not for them", clientMessageId: "m2" });
+    await until(() => got.length >= 1);
+    expect(got[0]).toMatchObject({ peerId: bToA, org: "Alpha", roomId: shared, text: "hello there", sender: { org: "Alpha", kind: "person" }, wake: [] });
+    await new Promise((r) => setTimeout(r, 300));
+    // The host's own agent answers in the shared room, and that goes too; nothing from the unshared room does.
+    expect(got.map((g) => [g.sender.kind, g.text])).toEqual([["person", "hello there"], ["agent", "echo: hello there"]]);
+  });
+
+  it("the host takes a guest's room.agents only for a room shared with that pairing, stamps the org from the pairing and ends it on a cut", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a), other = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    const link = b.srv.roomsForTest!.link();
+    expect(link.sendAgents(bToA, other, { add: [{ agentId: "ghost", displayName: "Ghost" }] })).toBe(true);
+    expect(link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] })).toBe(true);
+    await until(() => a.srv.roomsForTest!.members(shared).length === 1);
+    expect(a.srv.roomsForTest!.members(shared)).toEqual([{ peerId: aToB, agentRef: "scout", name: "Scout" }]);
+    expect(a.srv.roomsForTest!.members(other)).toEqual([]);
+    expect(await a.audit("room.refused")).toContain(`pairing ${aToB}: room.agents refused: not_shared`);
+    // The host cuts the pairing: the memberships go with it, and a later frame is refused.
+    expect((await a.call("DELETE", `/api/peers/${aToB}`)).status).toBe(204);
+    expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
+  });
+
+  it("the host room gets a system line when a pairing's agent joins or leaves, and that line is never forwarded", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB);
+    const got: any[] = [];
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = (r: any) => { got.push(r); };
+    const link = b.srv.roomsForTest!.link();
+    const lines = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []).filter((m: any) => m.senderRole === "system");
+    const texts = async () => (await lines()).map((m: any) => m.text);
+    link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(async () => (await texts()).includes("Scout (Beta) joined the room."));
+    link.sendAgents(bToA, shared, { remove: ["scout"] });
+    await until(async () => (await texts()).includes("Scout (Beta) left the room."));
+    // The guest chose the name, so both lines are stored tainted: a host agent reading them runs a tainted turn.
+    expect((await lines()).filter((m: any) => /Scout \(Beta\)/.test(m.text)).map((m: any) => m.tainted)).toEqual([true, true]);
+    await new Promise((r) => setTimeout(r, 300));
+    // Neither line went back out as a room.msg.
+    expect(got.filter((g) => /joined the room|left the room/.test(g.text))).toEqual([]);
+  });
+
+  it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    a.srv.roomsForTest!.share(shared, aToB, 7 * 86_400_000);
+    expect(Date.parse(a.srv.roomsForTest!.shareExpiry(shared, aToB)!) - now).toBe(7 * 86_400_000);
+    b.srv.roomsForTest!.link().sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(() => a.srv.roomsForTest!.members(shared).length === 1);
+    await until(() => Date.parse(a.srv.roomsForTest!.shareExpiry(shared, aToB)!) - now > 300 * 86_400_000);
+  });
+
+  it("a frame for a type outside the room frames, or with a field a frame doesn't have, is refused and audited and changes nothing", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a); a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.peers.sendFrame(bToA, "room.agents", { roomId: shared, add: [{ agentId: "x", displayName: "X", org: "Alpha" }] });
+    b.srv.peers.sendFrame(bToA, "room.reply", { roomId: shared, agentId: "x", text: "hi", inReplyTo: 1, sender: "owner" });
+    b.srv.peers.sendFrame(bToA, "room.reply", { roomId: shared, agentId: "scout", text: "hi", inReplyTo: 1 });
+    await until(async () => (await a.audit("room.refused")).length >= 3);
+    expect((await a.audit("room.refused")).sort()).toEqual([`pairing ${aToB}: room.agents refused: bad_frame`, `pairing ${aToB}: room.reply refused: bad_frame`, `pairing ${aToB}: room.reply refused: not_in_room`].sort());
+    expect(a.srv.roomsForTest!.members(shared)).toEqual([]);
+  });
+});

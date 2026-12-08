@@ -1,5 +1,6 @@
-// A member sees who is in a room they can read: the people and the agents, by name only, and which agents answer them. The server
-// does the filtering: no emails, roles, grants or ids for an agent the owner did not grant them.
+// A member sees who is in a room they can read: the people by name only, and the agents by name and id with whether they answer them.
+// D88a: every agent in the room answers a member who can send (the per-agent grant no longer limits it); none answers a read-only one.
+// The server does the filtering: no emails, roles or grants.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,30 +50,30 @@ async function world() {
 }
 
 describe("member room response: people and agents by name", () => {
-  it("lists the people and every agent by name, marks the member and the agents that answer them", async () => {
+  it("lists the people and every agent, and every agent answers a member who can send, granted or not (D88a)", async () => {
     const w = await world();
     const c = await json(await call(w.mia, "GET", `/api/conversations/${w.room}`));
     expect(c.people.filter((p: any) => p.you === true)).toHaveLength(1);
     expect(c.people.map((p: any) => p.name)).toHaveLength(4); // the owner, Mia, Noa, Jane
     const byName = Object.fromEntries(c.agents.map((a: any) => [a.name, a]));
-    expect(byName["Quiet"].answersYou).toBe(false);
-    expect(Object.values(byName).filter((a: any) => a.answersYou)).toHaveLength(1);
-    const noa = await json(await call(w.noa, "GET", `/api/conversations/${w.room}`));
-    expect(noa.agents.every((a: any) => a.answersYou === false)).toBe(true);
+    expect(byName["Quiet"]).toEqual({ name: "Quiet", answersYou: true, id: w.quiet }); // never granted to Mia
+    expect(c.agents.every((a: any) => a.answersYou === true)).toBe(true);
+    const noa = await json(await call(w.noa, "GET", `/api/conversations/${w.room}`)); // no agent grants at all
+    expect(noa.agents.every((a: any) => a.answersYou === true)).toBe(true);
+    const jane = await login({ as: "person", email: "jane.doe.secret@example.com" }); // can-send off: no agent answers her
+    expect((await json(await call(jane, "GET", `/api/conversations/${w.room}`))).agents.every((a: any) => a.answersYou === false)).toBe(true);
   });
 
-  it("leaks nothing else: no emails, person ids, roles or grants, and an ungranted agent has no id anywhere", async () => {
+  it("leaks nothing else: no emails, person ids, roles or grants", async () => {
     const w = await world();
     for (const path of [`/api/conversations/${w.room}`, "/api/conversations"]) {
       const text = await (await call(w.mia, "GET", path)).text();
       expect(text, path).not.toContain("example.com");
       expect(text, path).not.toContain(w.mia.id); expect(text, path).not.toContain(w.noa.id);
-      expect(text, path).not.toContain(w.quiet);
       expect(text, path).not.toMatch(/"(role|email|canSend|grants|rooms)"/);
     }
     const c = await json(await call(w.mia, "GET", `/api/conversations/${w.room}`));
-    expect(c.agents.find((a: any) => a.name === "Quiet")).toEqual({ name: "Quiet", answersYou: false });
-    expect(c.memberIds).toEqual(["echo"]);
+    expect(c.memberIds).toEqual(["echo", w.quiet]);
   });
 
   it("a member with no usable display name shows as Member, never any part of their email", async () => {
@@ -101,12 +102,12 @@ describe("member room response: people and agents by name", () => {
     expect(c.people).toBeUndefined(); expect(c.agents).toBeUndefined();
   });
 
-  it("a revoked agent grant shows on the member's next request", async () => {
+  it("removing an agent grant changes nothing; turning off can-send shows on the member's next request", async () => {
     const w = await world();
     expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.room], agents: [] })).status).toBe(200);
-    const c = await json(await call(w.mia, "GET", `/api/conversations/${w.room}`));
-    expect(c.agents.every((a: any) => a.answersYou === false)).toBe(true);
-    expect(c.memberIds).toEqual([]);
+    expect((await json(await call(w.mia, "GET", `/api/conversations/${w.room}`))).agents.every((a: any) => a.answersYou === true)).toBe(true);
+    expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: false, rooms: [w.room] })).status).toBe(200);
+    expect((await json(await call(w.mia, "GET", `/api/conversations/${w.room}`))).agents.every((a: any) => a.answersYou === false)).toBe(true);
   });
 
   it("a room the member isn't granted still gives the same 404", async () => {
