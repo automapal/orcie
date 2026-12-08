@@ -5,8 +5,8 @@
 # Usage: tools/e2e.sh [playwright test arguments]   (the usual ORCIE_* variables pass through)
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-key="$(printf '%s' "$root" | sha256sum | cut -c1-12)"
-export PWTEST_CACHE_DIR="${PWTEST_CACHE_DIR:-${TMPDIR:-/tmp}/orcie-pw-cache-$key}"
+# Inside the checkout, not a predictable /tmp name another user on the machine could create first (QA, 2026-12-08).
+export PWTEST_CACHE_DIR="${PWTEST_CACHE_DIR:-$root/node_modules/.cache/orcie-pw}"
 export PLAYWRIGHT_TRANSFORM_CACHE_DIR="${PLAYWRIGHT_TRANSFORM_CACHE_DIR:-$PWTEST_CACHE_DIR}"
 cd "$root/packages/e2e"
 exec npx playwright test "$@"
