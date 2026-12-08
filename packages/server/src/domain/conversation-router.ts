@@ -44,9 +44,10 @@ export interface RouterDeps {
    * restricted turn gets a fresh provider session that is never saved, a fixed minimal wake note (no roster, no memory block, no
    * images, no web, no browser), and only the platform tools named here; the provider is told `restricted` and refuses (never
    * falls back to a normal turn) when its image can't switch its own tools off. `refused` is called once for that refusal, and
-   * the batch is then treated as handled, so it is not retried.
+   * the batch is then treated as handled, so it is not retried. `tainted`: the turn is tainted whatever was delivered (a guest's
+   * turns), so what it posts is stored tainted.
    */
-  restricted?: ((conversationId: string) => { readonly tools: readonly string[]; readonly refused?: (reason: string) => void } | undefined) | undefined;
+  restricted?: ((conversationId: string, agentId: string) => { readonly tools: readonly string[]; readonly tainted?: boolean; readonly refused?: (reason: string) => void } | undefined) | undefined;
   audit: AuditLog;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
@@ -265,7 +266,7 @@ export function createRouter(d: RouterDeps): Router {
     const ownerClears = sessionTainted && !batchTainted && unseen.some((m) => m.senderRole === "owner");
     // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
     // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
-    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true;
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true;
     if (retry?.tainted) {
       const saved = d.sessions.get(agentId, conversationId);
       if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
@@ -294,7 +295,7 @@ export function createRouter(d: RouterDeps): Router {
     const here = running.get(agentId)!;
     here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
-    const rt = d.restricted?.(conversationId);
+    const rt = d.restricted?.(conversationId, agentId);
     const allowed = (tool: string) => rt === undefined || rt.tools.includes(tool);
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     let browserRelease: (() => void) | undefined;

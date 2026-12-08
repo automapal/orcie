@@ -97,6 +97,7 @@ import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, St
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
+import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
 import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
@@ -889,7 +890,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
-  const router = createRouter({ ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
+  const guestHook = guestRestricted({
+    mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
+    agentName: (aid) => store.agent(aid)?.name,
+    say: (cid, text) => roomLine(cid, text),
+    tellOwner: (aid, text) => { const a = store.agent(aid); if (a) roomLine(a.dmId, text); },
+  });
+  const router = createRouter({ restricted: (cid, aid) => opts.restricted?.(cid, aid) ?? guestHook(cid, aid), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
