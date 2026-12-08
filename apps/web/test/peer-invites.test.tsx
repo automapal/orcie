@@ -33,10 +33,11 @@ describe("D98 invites: what the page accepts from its server", () => {
   it("routes: list, send (name only), accept, decline and cancel; a server without invites reads as undefined", async () => {
     const calls: [string, RequestInit | undefined][] = [];
     let have = true;
+    let status = 404;
     const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => {
       calls.push([String(u), i]);
       if (String(u) === "/api/session") return json({ csrfToken: "t" });
-      if (!have) return json({ error: "not found" }, 404);
+      if (!have) return json({ error: status === 501 ? "invites_unavailable" : "not found" }, status);
       if (String(u) === "/api/peers/invites" && (i?.method ?? "GET") === "POST") return json({ invite: { id: "inv_2", direction: "out", name: "ann", state: "waiting" } }, 201);
       return json({ invites: [{ id: "inv_2", direction: "out", name: "ann", state: "waiting" }] });
     });
@@ -50,6 +51,8 @@ describe("D98 invites: what the page accepts from its server", () => {
     await api.cancelInvite("inv_2"); expect(calls.at(-1)![0]).toBe("/api/peers/invites/inv_2"); expect(calls.at(-1)![1]!.method).toBe("DELETE");
     await expect(api.sendInvite("Not a name!")).rejects.toMatchObject({ code: "name_invalid" });
     have = false;
+    expect(await api.peerInvites()).toBeUndefined();
+    status = 501; // main before the pairing record is wired: the section hides the same way
     expect(await api.peerInvites()).toBeUndefined();
   });
 });
