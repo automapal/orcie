@@ -11,11 +11,11 @@
 // iat, nonce and signature in headers. The sender's name is the instance's own active name, never taken from the body.
 import { verify } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { checkName } from "@orcie/contract";
+import { checkName, INVITE_REQUEST_SKEW_S, INVITE_SIGN_DOMAIN, inviteRequestMessage } from "@orcie/contract";
 import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
 
-export const SIGN_INVITES = "orcie-d98-invites\n";
+export const SIGN_INVITES = INVITE_SIGN_DOMAIN;
 export const FRAME_KINDS = ["invite", "respond", "reveal", "confirm", "ack", "ready"] as const;
 export type FrameKind = (typeof FRAME_KINDS)[number];
 /** Which side may send each kind: A is the inviting instance, B the invited one. */
@@ -27,7 +27,7 @@ export const BLOCK_S = 30 * 24 * 3600;
 export const MAX_PAYLOAD_BYTES = 2048;
 /** Frames waiting for one receiver. At the cap a new frame is refused; nothing already stored is dropped. */
 export const MAILBOX_CAP = 200;
-export const SKEW_S = 30;
+export const SKEW_S = INVITE_REQUEST_SKEW_S;
 const MAX_READ = 100;
 const INVITE_ID = /^[A-Za-z0-9_-]{16,64}$/;
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/;
@@ -79,7 +79,7 @@ export class Invites {
     const row = this.o.registry.instanceAny(inst);
     const pub = row && !row.revoked ? ed25519FromRaw(row.publicKey) : undefined;
     const bytes = Buffer.from(sig, "base64url");
-    const msg = Buffer.concat([Buffer.from(`${SIGN_INVITES}${r.method}\n${r.path}\n${iat}\n${nonce}\n`), r.raw]);
+    const msg = inviteRequestMessage({ method: r.method, path: r.path, iat, nonce, body: r.raw });
     if (!pub || bytes.length !== 64 || !verify(null, msg, pub, bytes)) return err(401, "auth");
     const now = this.nowS();
     if (Math.abs(now - Number(iat)) > SKEW_S) return err(400, "request_expired");

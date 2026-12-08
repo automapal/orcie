@@ -4,7 +4,8 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { Invites, SIGN_INVITES, INVITES_PER_DAY, MAILBOX_CAP, INVITE_TTL_S, BLOCK_S } from "../src/invites.js";
+import { inviteRequestHeaders, inviteRequestMessage } from "@orcie/contract";
+import { Invites, INVITES_PER_DAY, MAILBOX_CAP, INVITE_TTL_S, BLOCK_S } from "../src/invites.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
@@ -35,9 +36,9 @@ function world() {
     return { id: a.instanceId, key: k.privateKey, name };
   };
   const headersFor = (p: Party, method: string, path: string, raw: Buffer) => {
-    const iat = String(now), nonce = randomBytes(16).toString("base64url");
-    const sig = sign(null, Buffer.concat([Buffer.from(`${SIGN_INVITES}${method}\n${path}\n${iat}\n${nonce}\n`), raw]), p.key).toString("base64url");
-    return { "orcie-instance-id": p.id, "orcie-iat": iat, "orcie-nonce": nonce, "orcie-instance-signature": sig };
+    const parts = { iat: now, nonce: randomBytes(16).toString("base64url") };
+    const sig = sign(null, inviteRequestMessage({ method, path, ...parts, body: raw }), p.key).toString("base64url");
+    return inviteRequestHeaders(p.id, parts, sig);
   };
   const call = (p: Party, method: string, path: string, body?: unknown) => {
     const raw = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body));
