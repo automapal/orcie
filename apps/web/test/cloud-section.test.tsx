@@ -235,3 +235,15 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     expect(st).not.toHaveProperty("disconnectReason");
   });
 });
+
+describe("D97 (b): the cloud could read public-address traffic", () => {
+  const LINE = "Traffic to your public address passes through the Automapal cloud, which could read it. Opening Orcie at 127.0.0.1 on this computer doesn't go through the cloud.";
+  it("says so on the connect step and once connected, word for word", async () => {
+    const { unmount } = render(<CloudSection api={fake([{ offered: true, registered: false, signInReady: false }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-trust")).toHaveTextContent(LINE);
+    unmount();
+    render(<CloudSection api={fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "ada" } as CloudStatus])} onSignedOut={() => undefined} pollMs={0} />);
+    await screen.findByTestId("cloud-connected");
+    expect(screen.getByTestId("cloud-trust")).toHaveTextContent(LINE);
+  });
+});
