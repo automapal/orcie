@@ -264,8 +264,29 @@ describe("D97: the cloud name `orcie status` reads", () => {
       s.setNameState({ pending: { name: "acme", requestId: "r1", approveUrl: "https://example.test/a", until: 1 } });
       expect(readCloudName(dir)).toBeUndefined();
       s.setNameState({ active: "acme" });
-      expect(readCloudName(dir)).toBe("acme");
       s.close();
+      const { readFileSync, statSync, writeFileSync } = await import("node:fs");
+      const db = join(dir, "orcie.db"), before = readFileSync(db), mtime = statSync(db).mtimeMs;
+      const others = () => (["-wal", "-shm"] as const).map((x) => existsSync(db + x));
+      const sidecars = others();
+      expect(readCloudName(dir)).toBe("acme");
+      expect(readFileSync(db).equals(before)).toBe(true); expect(statSync(db).mtimeMs).toBe(mtime); expect(others()).toEqual(sidecars);
+      // While the server holds it open (WAL in use), the read still sees the name.
+      const live = openSqliteCloud(dir); live.setNameState({ active: "acme2" });
+      try { expect(readCloudName(dir)).toBe("acme2"); } finally { live.close(); }
+      // A database with no cloud table, or a damaged file, gives nothing and doesn't throw.
+      const d2 = mkdtempSync(join(tmpdir(), "orcie-d97-"));
+      try {
+        // A real database with no cloud table yet: nothing, and no table made (a writable open with CREATE would change it).
+        const { DatabaseSync } = (await import("node:module")).createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+        const other = new DatabaseSync(join(d2, "orcie.db")); other.exec("CREATE TABLE t (v TEXT)"); other.close();
+        const b2 = readFileSync(join(d2, "orcie.db"));
+        expect(readCloudName(d2)).toBeUndefined();
+        expect(readFileSync(join(d2, "orcie.db")).equals(b2)).toBe(true);
+        rmSync(join(d2, "orcie.db"));
+        writeFileSync(join(d2, "orcie.db"), "not a database");
+        expect(readCloudName(d2)).toBeUndefined();
+      } finally { rmSync(d2, { recursive: true, force: true }); }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

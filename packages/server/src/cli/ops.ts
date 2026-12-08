@@ -257,7 +257,8 @@ export async function printStatus(d: Deps): Promise<number> {
   if (st.version) d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
   d.log(`Providers: ${st.providers.length ? st.providers.join(", ") : "none signed in"}`);
   // D97 (b): only a cloud name means the public address runs through our relay. The cloudflared stopgap (`publicHost`) doesn't.
-  const cloud = d.cloudName?.();
+  let cloud: string | undefined;
+  try { cloud = d.cloudName?.(); } catch { cloud = undefined; } // status must print even when the cloud read fails (QA on 9ff24770)
   if (cloud) { d.log(`Cloud:     ${cloud}`); d.log(`           ${RELAY_TRUST_LINE}`); }
   const vm = readVmHardening(d.dataDir);
   if (vm?.own && vm.gateway !== "on") d.log("Warning:   agents can reach this computer's localhost (Orcie's VM firewall rule isn't set). Run `orcie doctor`.");

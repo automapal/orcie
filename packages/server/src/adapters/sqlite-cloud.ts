@@ -4,6 +4,7 @@
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -81,9 +82,21 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
   };
 }
 
-/** D97: the active cloud name for `orcie status`, read only. With no database yet it returns nothing and creates nothing. */
+/**
+ * D97: the active cloud name for `orcie status`. Read only (QA on 9ff24770): it opens orcie.db read-only, with no pragma and no
+ * CREATE, so it never writes to a live database or makes one. Any failure (no file, no table, a lock, a bad file) gives nothing.
+ */
 export function readCloudName(dataDir: string): string | undefined {
-  if (!existsSync(join(dataDir, "orcie.db"))) return undefined;
-  const store = openSqliteCloud(dataDir);
-  try { return store.nameState().active; } finally { store.close(); }
+  const path = join(dataDir, "orcie.db");
+  if (!existsSync(path)) return undefined;
+  let db: InstanceType<typeof DatabaseSync> | undefined;
+  try {
+    // With no -wal file the server isn't writing: open immutable, so not even -wal/-shm sidecars get made (a sudo run would leave
+    // them root-owned). While the server runs they already exist, and a plain read-only open uses them without writing the database.
+    const target = existsSync(`${path}-wal`) ? path : `${pathToFileURL(path).href}?immutable=1`;
+    db = new DatabaseSync(target, { readOnly: true });
+    const row = db.prepare("SELECT v FROM cloud_state WHERE k = 'c1_name'").get() as { v: string } | undefined;
+    const v = row ? JSON.parse(row.v) as CloudName : undefined;
+    return typeof v?.active === "string" && v.active ? v.active : undefined;
+  } catch { return undefined; } finally { try { db?.close(); } catch { /* already closed */ } }
 }

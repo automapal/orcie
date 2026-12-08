@@ -225,6 +225,9 @@ describe("up, down, status", () => {
     expect(w.logs.join("\n")).not.toMatch(/Automapal cloud/);
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => undefined });
     expect(w.logs.join("\n")).not.toMatch(/Automapal cloud/);
+    w.logs.length = 0;
+    expect(await ops.printStatus({ ...w.deps, cloudName: () => { throw new Error("database is locked"); } })).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/Providers:/); expect(w.logs.join("\n")).not.toMatch(/Automapal cloud|Cloud:/);
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme" });
     expect(w.logs).toContain("Cloud:     acme");
     expect(w.logs.map((l) => l.trim())).toContain(line);
