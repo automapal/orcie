@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { generateKeyPairSync, sign, verify } from "node:crypto";
+import { inviteRequestMessage } from "@orcie/contract";
+import { createInviteClient, refusal } from "../src/adapters/invite-client.js";
+
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+type Seen = { url: string; method: string; headers: Record<string, string>; body: string };
+
+function setup(answer: (s: Seen) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } }), id: string | null = "inst-1") {
+  const seen: Seen[] = [];
+  let n = 0;
+  const f = (async (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer }) => {
+    const s = { url, method: init.method, headers: init.headers, body: init.body ? init.body.toString() : "" };
+    seen.push(s);
+    const a = answer(s);
+    return { status: a.status, json: async () => { if (a.body === undefined) throw new Error("empty"); return a.body; } };
+  }) as unknown as typeof fetch;
+  const c = createInviteClient({ base: "http://127.0.0.1:9/", fetch: f, instanceId: () => id ?? undefined, sign: (m) => sign(null, Buffer.from(m), privateKey), nowS: () => 1_700_000_000, nonce: () => "n".repeat(16) + ++n });
+  return { c, seen };
+}
+const goodSig = (s: Seen, path: string) => verify(null, Buffer.from(inviteRequestMessage({ method: s.method, path, iat: s.headers["orcie-iat"]!, nonce: s.headers["orcie-nonce"]!, body: Buffer.from(s.body) })), publicKey, Buffer.from(s.headers["orcie-instance-signature"]!, "base64url"));
+
+describe("D98 invite mailbox client", () => {
+  it("signs every request with the shared message and sends the four headers", async () => {
+    const { c, seen } = setup(() => ({ status: 200, body: { frames: [], ended: [] } }));
+    await c.send("beta", "invite", "inv1", { commit: "x" });
+    await c.poll();
+    await c.decline("inv1");
+    await c.cancel("inv1");
+    await c.received([1, 2]);
+    expect(seen.map((s) => s.method + " " + new URL(s.url).pathname)).toEqual(["POST /api/v1/invites", "GET /api/v1/mailbox", "POST /api/v1/invites/inv1/decline", "DELETE /api/v1/invites/inv1", "POST /api/v1/mailbox/received"]);
+    seen.forEach((s) => { expect(s.headers["orcie-instance-id"]).toBe("inst-1"); expect(goodSig(s, new URL(s.url).pathname)).toBe(true); });
+    expect(JSON.parse(seen[0]!.body)).toEqual({ to: "beta", kind: "invite", inviteId: "inv1", payload: { commit: "x" } });
+  });
+  it("a changed body or path fails the signature (the signature covers both)", async () => {
+    const { c, seen } = setup();
+    await c.send("beta", "invite", "inv1", {});
+    expect(goodSig({ ...seen[0]!, body: seen[0]!.body + " " }, "/api/v1/invites")).toBe(false);
+    expect(goodSig(seen[0]!, "/api/v1/mailbox")).toBe(false);
+  });
+  it("uses a fresh nonce each time and goes only to the given base", async () => {
+    const { c, seen } = setup(() => ({ status: 200, body: { frames: [], ended: [] } }));
+    await c.poll(); await c.poll();
+    expect(seen[0]!.headers["orcie-nonce"]).not.toBe(seen[1]!.headers["orcie-nonce"]);
+    expect(seen.every((s) => s.url.startsWith("http://127.0.0.1:9/api/v1/"))).toBe(true);
+    expect(seen[0]!.url).not.toContain("//api");
+  });
+  it("not linked: no_name and nothing is sent", async () => {
+    const { c, seen } = setup(undefined, null);
+    await expect(c.send("beta", "invite", "i", {})).rejects.toMatchObject({ code: "no_name" });
+    await expect(c.poll()).rejects.toMatchObject({ code: "no_name" });
+    expect(seen).toHaveLength(0);
+  });
+  it.each([["name_unknown", 404], ["self_invite", 400], ["already_open", 409], ["invite_blocked", 403], ["invite_ended", 409], ["rate_limited", 429]] as const)("maps %s", async (code, status) => {
+    const { c } = setup(() => ({ status, body: { error: code } }));
+    await expect(c.send("beta", "invite", "i", {})).rejects.toMatchObject({ code });
+  });
+  it("a full mailbox is rate_limited; anything unknown, or a dead connection, is cloud_unreachable", async () => {
+    expect(refusal(429, { error: "mailbox_full" }).code).toBe("rate_limited");
+    expect(refusal(500, { error: "internal" }).code).toBe("cloud_unreachable");
+    expect(refusal(401, { error: "auth" }).code).toBe("cloud_unreachable");
+    expect(refusal(502, undefined).code).toBe("cloud_unreachable");
+    const c = createInviteClient({ base: "http://x", fetch: (async () => { throw new Error("down"); }) as unknown as typeof fetch, instanceId: () => "i", sign: () => new Uint8Array(64), nowS: () => 1, nonce: () => "n".repeat(16) });
+    await expect(c.poll()).rejects.toMatchObject({ code: "cloud_unreachable" });
+  });
+  it("poll drops malformed frames and keeps well-formed ones", async () => {
+    const good = { id: 3, inviteId: "i", kind: "respond", from: "beta", payload: { key: "k" } };
+    const { c } = setup(() => ({ status: 200, body: { frames: [good, { id: "x" }, null, { ...good, payload: null }], ended: ["a", 5] } }));
+    expect(await c.poll()).toEqual({ frames: [good], ended: ["a"] });
+  });
+  it("received sends nothing for an empty list", async () => {
+    const { c, seen } = setup();
+    await c.received([]);
+    expect(seen).toHaveLength(0);
+  });
+});
