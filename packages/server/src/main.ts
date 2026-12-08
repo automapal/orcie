@@ -14,6 +14,7 @@ import { startServer, type ProviderKeys } from "./adapters/http/server.js";
 import { HIRE_CAPS } from "./domain/hiring.js";
 import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
+import { parseLocalCloud } from "./adapters/local-cloud.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -119,6 +120,9 @@ const testCap = (k: string) => {
   if (!/^[1-9][0-9]{0,4}$/.test(v)) throw new Error(`${k} must be a whole number from 1 to 99999`);
   return Number(v);
 };
+// D101 gate e2e: ORCIE_TEST_LOCAL_CLOUD points this instance at a cloud and relay the test runs on loopback. Test login only;
+// set without it, start-up stops (parseLocalCloud), as with the caps below.
+const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
 // ORCIE_TEST_BLOCK_FIRST_TURN=1 (G4's retry e2e): the fake provider's first turn after start-up waits for /api/test/release, so a
 // spec can kill the server again during a retry. Test login only, like the caps above.
@@ -147,6 +151,7 @@ const server = await startServer({
   ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
+  ...(localCloud ? { localCloud } : {}),
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
