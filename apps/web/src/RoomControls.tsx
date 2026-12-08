@@ -24,7 +24,7 @@ export const TRUST_TEXT = {
   line: "Trusted by you: what's said here won't limit your agents elsewhere",
   trust: "Trust this room",
   untrust: "Stop trusting this room",
-  ask: "Your agents in other conversations will treat what people write here as checked by you. Web pages and other Orcies still count as unchecked. Adding anyone to this room turns trust off.",
+  ask: "Your agents in other conversations will treat what people write here as checked by you. Web pages and other Orcies still count as unchecked. Adding anyone new to this room, or making it shareable, turns trust off.",
   confirm: "Trust",
 } as const;
 
