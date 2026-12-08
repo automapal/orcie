@@ -58,12 +58,17 @@ export function signedInLine(me: AccountView["me"]): string | undefined {
 export function cloudLine(c: AccountView["cloud"]): string | undefined {
   if (!c) return undefined;
   if (c.name && c.nameState === "active") return c.email ? `Connected as ${c.name} with ${c.email}` : `Connected as ${c.name}`;
-  if (c.linked) return CLOUD_LINKED_NO_ADDRESS;
+  if (c.linked) return linkedNoAddress(c.account);
   return "Not connected to Automapal cloud yet.";
 }
 
-/** D99 (proposed, awaiting the lead): Settings' line for a linked Orcie whose name isn't active. */
-export const CLOUD_LINKED_NO_ADDRESS = "Linked to the Automapal cloud. No public address yet.";
+/**
+ * D99 (lead, 2026-12-08): Settings' line for a linked Orcie whose name isn't active, "Linked to {masked account}. No public
+ * address yet." A server that sends no account (an Orcie linked before D99) names the cloud instead.
+ */
+export function linkedNoAddress(account?: string): string {
+  return `Linked to ${account ? maskAccount(account) : "the Automapal cloud"}. No public address yet.`;
+}
 
 /** D99 "Linked to {masked account}": the first character of the mailbox, then dots, then the domain. Text only. */
 export function maskAccount(a: string): string {
