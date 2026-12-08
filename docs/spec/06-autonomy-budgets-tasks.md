@@ -15,7 +15,7 @@
 - At or over a limit no new turn starts (reason shown). Actions are also checked mid-turn: the turn is cancelled, its result dropped, and the message stays unread. Raising the budget, a new day or resume releases the agent.
 - Known limits (document them in the UI): the token check happens only at turn start and can overshoot; the action cap is the reliable limit.
 - Owner session with 2FA only. Audited: pause, resume, budget change (from/to), global pause/resume.
-- Member-started turns are charged to a separate per-person member budget.
+- Member-started turns are charged to the agent's own budget only; there is no per-person member budget (D88, owner 2026-12-08).
 
 ## 3. Task queue
 - A task has: id, agent, source (schedule | ci | pr | reminder | user | agent), state (queued | running | done | failed | blocked), attempts, due time, title, text, result, evidence, held flag, cancelled flag.

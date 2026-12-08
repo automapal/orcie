@@ -25,7 +25,6 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
-import { MEMBER_ROOM_TURNS, ROOM_LIMIT_NOTICE } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
@@ -163,8 +162,6 @@ export interface ServerOptions {
   readonly clientAddressHeader?: string;
   /** Optional pre-seed (ORCIE_OWNER_EMAIL): the first Google sign-in with this verified email binds to the owner (L2.2). */
   readonly ownerEmail?: string;
-  /** L2.4: what one member may start per UTC day, whatever the autonomy level (spec 04 section 5). */
-  readonly memberBudget?: { readonly turns: number; readonly tokens: number };
   /** Where the Google sign-in client is kept (default: the file store in the data folder). */
   readonly credentials?: CredentialStore;
   /** Google's endpoints; tests inject one. With testLogin the fake issuer is used instead, and only then. */
@@ -650,7 +647,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       ...store.agents().map((a) => a.name), ...store.conversations().map((c) => c.title),
       ...people.list().filter((p) => p.id !== me.id).map((p) => p.displayName),
     ], me.email);
-  const MEMBER_BUDGET = opts.memberBudget ?? { turns: 100, tokens: 1_000_000 };
   const MEMBER_POST_LIMITS = [{ max: 20, windowMs: 60_000 }, { max: 200, windowMs: 3_600_000 }] as const;
   const hits = new Map<string, number[]>();
   /** With `count`, records one more and says whether that one is over `max`; without, says whether `max` is already used up. */
@@ -893,7 +889,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
-  const router = createRouter({ ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberCharge: (pid, t) => people.addUsage(pid, utcDay(clock.now()), 0, t), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  const router = createRouter({ ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -2178,8 +2174,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // L2.4 (spec 04 section 5): 20 posts a minute and 200 an hour per member, counted in the database so a restart does not reset them.
           // Checked after the body is valid, so a malformed post costs nothing, and only a post that goes on is counted.
           if (!isOwner) {
-            const day = utcDay(clock.now()), used = people.dayUsage(me.id, day);
-            if (used.turns >= MEMBER_BUDGET.turns || used.tokens >= MEMBER_BUDGET.tokens) { audit.record({ kind: "member.budget_exhausted", detail: me.id }, clock.now()); return send(res, 429, { error: "daily limit reached; try again tomorrow", code: "member_budget" }); }
+            // D88 (owner 2026-12-08): no daily member budget; the post limits below stay.
             const wait = people.takePost(me.id, clock.now(), MEMBER_POST_LIMITS);
             if (wait !== undefined) { audit.record({ kind: "member.rate_limited", detail: me.id }, clock.now()); res.setHeader("retry-after", String(wait)); return send(res, 429, { error: "too many messages; try again later", code: "rate_limited" }); }
           }
@@ -2197,18 +2192,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // G5: an id that is unknown, of another conversation or already attached; nothing was posted.
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
-          // D88a: a member's agent turns are capped per room (MEMBER_ROOM_TURNS), all or nothing; the owner is never capped.
-          let capped = false;
-          const gate = isOwner ? undefined : (turns: number) => {
-            if (people.takeRoomTurns(me.id, id!, turns, clock.now(), MEMBER_ROOM_TURNS.max, MEMBER_ROOM_TURNS.windowMs)) return true;
-            capped = true;
-            audit.record({ kind: "member.room_limit", detail: `${me.id} in ${id}: ${turns} turn(s) refused` }, clock.now());
-            return false;
-          };
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }), ...(gate ? { gate } : {}) });
-          if (r.status === "created" && !isOwner) people.addUsage(me.id, utcDay(clock.now()), 1, 0);
+          // D88 (owner 2026-12-08): no member room limit; agents that have nothing to add end with NO_REPLY.
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(capped ? { notice: ROOM_LIMIT_NOTICE } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);

@@ -31,8 +31,6 @@ export interface RouterDeps {
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
-  /** L2.4: tokens a turn used, charged to the member whose message started it (the newest member message in the batch). */
-  readonly memberCharge?: (personId: string, tokens: number) => void;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -83,11 +81,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  /**
-   * `gate` (D88a, a member's message): called once with the number of agent turns the message would start, before any starts. When it
-   * returns false no turn starts at all.
-   */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; gate?: (turns: number) => boolean }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
@@ -392,14 +386,12 @@ export function createRouter(d: RouterDeps): Router {
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
       let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
-      const starter = [...unseen].reverse().find((m) => m.senderRole === "member")?.senderId;
       const charge = (tokens: number, actions: number) => {
         ownT += tokens; ownA += actions;
         const wantT = Math.max(0, ownT - priorT), wantA = Math.max(0, ownA - priorA);
         const dt = wantT - paidT, da = wantA - paidA;
         paidT = wantT; paidA = wantA;
         if (dt > 0 || da > 0) d.control?.addUsage(agentId, day, dt, da);
-        if (dt > 0 && starter) d.memberCharge?.(starter, dt);
         d.turns?.update(turnKey, { chargedTokens: Math.max(priorT, ownT), chargedActions: Math.max(priorA, ownA) });
       };
       const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
@@ -637,7 +629,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; gate?: (turns: number) => boolean }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (m.senderRole === "agent") {
@@ -687,8 +679,6 @@ export function createRouter(d: RouterDeps): Router {
     }
     // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
     if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
-    // D88a: a member's turns are capped per room, all or nothing; every agent the message would wake counts (in order or not).
-    if (m.gate && woken.length > 0 && !m.gate(woken.length)) return;
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
     if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {
