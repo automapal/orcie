@@ -293,7 +293,9 @@ export function createRouter(d: RouterDeps): Router {
     }
     const token = {};
     if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
-    if (orgs.size > 0) { if (!orgsInFlight.has(agentId)) orgsInFlight.set(agentId, new Map()); orgsInFlight.get(agentId)!.set(token, orgs); }
+    // Registered even when empty: the block's sources can add orgs after the turn starts (the set is shared by reference).
+    if (!orgsInFlight.has(agentId)) orgsInFlight.set(agentId, new Map());
+    orgsInFlight.get(agentId)!.set(token, orgs);
     try {
       await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs);
     } finally {
@@ -303,7 +305,7 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: ReadonlySet<string> = new Set()) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set()) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -345,14 +347,14 @@ export function createRouter(d: RouterDeps): Router {
       const saved = d.sessions.get(agentId, conversationId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
       const prior = rt === undefined && saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
-      // Scenario 35 (spec 04 section 6): where anyone but the owner can read the conversation, the agent's reply could repeat what is in
-      // the block (its notes, promises and what happened in owner-only conversations), so the block is left out, tainted or not.
-      const sharedWithOthers = (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
-      const block = rt !== undefined || tainted || sharedWithOthers ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
+      // The conversations its lines come from are collected: a line not reviewed for this agent in its own conversation taints the turn.
+      const blockSources = new Set<string>();
+      const block = rt !== undefined ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
-      // A tainted message is only a placeholder unless this turn is already tainted (its own new messages carry the taint).
+      // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
       const history = rt === undefined && prior === undefined && d.delivery.recentBefore
-        ? buildHistoryBlock(d.delivery.recentBefore(conversationId, unseen[0]!.seq, HISTORY_MAX_MESSAGES), { agentId, showTainted: tainted })
+        ? buildHistoryBlock(d.delivery.recentBefore(conversationId, unseen[0]!.seq, HISTORY_MAX_MESSAGES), { agentId })
         : "";
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
@@ -362,17 +364,10 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: () => sharedNow(), taintOrgs: () => [...new Set([...orgs, ...agentOrgs(agentId)])] };
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs: () => [...new Set([...orgs, ...agentOrgs(agentId)])] };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
-      // D87: read fresh on every call, so a member added mid-turn is counted from their first call on.
-      const sharedNow = () => (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };
-        // D87: in a room others can read, read_room reads only this room; the refusal is audited (tool name and reason only).
-        if (tool === "read_room" && sharedNow() && (input as { conversationId?: unknown } | null)?.conversationId !== conversationId) {
-          d.audit.record({ kind: "tool.refused", agentId, conversationId, detail: "read_room: scope" }, d.clock.now());
-          return { allow: false, reason: "scope" };
-        }
         const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
         if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
         return r;
@@ -455,6 +450,19 @@ export function createRouter(d: RouterDeps): Router {
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
       ctx.taint = taintNow; // D63: fetch_file of a file the owner didn't upload
+      // D93: a line pulled in from another conversation that isn't reviewed for this agent there (`tainting`, the one definition of
+      // "reviewed") taints this turn, and its peer orgs join `taint_orgs`. Checked once per conversation the memory block drew from, and
+      // again for the conversations a recall or read_room result is about to show (before the result reaches the model).
+      const pulledIn = (sources: Iterable<string>) => {
+        if (!review) return;
+        for (const src of new Set(sources)) {
+          if (src === conversationId) continue; // this conversation's own taint was decided when the turn started
+          const t = review.tainting(src, agentId);
+          if (t.tainted) { for (const o of t.orgs) orgs.add(o); taintNow(); }
+        }
+      };
+      ctx.pulledIn = (ids) => pulledIn(ids);
+      pulledIn(blockSources);
       const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });

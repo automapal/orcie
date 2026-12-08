@@ -251,12 +251,12 @@ export interface ToolContext {
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
   ownerOnly?: boolean;
-  /** D87: the conversation can be read by someone other than the owner (a room with members). read_room then reads only this conversation. */
-  sharedRoom?: () => boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
   taint?: () => void;
+  /** D93: called with the conversations whose messages a tool result (recall, read_room) is about to show; the router taints the turn if any holds lines not reviewed for this agent, and adds their peer orgs. */
+  pulledIn?: (conversationIds: readonly string[]) => void;
   /** D91: the peer ids behind this turn's taint and the agent's other tainted turns (set by the router); empty when none. */
   taintOrgs?: () => readonly string[];
 }

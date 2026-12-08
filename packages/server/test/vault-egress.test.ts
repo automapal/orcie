@@ -219,6 +219,18 @@ describe("redaction", () => {
     expect(all).not.toContain(CANARY);
     expect(all).toContain(`[password:${e.service}]`);
   });
+  it("D93: with full context everywhere, the secret still never reaches a later turn's prompt: not the history, not the memory block, not recall or read_room", async () => {
+    const { a, e } = setup();
+    const room = store.createRoom({ title: "Ops", agentIds: [a.id] });
+    if (room === "no-agent") throw new Error("room");
+    await turn(a.dmId, [{ name: "vault_get", args: { service: e.service } }], `the password is ${CANARY}`);
+    // A new turn in the room (a fresh session: history and the memory block both draw on the DM) and then in the DM again.
+    const t1 = await turn(room.id, [{ name: "recall", args: { query: "password" } }, { name: "read_room", args: { conversationId: a.dmId } }], "ok");
+    const t2 = await turn(a.dmId, [], "ok");
+    expect(JSON.stringify(t1), "the DM did reach this turn").toContain(`[password:${e.service}]`);
+    for (const t of [t1, t2]) expect(JSON.stringify(t), "the turn the model saw").not.toContain(CANARY);
+    expect(JSON.stringify(t1.toolResults ?? [])).not.toContain(CANARY);
+  });
 });
 
 describe("the decision rules", () => {
