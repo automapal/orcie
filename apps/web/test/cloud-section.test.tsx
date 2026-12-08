@@ -236,8 +236,8 @@ describe("Settings: Automapal cloud, Disconnect", () => {
   });
 });
 
-describe("D97 (b): the cloud could read public-address traffic", () => {
-  const LINE = "Traffic to your public address passes through the Automapal cloud, which could read it. Opening Orcie at 127.0.0.1 on this computer doesn't go through the cloud.";
+describe("D97 (b): the cloud could read or change public-address traffic", () => {
+  const LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
   it("says so on the connect step and once connected, word for word", async () => {
     const { unmount } = render(<CloudSection api={fake([{ offered: true, registered: false, signInReady: false }])} onSignedOut={() => undefined} pollMs={0} />);
     expect(await screen.findByTestId("cloud-trust")).toHaveTextContent(LINE);

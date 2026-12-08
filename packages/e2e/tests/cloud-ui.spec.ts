@@ -23,8 +23,8 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       if (await page.getByTestId("cloud-connect").count()) {
         // C1: Connect asks for the name first, and stays off until the name looks right.
         await expect(page.getByTestId("cloud-connect")).toBeDisabled();
-        // D97 (b): the connect step says the cloud could read public-address traffic.
-        await expect(page.getByTestId("cloud-trust")).toContainText("passes through the Automapal cloud, which could read it");
+        // D97 (b): the connect step says the cloud could read or change public-address traffic.
+        await expect(page.getByTestId("cloud-trust")).toHaveText("Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.");
         await section.screenshot({ path: test.info().outputPath(`cloud-connect-step-${width}.png`) });
         await page.getByTestId("cloud-connect-name").fill("QA-Cloud");
         await expect(page.getByTestId("cloud-connect-name")).toHaveValue("qa-cloud");
@@ -37,7 +37,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       await expect(page.getByTestId("cloud-connected")).toBeVisible({ timeout: 15_000 });
       await expect(page.getByTestId("cloud-connected")).toContainText("Connected");
       await expect(page.getByTestId("cloud-error")).toHaveCount(0);
-      await expect(page.getByTestId("cloud-trust")).toContainText("Opening Orcie at 127.0.0.1 on this computer doesn't go through the cloud.");
+      await expect(page.getByTestId("cloud-trust")).toHaveText("Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.");
       await section.screenshot({ path: test.info().outputPath(`cloud-connected-${width}.png`) });
       // Once connected, the section goes on to the name: pick it, wait for its approve, or show the address.
       await expect(page.getByTestId("cloud-name-pick").or(page.getByTestId("cloud-name-waiting")).or(page.getByTestId("cloud-address-block"))).toBeVisible();

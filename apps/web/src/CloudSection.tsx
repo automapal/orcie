@@ -7,8 +7,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
-// D97 (b): until TLS passthrough lands, say plainly that the cloud could read traffic to the public address. Removed with (a).
-export const RELAY_TRUST_LINE = "Traffic to your public address passes through the Automapal cloud, which could read it. Opening Orcie at 127.0.0.1 on this computer doesn't go through the cloud.";
+// D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
+export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
