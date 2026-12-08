@@ -3189,6 +3189,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (r !== "ok") return notFound(res);
           if (!wasMember) {
             audit.record({ kind: "room.member_added", agentId: parsed.value.agentId, detail: id! }, clock.now());
+            // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
+            if (store.agent(parsed.value.agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(id!, "external_agent_added");
             roomLine(id!, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
           }
           return send(res, 200, store.conversation(id!));

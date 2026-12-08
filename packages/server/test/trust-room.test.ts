@@ -137,6 +137,19 @@ describe("Trust: a new voice in the room ends it, audited (mutation: skip the cl
     expect(await trusted(x, room)).toBeFalsy();
   });
 
+  it("adding an external agent ends the trust (it speaks for whoever runs it); adding the owner's own local agent does not (mutation: skip the clear)", async () => {
+    const x = await instance("Alpha"); const room = await x.room();
+    const ext = (await j(await x.call("POST", "/api/agents/external", { name: "Remote Rex" }))).agent.id as string;
+    const local = ((await x.get("/api/agents")).agents as any[]).find((a) => a.kind !== "external")?.id as string;
+    await x.call("PUT", `/api/rooms/${room}/trust`, {});
+    expect((await x.call("POST", `/api/rooms/${room}/members`, { agentId: local })).status).toBe(200);
+    expect(await trusted(x, room)).toBe(true);
+    expect(await ended(x)).toEqual([]);
+    expect((await x.call("POST", `/api/rooms/${room}/members`, { agentId: ext })).status).toBe(200);
+    expect(await trusted(x, room)).toBeFalsy();
+    expect(await ended(x)).toEqual([`${room}: external_agent_added`]);
+  });
+
   it("trusting from a new device raises the Needs-you notice 'room_trusted' with the room's name", async () => {
     const x = await instance("Alpha", false); const room = await x.room();
     const l = await fetch(`${x.srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(x.dir, "service-token"), "utf8").trim()}`, "user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36" }, body: JSON.stringify({ as: "owner" }) });
