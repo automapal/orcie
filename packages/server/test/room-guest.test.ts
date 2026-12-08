@@ -14,6 +14,7 @@ let t0 = 0, n = 0, convN = 0, reachable = true;
 let peers: Record<string, { state: string; name: string }> = {};
 let audits: Array<{ kind: string; detail: string }> = [];
 let sent: Array<{ peerId: string; type: string; body: Record<string, unknown> }> = [];
+let orgNotes: any[] = [];
 let shown: any[] = [], turns: any[] = [], notices: any[] = [], notified: any[] = [];
 const own: Record<string, { name: string }> = { me1: { name: "Helper" }, me2: { name: "Writer" } };
 const deps = () => ({
@@ -24,6 +25,7 @@ const guest = () => createRoomGuest({
   ...deps(), store: mirrors!, ownAgent: (id) => own[id],
   createMirrorConversation: () => `conv_${++convN}`,
   notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, turn: (r) => { turns.push(r); }, notice: (c, text) => { notices.push({ c, text }); },
+  selfOrg: () => "Home Org", notifyOrgAdded: (r) => { orgNotes.push(r); },
 });
 // What room-link.ts hands the hooks: a parsed frame from an active pairing, with the org from the pairing record.
 const invite = (peerId = "pH", roomId = "room1", roomName = "Design") => ({ peerId, org: peers[peerId]!.name, roomId, roomName, orgs: [] as string[] });
@@ -35,7 +37,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "orcie-rg-")); mirrors = openSqliteMirrors(dir, "w"); net = openSqliteNetRooms(dir, "w");
   t0 = Date.parse("2026-12-08T10:00:00Z"); n = 0; convN = 0; reachable = true;
   peers = { pH: { state: "active", name: "Host Org" }, pX: { state: "active", name: "Other Org" } };
-  audits = []; sent = []; shown = []; turns = []; notices = []; notified = [];
+  audits = []; sent = []; shown = []; turns = []; notices = []; notified = []; orgNotes = [];
 });
 afterEach(() => { mirrors?.close(); net?.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -75,7 +77,7 @@ describe("C4 guest: a shared room", () => {
 
   it("today's wiring has no turn: an added agent's wake shows the message and runs nothing", async () => {
     const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
-      notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, notice: () => undefined });
+      notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, notice: () => undefined, selfOrg: () => "Home Org", notifyOrgAdded: () => undefined });
     await g.hooks.invited(invite());
     g.addAgent("conv_1", "me1");
     await g.hooks.msg(msg(["me1"]));
@@ -170,6 +172,16 @@ describe("C4 host: share and remove", () => {
     expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
   });
 
+  it("step 33: a second share tells the first org, and only it, with the new org and not the first's own name; a first share sends no room.orgs", () => {
+    const h = host();
+    h.share("r1", "pH");
+    expect(sent.map((x) => x.type)).toEqual(["room.invite"]);
+    h.share("r1", "pX");
+    expect(sent.map((x) => `${x.peerId}:${x.type}`)).toEqual(["pH:room.invite", "pX:room.invite", "pH:room.orgs"]);
+    expect(sent[2]!.body).toEqual({ roomId: "r1", orgs: ["Other Org"] });
+    expect(sent[1]!.body["orgs"]).toEqual(["Host Org"]);
+  });
+
   it("an unknown room, a pairing that isn't active and an archived room are refused; an unreachable peer records nothing", () => {
     const h = host();
     peers.pX = { state: "cut", name: "Other Org" };
@@ -204,5 +216,34 @@ describe("C4 host: share and remove", () => {
     h.share("r1", "pH"); h.accepted("r1", "pH");
     t0 += 8 * 24 * 3600_000;
     expect(h.view("r1").sharedWith).toEqual([{ peerId: "pH", org: "Host Org" }]);
+  });
+});
+
+describe("C4 guest: step 33, one more org in the room", () => {
+  const orgsFrame = (orgs: string[], peerId = "pH", roomId = "room1") => ({ peerId, org: peers[peerId]!.name, roomId, orgs });
+  it("a new org gets one notice line and one Needs-you item; an org already known gets none", async () => {
+    const g = guest();
+    await g.hooks.invited({ ...invite(), orgs: ["Acme"] });
+    await g.hooks.orgs(orgsFrame(["Acme", "Globex"]));
+    expect(notices.map((x) => x.text)).toEqual(["Host Org shared this room with Globex, including earlier messages."]);
+    expect(orgNotes).toEqual([expect.objectContaining({ hostOrg: "Host Org", newOrg: "Globex", roomId: "room1" })]);
+    await g.hooks.orgs(orgsFrame(["Acme", "Globex"]));
+    expect(notices).toHaveLength(1);
+  });
+  it("this Orcie's own org is never announced as added, and a room that is not a mirror here is refused", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    await g.hooks.orgs(orgsFrame(["Home Org"]));
+    expect(notices).toEqual([]);
+    await g.hooks.orgs(orgsFrame(["Globex"], "pH", "nope"));
+    expect(refusals()).toEqual(["pairing pH: room.orgs refused: no_mirror"]);
+  });
+  it("an ended mirror ignores it", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    const m = mirrors!.byRoom("pH", "room1")!; g.leave(m.conversationId);
+    await g.hooks.orgs(orgsFrame(["Globex"]));
+    expect(notices).toEqual([]);
+    expect(refusals()).toEqual(["pairing pH: room.orgs refused: no_mirror"]);
   });
 });

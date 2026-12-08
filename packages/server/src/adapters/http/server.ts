@@ -213,7 +213,7 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
-  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
   readonly store: Store;
@@ -539,7 +539,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
         senderOrg: cleanPeerName(sender.org).slice(0, 60), text, tainted: true });
     },
-    notice: (conversationId, text) => roomLine(conversationId, text),
+    // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
+    notice: (conversationId, text) => roomLine(conversationId, text, true),
+    selfOrg: () => roomLabel(opts.instanceName ?? "Orcie", "Orcie"),
+    notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
+      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
+      if ("request" in r && r.request) publishRequest(r.request);
+    },
   });
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
@@ -3467,7 +3473,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
       roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
     }, reply: () => { /* no guest turn yet */ } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is

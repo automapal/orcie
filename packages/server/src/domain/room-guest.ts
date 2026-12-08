@@ -23,6 +23,10 @@ export interface RoomGuestDeps {
   show(r: { conversationId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number }): void;
   /** Starts the guest turn for these of the owner's own agents (the gated, tainted turn). Left out until it ships: then nothing runs. */
   turn?(r: { conversationId: string; peerId: string; roomId: string; agentIds: readonly string[]; text: string; hostOrg: string; roomSeq: number; parentSeq?: number }): void;
+  /** Step 33: the Needs-you notice that the host shared the room with one more org (Leave is on the mirror). */
+  notifyOrgAdded(r: { conversationId: string; roomId: string; roomName: string; hostOrg: string; newOrg: string }): void;
+  /** This Orcie's own org name, never listed as "added". */
+  selfOrg(): string;
   /** A system line in the mirror ("<agent> was removed by <org>", "Removed by <org>", "Pairing cut"). */
   notice(conversationId: string, text: string): void;
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
@@ -75,6 +79,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         const conversationId = d.createMirrorConversation(roomName);
         const m = d.store.create({ conversationId, peerId: f.peerId, roomId: f.roomId, roomName, hostOrg: f.org, createdAt: d.now().toISOString() });
         if (!m) return refuse(f.peerId, "room.invite", "exists");
+        d.store.setOrgs(conversationId, f.orgs);
         d.audit("room.shared_with_us", `pairing ${f.peerId} shared a room; mirror ${conversationId}`);
         d.notify({ conversationId, hostOrg: f.org, roomName });
       },
@@ -88,6 +93,19 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
         d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+      },
+      orgs(f) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.orgs", "no_mirror");
+        const known = new Set(d.store.orgs(m.conversationId).map((o) => o.toLowerCase()));
+        const mine = d.selfOrg().toLowerCase();
+        const added = f.orgs.map((o) => cleanPeerName(o)).filter((o) => o && !known.has(o.toLowerCase()) && o.toLowerCase() !== mine);
+        d.store.setOrgs(m.conversationId, f.orgs);
+        // The text names an org of the host's choosing, so the line is stored tainted like any other peer text.
+        for (const org of added) {
+          d.notice(m.conversationId, `${m.hostOrg} shared this room with ${org}, including earlier messages.`);
+          d.notifyOrgAdded({ conversationId: m.conversationId, roomId: m.roomId, roomName: m.roomName, hostOrg: m.hostOrg, newOrg: org });
+        }
       },
       ended(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);

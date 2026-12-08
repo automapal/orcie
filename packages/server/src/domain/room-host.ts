@@ -49,6 +49,15 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       if (!d.send(peerId, "room.invite", { roomId: conversationId, roomName: room.name.slice(0, ROOM_LIMITS.nameMax), orgs })) return refusal("peer_unreachable");
       d.store.addInvite({ roomId: conversationId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: now.toISOString(), expiresAt: new Date(now.getTime() + ROOM_LIMITS.inviteTtlMs).toISOString() });
       d.audit("room.shared", `room ${conversationId} shared with pairing ${peerId}`);
+      // Step 33: every Orcie already in the room is told, before the new one's first line, that one more org can read it all.
+      const existing = d.store.sharedWith(conversationId, now).filter((id) => id !== peerId);
+      if (existing.length) {
+        const all = d.store.sharedWith(conversationId, now);
+        for (const id of existing) {
+          const others = all.filter((o) => o !== id).map((o) => d.peer(o)?.name).filter((n): n is string => !!n).slice(0, ROOM_LIMITS.orgsMax);
+          d.send(id, "room.orgs", { roomId: conversationId, orgs: others });
+        }
+      }
       return { ok: true };
     },
     removePeer(conversationId, peerId) {
