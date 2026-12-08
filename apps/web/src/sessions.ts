@@ -49,6 +49,9 @@ export function parseNext(body: unknown): Omit<HeldSession, "current"> | null {
   return s ? { slot: s.slot, name: s.name, role: s.role } : null;
 }
 
+/** D94 switcher: what the account menu needs to list and switch the sessions this browser holds. */
+export interface SwitcherProps { load: () => Promise<HeldSession[]>; onSwitch: (slot: Slot) => Promise<void>; returnPath: () => string }
+
 /** The menu row for a held session: "Ada (owner)". */
 export const heldLabel = (s: Pick<HeldSession, "name" | "role">) => `${s.name} (${s.role})`;
 

@@ -573,6 +573,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .more-menu { position: absolute; left: 8px; right: 8px; bottom: calc(100% + 4px); z-index: 30; display: flex; flex-direction: column; padding: 4px; border-radius: 10px; background: var(--side, #fff); border: 1px solid var(--side-soft); box-shadow: 0 8px 28px rgb(0 0 0 / 30%); }
 .more-menu > button { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--side-title); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .more-menu > button:hover, .more-menu > button:focus-visible { background: var(--side-soft); outline: none; }
+.more-menu > a.more-link { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--side-title); font-size: 15px; text-decoration: none; }
+.more-menu > a.more-link:hover, .more-menu > a.more-link:focus-visible { background: var(--side-soft); outline: none; }
+.more-menu > .more-note { margin: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.more-menu > button:disabled { opacity: .6; cursor: default; }
 .more-menu > button.attention::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e01e5a; margin-left: auto; }
 .more-menu .themes-grid { padding: 4px 12px 8px; }
 /* U5 message box, adapted from the earlier Orcie composer (D38): a rounded box, the text on top, a tool bar below. */
