@@ -372,17 +372,17 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
     const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
-    const kill = () => child.kill("SIGTERM");
+    // SIGTERM, then SIGKILL after a short grace if the CLI hasn't closed: a stop from the caller (the service aborts when the
+    // server drops the request) and our own limits both end a CLI that ignores SIGTERM.
+    const kill = () => {
+      child.kill("SIGTERM");
+      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, opts.restrictedLimits?.killGraceMs ?? RESTRICTED_KILL_GRACE_MS).unref();
+    };
     signal.addEventListener("abort", kill, { once: true });
     // A restricted turn has a hard total limit and an idle limit; hitting either ends the CLI and the turn posts the fixed line.
     let limitHit: "total" | "idle" | undefined;
     // Ends the CLI and stops reading: a child it left behind may hold the pipe open, and the guest must not wait for it.
-    const stop = () => {
-      kill(); child.stdout.destroy();
-      // A hung CLI may ignore SIGTERM: after a short grace it is killed outright, so no process or folder is left behind.
-      const t = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, opts.restrictedLimits?.killGraceMs ?? RESTRICTED_KILL_GRACE_MS);
-      t.unref();
-    };
+    const stop = () => { kill(); child.stdout.destroy(); };
     let idleTimer: NodeJS.Timeout | undefined, totalTimer: NodeJS.Timeout | undefined;
     const idleMs = opts.restrictedLimits?.idleMs ?? RESTRICTED_IDLE_MS;
     const armIdle = () => { if (input.restricted !== true) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => { limitHit ??= "idle"; stop(); }, idleMs); };

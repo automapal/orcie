@@ -244,4 +244,17 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
     expect(r.alive).toBe(false); expect(r.left).toEqual([]);
     expect(texts(r.out)).toEqual([RESTRICTED_TIMEOUT_REPLY]);
   });
+  it("a stop from the caller (the service aborts when the server drops the request) also ends a CLI that ignores SIGTERM", async () => {
+    for (const restricted of [true, false]) {
+      let pid = 0; const ac = new AbortController();
+      const run = createClaudeRunner({ bin: fakeBin(`trap '' TERM; ${init(restricted ? [] : ["Bash"])}; while true; do sleep 0.1; done`), restrictedLimits: { killGraceMs: 300 } });
+      const it = run({ prompt: "hi", model: "claude-sonnet-4-5", ...(restricted ? { restricted: true as const } : {}), hook: { port: 1, token: "t", onPid: (p: number) => { pid = p; } } } as never, ac.signal);
+      const drained = (async () => { for await (const _ of it) void _; })();
+      await new Promise((r) => setTimeout(r, 300)); ac.abort();
+      await Promise.race([drained, new Promise((r) => setTimeout(r, 3000))]);
+      await new Promise((r) => setTimeout(r, 900));
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0), `restricted=${restricted}`).toThrow();
+    }
+  });
 });
