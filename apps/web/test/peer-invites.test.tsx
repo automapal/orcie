@@ -169,3 +169,47 @@ describe("D98 invites: the receiver (Needs you)", () => {
     expect(await screen.findByTestId("invite-error")).toHaveTextContent("This invite is no longer open.");
   });
 });
+
+describe("D98 invites: the `invites` event", () => {
+  it("carries the bell count and bumps the cards' reload counter; a bad count keeps the last one", async () => {
+    const { applyEvent, initialState } = await import("../src/stream-state");
+    let s = applyEvent(initialState(), { id: 1, type: "invites", waiting: 1 } as never);
+    expect(s.invites).toEqual({ waiting: 1, changes: 1 });
+    s = applyEvent(s, { id: 2, type: "invites", waiting: -3 } as never);
+    expect(s.invites).toEqual({ waiting: 1, changes: 2 });
+    s = applyEvent(s, { id: 3, type: "invites", waiting: 0 } as never);
+    expect(s.invites).toEqual({ waiting: 0, changes: 3 });
+  });
+  it("a bump refetches the Settings card and the Needs-you card without polling", async () => {
+    const out = () => undefined;
+    const { api, state } = fake([]);
+    const { rerender } = render(<InviteSection api={api} publicAddress={false} pollMs={0} changes={0} onSignedOut={out} />);
+    await screen.findByTestId("invite-section");
+    rerender(<InviteSection api={api} publicAddress={false} pollMs={0} changes={0} onSignedOut={out} />);
+    expect(api.peerInvites).toHaveBeenCalledTimes(1);
+    state.rows = [{ id: "inv_9", direction: "out", name: "ann", state: "code", code: "123 456" }];
+    rerender(<InviteSection api={api} publicAddress={false} pollMs={0} changes={1} onSignedOut={out} />);
+    expect(await screen.findByTestId("invite-out-code")).toHaveTextContent("123 456");
+    cleanup();
+    const b = fake([]);
+    const onCount = vi.fn();
+    const r2 = render(<IncomingInvites api={b.api} publicAddress={false} pollMs={0} changes={0} onCount={onCount} onSignedOut={out} />);
+    await waitFor(() => expect(b.api.peerInvites).toHaveBeenCalledTimes(1));
+    r2.rerender(<IncomingInvites api={b.api} publicAddress={false} pollMs={0} changes={0} onCount={onCount} onSignedOut={out} />);
+    expect(b.api.peerInvites).toHaveBeenCalledTimes(1);
+    b.state.rows = [{ id: "inv_8", direction: "in", name: "bob", state: "code", code: "654 321" }];
+    r2.rerender(<IncomingInvites api={b.api} publicAddress={false} pollMs={0} changes={1} onCount={onCount} onSignedOut={out} />);
+    expect(await screen.findByTestId("invite-in-code")).toHaveTextContent("654 321");
+    expect(onCount).toHaveBeenLastCalledWith(1);
+  });
+  it("Needs you doesn't say nothing needs you while an invite waits, and reports the count to the bell", async () => {
+    const { NeedsPage } = await import("../src/NeedsPage");
+    const { api } = fake([{ id: "inv_8", direction: "in", name: "bob", state: "code", code: "654 321" }]);
+    const full = Object.assign(api, { promises: async () => [], requests: async () => ({ requests: [], openCount: 0 }), accessRequests: async () => ({ requests: [] }), notices: async () => [], sessions: async () => [] });
+    const onInvitesCount = vi.fn();
+    render(<NeedsPage api={full as unknown as Api} agents={[]} rooms={[]} changes={0} onOpenConversation={() => undefined} onSignedOut={() => undefined} onCount={() => undefined} onAccessCount={() => undefined} onInvitesCount={onInvitesCount} />);
+    expect(await screen.findByTestId("invite-in")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
+    expect(onInvitesCount).toHaveBeenLastCalledWith(1);
+  });
+});

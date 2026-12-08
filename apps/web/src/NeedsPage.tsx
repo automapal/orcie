@@ -35,13 +35,16 @@ export function answerWords(r: RequestView): string {
   return o ? `You chose: ${o}` : "Answered";
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, onOpenConversation, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, onInvitesCount, onOpenConversation, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
   rooms?: readonly { id: string; title: string }[];
   /** Bumps on every `access` stream event. */
   accessChanges?: number;
+  /** D98: bumps on every `invites` event; the incoming invite cards refetch. */
+  invitesChanges?: number;
+  onInvitesCount?: ((waiting: number) => void) | undefined;
   onAccessCount?: ((waiting: number) => void) | undefined;
   /** D94: bumps on every `notices` stream event; the security notices show (and report their count) when this is given. */
   noticesChanges?: number;
@@ -56,6 +59,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   const [waiting, setWaiting] = useState(0);
   // D94: open security notices; while there are any, the page doesn't say nothing needs the owner.
   const [noticesOpen, setNoticesOpen] = useState(0);
+  const [invitesOpen, setInvitesOpen] = useState(0);
+  const reportInvites = useCallback((n: number) => { setInvitesOpen(n); onInvitesCount?.(n); }, [onInvitesCount]);
   const reportNotices = useCallback((n: number) => { setNoticesOpen(n); onNoticesCount?.(n); }, [onNoticesCount]);
   const [tab, setTab] = useState<NeedsTab>("open");
   const [list, setList] = useState<RequestView[]>([]);
@@ -96,11 +101,11 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
           <button key={t.id} type="button" role="tab" className="chip" data-testid="needs-tab" data-tab={t.id} aria-selected={tab === t.id} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
-      {tab === "open" && onAccessCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onAccessCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
-      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
       <ol className="needs-list">
         {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} act={act} api={api} />)}
       </ol>

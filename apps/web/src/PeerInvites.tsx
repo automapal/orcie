@@ -143,8 +143,8 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
 }
 
 /** Settings → Other Orcies: the invite field, this Orcie's sent invites, and any invite waiting for this owner. */
-export function InviteSection({ api, publicAddress, pollMs = 5000, onPaired, onSignedOut }: { api: Api; publicAddress: boolean; pollMs?: number; onPaired?: () => void; onSignedOut: () => void }) {
-  const { invites, load } = useInvites(api, onSignedOut, pollMs);
+export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, onPaired, onSignedOut }: { api: Api; publicAddress: boolean; changes?: number; pollMs?: number; onPaired?: () => void; onSignedOut: () => void }) {
+  const { invites, load } = useInvites(api, onSignedOut, pollMs, changes);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
