@@ -145,7 +145,7 @@ describe("D98 invites: the receiver (Needs you)", () => {
     fireEvent.click(screen.getByTestId("invite-decline"));
     await waitFor(() => expect(api.declineInvite).toHaveBeenCalledWith("inv_1"));
   });
-  it("confirming says it's waiting with Cancel; failed says to ask again; a code row without a code isn't offered", async () => {
+  it("confirming says it's waiting, with no button (only the sender can cancel); failed says to ask again; a code row without a code isn't offered", async () => {
     const { api } = fake([
       { id: "inv_1", direction: "in", name: "ann", state: "confirming" },
       { id: "inv_2", direction: "in", name: "bob", state: "failed" },
@@ -157,8 +157,9 @@ describe("D98 invites: the receiver (Needs you)", () => {
     expect(screen.getByTestId("invite-in-failed")).toHaveTextContent(INVITE_TEXT.failedReceiver);
     expect(screen.getAllByTestId("invite-in")).toHaveLength(2);
     expect(screen.queryByTestId("invite-accept")).toBeNull();
-    fireEvent.click(screen.getByTestId("invite-in-cancel"));
-    await waitFor(() => expect(api.cancelInvite).toHaveBeenCalledWith("inv_1"));
+    expect(screen.getByTestId("invite-confirming").closest("li")!.querySelectorAll("button")).toHaveLength(0);
+    expect(screen.queryByTestId("invite-in-cancel")).toBeNull();
+    expect(api.cancelInvite).not.toHaveBeenCalled();
   });
   it("a 2fa_required on Accept or Invite leaves no refusal line (the two-step screen takes over)", async () => {
     const { api } = fake([{ id: "inv_1", direction: "in", name: "ann", state: "code", code: "654 321" }], { send: async () => { throw new ApiError(403, "2fa_required"); } });

@@ -90,8 +90,8 @@ export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut
           <button type="button" data-testid="invite-decline" disabled={busy} onClick={() => void act(() => api.declineInvite(invite.id))}>Decline</button>
         </div>
       </> : invite.state === "confirming" ? <>
+        {/* D98 (lead, 4fea7d9e): after Accept only the sender can cancel; the row ends as paired or failed, or at expiry. */}
         <p data-testid="invite-confirming">{INVITE_TEXT.confirming(invite.name)}</p>
-        <div className="row"><button type="button" data-testid="invite-in-cancel" disabled={busy} onClick={() => void act(() => api.cancelInvite(invite.id))}>Cancel</button></div>
       </> : invite.state === "failed" ? <p className="error" data-testid="invite-in-failed">{INVITE_TEXT.failedReceiver}</p> : null}
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
     </li>

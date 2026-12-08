@@ -52,7 +52,7 @@ export function normalizePeer(p: unknown): PeerView | undefined {
 }
 // D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
 // own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
-// The route and field names follow orcie-backend-dev's D98 owner API (pending its Dec 9 post; adjust here only).
+// The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
 export type InviteOutState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
 export type InviteInState = "code" | "confirming" | "paired" | "failed" | "declined";
 export type InviteView =
@@ -1234,7 +1234,7 @@ export class Api {
   }
   async acceptInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/accept`, {}); }
   async declineInvite(id: string): Promise<void> { await this.call("POST", `/api/peers/invites/${Api.id(id)}/decline`, {}); }
-  /** Sender: cancel an open invite. Receiver in `confirming`: drop the local pin. */
+  /** Sender only: cancel an open invite (the route answers 404 `invite_ended` for an incoming id). */
   async cancelInvite(id: string): Promise<void> { await this.call("DELETE", `/api/peers/invites/${Api.id(id)}`); }
   async cutPeer(id: string): Promise<void> {
     await this.call("DELETE", `/api/peers/${Api.id(id)}`);
