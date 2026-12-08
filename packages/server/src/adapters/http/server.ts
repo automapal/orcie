@@ -99,7 +99,8 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
-import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
+import type { AgentRow, AiProvider, Clock, CredentialStore, PairingStore, ProviderRegistry, Store } from "../../ports.js";
+import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
@@ -199,6 +200,8 @@ export interface ServerOptions {
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
+  /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: the list is empty and the other invite routes answer 503 `invites_unavailable`. */
+  readonly pairing?: PairingStore;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -2763,6 +2766,39 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           req.resume();
           return (await peers!.cancelCode(id!)) ? send(res, 204) : send(res, 404, { error: "no such code waiting", code: "not_found" });
         }
+        // D98: invites by name. The record keeps the protocol; these routes are owner only (registry), 2FA-gated like every
+        // owner route, and answer only ownerInviteView's fields. An unknown id, or one of the other direction, is 404 invite_ended.
+        case "GET /api/peers/invites":
+        case "POST /api/peers/invites":
+        case "POST /api/peers/invites/:id/accept":
+        case "POST /api/peers/invites/:id/decline":
+        case "DELETE /api/peers/invites/:id": {
+          const pairing = opts.pairing;
+          if (!pairing) { req.resume(); return key === "GET /api/peers/invites" ? send(res, 200, { invites: [] }) : send(res, 503, { error: "invites_unavailable", code: "invites_unavailable" }); }
+          const refuse = (e: unknown) => { const r = inviteRefusal(e); return send(res, r.status, { error: r.code, code: r.code }); };
+          const ended = () => send(res, 404, { error: "invite_ended", code: "invite_ended" });
+          if (key === "GET /api/peers/invites") return send(res, 200, { invites: pairing.list().map((v) => ownerInviteView(v, clock.now())) });
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> | null : null;
+          if (key === "POST /api/peers/invites") {
+            if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "bad_body", code: "bad_body" });
+            const check = checkName(b["name"]);
+            if (check === "name_invalid") return send(res, 400, { error: "name_invalid", code: "name_invalid" });
+            if (check === "name_reserved") return send(res, 404, { error: "name_unknown", code: "name_unknown" }); // no Orcie holds one
+            try { return send(res, 201, { invite: ownerInviteView(await pairing.start(b["name"]), clock.now()) }); } catch (e) { return refuse(e); }
+          }
+          if (key !== "DELETE /api/peers/invites/:id" && (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0)) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          try {
+            if (key === "POST /api/peers/invites/:id/accept") {
+              const v = await pairing.accept(id!);
+              if (!v) return ended();
+              recordSensitive(session!, "pairing_approved", { name: v.name }); // who pressed Accept, from which device
+              return send(res, 200, { invite: ownerInviteView(v, clock.now()) });
+            }
+            const ok = key === "DELETE /api/peers/invites/:id" ? await pairing.cancel(id!) : await pairing.decline(id!);
+            return ok ? send(res, 204) : ended();
+          } catch (e) { return refuse(e); }
+        }
         case "POST /api/peers/accept": {
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -3757,6 +3793,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
+  // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
+  const offInvites = opts.pairing?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(opts.pairing!.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
@@ -3800,7 +3838,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); netRooms.close(); mirrors.close();
+      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

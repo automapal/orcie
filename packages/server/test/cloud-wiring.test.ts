@@ -66,6 +66,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   fakeScript: "test injection; works only with test login",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
+  pairing: "D98: wired when the pairing record lands (orcie-backend-dev/d98-core); until then the invite list is empty and invite writes answer 503",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",

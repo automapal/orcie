@@ -128,6 +128,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "DELETE", pattern: "/api/peers/codes/:id", access: "owner" },
   { method: "GET", pattern: "/api/peers/codes/:id", access: "owner" },
   { method: "POST", pattern: "/api/peers/accept", access: "owner" },
+  // D98: Orcie-to-Orcie invites by name (owner API; the pairing record is the PairingStore port).
+  { method: "GET", pattern: "/api/peers/invites", access: "owner" },
+  { method: "POST", pattern: "/api/peers/invites", access: "owner" },
+  { method: "POST", pattern: "/api/peers/invites/:id/accept", access: "owner" },
+  { method: "POST", pattern: "/api/peers/invites/:id/decline", access: "owner" },
+  { method: "DELETE", pattern: "/api/peers/invites/:id", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/confirm", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/reject", access: "owner" },
   { method: "DELETE", pattern: "/api/peers/:id", access: "owner" },

@@ -601,7 +601,8 @@ export type InviteView =
   | { id: string; direction: "out"; name: string; state: InviteSenderState; code?: string; expiresAt?: string }
   | { id: string; direction: "in"; name: string; state: InviteReceiverState; code?: string; expiresAt?: string };
 /** Refusals the store throws as `new InviteError(code)`; the owner API maps each to its HTTP status. */
-export type InviteErrorCode = "name_unknown" | "self_invite" | "already_open" | "invite_blocked" | "invite_ended" | "rate_limited" | "cloud_unreachable";
+// `no_name`: this Orcie has no active cloud name (the owner claims one in Settings); checked on `start` before anything is sent.
+export type InviteErrorCode = "name_unknown" | "self_invite" | "already_open" | "invite_blocked" | "invite_ended" | "rate_limited" | "cloud_unreachable" | "no_name";
 export class InviteError extends Error { constructor(readonly code: InviteErrorCode) { super(code); this.name = "InviteError"; } }
 
 /** D98: the invite and pairing record (orcie-backend-dev implements it; the owner API in d98-owner-api only calls it).
