@@ -60,12 +60,23 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
       s.dir = fs.mkdtempSync(path.join(os.tmpdir(), `orcie-${workspace}-`)); s.home = fs.mkdtempSync(path.join(os.tmpdir(), `orcie-${workspace}-home-`));
       s.port = await freePort();
       const external = await freePort(), peer = await freePort();
-      s.server = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
-        cwd: ROOT, stdio: "ignore",
+      const child = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
+        cwd: ROOT, stdio: ["ignore", "ignore", "pipe"],
         env: { PATH: process.env.PATH, HOME: s.home, XDG_CONFIG_HOME: path.join(s.home, ".config"), ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: s.dir, ORCIE_PORT: String(s.port),
           ORCIE_HOST: "127.0.0.1", ORCIE_WEB_DIR: "apps/web/dist", ORCIE_WORKSPACE: workspace, ORCIE_EXTERNAL_PORT: String(external), ORCIE_PEER_PORT: String(peer), ...extraEnv },
       });
-      await expect.poll(async () => (await fetch(`${base()}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
+      // A start that never answers shows why (QA on 9eb94fb7): the child's exit code and the tail of its stderr, so a crash and a
+      // slow start under load can be told apart. Only kept while starting; read only when the health poll fails.
+      s.server = child;
+      let errTail = ""; let exited: string | undefined;
+      child.stderr?.on("data", (b: Buffer) => { errTail = (errTail + b.toString("utf8")).slice(-2000); });
+      child.once("exit", (code, signal) => { exited = signal ? `signal ${signal}` : `code ${code}`; });
+      try {
+        await expect.poll(async () => (await fetch(`${base()}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
+      } catch (e) {
+        throw new Error(`own server on port ${s.port} did not answer /api/health within 20 s; ${exited ? `it exited (${exited})` : "it was still running"}; stderr tail:\n${errTail || "(empty)"}`, { cause: e });
+      }
+      child.stderr?.removeAllListeners("data"); child.stderr?.resume(); // stop keeping it; keep draining so the pipe never fills
       await expect.poll(() => fs.existsSync(path.join(s.dir, "service-token"))).toBe(true);
     },
     async teardown() {
