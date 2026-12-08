@@ -196,9 +196,31 @@ describe("D98 owner API: invites", () => {
     pairing.fail = new InviteError("invite_ended");
     const ended = await call(owner, "POST", "/api/peers/invites/in1/accept", {});
     expect([ended.status, (await json(ended)).error]).toEqual([409, "invite_ended"]);
-    // Only the one Accept that went through is recorded.
+    // A second press while confirming answers the view again and is not a second approval: still one row.
+    pairing.fail = undefined;
+    const second = await call(owner, "POST", "/api/peers/invites/in1/accept", {});
+    expect([second.status, (await json(second)).invite.state]).toEqual([200, "confirming"]);
+    // Only the one Accept that moved the invite out of `code` is recorded.
     expect((await json(await call(owner, "GET", "/api/audit?kind=access.sensitive"))).entries).toHaveLength(1);
     expect((await call(owner, "POST", "/api/peers/invites/in1/accept", { yes: true })).status).toBe(400);
+  });
+
+  it("two Accept presses at once write exactly one pairing_approved row (the record flips to confirming before its first await)", async () => {
+    const { owner, pairing } = await world();
+    pairing.items.push(incoming());
+    // As the record does: the state changes synchronously, then the `confirm` send is awaited.
+    pairing.accept = async (id: string) => {
+      pairing.calls.push(`accept ${id}`);
+      const v = pairing.items.find((x) => x.id === id && x.direction === "in");
+      if (!v) return undefined;
+      v.state = "confirming"; delete v.code;
+      await new Promise((r) => setTimeout(r, 50));
+      return v;
+    };
+    const [a, b] = await Promise.all([call(owner, "POST", "/api/peers/invites/in1/accept", {}), call(owner, "POST", "/api/peers/invites/in1/accept", {})]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(pairing.calls.filter((c) => c.startsWith("accept"))).toHaveLength(2);
+    expect((await json(await call(owner, "GET", "/api/audit?kind=access.sensitive"))).entries).toHaveLength(1);
   });
 
   it("decline takes an incoming invite and cancel an outgoing one (204); the other direction or an unknown id is 404 invite_ended", async () => {
@@ -258,11 +280,12 @@ describe("D98 owner API: invites", () => {
     expect(theirs.filter((e) => e.type === "invites")).toEqual([]);
   });
 
-  it("with no invite record wired, the list is empty and the four writes answer 503 invites_unavailable", async () => {
+  it("with no invite record wired, GET answers 501 (the page hides the section) and the four writes 503, both invites_unavailable", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-d98o-"));
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
     const owner = await ownerSession(srv.url, dir, true);
-    expect(await json(await call(owner, "GET", "/api/peers/invites"))).toEqual({ invites: [] });
+    const g = await call(owner, "GET", "/api/peers/invites");
+    expect([g.status, await json(g)]).toEqual([501, { error: "invites_unavailable", code: "invites_unavailable" }]);
     for (const [m, p, body] of ROUTES.slice(1)) {
       const r = await call(owner, m, p, body);
       expect([p, r.status, (await json(r)).error]).toEqual([p, 503, "invites_unavailable"]);

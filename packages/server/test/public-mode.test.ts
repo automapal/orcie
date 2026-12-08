@@ -236,7 +236,8 @@ describe("signing in on the public address", () => {
       const a = await pub(r.method, path, h(half), body);
       expect([r.method, r.pattern, a.status, JSON.parse(a.body || "{}").error]).toEqual([r.method, r.pattern, 403, "2fa_required"]);
     }
-    for (const r of gets) expect((await pub(r.method, r.pattern, h(full))).status, r.pattern).toBe(200);
+    // D98: with no invite record wired the invite list answers 501 (past the two-step gate, so not 403).
+    for (const r of gets) expect((await pub(r.method, r.pattern, h(full))).status, r.pattern).toBe(r.pattern === "/api/peers/invites" ? 501 : 200);
   });
   it("publicAddress comes from the listener the request came in on; a local request can't claim it with Host or X-Forwarded-*", async () => {
     await start();
