@@ -6,6 +6,7 @@ import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { namedWithAt, wakeTargets } from "./addressing.js";
+import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { BROWSER_NOTE, frameHash, neutralise, profileFrame, restrictedFrame } from "./profile.js";
@@ -27,6 +28,8 @@ const BATCH = 50;
 const WITHHELD: ReadonlySet<string> = new Set(VAULT_DETAIL_WITHHELD);
 
 export interface RouterDeps {
+  /** D91 clear rule (domain/review.ts). Absent: built from `delivery.review` with no mirrors and no peer labels. */
+  readonly review?: Review;
   /** D66: the code-host credential for git in this turn's container (domain/code-host.ts); absent, none is ever given. */
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
@@ -162,6 +165,13 @@ export function createRouter(d: RouterDeps): Router {
   const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
   const held = new Set<string>(); // agents being laid off: no turn starts, nothing is posted
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
+  // D91 narrow taint_orgs: the peer ids behind each in-flight tainted turn, per agent. Whatever the agent posts while any of them
+  // runs carries their union (D30), so a peer's text can't be laundered through another turn or another conversation.
+  const orgsInFlight = new Map<string, Map<object, ReadonlySet<string>>>();
+  const agentOrgs = (agentId: string): string[] => { const u = new Set<string>(); for (const s of orgsInFlight.get(agentId)?.values() ?? []) for (const o of s) u.add(o); return [...u].sort(); };
+  const review: Review | undefined = d.review ?? (d.delivery.review ? createReview({
+    src: d.delivery.review, agentName: (id) => d.store.agent(id)?.name, members: (c) => d.delivery.members(c), isMirror: () => false, peerLabel: () => undefined,
+  }) : undefined);
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false) => {
@@ -260,25 +270,40 @@ export function createRouter(d: RouterDeps): Router {
     // handled (lead's ruling). That batch starts a fresh session (the earlier context, which holds the tainted text, is
     // dropped). Safe because whatever an agent posts while any of its turns is tainted, session taint included, is stored
     // tainted (post() below), so a clean agent message in the batch can't carry tainted text.
-    const batchTainted = unseen.some((m) => m.tainted);
-    const sessionTainted = d.sessions.get(agentId, conversationId)?.taintFresh === true;
-    const ownerClears = sessionTainted && !batchTainted && unseen.some((m) => m.senderRole === "owner");
+    // D91 clear rule: with a review source, the turn is tainted by the conversation's unreviewed lines, not by the batch. Lines at
+    // or before the owner's latest post are reviewed (members' lines), or before the owner's latest @mention of this agent (peer
+    // lines and agent lines with taint_orgs); a reviewed line delivered now doesn't taint, an unreviewed one seen earlier still does.
+    const rv = review?.tainting(conversationId, agentId);
+    const batchTainted = rv ? rv.tainted : unseen.some((m) => m.tainted);
+    const session = d.sessions.get(agentId, conversationId);
+    const sessionTainted = session?.taintFresh === true;
+    const sessionOrgs = session?.taintOrgs ?? [];
+    // The owner's post ends a tainted session; one holding a peer's text ends only with a post that @mentions this agent.
+    const ownerPosts = unseen.filter((m) => m.senderRole === "owner" && !m.tainted);
+    const name = agent.name;
+    const ownerClears = sessionTainted && !batchTainted && ownerPosts.length > 0
+      && (sessionOrgs.length === 0 || ownerPosts.some((m) => namedWithAt(m.text, [{ id: agentId, name }]).length > 0));
     // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
     // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
     const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true;
+    const orgs = new Set<string>(tainted ? [...(rv?.orgs ?? []), ...(sessionTainted && !ownerClears ? sessionOrgs : []), ...(retry?.taintOrgs ?? [])] : []);
     if (retry?.tainted) {
       const saved = d.sessions.get(agentId, conversationId);
-      if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
+      if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...orgs]);
     }
+    const token = {};
     if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
+    if (orgs.size > 0) { if (!orgsInFlight.has(agentId)) orgsInFlight.set(agentId, new Map()); orgsInFlight.get(agentId)!.set(token, orgs); }
     try {
-      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos);
+      await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs);
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
+      const m = orgsInFlight.get(agentId);
+      if (m) { m.delete(token); if (m.size === 0) orgsInFlight.delete(agentId); }
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: ReadonlySet<string> = new Set()) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -304,7 +329,7 @@ export function createRouter(d: RouterDeps): Router {
       // start-up that dies there on every retry still counts toward the limit.
       const turnKey = retry?.turnKey ?? globalThis.crypto.randomUUID().replace(/-/g, "");
       const attempt = (retry?.attempt ?? 0) + 1;
-      d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted,
+      d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted, ...(orgs.size > 0 ? { taintOrgs: [...orgs] } : {}),
         startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: retry?.chargedTokens ?? 0, chargedActions: retry?.chargedActions ?? 0 });
       rowKey = turnKey;
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
@@ -337,7 +362,7 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: () => sharedNow() };
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, sharedRoom: () => sharedNow(), taintOrgs: () => [...new Set([...orgs, ...agentOrgs(agentId)])] };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       // D87: read fresh on every call, so a member added mid-turn is counted from their first call on.
       const sharedNow = () => (d.roster?.(conversationId) ?? []).some((e) => e.role !== "owner");
@@ -517,7 +542,7 @@ export function createRouter(d: RouterDeps): Router {
           // D37: a provider session that has held a secret is never resumed; the next turn starts a new one.
           if (rt !== undefined) { /* a restricted turn's session is never kept */ }
           else if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId);
-          else d.sessions.put(agentId, conversationId, ref, ctx.tainted, hash);
+          else d.sessions.put(agentId, conversationId, ref, ctx.tainted, hash, ctx.tainted ? [...orgs] : undefined);
           completed = true;
         }
       } catch (e) {
@@ -534,7 +559,7 @@ export function createRouter(d: RouterDeps): Router {
         if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
-        if (!completed && ctx.tainted && saved?.ref && rt === undefined) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash);
+        if (!completed && ctx.tainted && saved?.ref && rt === undefined) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...new Set([...(saved.taintFresh ? saved.taintOrgs ?? [] : []), ...orgs])]);
         // D37: held a secret, however the turn ended: the session is dropped (after the line above, which could re-save it).
         if (d.egress?.heldBy(turnKey)) d.sessions.end(agentId, conversationId);
         d.egress?.end(agentId, turnKey);
@@ -559,7 +584,7 @@ export function createRouter(d: RouterDeps): Router {
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
       const out = replyToPost(lastBlock(blocks), { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
-      if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); }, false, threadSeq);
+      if (out) post(agentId, conversationId, out, ctx.tainted, agent, (seq) => { if (itemN > 0) d.activity?.attachReply(turnKey, seq); }, false, threadSeq, undefined, orgs);
       // Silent turn (owner's OpenAI agent): asked, no text, no tool work and no error. Say so instead of ending in silence.
       // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
       else if (asked && !usedTools && text.trim() === "") {
@@ -608,7 +633,7 @@ export function createRouter(d: RouterDeps): Router {
     notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, undefined, true);
   });
 
-  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[]): boolean {
+  function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = []): boolean {
     if (!agent || d.control?.paused() || held.has(agentId) || blocked(agentId) === "paused") return false;
     if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false; // laid off, removed, or the room was archived mid-turn
     if (d.containsLiveToken?.(text)) {
@@ -616,7 +641,10 @@ export function createRouter(d: RouterDeps): Router {
       return false;
     }
     // A message written while handling tainted input is itself tainted, in this turn or any other turn of the agent (spec 04.5).
-    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: tainted || agentTainted(agentId), ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}) });
+    // D91: it also carries the peer ids behind this turn and every other tainted turn of the agent (narrow taint_orgs).
+    const isTainted = tainted || agentTainted(agentId);
+    const taintOrgs = isTainted ? [...new Set([...turnOrgs, ...agentOrgs(agentId)])] : [];
+    const r = d.store.append({ conversationId, senderId: agent.id, senderName: agent.name, senderRole: "agent", text, tainted: isTainted, ...(taintOrgs.length > 0 ? { taintOrgs } : {}), ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}) });
     if (r.status !== "created") return false;
     onSeq?.(r.message.seq);
     onMessage(conversationId, { senderId: agent.id, senderRole: "agent", text, direct });

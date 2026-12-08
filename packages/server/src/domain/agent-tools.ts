@@ -139,7 +139,11 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
           if (found === undefined) throw new Error("no agent with that name");
           id = found;
         }
-        const ok = send !== undefined && isValidId(id) && memory.conversationIds(ctx.agentId).includes(id) && send(ctx.agentId, id, body, ctx.tainted);
+        // D91: a turn holding another Orcie's unreviewed text may answer where it is and tell its own owner, but carries nothing to a
+        // third conversation (QA's peer test). Checked after the membership check, so "not yours" still gets the same answer.
+        const known = typeof id === "string" && isValidId(id) && memory.conversationIds(ctx.agentId).includes(id);
+        if (known && id !== ctx.conversationId && id !== memory.conversationIds(ctx.agentId)[0] && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
+        const ok = send !== undefined && known && send(ctx.agentId, id as string, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
       }
