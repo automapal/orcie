@@ -142,6 +142,8 @@ const TWO_FACTOR_CODES = ["bad_code", "not_enrolled", "already_enrolled", "2fa_k
 
 /** Refusals of a member's post that carry their code in `error`. */
 const MEMBER_SEND_CODES = ["cannot_send"] as const;
+/** D98 invite refusals: the owner API sends `{error, code}`, but a body with only `error` must still read as the agreed code. */
+const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended", "rate_limited", "cloud_unreachable", "no_name", "invites_unavailable"] as const;
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
@@ -150,7 +152,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
     const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
-    const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
+    const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES, ...INVITE_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
     const code = body?.code !== undefined ? word(body.code) : fromError;
     const field = PROFILE_FIELDS.find((f) => f === body?.field);
     // The server's global gate (server.ts, before any route) answers {error: "2fa_required"} or {error: "pending"} with no

@@ -92,7 +92,7 @@ export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut
       </> : invite.state === "confirming" ? <>
         {/* D98 (lead, 4fea7d9e): after Accept only the sender can cancel; the row ends as paired or failed, or at expiry. */}
         <p data-testid="invite-confirming">{INVITE_TEXT.confirming(invite.name)}</p>
-      </> : invite.state === "failed" ? <p className="error" data-testid="invite-in-failed">{INVITE_TEXT.failedReceiver}</p> : null}
+      </> : invite.state === "failed" ? <p className="error" data-testid="invite-in-failed"><b>{invite.name}</b>: {INVITE_TEXT.failedReceiver}</p> : null}
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
     </li>
   );
@@ -136,7 +136,7 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
           <CodeBlock code={invite.code} lead={INVITE_TEXT.readIt} publicAddress={publicAddress} testId="invite-out-code" />
         </>
         : invite.state === "not_accepted" ? <p data-testid="invite-not-accepted"><b>{invite.name}</b>: {INVITE_TEXT.notAccepted}</p>
-        : invite.state === "failed" ? <p className="error" data-testid="invite-out-failed">{INVITE_TEXT.failedSender}</p> : null}
+        : invite.state === "failed" ? <p className="error" data-testid="invite-out-failed"><b>{invite.name}</b>: {INVITE_TEXT.failedSender}</p> : null}
       {open ? <div className="row"><button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => void cancel()}>Cancel</button></div> : null}
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
     </li>

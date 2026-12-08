@@ -88,7 +88,7 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
     ]);
     render(<InviteSection api={api} publicAddress={false} pollMs={0} onPaired={onPaired} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("invite-not-accepted")).toHaveTextContent("ann: Not accepted");
-    expect(screen.getByTestId("invite-out-failed")).toHaveTextContent(INVITE_TEXT.failedSender);
+    expect(screen.getByTestId("invite-out-failed")).toHaveTextContent(`bob: ${INVITE_TEXT.failedSender}`);
     expect(screen.getAllByTestId("invite-out")).toHaveLength(2);
     expect(screen.queryByTestId("invite-cancel")).toBeNull();
     await waitFor(() => expect(onPaired).toHaveBeenCalled());
@@ -154,7 +154,7 @@ describe("D98 invites: the receiver (Needs you)", () => {
     ]);
     render(<IncomingInvites api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("invite-confirming")).toHaveTextContent("Waiting for ann to finish pairing.");
-    expect(screen.getByTestId("invite-in-failed")).toHaveTextContent(INVITE_TEXT.failedReceiver);
+    expect(screen.getByTestId("invite-in-failed")).toHaveTextContent(`bob: ${INVITE_TEXT.failedReceiver}`);
     expect(screen.getAllByTestId("invite-in")).toHaveLength(2);
     expect(screen.queryByTestId("invite-accept")).toBeNull();
     expect(screen.getByTestId("invite-confirming").closest("li")!.querySelectorAll("button")).toHaveLength(0);
@@ -224,5 +224,21 @@ describe("D98 invites: the `invites` event", () => {
     expect(await screen.findByTestId("invite-in")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
     expect(onInvitesCount).toHaveBeenLastCalledWith(1);
+  });
+});
+
+describe("D98 invites: refusals read from the server's body", () => {
+  it.each([[{ error: "no_name", code: "no_name" }], [{ error: "no_name" }]])("no_name (%j) shows the lead's line, not the generic one", async (body) => {
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => {
+      if (String(u) === "/api/session") return json({ csrfToken: "t" });
+      if ((i?.method ?? "GET") === "POST") return json(body, 409);
+      return json({ invites: [] });
+    });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
+    fireEvent.change(await screen.findByTestId("invite-name"), { target: { value: "ann" } });
+    fireEvent.click(screen.getByTestId("invite-send"));
+    expect(await screen.findByTestId("invite-form-error")).toHaveTextContent("Link this Orcie and claim a name in Settings before you invite another Orcie.");
   });
 });
