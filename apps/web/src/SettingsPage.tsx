@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
-import { CloudSection } from "./CloudSection";
+import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
@@ -75,7 +75,7 @@ export function SettingsPage({ account = {}, api, vm = false, version, onSignedO
         <div className="account-lines" data-testid="settings-account">
           {account.owner ? <p data-testid="settings-owner">Owner: <strong>{account.owner.email}</strong></p> : null}
           <p data-testid="settings-signed-in">{signedInLine(account.me)}</p>
-          {account.cloud ? <p data-testid="settings-cloud">{cloudLine(account.cloud)}</p> : null}
+          {account.cloud ? <p data-testid="settings-cloud">{breakAtDots(cloudLine(account.cloud) ?? "")}</p> : null}
         </div>
       </> : null}
       <h2>Your Google account</h2>

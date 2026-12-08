@@ -234,6 +234,25 @@ describe("Settings: Automapal cloud, Disconnect", () => {
 
 describe("D94 inline name check (as the name is typed)", () => {
   const status: CloudStatus = { offered: true, registered: false, signInReady: false };
+  it("a name the cloud says isn't free can't be sent: Connect is off and the reason shows as an error, until the name changes", async () => {
+    const nameAvailability = vi.fn(async (n: string) => (n === "free1" ? { available: true as const } : { available: false as const, reason: "taken" as const }));
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("taken1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is taken."));
+    expect(screen.getByTestId("cloud-connect-name-hint")).toHaveClass("error");
+    expect(screen.getByTestId("cloud-connect")).toBeDisabled();
+    await typeName("free1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveClass("error");
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+  });
+  it("the name claim after connecting is held back the same way", async () => {
+    const nameAvailability = vi.fn(async () => ({ available: false as const, reason: "held" as const }));
+    render(<CloudSection api={{ ...fake([{ offered: true, registered: true, signInReady: true, nameState: "none" } as CloudStatus]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("held1", "cloud-name");
+    await waitFor(() => expect(screen.getByTestId("cloud-name-hint")).toHaveTextContent("held for its owner"));
+    expect(screen.getByTestId("cloud-name-claim")).toBeDisabled();
+  });
   it("shows each reason in words, and 'free' when it is free, after the typing pause", async () => {
     const answers: Record<string, unknown> = { taken1: { available: false, reason: "taken" }, held1: { available: false, reason: "held" }, resv1: { available: false, reason: "reserved" }, bad1: { available: false, reason: "invalid" }, free1: { available: true } };
     const nameAvailability = vi.fn(async (n: string) => answers[n] as never);

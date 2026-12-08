@@ -76,8 +76,7 @@ function useAvailability(name: string, check: ((n: string) => Promise<NameAvaila
   return answer && answer.name === name ? answer.a : undefined;
 }
 
-function NameField({ value, onChange, disabled, testId, check }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string; check?: ((n: string) => Promise<NameAvailability | undefined>) | undefined }) {
-  const availability = useAvailability(value, check);
+function NameField({ value, onChange, disabled, testId, availability }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string; availability: NameAvailability | undefined }) {
   const problem = nameProblem(value) ?? availabilityText(availability);
   return (
     <div className="cloud-name">
@@ -176,8 +175,10 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
     try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
   }
 
+  const availability = useAvailability(name, nameCheck);
   if (!s || !s.offered) return null;
-  const nameOk = name !== "" && checkName(name) === "ok";
+  // D94: a name the cloud says isn't free can't be sent; a free one, or no answer yet, can (the server still decides).
+  const nameOk = name !== "" && checkName(name) === "ok" && availability?.available !== false;
   return (
     <div className="pair-section" id="cloud-section" data-testid="cloud-section">
       <h2>Automapal cloud</h2>
@@ -205,7 +206,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
             <div data-testid="cloud-name-pick">
               <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
-              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" check={nameCheck} />
+              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" availability={availability} />
               <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim this name"}</button></div>
             </div>
           )}
@@ -239,7 +240,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
           <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
-          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" check={nameCheck} />
+          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" availability={availability} />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
         </>
