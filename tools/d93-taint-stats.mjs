@@ -4,12 +4,20 @@
 //   node tools/d93-taint-stats.mjs <copy-of-data-dir> [workspaceId]      (needs `npm run build` in packages/server)
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { openSqliteDelivery } from "../packages/server/dist/adapters/sqlite-delivery.js";
 import { createReview } from "../packages/server/dist/domain/review.js";
 
-const dir = process.argv[2];
-if (!dir) { console.error("usage: d93-taint-stats.mjs <copy-of-data-dir> [workspaceId]"); process.exit(2); }
-const raw = new DatabaseSync(join(dir, "orcie.db"));
+const src = process.argv[2];
+if (!src) { console.error("usage: d93-taint-stats.mjs <copy-of-data-dir> [workspaceId]"); process.exit(2); }
+// A live data dir has -wal/-shm files next to orcie.db: refuse it. Use a consistent `sqlite3 ... .backup` copy instead.
+if (existsSync(join(src, "orcie.db-wal")) || existsSync(join(src, "orcie.db-shm"))) { console.error("refusing: orcie.db-wal/-shm exist (a live database?). Make a .backup copy and run on that."); process.exit(2); }
+// The argument is never opened for writing: the script works on its own temp copy of orcie.db and deletes it at the end.
+const dir = mkdtempSync(join(tmpdir(), "d93-stats-"));
+process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+copyFileSync(join(src, "orcie.db"), join(dir, "orcie.db"));
+const raw = new DatabaseSync(join(dir, "orcie.db"), { readOnly: true });
 const ws = process.argv[3] ?? raw.prepare("SELECT workspace_id AS w FROM agents LIMIT 1").get()?.w;
 if (!ws) { console.log("no agents"); process.exit(0); }
 const agents = raw.prepare("SELECT id, name, dm_id FROM agents WHERE workspace_id=?").all(ws);
