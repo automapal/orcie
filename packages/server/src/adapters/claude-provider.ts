@@ -48,6 +48,8 @@ export interface ClaudeProviderOptions {
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
   modelAudit?(agentId: string, detail: string): void;
+  /** One structured line per upstream model call, for the server log. */
+  modelLog?(line: string): void;
   /** D46: the provider's API host; a test points it at a fake. */
   modelUpstream?: string;
 }
@@ -83,7 +85,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
       return opts.credentials.get("provider", CLAUDE_PROVIDER_ID) ? "ok" : "missing";
     },
     runTurn: (input) => runContainerTurn({ providerId: CLAUDE_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
-      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
+      credential: () => opts.credentials.get("provider", CLAUDE_PROVIDER_ID), rules: anthropicRules(opts.modelUpstream), ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 
@@ -100,6 +102,7 @@ export interface ContainerTurnDeps {
   credential(): string | undefined | Promise<string | undefined>;
   rules: ModelRules;
   modelAudit?(agentId: string, detail: string): void;
+  modelLog?(line: string): void;
   /** D61: how long the /turn stream may go without a byte (tests shorten it). */
   idleMs?: number;
 }
@@ -162,6 +165,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           credential: t.credential,
           rules: t.rules,
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
+          ...(t.modelLog ? { log: t.modelLog } : {}),
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };

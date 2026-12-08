@@ -28,10 +28,15 @@ const { tmpdir } = await import("node:os");
 // The script runs the BUILT agent, which `orcie up` does not rebuild: refuse a build older than the source it claims to test.
 {
   const { fileURLToPath } = await import("node:url");
-  const root = fileURLToPath(new URL("../packages/agent/", import.meta.url));
-  const newestSrc = Math.max(...readdirSync(join(root, "src")).map((f) => statSync(join(root, "src", f)).mtimeMs));
-  let builtAt = 0; try { builtAt = statSync(join(root, "dist", "claude.js")).mtimeMs; } catch { /* not built */ }
-  if (builtAt < newestSrc && process.env.ORCIE_GATE_ALLOW_STALE_DIST !== "1") { console.error("packages/agent/dist is older than packages/agent/src: run `npm run build -w @orcie/agent -w @orcie/server` first"); process.exit(2); }
+  // Per package, against that package's own src (not HEAD, so a docs-only commit does not trip it).
+  const newest = (dir) => { let m = 0; for (const e of readdirSync(dir, { withFileTypes: true })) { const f = join(dir, e.name); m = Math.max(m, e.isDirectory() ? newest(f) : statSync(f).mtimeMs); } return m; };
+  const stale = [];
+  for (const pkg of ["agent", "server"]) {
+    const root = fileURLToPath(new URL(`../packages/${pkg}/`, import.meta.url));
+    let builtAt = 0; try { builtAt = newest(join(root, "dist")); } catch { /* not built */ }
+    if (builtAt < newest(join(root, "src"))) stale.push(pkg);
+  }
+  if (stale.length && process.env.ORCIE_GATE_ALLOW_STALE_DIST !== "1") { console.error(`${stale.map((p) => `packages/${p}/dist`).join(" and ")} older than its src: run \`npm run build -w @orcie/${stale.join(" -w @orcie/")}\` first`); process.exit(2); }
 }
 const saveRaw = process.argv.includes("--save-raw");
 let rawLines = [];

@@ -25,6 +25,7 @@ export interface OpenAIProviderOptions {
   /** Setup's sign-in on this machine: shows the owner the ChatGPT sign-in link and waits for it. */
   showLink?(url: string): void;
   modelAudit?(agentId: string, detail: string): void;
+  modelLog?(line: string): void;
   /** Only for tests: fake hosts. */
   modelUpstream?: { chatgpt?: string; issuer?: string };
 }
@@ -52,7 +53,7 @@ export function createOpenAIProvider(opts: OpenAIProviderOptions): AiProvider {
     accountModels,
     runTurn: (input) => runContainerTurn({ providerId: OPENAI_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
       // Refreshed before each model call that needs it; the tokens never leave the server.
-      credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}) }, input),
+      credential: () => freshChatGPTCredential(opts.credentials, { fetch: doFetch, ...issuer }), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
 

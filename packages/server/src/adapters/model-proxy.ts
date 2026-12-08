@@ -226,6 +226,20 @@ export interface ModelProxyDeps {
   /** Per-agent limits, shared across turns (see createModelLimiter). */
   limiter: ModelLimiter;
   audit?: (agentId: string, detail: string) => void;
+  /** One JSON line per upstream call (see modelCallLine); the server log. Never a body, key or header value but retry-after. */
+  log?: (line: string) => void;
+}
+
+/** What the last upstream call of each agent answered, so the next call to the same path can say it is a retry. */
+const lastOutcome = new WeakMap<ModelLimiter, Map<string, { path: string; status: number }>>();
+
+/** The structured log line for one upstream call. Only numbers, the path without its query, and retry-after. */
+export function modelCallLine(f: { agentId: string; method: string; path: string; phase: "start" | "done" | "failed"; status?: number; headersMs?: number; totalMs?: number; retried?: boolean; retryAfter?: string | null }): string {
+  const ra = f.retryAfter && /^[0-9]{1,10}$/.test(f.retryAfter.trim()) ? Number(f.retryAfter.trim()) : f.retryAfter ? "set" : undefined;
+  return JSON.stringify({ model_call: { agent: f.agentId, method: f.method, path: f.path.split("?")[0]?.slice(0, 80), phase: f.phase,
+    ...(f.status !== undefined ? { status: f.status } : {}), ...(f.headersMs !== undefined ? { headers_ms: f.headersMs } : {}),
+    ...(f.totalMs !== undefined ? { total_ms: f.totalMs } : {}), ...(f.retried !== undefined ? { retried: f.retried } : {}),
+    ...(ra !== undefined ? { retry_after: ra } : {}) } });
 }
 
 export interface ModelLimiter { take(agentId: string): boolean; done(agentId: string): void }
@@ -266,6 +280,12 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   const target = d.rules.upstream(l.path, l.headers, credential);
   if ("refused" in target) return refuse(503, target.refused);
   if (!d.limiter.take(d.agentId)) return refuse(429, "too many model calls from this agent; slow down");
+  const prev = lastOutcome.get(d.limiter)?.get(d.agentId);
+  const retried = prev !== undefined && prev.path === l.path.split("?")[0] && (prev.status >= 429 || prev.status === 0);
+  const note = (phase: "start" | "done" | "failed", extra: { status?: number; headersMs?: number; retryAfter?: string | null } = {}) =>
+    d.log?.(modelCallLine({ agentId: d.agentId, method: l.method, path: l.path, phase, retried, ...(phase === "start" ? {} : { totalMs: Date.now() - started }), ...extra }));
+  const remember = (status: number) => { let m = lastOutcome.get(d.limiter); if (!m) lastOutcome.set(d.limiter, m = new Map()); m.set(d.agentId, { path: l.path.split("?")[0] ?? "", status }); };
+  note("start");
   try {
     let body: ArrayBuffer | undefined;
     if (l.method === "POST") {
@@ -281,6 +301,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     try {
       up = await d.fetch(target.url, { method: l.method, headers: target.headers, ...(body ? { body } : {}), redirect: "manual", signal });
     } catch (e) {
+      remember(0); note("failed", { status: 0 });
       if (signal.aborted) return;
       return refuse(502, "the provider could not be reached");
     }
@@ -288,7 +309,10 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     if (up.status >= 300 && up.status < 400) { await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
     const gone = droppedBetas(l.headers);
     d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
+    const headersMs = Date.now() - started, retryAfter = up.headers.get("retry-after");
+    remember(up.status);
     await reply(up.status, up.headers.get("content-type") ?? "application/json", up.body);
+    note(signal.aborted ? "failed" : "done", { status: up.status, headersMs, retryAfter });
   } finally {
     d.limiter.done(d.agentId);
   }

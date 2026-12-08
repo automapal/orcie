@@ -323,6 +323,47 @@ describe("D46 proxy, QA cases", () => {
   });
 });
 
+describe("proxy log line", () => {
+  const ID = "0123456789abcdef01234567", ID2 = "0123456789abcdef01234568";
+  const B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "SECRET-PROMPT" }] });
+  const line = (id: string) => ({ id, provider: "anthropic", method: "POST", path: "/v1/messages?beta=true", headers: { "content-type": "application/json", "x-api-key": "HEADER-KEY-VALUE", authorization: "Bearer HEADER-BEARER" }, length: B.length });
+  function setup(statuses: number[]) {
+    const logs: string[] = []; let n = 0;
+    const fetchFake = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/modelbody/")) return new Response(B, { status: 200 });
+      if (u.includes("/modelresponse/")) return new Response("{}", { status: 200 });
+      const st = statuses[n++] ?? 200;
+      return new Response('{"body":"UPSTREAM-BODY"}', { status: st, headers: { "content-type": "application/json", ...(st === 429 ? { "retry-after": "7" } : {}) } });
+    }) as typeof fetch;
+    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed: () => false, credential: () => OAUTH, rules: anthropicRules("http://upstream"), limiter: createModelLimiter(), log: (l) => logs.push(l) };
+    return { d, logs };
+  }
+  it("logs start and done with status, latency, retried and retry-after; a repeat after a 429 is retried", async () => {
+    const { d, logs } = setup([429, 200]);
+    await proxyModelCall(d, line(ID), new AbortController().signal);
+    await proxyModelCall(d, line(ID2), new AbortController().signal);
+    const rows = logs.map((l) => JSON.parse(l).model_call);
+    expect(rows.map((r) => r.phase)).toEqual(["start", "done", "start", "done"]);
+    expect(rows[1]).toMatchObject({ agent: "alice", path: "/v1/messages", status: 429, retried: false, retry_after: 7 });
+    expect(typeof rows[1].total_ms).toBe("number"); expect(typeof rows[1].headers_ms).toBe("number");
+    expect(rows[3]).toMatchObject({ status: 200, retried: true });
+  });
+  it("holds no key, header value, prompt or upstream body", async () => {
+    const { d, logs } = setup([429, 200]);
+    await proxyModelCall(d, line(ID), new AbortController().signal);
+    await proxyModelCall(d, line(ID2), new AbortController().signal);
+    const all = logs.join("\n");
+    for (const bad of [OAUTH, AGENT_TOKEN, "HEADER-KEY-VALUE", "HEADER-BEARER", "SECRET-PROMPT", "UPSTREAM-BODY", "x-api-key", "authorization", "beta=true"]) expect(all.toLowerCase(), bad).not.toContain(bad.toLowerCase());
+  });
+  it("an unreachable provider logs a failed line", async () => {
+    const { d, logs } = setup([]);
+    const base = d.fetch; d.fetch = (async (u: string | URL | Request, i?: RequestInit) => { if (String(u).startsWith("http://upstream")) throw new Error("down"); return base(u, i); }) as typeof fetch;
+    await proxyModelCall(d, line(ID), new AbortController().signal);
+    expect(JSON.parse(logs[logs.length - 1]!).model_call).toMatchObject({ phase: "failed", status: 0 });
+  });
+});
+
 describe("tool_reference (owner's HR report; QA's narrow form)", () => {
   const body = (content: unknown, tools: unknown[] = [{ name: "mcp__orcie__hire_agent", description: "d", input_schema: { type: "object" } }]) =>
     new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-4-5", max_tokens: 100, tools, messages: [{ role: "user", content }] })).buffer as ArrayBuffer;
