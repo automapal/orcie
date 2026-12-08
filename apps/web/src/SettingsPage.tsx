@@ -19,7 +19,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { account?: AccountView; api: Api; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -94,7 +94,7 @@ export function SettingsPage({ account = {}, api, invitesChanges = 0, vm = false
       </> : null}
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
-      <PairingSection api={api} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
+      <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>
     </section>
