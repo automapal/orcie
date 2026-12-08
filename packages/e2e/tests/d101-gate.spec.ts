@@ -23,7 +23,7 @@ const auditKinds = async (o: Owner) => {
   expect(r.status()).toBe(200);
   return ((await r.json()) as { entries: { kind: string; detail: string }[] }).entries;
 };
-const sameShape = (x: Invite) => { const { id: _i, name: _n, expiresAt: _e, ...rest } = x; return rest; };
+const sameShape = (x: Invite) => { const { id: _i, name: _n, expiresAt: _e, code: _c, ...rest } = x; return rest; };
 
 test.describe("D101 gate: two Orcies link by name on the local test cloud", () => {
   test.describe.configure({ mode: "serial" });
@@ -76,6 +76,7 @@ test.describe("D101 gate: two Orcies link by name on the local test cloud", () =
     await lc.link(c, "d101-charlie");
     for (const n of ["d101-bravo", "d101-charlie"]) expect((await post(A, "/api/peers/invites", { name: n })).status()).toBe(201);
     await expect.poll(async () => (await list(B)).filter((i) => i.direction === "in" && i.state === "code").length, { timeout: 15_000 }).toBe(1);
+    await expect.poll(async () => (await list(A)).filter((i) => i.direction === "out" && i.state === "code").length, { timeout: 15_000 }).toBe(2);
     const toB = (await list(B)).find((i) => i.direction === "in")!;
     expect((await post(B, `/api/peers/invites/${toB.id}/decline`)).status()).toBe(204);
     for (let round = 0; round < 3; round++) {
@@ -83,7 +84,9 @@ test.describe("D101 gate: two Orcies link by name on the local test cloud", () =
       const out = (await list(A)).filter((i) => i.direction === "out");
       const [rb, rc] = [out.find((i) => i.name === "d101-bravo")!, out.find((i) => i.name === "d101-charlie")!];
       expect(rb && rc, JSON.stringify(out)).toBeTruthy();
+      // Each receiver's Orcie answers the invite on its own (respond), so both read `code` whatever B's owner did (lead's ruling).
       expect(sameShape(rb)).toEqual(sameShape(rc));
+      for (const r of [rb, rc]) { expect(r.state).toBe("code"); expect(r.code).toMatch(/^\d{6}$/); }
       for (const r of [rb, rc]) expect(Math.abs((r.expiresAt ?? 0) - (Date.now() + 7 * 86_400_000))).toBeLessThan(120_000);
     }
     const again = await post(A, "/api/peers/invites", { name: "d101-bravo" });
