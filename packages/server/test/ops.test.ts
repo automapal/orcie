@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -231,6 +231,20 @@ describe("up, down, status", () => {
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme" });
     expect(w.logs).toContain("Cloud:     acme");
     expect(w.logs.map((l) => l.trim())).toContain(line);
+  });
+  it("status writes nothing: a bare data dir gains no new path (commander: it made credentials/default/provider/)", async () => {
+    const ops = await import("../src/cli/ops.js");
+    const tree = (dir: string): string[] => !existsSync(dir) ? [] : readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => `${join(e.parentPath, e.name)}${e.isDirectory() ? "/" : ""}`).sort();
+    const w = world();
+    expect(await ops.printStatus(w.deps)).toBe(1);
+    expect(existsSync(dataDir)).toBe(false);
+    await setup(w.deps, { fake: true }); await down(w.deps);
+    rmSync(join(dataDir, "credentials"), { recursive: true, force: true });
+    const before = tree(root);
+    w.logs.length = 0; await ops.printStatus(w.deps);
+    expect(w.logs.join("\n")).toMatch(/Providers: none signed in/);
+    expect(tree(root)).toEqual(before);
+    expect(existsSync(join(dataDir, "credentials"))).toBe(false);
   });
   it("up refuses when the port is taken by something else and when the server is not built; Claude signed out still starts (D59)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);

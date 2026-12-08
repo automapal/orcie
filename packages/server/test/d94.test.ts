@@ -250,6 +250,28 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(w.names.lookup("alice")).toBeUndefined();
   });
 
+  it("an owner bound earlier by a pairwise cloud sub is re-bound to Google's sub: owner.rebound records the kind, never the old value", async () => {
+    const w = await world({ ownerSub: "cloud:pairwise-old-123" });
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true, name: "alice" });
+    const rows = (await w.audits()).filter((e) => e.kind === "owner.rebound");
+    expect(rows).toEqual([expect.objectContaining({ detail: "from a cloud pairwise sub to Google's sub" })]);
+    expect(JSON.stringify(await w.audits())).not.toContain("pairwise-old-123");
+    expect(openSqlitePeople(dir, "default", new Date()).get(OWNER_ID)!.googleSub).toBe("111");
+  });
+
+  it("a first bind or the same sub again writes no owner.rebound", async () => {
+    for (const ownerSub of [undefined, "111"]) {
+      const w = await world(ownerSub ? { ownerSub } : {});
+      await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+      w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+      expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true });
+      expect((await w.audits()).filter((e) => e.kind === "owner.rebound")).toEqual([]);
+      await srv!.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); dir = mkdtempSync(join(tmpdir(), "orcie-d94-"));
+    }
+  });
+
   it("the same Google account again is fine; a name someone else took first ends the Connect with name_taken", async () => {
     const w = await world({ ownerSub: "111" });
     await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
@@ -286,12 +308,32 @@ describe("D94: on a new device the owner signs in through the cloud and is recog
     const a = await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, ...q })}`, { headers: { authorization: `Bearer ${token()}` } });
     const cb = await fetch(`${srv!.url}${((await a.json()) as { callback: string }).callback}`, { redirect: "manual", headers: { cookie: pre } });
     const cookie = (cb.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    if (!cookie) return {}; // refused: no session at all
     return (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as Record<string, unknown>;
   }
 
   it("Google's token for the owner's sub, with this browser's nonce: the owner (who still enters the code if one is set up)", async () => {
     await world();
     expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", google_sub: "111222333" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+  });
+
+  it("ORCIE_OWNER_EMAIL through the cloud (QA): the cloud asserting the owner's email binds no owner; only Google's own token does, by Google's sub", async () => {
+    nowMs = Date.now();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ownerEmail: "owner@example.com", clock: { now: () => new Date(nowMs) } });
+    const reg = await (await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { result: string };
+    expect(reg.result).toBe("registered");
+    const ownerSub = () => openSqlitePeople(dir, "default", new Date()).get(OWNER_ID)!.googleSub;
+    for (const q of <Array<Record<string, string>>>[
+      { sub: "pairwise-o", email: "owner@example.com" }, // the cloud's word alone
+      { sub: "pairwise-o2", email: "owner@example.com", google_sub: "111222333", "gover.nonce": "n".repeat(32) }, // another flow's nonce
+      { sub: "pairwise-o3", email: "owner@example.com", google_sub: "111222333", "gover.aud": "someone-else.apps.googleusercontent.com" },
+      { sub: "pairwise-o4", email: "owner@example.com", google_sub: "111222333", "gover.email": "eve@example.com" }, // Google says another email
+    ]) {
+      const s = await signIn(q);
+      expect([q, s["role"] === "owner", ownerSub()]).toEqual([q, false, null]);
+    }
+    expect(await signIn({ sub: "pairwise-o5", email: "owner@example.com", google_sub: "111222333" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+    expect(ownerSub()).toBe("111222333");
   });
 
   it("without Google's token, with another flow's nonce, or another Google account: a stranger, never the owner", async () => {

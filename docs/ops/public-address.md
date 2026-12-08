@@ -60,6 +60,9 @@ Run it with `cloudflared tunnel --config ~/.cloudflared/automapal.yml run automa
 **Check:**
 - `curl -sI https://app.automapal.com/api/health` returns 200 with `strict-transport-security`.
 - `orcie public link` signs in, then asks for the two-step code.
+- If the check answers **421** with "this is the local port … point the tunnel at ORCIE_PUBLIC_PORT", the `service:` line
+  points at Orcie's own port. Change it to the public listener (`<port+1>`, the target `orcie public on` printed). Orcie's own
+  port answers only to `127.0.0.1` and `localhost`, so a misrouted tunnel is refused, never treated as this computer.
 
 ## Turning it off
 

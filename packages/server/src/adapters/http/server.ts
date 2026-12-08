@@ -243,6 +243,8 @@ export interface RunningServer {
 
 const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** The local listener's 421: a tunnel (cloudflared) pointed at the UI port carries the public name and lands here. */
+export const LOCAL_PORT_ONLY = "this is the local port, for 127.0.0.1 and localhost only; point the tunnel at ORCIE_PUBLIC_PORT instead";
 const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; " +
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
@@ -675,6 +677,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if ((owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) || (other && other.id !== OWNER_ID)) return await undo("owner_linked_elsewhere", "another Google account");
       cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
       void cloud.refreshKeys();
+      // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
+      if (owner.googleSub && owner.googleSub !== t.value.sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
       people.setSub(OWNER_ID, t.value.sub, t.value.email);
       cloudStore.setAccountEmail(t.value.email);
       audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
@@ -1340,7 +1344,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!carry) {
       let dev = readCookie(req.headers.cookie, deviceCookieName(isPub(req)));
       if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: isPub(req), value: dev }); }
-      deviceNew = !sessions.knownDevice(hash(dev), now);
+      deviceNew = !sessions.knownDevice(hash(dev), now, !isPub(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
     sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
@@ -1390,7 +1394,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // Writes here are cookie writes (the listener has no key routes), so each needs an Origin, and below it must be exactly
         // https://<this name>: never a sibling under user.orcie.automapal.com, never the cloud's own origin (0.0.98).
         if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) return send(res, 403, { error: "bad_origin" });
-      } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host" });
+      } else if (!target.startsWith("/") || target.startsWith("//") || !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return send(res, 421, { error: "bad_host", detail: LOCAL_PORT_ONLY });
       // The path used for the policy lookup is the exact path used for dispatch. URL.pathname would
       // normalise dot segments and route a request differently from how its access was decided.
       const q = target.indexOf("?");
@@ -1733,6 +1737,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           owned = true;
           let claims: { sub: string; email: string; emailVerified: boolean; name: string } | undefined;
+          /** Through the cloud: Google's own token, when it passed every check here (sub and verified email). */
+          let cloudToken: { sub: string; email: string } | undefined;
           if (flow.via === "cloud") {
             // C0: the code is traded with the cloud server to server and the assertion checked here; never a weaker fallback.
             const r = cloud ? await cloud.exchange({ code, purpose: flow.kind, nonce: flow.nonce }) : { ok: false as const, reason: "not_registered" };
@@ -1741,12 +1747,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             // Kept apart from a direct Google sub in the same column (QA on C0): a cloud sub is pairwise per instance.
             const { idToken, ...assertion } = r.value;
             claims = { ...assertion, sub: `cloud:${assertion.sub}` };
+            cloudToken = undefined;
             // D94 (d84-connect.md): the owner is bound by Google's own sub, so the owner is recognised only through Google's token,
             // checked here with this browser's flow nonce (spent with the flow). A token that fails any check, or names another
             // account, leaves the person as the assertion says: never the owner by email or by the cloud's word.
             if (idToken) {
               const t = await googleKeys.check(idToken, { clientId: GOOGLE_CLIENT_ID, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
               const ownerSub = people.get(OWNER_ID)?.googleSub;
+              if (t.ok) cloudToken = { sub: t.value.sub, email: t.value.email.toLowerCase() };
               if (t.ok && ownerSub && t.value.sub === ownerSub) claims = { ...assertion, sub: t.value.sub };
               else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
             }
@@ -1775,7 +1783,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (ownerEmail && claims.email === ownerEmail) {
               // One owner record: the pre-seeded email binds once; another account with that email is refused.
               if (owner.googleSub) return fail("another Google account with the owner's email", claims.email);
-              people.setSub(OWNER_ID, claims.sub, claims.email);
+              // D84/D94 (QA): through the cloud the owner is bound only from Google's own token, checked here, never from the cloud's
+              // assertion; and by Google's sub, so the owner is the same person on every path.
+              if (flow.via === "cloud" && cloudToken?.email !== ownerEmail) { audit.record({ kind: "google.signin_refused", detail: "owner email through the cloud without Google's token" }, clock.now()); return fail("the owner's email through the cloud needs Google's own token", claims.email); }
+              const bindSub = flow.via === "cloud" ? cloudToken!.sub : claims.sub;
+              if (people.bySub(bindSub)) return fail("another Google account with the owner's email", claims.email);
+              people.setSub(OWNER_ID, bindSub, claims.email);
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
