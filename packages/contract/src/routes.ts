@@ -37,6 +37,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/system/vm", access: "owner" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
+  /** D84: Connect with one Google sign-in. Owner, local only (on PUBLIC_DENY), the session that started it; the page polls GET. */
+  { method: "POST", pattern: "/api/cloud/connect", access: "owner" },
+  { method: "GET", pattern: "/api/cloud/connect", access: "owner" },
+  { method: "POST", pattern: "/api/cloud/connect/confirm", access: "owner" },
+  { method: "POST", pattern: "/api/cloud/connect/cancel", access: "owner" },
   /** C1: claim or change this instance's name ({name}.user.orcie.automapal.com); the owner approves it at the cloud. Owner, 2FA. */
   { method: "POST", pattern: "/api/cloud/name", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },

@@ -203,7 +203,18 @@ describe("signing in on the public address", () => {
     expect((await owner("DELETE", `/api/invites/${JSON.parse(made.body).id as string}`)).status).toBe(204);
   });
   it("D85: the public deny list is exactly this; any change shows up in review", () => {
-    expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"]);
+    expect(PUBLIC_DENY).toEqual(["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/cloud/connect"]);
+  });
+  it("D84: Connect, its poll, confirm and cancel are local only: the owner who passed two-step gets 404 here and nothing starts", async () => {
+    await start();
+    const key = await enrolLocally(srv!);
+    const full = await publicSession(srv!, key);
+    const h: Array<[string, string]> = [["Cookie", full.cookie], ["Origin", ORIGIN], ["x-csrf-token", full.csrf], ["content-type", "application/json"]];
+    expect((await pub("POST", "/api/cloud/connect", h, JSON.stringify({ name: "ada-home" }))).status).toBe(404);
+    expect((await pub("GET", "/api/cloud/connect", h)).status).toBe(404);
+    expect((await pub("POST", "/api/cloud/connect/confirm", h, "")).status).toBe(404);
+    expect((await pub("POST", "/api/cloud/connect/cancel", h, "")).status).toBe(404);
+    expect((await pub("GET", "/api/conversations", h)).status).toBe(200); // the same session, on a route that is open here
   });
   it("D85: every route taken off the deny list: a half-signed-in owner is refused and the owner who passed two-step gets through (members: member-google-only)", async () => {
     await start();

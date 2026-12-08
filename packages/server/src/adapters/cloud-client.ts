@@ -37,6 +37,12 @@ export interface CloudSignIn {
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
   register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  /**
+   * D84: Connect. Registers this instance with `name` and the instance's own single-use `nonce`, signed over SIGN_D84_REGISTER;
+   * the cloud's /approve runs Google with that nonce. `finish` polls `complete` and hands back Google's ID token unchanged. It stores
+   * nothing: the caller checks the token and keeps the registration only once the owner has confirmed.
+   */
+  connect(name: string, nonce: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<ConnectFinish> } | { ok: false; reason: ConnectRefusal }>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -48,6 +54,8 @@ export interface CloudSignIn {
   deregister(instanceId: string): Promise<{ result: "deleted" | "unknown" } | { result: "retry"; reason: DisconnectReason }>;
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
+export type ConnectRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "cloud_unreachable" | "refused";
+export type ConnectFinish = { kind: "waiting" } | { kind: "cancelled" } | { kind: "refused" } | { kind: "cloud_unreachable" } | { kind: "done"; instanceId: string; name: string; idToken?: string };
 export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
@@ -69,6 +77,9 @@ export const SIGN_REGISTER = "orcie-c0-register\n";
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
+export const SIGN_D84_REGISTER = "orcie-d84-register\n";
+/** D84: the text the instance key signs for a Connect register: the label, then the fields one per line (none can hold a newline). */
+export const d84RegisterText = (f: { public_key: string; name: string; nonce: string; iat: number }) => SIGN_D84_REGISTER + [f.public_key, f.name, f.nonce, String(f.iat)].join("\n");
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -174,6 +185,43 @@ export function createCloudSignIn(o: {
           lastTry = -Infinity; // fetch the key list now
           await api.refreshKeys();
           return "registered";
+        },
+      };
+    },
+    async connect(name, nonce) {
+      const post = async (path: string, body: unknown): Promise<{ status: number; json?: Record<string, unknown> }> => {
+        try {
+          const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+          const text = await capped(r);
+          let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+          return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
+        } catch { return { status: 0 }; }
+      };
+      const fields = { public_key: o.instancePublic.toString("base64url"), name, nonce, iat: o.nowS() };
+      const sig = sign(null, Buffer.from(d84RegisterText(fields)), o.instanceKey).toString("base64url");
+      const start = await post("/api/v1/instances", { ...fields, sig });
+      if (start.status === 0 || start.status >= 500) return { ok: false, reason: "cloud_unreachable" };
+      if (start.status !== 200) {
+        const err = start.json?.["error"];
+        const known: ConnectRefusal[] = ["name_invalid", "name_reserved", "name_taken", "name_held"];
+        return { ok: false, reason: known.includes(err as ConnectRefusal) ? err as ConnectRefusal : "refused" };
+      }
+      const requestId = start.json?.["request_id"], challenge = start.json?.["challenge"], approve = start.json?.["approve_url"];
+      let approveUrl: URL | undefined;
+      try { approveUrl = typeof approve === "string" ? new URL(approve) : undefined; } catch { approveUrl = undefined; }
+      if (typeof requestId !== "string" || !REQUEST_ID.test(requestId) || typeof challenge !== "string" || !CHALLENGE.test(challenge) || !approveUrl || approveUrl.origin !== new URL(base).origin) return { ok: false, reason: "refused" };
+      const signature = sign(null, Buffer.from(SIGN_REGISTER + challenge), o.instanceKey).toString("base64url");
+      return {
+        ok: true, approveUrl: approveUrl.toString(),
+        async finish() {
+          const r = await post(`/api/v1/instances/${requestId}/complete`, { signature });
+          if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+          if (r.status === 202 || r.status === 409 || r.status === 425) return { kind: "waiting" };
+          if (r.status === 410 || r.json?.["error"] === "cancelled") return { kind: "cancelled" };
+          const id = r.json?.["instance_id"], got = r.json?.["name"], token = r.json?.["id_token"];
+          // The name the owner typed is the one registered; any other answer is refused, never adopted.
+          if (r.status !== 200 || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || (got !== undefined && got !== name)) return { kind: "refused" };
+          return { kind: "done", instanceId: id, name, ...(typeof token === "string" ? { idToken: token } : {}) };
         },
       };
     },

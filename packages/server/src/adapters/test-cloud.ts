@@ -4,6 +4,38 @@
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
 import { checkName } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
+import { GOOGLE_CLIENT_ID } from "../domain/google-idtoken.js";
+import { GOOGLE_JWKS_URL } from "./google-keys.js";
+import { d84RegisterText } from "./cloud-client.js";
+
+/**
+ * D84, tests and ORCIE_TEST_LOGIN=1 only: Google's side. An RS256 key in a published key set (served at Google's fixed JWKS URL
+ * through `fetch`) and ID tokens in Google's form, so the instance runs its real token checks (domain/google-idtoken.ts).
+ */
+export function createTestGoogle(nowS: () => number) {
+  const kid = "test-google-1";
+  const k = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = k.publicKey.export({ format: "jwk" }) as { n: string; e: string };
+  let fetches = 0;
+  return {
+    kid,
+    publicKey: k.publicKey,
+    fetches: () => fetches,
+    fetch: (async (url: string | URL) => {
+      if (String(url) !== GOOGLE_JWKS_URL) return new Response("", { status: 404 });
+      fetches++;
+      return Response.json({ keys: [{ kty: "RSA", alg: "RS256", use: "sig", kid, n: jwk.n, e: jwk.e }] });
+    }) as typeof fetch,
+    /** An ID token as Google issues it. `over` replaces any claim, `header` any header field; `key` signs with another RSA key. */
+    idToken(p: { nonce: string; sub: string; email: string; name?: string; over?: Record<string, unknown>; header?: Record<string, unknown>; key?: KeyObject }): string {
+      const iat = nowS();
+      const head = b64u({ alg: "RS256", kid, typ: "JWT", ...p.header });
+      const body = b64u({ iss: "https://accounts.google.com", azp: GOOGLE_CLIENT_ID, aud: GOOGLE_CLIENT_ID, sub: p.sub, email: p.email, email_verified: true, nonce: p.nonce, name: p.name ?? p.email.split("@")[0], iat, exp: iat + 3600, ...p.over });
+      return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), p.key ?? k.privateKey).toString("base64url")}`;
+    },
+  };
+}
+export type TestGoogle = ReturnType<typeof createTestGoogle>;
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const rawX = (k: KeyObject) => k.export({ format: "jwk" }).x as string;
@@ -56,6 +88,10 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  */
 export function createInProcessCloud(nowS: () => number) {
   const cloud = createTestCloud(nowS);
+  const google = createTestGoogle(nowS);
+  // D84 Connect requests: the owner's approval at the cloud (and Google's token for it) comes from the test, by `connect.approve`.
+  const connects = new Map<string, { pk: string; challenge: string; name: string; nonce: string; state: "pending" | "declined" | { idToken: string } }>();
+  const state0 = { connectCalls: 0, completeCalls: 0 };
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string }>();
   const requests = new Map<string, { pk: string; challenge: string }>();
   const instances = new Map<string, string>(); // instance id -> raw public key, once registered
@@ -79,6 +115,23 @@ export function createInProcessCloud(nowS: () => number) {
     }
     // Registration: the owner's approval is taken as given; the key proof is checked as the cloud does.
     if (u.pathname === "/api/v1/instances" && init?.method === "POST") {
+      let d84: Record<string, unknown> | undefined; try { const b = JSON.parse(String(init.body)) as Record<string, unknown>; if ("sig" in b) d84 = b; } catch { d84 = undefined; }
+      if (d84) {
+        // D84: checked as the cloud does: the instance key over the labelled fields, a fresh iat, a valid name that isn't taken.
+        state.lastRegister = d84;
+        state0.connectCalls++;
+        const { public_key: pk, name, nonce, iat, sig } = d84;
+        if (typeof pk !== "string" || typeof name !== "string" || typeof nonce !== "string" || typeof iat !== "number" || typeof sig !== "string" || Math.abs(iat - nowS()) > 300) return Response.json({ error: "malformed" }, { status: 400 });
+        let ok = false;
+        try { ok = verify(null, Buffer.from(d84RegisterText({ public_key: pk, name, nonce, iat })), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url")); } catch { ok = false; }
+        if (!ok) return Response.json({ error: "bad_signature" }, { status: 400 });
+        const c = checkName(name);
+        if (c !== "ok") return Response.json({ error: c }, { status: 400 });
+        if ([...names.values()].some((v) => v.name === name) || [...connects.values()].some((v) => v.name === name && typeof v.state === "object")) return Response.json({ error: "name_taken" }, { status: 409 });
+        const id = randomBytes(9).toString("base64url"), challenge = randomBytes(32).toString("base64url");
+        connects.set(id, { pk, challenge, name, nonce, state: "pending" });
+        return Response.json({ request_id: id, challenge, approve_url: `${base}/approve/${id}` });
+      }
       let pk: unknown; try { const b = JSON.parse(String(init.body)) as { public_key?: unknown }; pk = b.public_key; state.lastRegister = b as Record<string, unknown>; } catch { pk = undefined; }
       if (typeof pk !== "string") return new Response("", { status: 400 });
       const id = randomBytes(9).toString("base64url"), challenge = randomBytes(32).toString("base64url");
@@ -86,6 +139,20 @@ export function createInProcessCloud(nowS: () => number) {
       return Response.json({ request_id: id, challenge, approve_url: `${base}/approve/${id}` });
     }
     const m = /^\/api\/v1\/instances\/([A-Za-z0-9_-]+)\/complete$/.exec(u.pathname);
+    if (m && init?.method === "POST" && connects.has(m[1]!)) {
+      const r = connects.get(m[1]!)!;
+      state0.completeCalls++;
+      let sig: unknown; try { sig = (JSON.parse(String(init.body)) as { signature?: unknown }).signature; } catch { sig = undefined; }
+      const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
+      if (typeof sig !== "string" || !verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 404 });
+      if (r.state === "pending") return Response.json({ state: "waiting" }, { status: 202 });
+      if (r.state === "declined") { connects.delete(m[1]!); return Response.json({ error: "cancelled" }, { status: 410 }); }
+      // As the cloud: the registration and the name were recorded on Approve; the token is handed over once.
+      connects.delete(m[1]!);
+      instances.set("inst_test", r.pk);
+      names.set("inst_test", { name: r.name, revoked: false });
+      return Response.json({ instance_id: "inst_test", name: r.name, id_token: r.state.idToken });
+    }
     if (m && init?.method === "POST") {
       const r = requests.get(m[1]!);
       let sig: unknown; try { sig = (JSON.parse(String(init.body)) as { signature?: unknown }).signature; } catch { sig = undefined; }
@@ -150,10 +217,28 @@ export function createInProcessCloud(nowS: () => number) {
     }
     return new Response("", { status: 404 });
   }) as typeof fetch;
+  const latest = () => [...connects].reverse().find(([, v]) => v.state === "pending");
   return {
     cloud,
     base,
     fetch: fetchFn,
+    google,
+    connect: {
+      /** The waiting Connect request (the newest), as the cloud's approve page would show it. */
+      pending(): { requestId: string; name: string; nonce: string } | undefined { const l = latest(); return l ? { requestId: l[0], name: l[1].name, nonce: l[1].nonce } : undefined; },
+      /** The owner approves at the cloud and Google signs them in: an ID token with the request's nonce unless `over` changes it; `token` hands over any text instead. */
+      approve(p: { sub: string; email: string; over?: Record<string, unknown>; header?: Record<string, unknown>; token?: string; otherKey?: boolean }): boolean {
+        const l = latest();
+        if (!l) return false;
+        l[1].state = { idToken: p.token ?? google.idToken({ nonce: l[1].nonce, sub: p.sub, email: p.email, ...(p.over ? { over: p.over } : {}), ...(p.header ? { header: p.header } : {}), ...(p.otherKey ? { key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey } : {}) }) };
+        return true;
+      },
+      /** Cancel at Google or on the cloud's page. */
+      decline(): boolean { const l = latest(); if (!l) return false; l[1].state = "declined"; return true; },
+      /** Whether the instance still holds a registration at the cloud (a signed delete removes it). */
+      registered(): boolean { return instances.has("inst_test"); },
+      calls: () => ({ ...state0 }),
+    },
     names: {
       /** Claims wait (202) while set, as if the owner hadn't approved yet. */
       hold(on: boolean) { state.holdNames = on; },
