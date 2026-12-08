@@ -949,7 +949,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{MEMBER_GONE} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>Dismiss</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <main className="chat">
-        {twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
+        {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
             {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
           </p>
@@ -1040,7 +1040,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
-              twoFactorOk={twoFactor?.enrolled === true} onSetUpTwoFactor={onSetUpTwoFactor} onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
+              twoFactorOk /* D94: no second-factor gate after sign-in */ onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

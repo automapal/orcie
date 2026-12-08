@@ -229,6 +229,19 @@ describe("Root", () => {
     expect(await screen.findByTestId("recovery-low")).toHaveTextContent("Only 2 recovery codes left");
     expect(screen.queryByTestId("twofa-setup")).toBeNull();
   });
+  it("D94: a member never sees the recovery-codes banner, even with a leftover enrolment", async () => {
+    const f = routedFetch({
+      "GET /api/session": () => json(sess({ role: "member", status: "approved", secondFactorRequired: false, secondFactorEnrolled: true, secondFactorPassed: true })),
+      "GET /api/2fa": () => json({ recoveryCodesLeft: 1 }),
+      "GET /api/conversations": () => json({ conversations: [] }),
+      "GET /api/agents": () => json({ agents: [] }),
+    });
+    render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
+    expect(await screen.findByTestId("sidebar-footer")).toBeInTheDocument();
+    await waitFor(() => expect(f.mock.calls.some(([u]) => String(u).endsWith("/api/2fa"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId("recovery-low")).toBeNull();
+  });
   it("signed out: shows the sign-in screen itself, without loading the app (bundle ruling)", async () => {
     const f = routedFetch({ "GET /api/session": () => json({ error: "unauthenticated" }, 401), "GET /api/auth/methods": () => json({ google: false }) });
     render(<Root api={new Api({ fetch: f as unknown as typeof fetch })} EventSourceImpl={ES as never} pollMs={0} />);
