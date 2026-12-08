@@ -247,3 +247,15 @@ describe("D97 (b): the cloud could read or change public-address traffic", () =>
     expect(screen.getByTestId("cloud-trust")).toHaveTextContent(LINE);
   });
 });
+
+describe("the cloud address wraps at a dot on a phone", () => {
+  it("puts a break chance before each dot and keeps the text and link the same", async () => {
+    render(<CloudSection api={fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "qa-cloud" } as CloudStatus])} onSignedOut={() => undefined} pollMs={0} />);
+    const a = await screen.findByTestId("cloud-address");
+    expect(a.textContent).toBe(`https://qa-cloud.${NAME_DOMAIN}`);
+    expect(a.querySelectorAll("wbr").length).toBe(`qa-cloud.${NAME_DOMAIN}`.split(".").length - 1);
+    const first = a.querySelector("wbr")!;
+    expect(first.previousSibling?.textContent).toBe("https://qa-cloud");
+    expect(first.nextSibling?.textContent).toBe(".user");
+  });
+});
