@@ -17,6 +17,11 @@ docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --se
   || fail "the sidecar did not start (is the orcie-browser profile loaded? docs/design/agent-browser.md)"
 attr=$(docker exec "$name" cat /proc/1/attr/current | tr -d '\0\n')
 [ "$attr" = "orcie-browser (enforce)" ] || fail "the sidecar runs as '$attr', not orcie-browser (enforce)"
+# D69: the sidecar starts held (every browser call refused) until the server says whether a password is held. A turn with no
+# password gets `unhold`, the same command the server sends (docker-runtime.ts), so the check has to send it too.
+unheld=""
+for i in $(seq 30); do unheld=$(echo '{"cmd":"unhold"}' | docker exec -i "$name" node /app/src/ctl.mjs 2>/dev/null) && [[ "$unheld" == *'"held":false'* ]] && break; unheld=""; sleep 2; done
+[ -n "$unheld" ] || fail "the sidecar did not accept unhold (D69)"
 painted=""
 for i in $(seq 30); do painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/dev/null) && break; painted=""; sleep 2; done
 [ -n "$painted" ] || fail "Chromium did not draw the photo page"
