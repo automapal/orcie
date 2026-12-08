@@ -181,6 +181,21 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     res.end();
   };
 
+  /** Approves a registration for `owner` and answers the page; the name (D84) is checked again first. */
+  const approveRegister = (res: ServerResponse, request: string, owner: string, idToken: string | undefined, clear: Record<string, string>, done: string): void => {
+    // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
+    const want = o.registry.d84Name(request);
+    if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
+      o.registry.nameTaken(request);
+      page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
+      return;
+    }
+    const r = o.registry.approve(request, owner, idToken);
+    const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
+    if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return; }
+    page(res, 200, "Approved", `<p>${esc(done)}</p>`, clear);
+  };
+
   /** What the owner is asked to approve, or why it can't be. */
   const describe = (f: Extract<Flow, { kind: "approve" }>, who: GoogleIdentity | undefined): { ok: true; html: string } | { ok: false; text: string } => {
     if (f.what === "register") {
@@ -308,6 +323,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         }
         const d = describe(f, who);
         if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(d.text)}</p>`, clear); return true; }
+        // D94: the web Connect's signed request (opened by its own one-time link, not a typed code) is registered right after
+        // Google, with no approve page. The stranger check is the instance's: the token carries the nonce only the local owner
+        // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
+        if (f.what === "register" && f.via !== "link" && o.registry.nonceOf(f.request)) {
+          flows.delete(cur.id);
+          approveRegister(res, f.request, ownerOf(who), who.idToken, clear, "Your Orcie is connected. You can close this page and go back to it.");
+          return true;
+        }
         // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
         cur.f.who = who;
         cur.f.csrf = rand(32);
@@ -335,17 +358,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = cur.f, owner = ownerOf(cur.f.who);
         if (f.what === "register") {
           if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", "<p>The Orcie was not registered.</p>", clear); return true; }
-          // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
-          const want = o.registry.d84Name(f.request);
-          if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
-            o.registry.nameTaken(f.request);
-            page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
-            return true;
-          }
-          const r = o.registry.approve(f.request, owner, cur.f.who.idToken);
-          const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
-          if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return true; }
-          page(res, 200, "Approved", "<p>Your Orcie is registered. You can close this page and go back to it.</p>", clear);
+          approveRegister(res, f.request, owner, cur.f.who.idToken, clear, "Your Orcie is registered. You can close this page and go back to it.");
           return true;
         }
         // A name: checked again now (the owner of the instance, the request still pending).
