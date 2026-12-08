@@ -9,6 +9,7 @@ import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { memberReach, memberReachLine } from "../src/cli/member-reach.js";
+import { MEMBER_ROOM_TURNS } from "@orcie/contract";
 
 let dir = "", srv: RunningServer | undefined;
 const dirs: string[] = [];
@@ -54,7 +55,7 @@ const agentReplies = async (w: { owner: S }, room: string) =>
   ((await json(await call(w.owner, "GET", `/api/conversations/${room}/messages`))).messages as any[]).filter((m) => m.senderRole === "agent");
 /** Mia's turns in a room within the hour, read from the server's own database. */
 const turns = (w: { mia: S }, room: string) => { const p = openSqlitePeople(dir, "default", new Date()); try { return p.roomTurns(w.mia.id, room, new Date(), HOUR); } finally { p.close(); } };
-const preload = (w: { mia: S }, room: string, n: number) => { const p = openSqlitePeople(dir, "default", new Date()); try { expect(p.takeRoomTurns(w.mia.id, room, n, new Date(), 30, HOUR)).toBe(true); } finally { p.close(); } };
+const preload = (w: { mia: S }, room: string, n: number) => { const p = openSqlitePeople(dir, "default", new Date()); try { expect(p.takeRoomTurns(w.mia.id, room, n, new Date(), 200, HOUR)).toBe(true); } finally { p.close(); } };
 
 describe("D88a: who answers a member", () => {
   it("a member with no agent grant is answered by every agent in the room; the turns are still tainted", async () => {
@@ -88,19 +89,23 @@ describe("D88a: who answers a member", () => {
 });
 
 describe("D88a: the member's room limit", () => {
+  it("is 200 agent turns per member per room per hour (owner 2026-12-08)", () => {
+    expect(MEMBER_ROOM_TURNS).toEqual({ max: 200, windowMs: HOUR });
+  });
+
   it("a message that fits exactly starts all its turns", async () => {
     const w = await world();
-    preload(w, w.two, 28);
+    preload(w, w.two, 198);
     const r = await json(await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: "both of you", clientMessageId: "f1" }));
     expect(r.notice).toBeUndefined();
     await srv!.idle();
     expect(new Set((await agentReplies(w, w.two)).map((m) => m.senderId))).toEqual(new Set(["echo", w.quiet]));
-    expect(turns(w, w.two)).toBe(30);
+    expect(turns(w, w.two)).toBe(200);
   });
 
   it("over the limit no turn starts at all, the message is kept, the post carries the notice, and nothing is counted", async () => {
     const w = await world();
-    preload(w, w.two, 29); // one turn would still fit; the message wants two
+    preload(w, w.two, 199); // one turn would still fit; the message wants two
     const res = await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: "both of you", clientMessageId: "o1" });
     expect(res.status).toBe(201);
     const body = await json(res);
@@ -108,7 +113,7 @@ describe("D88a: the member's room limit", () => {
     expect(body.message.text).toBe("both of you");
     await srv!.idle();
     expect(await agentReplies(w, w.two)).toEqual([]);
-    expect(turns(w, w.two)).toBe(29);
+    expect(turns(w, w.two)).toBe(199);
     const audit = ((await json(await call(w.owner, "GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "member.room_limit");
     expect(audit.length).toBe(1);
     // The notice is the sender's only: never stored in the room.
@@ -118,7 +123,7 @@ describe("D88a: the member's room limit", () => {
 
   it("the limit is per room, and the owner is never capped", async () => {
     const w = await world();
-    preload(w, w.two, 30);
+    preload(w, w.two, 200);
     expect((await json(await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: "again", clientMessageId: "p1" }))).notice).toBe(NOTICE);
     expect((await json(await call(w.mia, "POST", `/api/conversations/${w.other}/messages`, { text: "hi scout", clientMessageId: "p2" }))).notice).toBeUndefined();
     const own = await json(await call(w.owner, "POST", `/api/conversations/${w.two}/messages`, { text: "owner here", clientMessageId: "p3" }));
@@ -130,15 +135,15 @@ describe("D88a: the member's room limit", () => {
 });
 
 describe("D88a: the owner is never capped", () => {
-  it("the owner's messages start more than 30 turns in one room within the hour, with no notice", async () => {
+  it("the owner's messages start more than 200 turns in one room within the hour, with no notice", async () => {
     const w = await world();
-    for (let i = 0; i < 16; i++) { // 16 messages x 2 agents = 32 turns
+    for (let i = 0; i < 101; i++) { // 101 messages x 2 agents = 202 turns
       const r = await json(await call(w.owner, "POST", `/api/conversations/${w.two}/messages`, { text: `round ${i}`, clientMessageId: `own${i}` }));
       expect(r.notice, `message ${i}`).toBeUndefined();
       await srv!.idle();
     }
     const replies = await agentReplies(w, w.two);
-    expect(replies.filter((m) => m.senderId === "echo" && m.text.includes("round 15")).length).toBeGreaterThan(0);
+    expect(replies.filter((m) => m.senderId === "echo" && m.text.includes("round 100")).length).toBeGreaterThan(0);
   });
 });
 
