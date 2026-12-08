@@ -73,6 +73,13 @@ function poll(t: T, inst: { id: string; key: KeyObject }, requestId: string) {
   return t.names.complete(requestId, raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), inst.key).toString("base64url"));
 }
 
+/** D99: the instance's first claim is approved at once (no /approve). Returns the name, checked active. */
+function firstName(t: T, inst: { id: string; key: KeyObject }, name: string): string {
+  const rid = claim(t, inst, name);
+  expect(poll(t, inst, rid)).toEqual({ status: 200, body: { name, name_changed: false } });
+  return name;
+}
+
 /** A browser through /signin and Google: the instance's callback address with the one-time code. */
 async function signIn(t: T, inst: { id: string }, p: Record<string, string> = {}, claims: Record<string, unknown> = {}) {
   const start = await get(t, signinUrl(inst, p));
@@ -189,9 +196,7 @@ describe("C0 sign-in at the cloud", () => {
     }
     // Once the instance holds the name, its public address is accepted (exactly that form).
     t.registry.revoke("x"); // no-op
-    const rid = claim(t, inst, "steven");
-    expect(t.names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
-    expect(poll(t, inst, rid).status).toBe(200);
+    firstName(t, inst, "steven"); // D99: approved at once
     expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.user.orcie.automapal.com/api/auth/cloud/callback" }))).status).toBe(302);
     expect((await get(t, signinUrl(inst, { redirect_uri: "https://steven.user.orcie.automapal.com:444/api/auth/cloud/callback" }))).status).toBe(400);
     // A revoked instance can't start a sign-in.
@@ -483,8 +488,7 @@ describe("C0 /approve at the cloud", () => {
   it("D84: a name another Orcie holds is refused at approve; the instance hears 409 name_taken", async () => {
     const t = await boot();
     const other = instance(t);
-    const rid = claim(t, other, "alice");
-    expect(t.names.approve(rid, "google:google-sub-1").ok).toBe(true);
+    firstName(t, other, "alice"); // D99: approved at once
     const a = await d84(t, "alice");
     const p = await approvePage(t, new URL(a.approve_url).pathname + new URL(a.approve_url).search);
     expect(p.page.status).toBe(409); // D94: checked on Google's return, which now registers
@@ -516,6 +520,7 @@ describe("C0 /approve at the cloud", () => {
   it("a name: only the instance's owner can approve it, and the page shows the full address", async () => {
     const t = await boot();
     const inst = instance(t, "google:google-sub-1");
+    firstName(t, inst, "first1"); // D99: a first name needs no /approve, so the claim below is a rename, pending
     const rid = claim(t, inst, "steven");
     // Someone else's Google account: refused, nothing decided.
     const other = await approvePage(t, `/approve?purpose=name&request=${rid}`, { sub: "google-sub-2", email: "eve@example.com" });
@@ -526,7 +531,7 @@ describe("C0 /approve at the cloud", () => {
     expect(p.page.status).toBe(200);
     expect(await p.page.text()).toContain("https://steven.user.orcie.automapal.com");
     expect((await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! })).status).toBe(200);
-    expect(poll(t, inst, rid)).toEqual({ status: 200, body: { name: "steven", name_changed: false } });
+    expect(poll(t, inst, rid)).toEqual({ status: 200, body: { name: "steven", name_changed: true } }); // replaced first1
     // Denying a second claim: the instance hears 403.
     const rid2 = claim(t, inst, "stevie");
     const p2 = await approvePage(t, `/approve?request=${rid2}&purpose=name`);
@@ -588,9 +593,7 @@ describe("C0 public-name sign-in: the confirmation page", () => {
   const PUBLIC = "https://steven.user.orcie.automapal.com/api/auth/cloud/callback";
   async function named(t: T) {
     const inst = instance(t);
-    const rid = claim(t, inst, "steven");
-    expect(t.names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
-    expect(poll(t, inst, rid).status).toBe(200);
+    firstName(t, inst, "steven"); // D99: approved at once
     return inst;
   }
   async function confirmPage(t: T, inst: { id: string }) {

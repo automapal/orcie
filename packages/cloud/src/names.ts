@@ -144,10 +144,13 @@ export class Names {
     if (mine >= MAX_PENDING_PER_INSTANCE || all >= MAX_PENDING_TOTAL) return reply(429, { error: "rate_limited" });
     const requestId = token(16);
     this.db.prepare("INSERT INTO name_claims (request_id, instance_id, name, created) VALUES (?, ?, ?, ?)").run(requestId, s.instanceId, name as string, now);
-    // The first claim, for exactly the name the owner saw and approved on the register page a moment ago, needs no second
-    // approval (QA's four conditions, D84 fix 2). Every refusal above still applied; approve() checks the name once more.
+    // D99 (QA): an instance's first name needs no second approval, at any time: the registration is approved and not revoked
+    // (instance() skips revoked ones), the signature matched its key above, and it has no row in `names`. A rename, from an
+    // instance that already holds a name, waits for the owner on /approve. Every refusal above still applied; approve() checks
+    // the name once more. The D84 page grant is spent by any first claim, as before.
     const firstOwner = this.db.prepare("SELECT 1 AS x FROM names WHERE instance_id = ?").get(s.instanceId) ? undefined : this.o.registry.instance(s.instanceId)?.owner;
-    if (this.o.registry.takeFirstName(s.instanceId, name as string) && firstOwner !== undefined) {
+    this.o.registry.takeFirstName(s.instanceId, name as string);
+    if (firstOwner !== undefined) {
       const a = this.approve(requestId, firstOwner);
       if (a.ok) this.db.prepare("INSERT INTO name_audit (at, kind, instance_id, name) VALUES (?, 'claim.auto_approved', ?, ?)").run(now, s.instanceId, a.name);
     }
