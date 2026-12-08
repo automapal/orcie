@@ -44,4 +44,17 @@ describe("D94 account switcher", () => {
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId("more-switch-member")).toBeNull();
   });
+  it("the removal isn't permanent: once that account is signed in again, the next menu open lists it", async () => {
+    const { load } = mount([owner, member], "owner", vi.fn(async () => { throw new Error("no_session"); }));
+    fireEvent.click(await screen.findByTestId("more-switch-member"));
+    await screen.findByTestId("more-switch-note");
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId("more-switch-member")).toBeNull();
+    // Signed in to the member account again: the server's list names a live member session.
+    fireEvent.click(screen.getByTestId("tools-more"));
+    fireEvent.click(screen.getByTestId("tools-more"));
+    expect(await screen.findByTestId("more-switch-member")).toHaveTextContent("Switch to Ada (member)");
+    expect(screen.queryByTestId("more-switch-note")).toBeNull();
+  });
 });
