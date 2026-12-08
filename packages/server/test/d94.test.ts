@@ -120,6 +120,11 @@ describe("D94: Google's account chooser and the return path", () => {
     expect(u.searchParams.get("prompt")).toBe("select_account");
   });
 
+  it("safeReturn: a dot segment in the path (also %2e, any case) lands on /; double-encoded or in the query or fragment is kept (QA)", () => {
+    for (const bad of ["/./api/x", "/a/../api/x", "/.", "/..", "/%2e/api/x", "/%2E/api", "/%2e%2e/api/x", "/a/%2E%2e/b", "/x/.%2e/", "/x/./"]) expect([bad, safeReturn(bad)]).toEqual([bad, "/"]);
+    for (const ok of ["/%252e/x", "/%252e%252e/x", "/x?a=/../", "/x#/./y", "/x?a=%2e%2e", "/a.b/c..d/.e", "/settings"]) expect([ok, safeReturn(ok)]).toEqual([ok, ok]);
+  });
+
   it("safeReturn keeps a same-site path and turns everything else into /", () => {
     for (const ok of ["/", "/settings", "/c/room_1?x=1#m-3", "/people/p_1"]) expect(safeReturn(ok)).toBe(ok);
     for (const bad of [null, undefined, "", "settings", "//evil.example", "/\\evil.example", "/\\/evil.example", "https://evil.example/", "/%2F%2Fevil.example",
