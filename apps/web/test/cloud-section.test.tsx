@@ -235,3 +235,43 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     expect(st).not.toHaveProperty("disconnectReason");
   });
 });
+
+describe("D94 inline name check (as the name is typed)", () => {
+  const status: CloudStatus = { offered: true, registered: false, signInReady: false };
+  it("shows each reason in words, and 'free' when it is free, after the typing pause", async () => {
+    const answers: Record<string, unknown> = { taken1: { available: false, reason: "taken" }, held1: { available: false, reason: "held" }, resv1: { available: false, reason: "reserved" }, bad1: { available: false, reason: "invalid" }, free1: { available: true } };
+    const nameAvailability = vi.fn(async (n: string) => answers[n] as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    const hint = () => screen.getByTestId("cloud-connect-name-hint");
+    for (const [n, text] of [["taken1", "That name is taken."], ["held1", "That name was released recently and is held for its owner."], ["resv1", "That name is reserved."], ["bad1", "Use lowercase letters, digits and hyphens."], ["free1", "That name is free."]] as const) {
+      await typeName(n);
+      await waitFor(() => expect(hint()).toHaveTextContent(text));
+    }
+  });
+  it("asks once per pause, not on every key, and never for a name that fails the early check", async () => {
+    vi.useFakeTimers();
+    try {
+      const nameAvailability = vi.fn(async () => ({ available: true as const }));
+      render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      for (const n of ["a", "an", "ann", "anna"]) { fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: n } }); await act(async () => { await vi.advanceTimersByTimeAsync(100); }); }
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(nameAvailability).toHaveBeenCalledTimes(1);
+      expect(nameAvailability).toHaveBeenCalledWith("anna");
+      fireEvent.change(screen.getByTestId("cloud-connect-name"), { target: { value: "a b" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(nameAvailability).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a late answer for an older name is not shown for the new one", async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const nameAvailability = vi.fn((n: string) => (n === "old1" ? new Promise((r) => { release = r; }) : Promise.resolve({ available: true })) as never);
+    render(<CloudSection api={{ ...fake([status]), nameAvailability }} onSignedOut={() => undefined} pollMs={0} />);
+    await typeName("old1");
+    await waitFor(() => expect(nameAvailability).toHaveBeenCalledWith("old1"));
+    await typeName("new1");
+    await waitFor(() => expect(screen.getByTestId("cloud-connect-name-hint")).toHaveTextContent("That name is free."));
+    await act(async () => { release({ available: false, reason: "taken" }); });
+    expect(screen.getByTestId("cloud-connect-name-hint")).not.toHaveTextContent("taken");
+  });
+});

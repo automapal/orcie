@@ -91,6 +91,8 @@ export function cloudUrl(v: unknown): string | undefined {
  */
 const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.invalid"];
 
+export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
+
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number) { super(`request failed (${status})`); }
@@ -848,6 +850,14 @@ export class Api {
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   /** Owner only (U8): whether everything is paused. */
+  /** D94: is this name free at the cloud? GET /api/connect/name (30 a minute; the page debounces). Undefined when the answer is unreadable. */
+  async nameAvailability(name: string): Promise<NameAvailability | undefined> {
+    if (checkName(name) !== "ok") return undefined;
+    const r = await this.call<Record<string, unknown>>("GET", `/api/connect/name?name=${encodeURIComponent(name)}`);
+    if (r.name !== name || typeof r.available !== "boolean") return undefined;
+    const reason = (["taken", "held", "invalid", "reserved"] as const).find((x) => x === r.reason);
+    return r.available ? { available: true } : { available: false, ...(reason ? { reason } : {}) };
+  }
   /** C0: whether this Orcie can connect to the Automapal cloud, and how far it is. The approve address is https only. */
   async cloudStatus(): Promise<CloudStatus> {
     const r = await this.call<Record<string, unknown>>("GET", "/api/cloud");

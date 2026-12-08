@@ -4,6 +4,7 @@
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useState } from "react";
+import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
@@ -46,8 +47,32 @@ function nameProblem(name: string): string | undefined {
   return c === "ok" ? undefined : nameRefusal(c);
 }
 
-function NameField({ value, onChange, disabled, testId }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string }) {
-  const problem = nameProblem(value);
+/** D94 inline name check: the words for each reason the server gives (lead-approved). */
+export function availabilityText(a: NameAvailability | undefined): string | undefined {
+  if (!a || a.available) return undefined;
+  switch (a.reason) {
+    case "held": return "That name was released recently and is held for its owner.";
+    case "invalid": return "Use lowercase letters, digits and hyphens.";
+    case "reserved": return "That name is reserved.";
+    default: return "That name is taken.";
+  }
+}
+
+/** Asks whether the name is free 300 ms after typing stops; only the answer for the current name is kept. */
+function useAvailability(name: string, check: ((n: string) => Promise<NameAvailability | undefined>) | undefined): NameAvailability | undefined {
+  const [answer, setAnswer] = useState<{ name: string; a: NameAvailability | undefined } | undefined>(undefined);
+  useEffect(() => {
+    if (!check || name === "" || checkName(name) !== "ok") return;
+    let live = true;
+    const t = setTimeout(() => { check(name).then((a) => { if (live) setAnswer({ name, a }); }).catch(() => undefined); }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [name, check]);
+  return answer && answer.name === name ? answer.a : undefined;
+}
+
+function NameField({ value, onChange, disabled, testId, check }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string; check?: ((n: string) => Promise<NameAvailability | undefined>) | undefined }) {
+  const availability = useAvailability(value, check);
+  const problem = nameProblem(value) ?? availabilityText(availability);
   return (
     <div className="cloud-name">
       <label htmlFor={testId}>Your Orcie's name</label>
@@ -55,7 +80,7 @@ function NameField({ value, onChange, disabled, testId }: { value: string; onCha
         inputMode="url" aria-describedby={`${testId}-hint`} aria-invalid={problem ? true : undefined}
         onChange={(e) => onChange(e.target.value.trim().toLowerCase())} />
       <p className={problem ? "error" : "admin-sub"} id={`${testId}-hint`} data-testid={`${testId}-hint`}>{problem
-        ?? (value ? <>Your address will be <code>https://{value}.{NAME_DOMAIN}</code></> : `${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and -. It becomes your address, https://<name>.${NAME_DOMAIN}.`)}</p>
+        ?? (value ? <>{availability?.available ? "That name is free. " : null}Your address will be <code>https://{value}.{NAME_DOMAIN}</code></> : `${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and -. It becomes your address, https://<name>.${NAME_DOMAIN}.`)}</p>
     </div>
   );
 }
@@ -86,13 +111,15 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
+export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
   const [name, setName] = useState("");
+  // Bound once, so the debounced check isn't restarted on every render.
+  const nameCheck = useCallback((n: string) => (api.nameAvailability ? api.nameAvailability(n) : Promise.resolve(undefined)), [api]);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [left, setLeft] = useState<"deleted" | "pending" | undefined>(undefined);
@@ -171,7 +198,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
             <div data-testid="cloud-name-pick">
               <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
-              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" />
+              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" check={nameCheck} />
               <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim this name"}</button></div>
             </div>
           )}
@@ -204,7 +231,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
             <p className="notice" role="status" data-testid="cloud-disconnected">Disconnected. Your address no longer works, and the name stays reserved for you for 30 days.</p>
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
-          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" />
+          <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" check={nameCheck} />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
         </>
