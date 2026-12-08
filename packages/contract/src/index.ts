@@ -61,6 +61,7 @@ export * from "./room-views.js";
 export * from "./browser.js";
 export * from "./providers.js";
 export * from "./names.js";
+export * from "./invite-request.js";
 export * from "./seal-vector.js";
 export * from "./system-vm.js";
 export * from "./cloud-disconnect.js";
