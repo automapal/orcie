@@ -1,3 +1,4 @@
+import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
@@ -270,12 +271,18 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }, [api, isOwner, ownerPages, selectedId, agentReplies]);
 
 
+  // D94: who is signed in (everyone) and, for the owner only, who owns this Orcie and its cloud connection.
+  const [account, setAccount] = useState<AccountView>({});
+  const followAccount = useCallback((s: unknown) => { const a = parseAccount(s); setAccount((cur) => (JSON.stringify(cur) === JSON.stringify(a) ? cur : a)); }, []);
+
   // Load the session and the conversation list once.
   useEffect(() => {
     let live = true;
     (async () => {
       try {
-        const features = Api.features(await api.session());
+        const session0 = await api.session();
+        followAccount(session0);
+        const features = Api.features(session0);
         const list = await api.conversations();
         if (!live) return;
         outbox.current = new Outbox();
@@ -342,7 +349,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   useEffect(() => {
     if (!ready || pollMs <= 0) return;
     const t = setInterval(() => {
-      api.session().then((s) => { onSessionRef.current?.(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      api.session().then((s) => { followAccount(s); onSessionRef.current?.(s); }).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
       // A member is told nothing when a room is taken away (its events just stop), so look at the list again.
       if (!isOwner) {
         api.conversations().then((list) => { setConversations((cur) => (JSON.stringify(cur) === JSON.stringify(list) ? cur : list)); })
@@ -933,7 +940,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionHere}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
-      <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
+      <Sidebar me={account.me} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -989,7 +996,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} /> : null}
-        {panel === "none" && page === "settings" && isOwner ? <SettingsPage api={api} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
+        {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}

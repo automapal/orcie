@@ -1,3 +1,4 @@
+import { signedInLine, type AccountView } from "./account";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
@@ -83,7 +84,9 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me }: {
+  /** D94: who is signed in, shown at the top of the account menu. */
+  me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   /** A member, not the owner: the empty sections say nothing about hiring. */
   memberView?: boolean;
@@ -205,7 +208,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
         {pauseControl ?? <span />}
-        <AccountMenu onSignOut={onSignOut} version={version} />
+        <AccountMenu onSignOut={onSignOut} version={version} me={me} />
       </div>
     </nav>
   );
@@ -227,7 +230,7 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
 }
 
 /** The account button at the bottom of the sidebar: the sidebar theme and Sign out, as named rows in a menu. */
-function AccountMenu({ onSignOut, version }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined }) {
+function AccountMenu({ onSignOut, version, me }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined; me?: AccountView["me"] }) {
   const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState<ThemeId>(savedTheme);
   const box = useRef<HTMLDivElement>(null);
@@ -246,6 +249,7 @@ function AccountMenu({ onSignOut, version }: { onSignOut?: (() => void) | undefi
         aria-controls="tools-more-list" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="person" /><span>Account</span><Icon name="caret" /></button>
       {open ? (
         <div className="more-menu" id="tools-more-list" aria-label="Account" data-testid="tools-more-menu">
+          {me ? <div className="more-who" data-testid="signed-in-as">{signedInLine(me)}</div> : null}
           <div className="more-heading" id="theme-heading">Sidebar colours</div>
           <div className="themes-grid" role="group" aria-labelledby="theme-heading" data-testid="more-theme">
             {THEMES.map((t) => (

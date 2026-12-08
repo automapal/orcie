@@ -5,6 +5,7 @@ import { CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
+import { cloudLine, signedInLine, type AccountView } from "./account";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -18,7 +19,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { api: Api; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
+export function SettingsPage({ account = {}, api, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { account?: AccountView; api: Api; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -69,6 +70,14 @@ export function SettingsPage({ api, vm = false, version, onSignedOut, onBack, li
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}Settings</h1>
       <p className="admin-sub page-lead">Your account, the AI providers your agents think with, and other Orcies this one works with.</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
+      {account.me ? <>
+        <h2>Account</h2>
+        <div className="account-lines" data-testid="settings-account">
+          {account.owner ? <p data-testid="settings-owner">Owner: <strong>{account.owner.email}</strong></p> : null}
+          <p data-testid="settings-signed-in">{signedInLine(account.me)}</p>
+          {account.cloud ? <p data-testid="settings-cloud">{cloudLine(account.cloud)}</p> : null}
+        </div>
+      </> : null}
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>

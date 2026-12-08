@@ -38,6 +38,11 @@ export function parseAccount(s: unknown): AccountView {
   return out;
 }
 
+/** "You're signed in as <email> (role)", or undefined when the session has no `me`. */
+export function signedInLine(me: AccountView["me"]): string | undefined {
+  return me ? `You're signed in as ${me.email} (${me.role})` : undefined;
+}
+
 /** The cloud line, or undefined when there is nothing to say (no cloud field). */
 export function cloudLine(c: AccountView["cloud"]): string | undefined {
   if (!c) return undefined;
