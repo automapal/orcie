@@ -44,6 +44,10 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       // D99: once linked, the section names the Google account, masked, and goes on to the name. A first name is approved at once.
       await expect(page.getByTestId("cloud-name-pick").or(page.getByTestId("cloud-address-block"))).toBeVisible();
       if (await page.getByTestId("cloud-name-pick").count()) {
+        // Claim name and Disconnect… don't touch (commander's 1280/390 on 6c0e9694 found a 0px gap).
+        const claimBox = (await page.getByTestId("cloud-name-claim").boundingBox())!;
+        const discBox = (await page.getByTestId("cloud-disconnect").boundingBox())!;
+        expect(discBox.y - (claimBox.y + claimBox.height)).toBeGreaterThanOrEqual(8);
         await page.getByTestId("cloud-name").fill("QA-Cloud");
         await expect(page.getByTestId("cloud-name")).toHaveValue("qa-cloud");
         await expect(page.getByTestId("cloud-name-hint")).toContainText(`https://qa-cloud.${NAME_DOMAIN}`);

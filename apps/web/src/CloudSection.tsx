@@ -240,7 +240,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
               </div>
             </div>
           ) : (
-            <div className="row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>Disconnect…</button></div>
+            <div className="row cloud-disconnect-row"><button type="button" className="cloud-disconnect" data-testid="cloud-disconnect" disabled={busy} onClick={() => { setError(undefined); setConfirming(true); }}>Disconnect…</button></div>
           )) : null}
         </>
       ) : waiting ? (
