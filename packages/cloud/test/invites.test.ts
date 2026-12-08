@@ -86,12 +86,40 @@ describe("D98 cloud invites", () => {
     const after = w.frame(a, "beta", "invite", iid());
     expect(after).toEqual(live);
     expect(after.body).toEqual({ error: "already_open" });
-    // and a later frame from A is accepted as if nothing happened, but never delivered
-    expect(w.frame(a, "beta", "reveal", id).status).toBe(202);
+    // and a later frame from A that is out of order gets the live invite's answer; nothing is delivered
+    expect(w.frame(a, "beta", "reveal", id).status).toBe(409);
     expect(w.mailbox(b).frames).toEqual([]);
     // B is told the invite ended; the decline is never in A's mailbox
     expect(w.frame(b, "alpha", "respond", id).status).toBe(409);
     expect(w.mailbox(a)).toEqual({ frames: [], ended: [] });
+  });
+
+  it("A gets the same answer for every frame kind whether B declined or just stayed quiet", () => {
+    for (const declineAfter of [0, 1]) {
+      // declineAfter 0: B declines straight after the invite; 1: B responds first and then declines
+      const w = world(); const a = w.party("alpha"), b = w.party("beta"), a2 = w.party("gamma"), b2 = w.party("delta");
+      const live = iid(), dec = iid();
+      w.frame(a, "beta", "invite", dec); w.frame(a2, "delta", "invite", live);
+      if (declineAfter) { w.frame(b, "alpha", "respond", dec); w.frame(b2, "gamma", "respond", live); }
+      w.call(b, "POST", `/api/v1/invites/${dec}/decline`);
+      const sa = (p: typeof a, to: string, id: string, kind: string) => { const r = w.frame(p, to, kind, id); return { status: r.status, body: r.body }; };
+      for (const kind of ["ack", "reveal", "ack", "reveal"]) expect(sa(a, "beta", dec, kind)).toEqual(sa(a2, "delta", live, kind));
+      expect(w.mailbox(b).frames.filter((f) => f.inviteId === dec && f.kind !== "invite" && f.kind !== "respond")).toEqual([]);
+    }
+  });
+
+  it("the mailbox cap applies to later frames too, not only the first", () => {
+    const w = world(); const a = w.party("alpha"), b = w.party("beta"); const id = iid();
+    w.frame(a, "beta", "invite", id); w.frame(b, "alpha", "respond", id);
+    for (let i = 0; i < MAILBOX_CAP - 1; i++) expect(w.frame(w.party(`filler-${i}`), "beta", "invite", iid()).status).toBe(202);
+    expect(w.frame(a, "beta", "reveal", id)).toMatchObject({ status: 429, body: { error: "mailbox_full" } });
+  });
+
+  it("an instance that lost its name can no longer send frames, even on an invite already open", () => {
+    const w = world(); const a = w.party("alpha"), b = w.party("beta"); const id = iid();
+    w.frame(a, "beta", "invite", id); w.frame(b, "alpha", "respond", id);
+    expect(w.names.release(b.id)).toBeDefined();
+    expect(w.frame(b, "alpha", "confirm", id)).toMatchObject({ status: 403, body: { error: "no_name" } });
   });
 
   it("the decline call works for the receiver only, once", () => {

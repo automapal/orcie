@@ -164,15 +164,17 @@ export class Invites {
     if (!row || !side) return err(404, "not_found");
     if (FROM[kind] !== side) return err(403, "wrong_side");
     if (row.state === "cancelled" || row.state === "done") return err(409, "invite_ended");
-    if (row.state === "declined") {
-      // B knows it declined and is told so; A is accepted as if nothing happened, and nothing is delivered.
-      return side === "B" ? err(409, "invite_ended") : reply(202, { status: "accepted" });
-    }
+    // A declined invite answers A exactly as a live one that B left alone would: the same order and mailbox checks, and the
+    // position moves on, but nothing is stored. B (who knows it declined) is told the invite ended.
+    if (row.state === "declined" && side === "B") return err(409, "invite_ended");
     if (FRAME_KINDS.indexOf(kind) !== FRAME_KINDS.indexOf(row.last_kind as FrameKind) + 1) return err(409, "out_of_order");
     const to = side === "A" ? row.b_inst : row.a_inst;
     if (this.pending(to) >= MAILBOX_CAP) return err(429, "mailbox_full");
-    this.store(id, to, kind, side === "A" ? row.a_name : row.b_name, text);
-    this.db.prepare("UPDATE invites SET last_kind = ?, state = ? WHERE id = ?").run(kind, kind === "ready" ? "done" : "open", id);
+    if (row.state === "declined") this.db.prepare("UPDATE invites SET last_kind = ? WHERE id = ?").run(kind, id);
+    else {
+      this.store(id, to, kind, side === "A" ? row.a_name : row.b_name, text);
+      this.db.prepare("UPDATE invites SET last_kind = ?, state = ? WHERE id = ?").run(kind, kind === "ready" ? "done" : "open", id);
+    }
     return reply(202, { status: "accepted" });
   }
 
