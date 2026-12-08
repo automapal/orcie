@@ -9,6 +9,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { safeReturn } from "../src/domain/return-path.js";
+import { noticeName } from "../src/domain/sensitive.js";
 
 let dir = "", srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d94-")); });
@@ -348,7 +349,44 @@ describe("D94: sensitive actions write an audit row; a new device's first day al
     nowMs += 3600_000;
     expect((await call(phone, "POST", "/api/invites", { email: "b@x.org" })).status).toBe(201);
     expect((await w.audits())[0]).toBe("invite_created (new device)");
-    expect(await w.open()).toEqual([{ id: expect.any(Number), type: "access.unusual_device", action: "invite_created", device: "Chrome on Android", createdAt: expect.any(String) }]);
+    const phoneRow = ((await json(await call(w.usual, "GET", "/api/sessions"))).sessions as Array<{ id: string; createdAt: string }>).at(-1)!;
+    expect(await w.open()).toEqual([{ id: expect.any(Number), type: "access.unusual_device", action: "invite_created", device: "Chrome on Android", deviceId: phoneRow.id, createdAt: expect.any(String) }]);
+    // "Sign out" on the notice: its deviceId is the row id the sessions list and revoke use, and it ends exactly that session.
+    expect((await call(w.usual, "POST", `/api/sessions/${phoneRow.id}/revoke`)).status).toBe(204);
+    expect((await call(phone, "GET", "/api/notices")).status).toBe(401);
+    expect((await call(w.usual, "GET", "/api/notices")).status).toBe(200);
+  });
+
+  it("only the owner sees notices: members and viewers get 404 on both routes", async () => {
+    const w = await world();
+    const phone = await signIn({ as: "owner" });
+    await call(phone, "POST", "/api/invites", { email: "a@x.org" });
+    const id = (await w.open())[0]!["id"];
+    for (const [email, role] of [["mem@example.com", "member"], ["view@example.com", "viewer"]] as const) {
+      const p = await signIn({ as: "person", email });
+      const pid = ((await json(await call(w.usual, "GET", "/api/people"))).people as Array<{ id: string; email: string }>).find((x) => x.email === email)!.id;
+      expect((await call(w.usual, "POST", `/api/people/${pid}/approve`, { role, canSend: false, rooms: [] })).status).toBe(200);
+      expect((await call(p, "GET", "/api/notices")).status).toBe(404);
+      expect((await call(p, "POST", `/api/notices/${id}/dismiss`)).status).toBe(404);
+    }
+    expect((await w.open()).some((n) => n["id"] === id)).toBe(true);
+  });
+
+  it("room and person names in a notice are plain: no control or bidi characters, capped; roomId comes with the room", async () => {
+    const w = await world();
+    const room = (await json(await call(w.usual, "POST", "/api/rooms", { title: "Ops", agentIds: [] })))["id"] as string;
+    // A display name comes from the person's Google profile: whatever they typed there.
+    const ppl = openSqlitePeople(dir, "default", new Date());
+    const miaId = ppl.create({ displayName: "m\u202eia\u2066\u0007\n" + "y".repeat(300), email: "mia@example.com", googleSub: "g-mia" }, new Date()).id;
+    const phone = await signIn({ as: "owner" });
+    expect((await call(phone, "POST", `/api/people/${miaId}/approve`, { role: "member", canSend: false, rooms: [room] })).status).toBe(200);
+    const n = (await w.open()).find((x) => x["action"] === "room_granted")!;
+    expect(n["roomId"]).toBe(room);
+    expect(n["room"]).toBe("Ops");
+    for (const v of [n["room"], n["person"]] as string[]) {
+      expect(v).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+      expect([...v].length).toBeLessThanOrEqual(80);
+    }
   });
 
   it("after 24 hours that session counts as usual; signing in again on the same phone is not a new device", async () => {
@@ -382,6 +420,12 @@ describe("D94: sensitive actions write an audit row; a new device's first day al
 });
 
 describe("D94: widensAccess and the device label", () => {
+  it("noticeName: strips control, bidi and zero-width characters, one line, capped at 80", () => {
+    expect(noticeName("Ops\u202e\u2066lab\u200b\u0007\nroom")).toBe("Ops lab room");
+    const long = noticeName("\u{1F600}".repeat(200));
+    expect([...long].length).toBe(80);
+    expect(long.endsWith("\u2026")).toBe(true);
+  });
   it("what a change opens up", async () => {
     const { widensAccess, deviceLabel, unusualDevice } = await import("../src/domain/sensitive.js");
     expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
