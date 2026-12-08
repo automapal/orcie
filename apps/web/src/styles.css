@@ -1436,3 +1436,16 @@ select:disabled { opacity: .55; cursor: default; }
 /* D93 Trust: the owner's trusted line runs full width under the header row (commander's 390 check found it squeezed into the title column). */
 .chat-header.has-trusted { flex-wrap: wrap; row-gap: 2px; }
 .chat-header > .room-trusted { flex: 1 0 100%; order: 99; margin: 0; }
+
+/* D98/D101 invites by cloud name. The code is large and never wraps inside a group. */
+.invite-section { display: grid; gap: 10px; margin: 8px 0 16px; }
+.invite-form { display: grid; gap: 4px; max-width: 420px; }
+.invite-form label { font-weight: 600; }
+.invite-form .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.invite-form input { flex: 1 1 160px; min-width: 0; }
+.invite-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.invite-card { border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; }
+.invite-card p { margin: 0 0 6px; }
+.invite-card .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.invite-code { font-size: 1.8em; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 700px) { .invite-card button, .invite-form button { min-height: 44px; } }

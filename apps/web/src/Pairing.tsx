@@ -2,6 +2,7 @@
 // (text and QR), the other pastes or scans it, both compare the fingerprint the server computed, and the pairing becomes active
 // only when both said it matches. The code is a secret: it lives only in this component's state, never in storage or the URL,
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
+import { InviteSection } from "./PeerInvites";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
@@ -245,7 +246,7 @@ function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck
 type Panel = { kind: "none" } | { kind: "code"; made: { id: string; code: string; expiresAt: string } } | { kind: "paste" } | { kind: "check"; peerId: string };
 
 /** Settings section: pairings with other Orcies. Hidden entirely while the server answers 501. */
-export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; onSignedOut: () => void; pollMs?: number }) {
+export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = false, invitesChanges = 0 }: { api: Api; onSignedOut: () => void; pollMs?: number; invites?: boolean; invitesChanges?: number }) {
   const [available, setAvailable] = useState<boolean | undefined>(undefined);
   const [peers, setPeers] = useState<readonly PeerView[]>([]);
   const [codes, setCodes] = useState<readonly PendingCodeView[]>([]);
@@ -282,6 +283,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; 
   }, [available, load, pollMs]);
 
   const close = useCallback(() => { setPanel({ kind: "none" }); void load(); }, [load]);
+  const reload = useCallback(() => { void load(); }, [load]);
   const accepted = useCallback((peerId: string) => { void load().then(() => setPanel({ kind: "check", peerId })); }, [load]);
 
   async function makeCode() {
@@ -312,6 +314,8 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000 }: { api: Api; 
       <p className="admin-sub">Pair this Orcie with another one on your private network, on Tailscale, or through the Automapal cloud once this Orcie has a name, so the two can work together. Each pairing is checked with a fingerprint and can be cut at any time.</p>
       {note ? <p className="admin-ok" role="status" data-testid="pair-note">{note}</p> : null}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
+      {/* D98/D101: invite by cloud name first; the code and fingerprint pairing below stays as the option without the cloud. */}
+      {panel.kind === "none" && invites ? <InviteSection api={api} publicAddress={api.publicAddress} changes={invitesChanges} onPaired={reload} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
       {panel.kind === "none" ? (
         <div className="pair-start">
           <label className="pair-label">Label for the code (optional)
