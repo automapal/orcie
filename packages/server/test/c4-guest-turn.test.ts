@@ -103,4 +103,22 @@ describe("C4 guest turns", () => {
     expect(turns.length).toBe(hostLines * 2);
     for (const id of [bAgent.id, second.id]) expect(turns.filter((t) => t.agentId === id).length).toBe(hostLines);
   });
+  it("only the host wakes a mirror: a resume with unseen host lines there starts no turn and sends no room.reply (QA on dea83fdb)", async () => {
+    const { a, b, rid, mirror, bAgent } = await sharedRoom();
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "first", clientMessageId: "m4" })).status).toBeLessThan(300);
+    await until(async () => (await b.audit("room.reply_sent")).length >= 1);
+    for (let i = 0; i < 3; i++) { await a.srv.idle(); await b.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
+    // A host line that names nobody: shown in the mirror, unseen by B's agent, and no wake for it.
+    const peerId = ((await b.get("/api/peers")).peers as any[])[0].id as string;
+    const roomId = rid; // the host's room id is what the mirror is keyed by
+    await b.srv.roomsForTest!.guest.msg({ peerId, org: "Alpha", roomId, roomSeq: 900, sender: { org: "Alpha", displayName: "Ann", kind: "person" }, text: "nobody was asked", wake: [] });
+    expect((await msgs(b, mirror.id)).some((m) => m.text === "nobody was asked")).toBe(true);
+    const turns0 = (await turnsOf(b)).length, sent0 = (await b.audit("room.reply_sent")).length;
+    // Pause and resume B's agent: wakeAgent scans every conversation it belongs to for unseen lines.
+    expect((await b.call("POST", `/api/agents/${bAgent.id}/pause`, {})).status).toBe(200);
+    expect((await b.call("POST", `/api/agents/${bAgent.id}/resume`, {})).status).toBe(200);
+    for (let i = 0; i < 3; i++) { await b.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
+    expect((await turnsOf(b)).length).toBe(turns0);
+    expect((await b.audit("room.reply_sent")).length).toBe(sent0);
+  });
 });

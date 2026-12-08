@@ -96,6 +96,8 @@ describe("C4 guest: a shared room", () => {
     await g.hooks.msg(msg(["me1"]));
     const first = n;
     await g.hooks.msg({ ...msg(["me1"]), parentSeq: 7 });
+    expect(g.agentPosted("conv_1", "me1", "no turn yet")).toBe(false); // woken, but only a turn that wake started may answer
+    g.turnStarted("conv_1", "me1");
     expect(g.agentPosted("conv_1", "me1", "an answer")).toBe(true);
     expect(sent).toEqual([{ peerId: "pH", type: "room.reply", body: { roomId: "room1", agentId: "me1", text: "an answer", inReplyTo: first + 1, parentSeq: 7 } }]);
     expect(audits.at(-1)).toEqual({ kind: "room.reply_sent", detail: `mirror conv_1: agent me1 answered room message ${first + 1}` });
@@ -107,8 +109,24 @@ describe("C4 guest: a shared room", () => {
     expect(g.agentPosted("conv_1", "me1", "lost")).toBe(false);
     expect(audits.at(-1)).toEqual({ kind: "room.reply_unsent", detail: `mirror conv_1: agent me1 answered room message ${first + 1} (host unreachable)` });
     expect(sent).toHaveLength(1);
-    // A left mirror sends nothing, and its agents are no one's to wake.
     reachable = true;
+    // The turn ends: that wake is used up, and a later turn (a resume, a new day) answers nothing.
+    g.turnEnded("conv_1", "me1");
+    g.turnStarted("conv_1", "me1");
+    expect(g.agentPosted("conv_1", "me1", "stale")).toBe(false);
+    g.turnEnded("conv_1", "me1");
+    // A wake that arrives while a turn runs is kept for the next turn, not used up by the one that was already running.
+    await g.hooks.msg(msg(["me1"]));
+    g.turnStarted("conv_1", "me1");
+    await g.hooks.msg(msg(["me1"]));
+    const second = n;
+    g.turnEnded("conv_1", "me1");
+    g.turnStarted("conv_1", "me1");
+    sent = [];
+    expect(g.agentPosted("conv_1", "me1", "next")).toBe(true);
+    expect(sent[0]!.body).toMatchObject({ inReplyTo: second });
+    g.turnEnded("conv_1", "me1");
+    // A left mirror sends nothing, and its agents are no one's to wake.
     expect(g.leave("conv_1")).toEqual({ ok: true });
     expect(g.agentPosted("conv_1", "me1", "after")).toBe(false);
     expect(g.activeAgents("conv_1")).toEqual([]);
