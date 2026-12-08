@@ -723,6 +723,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .req-meta { color: var(--muted); font-size: 12px; }
 .req-urgent { color: #e01e5a; font-weight: 600; }
 .req-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* D94 notices: one card gap between lines, no paragraph margins (they would add a band on the this-device card). */
+.notice-card .req-meta { margin: 0; }
 .req-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
 .req-action { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .req-action code { display: block; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -53,6 +53,9 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   onCount: (openCount: number) => void;
 }) {
   const [waiting, setWaiting] = useState(0);
+  // D94: open security notices; while there are any, the page doesn't say nothing needs the owner.
+  const [noticesOpen, setNoticesOpen] = useState(0);
+  const reportNotices = useCallback((n: number) => { setNoticesOpen(n); onNoticesCount?.(n); }, [onNoticesCount]);
   const [tab, setTab] = useState<NeedsTab>("open");
   const [list, setList] = useState<RequestView[]>([]);
   const [overdue, setOverdue] = useState<PromiseView[]>([]);
@@ -93,9 +96,9 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         ))}
       </div>
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
-      {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={onNoticesCount} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onNoticesCount ? <SecurityNotices api={api} changes={noticesChanges} rooms={rooms} onCount={reportNotices} onOpenConversation={onOpenConversation} onSignedOut={onSignedOut} /> : null}
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
-      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
+      {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
       <ol className="needs-list">
         {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} act={act} api={api} />)}
       </ol>

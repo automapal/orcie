@@ -137,3 +137,16 @@ describe("D94 notices on Needs you", () => {
     expect(s.notices).toEqual({ open: 2, changes: 2 });
   });
 });
+
+describe("D94 notices: the Needs-you empty line", () => {
+  it("doesn't say nothing needs you while a notice is open", async () => {
+    const { NeedsPage } = await import("../src/NeedsPage");
+    const api = { promises: async () => [], requests: async () => ({ requests: [], openCount: 0 }), notices: async () => [granted], sessions: async () => [], dismissNotice: async () => undefined, revokeSession: async () => undefined };
+    const onNoticesCount = vi.fn();
+    render(<NeedsPage api={api as unknown as Api} agents={[]} rooms={[]} changes={0} onOpenConversation={() => undefined} onSignedOut={() => undefined} onCount={() => undefined} onNoticesCount={onNoticesCount} />);
+    expect(await screen.findByTestId("notice")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
+    expect(screen.getByTestId("needs-empty")).not.toHaveTextContent("Nothing needs you right now.");
+    expect(onNoticesCount).toHaveBeenCalledWith(1);
+  });
+});
