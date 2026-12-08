@@ -114,6 +114,8 @@ export interface ContainerTurnDeps {
  */
 export const TURN_IDLE_MS = 120_000;
 export { RESTRICTED_UNSUPPORTED };
+/** A restricted (chat-only) reply asks the model for at most this many output tokens, enforced in the model proxy. */
+export const RESTRICTED_MAX_TOKENS = 1024;
 export const TURN_QUIET_ERROR = "the agent stopped responding (nothing for 2 minutes)";
 
 /** One turn: POST /turn to the agent's service, then its NDJSON lines (text, tools, usage, tool calls, D46 model calls). */
@@ -166,6 +168,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           rules: t.rules,
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
           ...(t.modelLog ? { log: t.modelLog } : {}),
+          ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };

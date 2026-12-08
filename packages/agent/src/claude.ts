@@ -300,24 +300,65 @@ export const argvDigest = (args: readonly string[]): string => createHash("sha25
 export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not confirm an empty tool list";
 
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
-/** A tool call the model wrote out as plain text. A restricted turn has no tools, so this is never a real call; it is not posted as a reply. */
-export const FAKE_TOOL_CALL = /<\/?(?:antml:)?(?:invoke|function_calls|parameter)\b/i;
 /** Posted (as the agent's tainted reply) when a restricted reply held nothing but fake tool-call markup. */
 export const RESTRICTED_NO_TOOLS_REPLY = "I can't run commands or use tools in this room. I can only answer in words.";
-/** Removes tool-call markup the model wrote as text: whole blocks, then an unterminated opening tag to the end, then stray closing tags. The result never matches FAKE_TOOL_CALL. */
-export function stripFakeCalls(text: string): string {
-  let t = text;
-  for (let i = 0; i < 20; i++) {
-    const n = t.replace(/<(antml:)?(function_calls|invoke)\b[^>]*>[\s\S]*?<\/(antml:)?\2\s*>/gi, "");
-    if (n === t) break; t = n;
+/** The tag names a tool call written as text can use. The strip, the check and the tests all read this one list. */
+export const FAKE_CALL_TAGS = ["invoke", "function_calls", "function_results", "parameter", "tool_use", "tool_call", "tool_result"] as const;
+const NAME_CHAR = /[A-Za-z0-9_:.-]/;
+const isNameChar = (c: string | undefined) => c !== undefined && NAME_CHAR.test(c);
+interface TagAt { end: number; closing: boolean; selfClosing: boolean; partial: boolean }
+/** The fake-call tag starting at s[i] (a "<"), or undefined. Namespaces (x:invoke), any case and spaces after "<" or "</" are allowed. A "<" that runs off the end of the text as a prefix of a tag name is a partial tag. Linear in the tag's length. */
+function tagAt(s: string, i: number): TagAt | undefined {
+  let j = i + 1;
+  while (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r") j++;
+  let closing = false;
+  if (s[j] === "/") { closing = true; j++; while (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r") j++; }
+  const n0 = j;
+  while (isNameChar(s[j])) j++;
+  const name = s.slice(n0, j).toLowerCase();
+  const local = name.slice(name.lastIndexOf(":") + 1);
+  if (j >= s.length) { // the text ends inside what could be a tag name
+    return FAKE_CALL_TAGS.some((t) => t.startsWith(local)) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
   }
-  const open = t.search(/<(?:antml:)?(?:invoke|function_calls|parameter)\b/i);
-  if (open >= 0) t = t.slice(0, open);
-  t = t.replace(/<\/(?:antml:)?(?:invoke|function_calls|parameter)\b[^>]*>?/gi, "");
-  return t.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (!(FAKE_CALL_TAGS as readonly string[]).includes(local)) return undefined;
+  const gt = s.indexOf(">", j);
+  if (gt < 0) return { end: s.length, closing, selfClosing: false, partial: true }; // an opening tag that never ends
+  return { end: gt + 1, closing, selfClosing: s[gt - 1] === "/", partial: false };
+}
+/** True if the text holds anything that reads as a fake tool-call tag. */
+export function hasFakeCall(text: string): boolean {
+  for (let i = text.indexOf("<"); i >= 0; i = text.indexOf("<", i + 1)) if (tagAt(text, i)) return true;
+  return false;
+}
+const STRIP_PASSES = 50;
+/**
+ * Removes tool-call markup the model wrote as text: every tag, and everything between an opening tag and its closing tag; an opening
+ * tag with no end takes the rest of the text with it. Each pass is linear. Passes repeat while the text shrinks (removing a block can
+ * join the halves of a new tag), up to a cap. `ok` is false if the cap was hit or markup is still there: the caller stores the fixed line.
+ */
+export function stripFakeCalls(text: string, maxPasses = STRIP_PASSES): { text: string; ok: boolean } {
+  let t = text;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let out = "", depth = 0, keep = 0;
+    for (let i = t.indexOf("<"); i >= 0;) {
+      const tag = tagAt(t, i);
+      if (!tag) { i = t.indexOf("<", i + 1); continue; }
+      if (depth === 0) out += t.slice(keep, i);
+      if (tag.partial) { depth = 1; keep = t.length; break; }
+      if (tag.closing) depth = Math.max(0, depth - 1); else if (!tag.selfClosing) depth++;
+      keep = tag.end;
+      i = t.indexOf("<", tag.end);
+    }
+    if (depth === 0) out += t.slice(keep);
+    if (out === t) return { text: t.trim(), ok: !hasFakeCall(t) };
+    t = out;
+  }
+  return { text: "", ok: false };
 }
 
-export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void } = {}): Runner {
+/** A restricted turn never waits longer than this in total, nor this long without a byte from the CLI. A guest is never left waiting for a hung model call. */
+export const RESTRICTED_TOTAL_MS = 35_000, RESTRICTED_IDLE_MS = 30_000;
+export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void; /** Limits of a restricted turn (tests shorten them). */ restrictedLimits?: { totalMs?: number; idleMs?: number } } = {}): Runner {
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
@@ -325,6 +366,14 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     const kill = () => child.kill("SIGTERM");
     signal.addEventListener("abort", kill, { once: true });
+    // A restricted turn has a hard total limit and an idle limit; hitting either ends the CLI and the turn posts the fixed line.
+    let limitHit: "total" | "idle" | undefined;
+    // Ends the CLI and stops reading: a child it left behind may hold the pipe open, and the guest must not wait for it.
+    const stop = () => { kill(); child.stdout.destroy(); };
+    let idleTimer: NodeJS.Timeout | undefined, totalTimer: NodeJS.Timeout | undefined;
+    const idleMs = opts.restrictedLimits?.idleMs ?? RESTRICTED_IDLE_MS;
+    const armIdle = () => { if (input.restricted !== true) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => { limitHit ??= "idle"; stop(); }, idleMs); };
+    if (input.restricted === true) { totalTimer = setTimeout(() => { limitHit ??= "total"; stop(); }, opts.restrictedLimits?.totalMs ?? RESTRICTED_TOTAL_MS); armIdle(); }
     child.stdin.end(input.restricted === true ? input.prompt : input.prompt + imagesNote(input.images));
     if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
     let stderr = "";
@@ -344,7 +393,9 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     let refused = false;
     let stripped = false, postedText = false;
     try {
+      try {
       for await (const chunk of child.stdout) {
+        armIdle();
         buf += (chunk as Buffer).toString();
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
@@ -360,12 +411,18 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
           for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) {
             if (input.restricted === true && l.type === "text") {
               // No tools exist in a restricted turn, so a written call is never real: strip it and post what is left.
-              if (FAKE_TOOL_CALL.test(l.text)) { stripped = true; const rest = stripFakeCalls(l.text); if (rest) { postedText = true; yield { ...l, text: rest }; } continue; }
+              if (hasFakeCall(l.text)) { stripped = true; const r = stripFakeCalls(l.text); if (r.ok && r.text) { postedText = true; yield { ...l, text: r.text }; } continue; }
               if (l.text.trim()) postedText = true;
             }
             if (l.type === "error") failed = true; yield l;
           }
         }
+      }
+      } catch (e) { if (limitHit === undefined) throw e; } // a read cut short by our own limit is the limit, not a failure
+      if (limitHit !== undefined && !signal.aborted) {
+        // Nothing the CLI had not finished is posted; what was already posted stays, and a turn that posted nothing says it can't answer here.
+        if (!postedText) yield { type: "text", text: RESTRICTED_NO_TOOLS_REPLY };
+        return;
       }
       if (!confirmed && !refused) {
         // No init line at all. If the CLI itself failed (not signed in, missing binary), say that; otherwise it is the gate that refused.
@@ -378,7 +435,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       }
       if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) {
         if (input.restricted === true && l.type === "text") {
-          if (FAKE_TOOL_CALL.test(l.text)) { stripped = true; const rest = stripFakeCalls(l.text); if (rest) { postedText = true; yield { ...l, text: rest }; } continue; }
+          if (hasFakeCall(l.text)) { stripped = true; const r = stripFakeCalls(l.text); if (r.ok && r.text) { postedText = true; yield { ...l, text: r.text }; } continue; }
           if (l.text.trim()) postedText = true;
         }
         if (l.type === "error") failed = true; yield l;
@@ -388,6 +445,8 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
       if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
       else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
     } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (totalTimer) clearTimeout(totalTimer);
       signal.removeEventListener("abort", kill);
       kill();
       // However the turn ended (done, failed, never started, aborted), the restricted turn's folder goes too.

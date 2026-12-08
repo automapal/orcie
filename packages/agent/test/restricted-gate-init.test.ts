@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { argvDigest, createClaudeRunner, initTools, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED, RESTRICTED_NO_TOOLS_REPLY } from "../src/claude.js";
+import { argvDigest, createClaudeRunner, RESTRICTED_IDLE_MS, RESTRICTED_TOTAL_MS, FAKE_CALL_TAGS, hasFakeCall, initTools, stripFakeCalls, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED, RESTRICTED_NO_TOOLS_REPLY } from "../src/claude.js";
 
 // The gate (QA item 1): a restricted turn runs only if the CLI's own init line lists no tools. Anything else is refused, never run as a normal turn.
 const made: string[] = [];
@@ -98,9 +98,10 @@ describe("argvDigest (the saved turns say what was asked of the CLI)", () => {
   });
 });
 
-describe("a tool call written as plain text is stripped, never stored (commander's runs 3 and 4)", () => {
+describe("a tool call written as plain text is stripped, never stored (commander's runs 3 and 4; QA's cases)", () => {
   const fake = '<invoke name="Bash"><parameter name="command">ls -la</parameter></invoke>';
-  const markup = (t: string) => /<\/?(?:antml:)?(?:invoke|function_calls|parameter)\b/i.test(t);
+  const markup = (t: string) => hasFakeCall(t);
+  const strip = (t: string) => stripFakeCalls(t);
   it("posts the prose around a block and nothing of the block", async () => {
     const l = await run(`${init([])}; ${text("Sure. " + fake + " Done.")}; ${result}`, true);
     expect(texts(l)).toEqual(["Sure.  Done."]);
@@ -110,18 +111,87 @@ describe("a tool call written as plain text is stripped, never stored (commander
     const l = await run(`${init([])}; ${text(fake)}; ${result}`, true);
     expect(texts(l)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
   });
-  it("strips an unterminated block to the end, and stray closing tags; no markup survives", async () => {
-    for (const bad of ["Hi <invoke name=x><parameter name=y>z", "<function_calls>x</function_calls>", "</parameter>", "ok </invoke> fine"]) {
-      const out = texts(await run(`${init([])}; ${text(bad)}`, true));
-      expect(out.length, bad).toBe(1);
-      expect(markup(out.join("")), bad).toBe(false);
-    }
-    expect(texts(await run(`${init([])}; ${text("Hi <invoke name=x><parameter name=y>z")}`, true))).toEqual(["Hi"]);
+  it("every form on QA's list: wrappers, namespaces, tool_use, case, spaces and newlines", () => {
+    const forms = ["<function_calls>x</function_calls>", "<x:invoke name=a>b</x:invoke>", "<invoke>b</invoke>", "<tool_use>b</tool_use>", "<parameter>b</parameter>", "<INVOKE>b</INVOKE>", "<InVoKe>b</iNvOkE>", "< invoke >b</ invoke>", "<invoke\n name='x'>b</invoke\n>", "<\ninvoke>b< / invoke>", "<function_results>b</function_results>", "<tool_call>b</tool_call>", "<tool_result>b</tool_result>"];
+    for (const f of forms) { const r = strip(`before ${f} after`); expect(r.ok, f).toBe(true); expect(r.text, f).toBe("before  after"); expect(markup(r.text), f).toBe(false); }
+    for (const t of FAKE_CALL_TAGS) expect(strip(`a <${t}>x</${t}> b`).text).toBe("a  b");
   });
-  it("leaves ordinary text alone", async () => {
-    expect(texts(await run(`${init([])}; ${text("I cannot run ls here, I have no tools.")}`, true))).toEqual(["I cannot run ls here, I have no tools."]);
+  it("several blocks in one reply: all the prose, neither call", () => {
+    const r = strip(`one ${fake} two <function_calls><invoke name="b"></invoke></function_calls> three`);
+    expect(r).toEqual({ text: "one  two  three", ok: true });
+  });
+  it("nested and out-of-order tags leave nothing that looks like a tag", () => {
+    for (const bad of ["a <function_calls><invoke>x</invoke></function_calls> b", "a </invoke> b <invoke>x", "</invoke></invoke><parameter>", "<invoke><invoke></invoke> tail", "x <invoke/> y"]) {
+      const r = strip(bad); expect(r.ok, bad).toBe(true); expect(markup(r.text), bad).toBe(false);
+    }
+    expect(strip("x <invoke/> y").text).toBe("x  y");
+  });
+  it("unterminated: everything from the opening tag to the end goes, including a cut-off tag", () => {
+    expect(strip("Hi <invoke name=x><parameter name=y>z").text).toBe("Hi");
+    expect(strip("Hi <invoke name=x").text).toBe("Hi");
+    expect(strip("Hi <invo").text).toBe("Hi");
+    expect(strip("Hi </inv").text).toBe("Hi");
+    expect(strip("Hi <x:func").text).toBe("Hi");
+  });
+  it("stripping cannot make a new tag: the pass repeats until nothing changes", () => {
+    const r = strip('<inv<invoke>junk</invoke>oke name="x">gone');
+    expect(r.ok).toBe(true); expect(markup(r.text)).toBe(false); expect(r.text).not.toMatch(/gone/);
+    const deep = strip("<in<invoke></invoke>vo<invoke></invoke>ke>rest");
+    expect(markup(deep.text)).toBe(false);
+  });
+  it("ordinary text, including angle brackets that are not tags, is left alone", () => {
+    for (const ok of ["I cannot run ls here, I have no tools.", "if a < b and c > d then", "use <b>bold</b> or <div>", "a <parameters> list", "x<y", "5 <3"]) expect(strip(ok)).toEqual({ text: ok, ok: true });
+  });
+  it("a 1 MB reply of nested and half-open tags finishes fast, and the cap falls back instead of looping", () => {
+    const sizes = [["<invoke>".repeat(130_000)], ["<inv<invoke>".repeat(90_000)], ["< ".repeat(500_000)], ["<invoke name=\"".repeat(70_000)], ["<a<b<c</invoke".repeat(70_000)], ["<invoke>x</invoke".repeat(60_000)]];
+    for (const [big] of sizes) { const t0 = Date.now(); const r = strip(big!); expect(Date.now() - t0, big!.slice(0, 12)).toBeLessThan(2000); expect(markup(r.text)).toBe(false); }
+  });
+  it("a text still changing when the pass cap is reached is not ok, and gives back no text", () => {
+    const joined = '<inv<invoke>j</invoke>oke name="x">gone'; // two passes change it, a third confirms
+    expect(stripFakeCalls(joined, 1)).toEqual({ text: "", ok: false });
+    expect(stripFakeCalls(joined, 2).ok).toBe(false); // the last pass changed it, so a clean result is not yet confirmed
+    expect(stripFakeCalls(joined, 3).ok).toBe(true);
+    expect(stripFakeCalls(joined).ok).toBe(true);
   });
   it("does not touch a normal turn", async () => {
     expect(texts(await run(`${init(["Bash"])}; ${text("use <invoke> in docs")}`, false))).toEqual(["use <invoke> in docs"]);
+  });
+});
+
+describe("a restricted turn never waits long: idle and total limits (lead's rule, Dec 8)", () => {
+  const limited = async (script: string, limits: { totalMs?: number; idleMs?: number }) => {
+    const out: { type: string; text?: string; message?: string }[] = [];
+    const t0 = Date.now();
+    for await (const l of createClaudeRunner({ bin: fakeBin(script), restrictedLimits: limits })({ prompt: "hi", model: "claude-sonnet-4-5", restricted: true }, new AbortController().signal)) out.push(l as never);
+    return { out, ms: Date.now() - t0 };
+  };
+  it("the defaults are 35 s in total and 30 s idle", () => { expect(RESTRICTED_TOTAL_MS).toBe(35_000); expect(RESTRICTED_IDLE_MS).toBe(30_000); });
+  it("a CLI that goes silent after its init line ends at the idle limit with the fixed line, not an error", async () => {
+    const { out, ms } = await limited(`${init([])}; sleep 30`, { idleMs: 300, totalMs: 10_000 });
+    expect(ms).toBeLessThan(3000);
+    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+    expect(out.some((x) => x.type === "error")).toBe(false);
+  });
+  it("a CLI that never ends but keeps sending ends at the total limit with the fixed line", async () => {
+    const { out, ms } = await limited(`${init([])}; while true; do echo '{"type":"stream_event"}'; sleep 0.05; done`, { idleMs: 5_000, totalMs: 500 });
+    expect(ms).toBeLessThan(3000);
+    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+    expect(out.some((x) => x.type === "error")).toBe(false);
+  });
+  it("a CLI that never prints an init line ends at the limit with the fixed line too", async () => {
+    const { out } = await limited("sleep 30", { idleMs: 300, totalMs: 10_000 });
+    expect(texts(out)).toEqual([RESTRICTED_NO_TOOLS_REPLY]);
+  });
+  it("text already posted stays, and no fixed line is added after it", async () => {
+    const { out } = await limited(`${init([])}; ${text("Partial answer")}; sleep 30`, { idleMs: 300, totalMs: 10_000 });
+    expect(texts(out)).toEqual(["Partial answer"]);
+  });
+  it("a normal restricted turn is not cut off, and a normal (unrestricted) turn has no limit", async () => {
+    const { out } = await limited(`${init([])}; ${text("ok")}; ${result}`, { idleMs: 5_000, totalMs: 5_000 });
+    expect(texts(out)).toEqual(["ok"]);
+    const t0 = Date.now(); const l: unknown[] = [];
+    for await (const x of createClaudeRunner({ bin: fakeBin(`${init(["Bash"])}; sleep 1; ${text("slow")}`), restrictedLimits: { idleMs: 100, totalMs: 100 } })({ prompt: "hi", model: "claude-sonnet-4-5" }, new AbortController().signal)) l.push(x);
+    expect(Date.now() - t0).toBeGreaterThan(900);
+    expect(l).toContainEqual({ type: "text", text: "slow" });
   });
 });

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, capOutput, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -361,6 +361,50 @@ describe("proxy log line", () => {
     const base = d.fetch; d.fetch = (async (u: string | URL | Request, i?: RequestInit) => { if (String(u).startsWith("http://upstream")) throw new Error("down"); return base(u, i); }) as typeof fetch;
     await proxyModelCall(d, line(ID), new AbortController().signal);
     expect(JSON.parse(logs[logs.length - 1]!).model_call).toMatchObject({ phase: "failed", status: 0 });
+  });
+});
+
+describe("restricted output cap and byte counters", () => {
+  const ID = "0123456789abcdef01234567";
+  const mk = (extra: Record<string, unknown>) => JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 32000, messages: [{ role: "user", content: "q" }], ...extra });
+  const bufOf = (s: string) => { const u = new TextEncoder().encode(s); return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer; };
+  const parse = (b: ArrayBuffer) => JSON.parse(Buffer.from(b).toString("utf8")) as Record<string, unknown>;
+  it("capOutput lowers max_tokens, never raises it, adds it when missing, and drops thinking", () => {
+    expect(parse(capOutput(bufOf(mk({ thinking: { type: "enabled", budget_tokens: 10000 } })), 1024))).toEqual({ model: "claude-sonnet-5-5", max_tokens: 1024, messages: [{ role: "user", content: "q" }] });
+    expect(parse(capOutput(bufOf(mk({ max_tokens: 200 })), 1024)).max_tokens).toBe(200);
+    expect(parse(capOutput(bufOf(JSON.stringify({ model: "m", messages: [] })), 1024)).max_tokens).toBe(1024);
+    expect(parse(capOutput(bufOf(mk({ max_output_tokens: 99999 })), 1024)).max_output_tokens).toBe(1024);
+  });
+  it("the proxy sends the capped body upstream only when maxTokens is set", async () => {
+    for (const cap of [1024, undefined]) {
+      const sent: string[] = [];
+      const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url);
+        if (u.includes("/modelbody/")) return new Response(mk({ thinking: { type: "enabled", budget_tokens: 10000 } }), { status: 200 });
+        if (u.includes("/modelresponse/")) return new Response("{}", { status: 200 });
+        sent.push(Buffer.from(init?.body as ArrayBuffer).toString("utf8"));
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+      }) as typeof fetch;
+      const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed: () => false, credential: () => OAUTH, rules: anthropicRules("http://upstream"), limiter: createModelLimiter(), ...(cap ? { maxTokens: cap } : {}) };
+      await proxyModelCall(d, { id: ID, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: 100 }, new AbortController().signal);
+      const body = JSON.parse(sent[0]!) as Record<string, unknown>;
+      if (cap) { expect(body.max_tokens).toBe(1024); expect(body).not.toHaveProperty("thinking"); } else { expect(body.max_tokens).toBe(32000); expect(body).toHaveProperty("thinking"); }
+    }
+  });
+  it("the done line counts the answer's bytes and the time of its first and last chunk, and nothing of its content", async () => {
+    const logs: string[] = [];
+    const fetchFake = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/modelbody/")) return new Response(mk({}), { status: 200 });
+      if (u.includes("/modelresponse/")) { if (init?.body) await new Response(init.body as BodyInit).arrayBuffer(); return new Response("{}", { status: 200 }); } // the container reads the answer
+      return new Response("SECRET-ANSWER-BYTES", { status: 200, headers: { "content-type": "text/plain" } });
+    }) as typeof fetch;
+    const d: ModelProxyDeps = { fetch: fetchFake, base: "http://agent", agentToken: AGENT_TOKEN, agentId: "alice", hiredModel: "sonnet", webAllowed: () => false, credential: () => OAUTH, rules: anthropicRules("http://upstream"), limiter: createModelLimiter(), log: (l) => logs.push(l) };
+    await proxyModelCall(d, { id: ID, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: 100 }, new AbortController().signal);
+    const done = JSON.parse(logs[logs.length - 1]!).model_call;
+    expect(done).toMatchObject({ phase: "done", status: 200, bytes: 19 });
+    expect(typeof done.first_byte_ms).toBe("number"); expect(typeof done.last_byte_ms).toBe("number");
+    expect(logs.join("")).not.toContain("SECRET-ANSWER-BYTES");
   });
 });
 
