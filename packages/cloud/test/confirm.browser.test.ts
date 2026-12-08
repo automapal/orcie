@@ -48,7 +48,8 @@ describe("C0 confirmation page in a real browser", () => {
     const signed = (body: Record<string, unknown>) => { const raw = Buffer.from(JSON.stringify(body)); return [raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), k.privateKey).toString("base64url")] as const; };
     const cl = names.claim(...signed({ instance_id: a.instanceId, name: "steven", nonce: randomBytes(16).toString("base64url"), iat: now }));
     const rid = cl.body["request_id"] as string;
-    expect(names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
+    // D99: an instance's first name is approved at once, so there is nothing left to approve; the owner never sees /approve for it.
+    expect(names.approve(rid, "google:google-sub-1")).toEqual({ ok: false, code: "already_decided" });
     expect(names.complete(rid, ...signed({ instance_id: a.instanceId, request_id: rid, nonce: randomBytes(16).toString("base64url"), iat: now })).status).toBe(200);
     const close = () => { server.close(); names.close(); registry.close(); c.store.close(); };
     const signinUrl = `${origin}/signin?${new URLSearchParams({ instance: a.instanceId, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: CALLBACK })}`;
