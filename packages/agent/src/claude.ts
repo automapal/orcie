@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { VAULT_FILL_ENABLED } from "./tools.js";
 export type TurnLine =
   | { type: "toolcall"; id: string; name: string; args: unknown }
   | { type: "session"; id: string }
+  /** A restricted turn only: the tool names the CLI's own init line listed (always empty on a turn that ran). For the real-CLI check's evidence; consumers ignore it. */
+  | { type: "init"; tools: string[] }
   | { type: "text"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
   | { type: "tool"; name: string; summary: string; host?: string; id?: string }
@@ -281,6 +284,21 @@ export function imagesNote(images: readonly string[] | undefined): string {
   return `\n\n[platform note] The images attached above are saved in your storage: ${images.join(", ")}. Open each with Read to see it before you answer.`;
 }
 
+/** The CLI's init line: `{"type":"system","subtype":"init","tools":[...]}`. Returns its tool names, or undefined for any other line. */
+export function initTools(line: string): string[] | undefined {
+  let j: unknown;
+  try { j = JSON.parse(line); } catch { return undefined; }
+  if (typeof j !== "object" || j === null) return undefined;
+  const o = j as { type?: unknown; subtype?: unknown; tools?: unknown };
+  if (o.type !== "system" || o.subtype !== "init") return undefined;
+  return Array.isArray(o.tools) ? o.tools.map((t) => String(t)) : ["<unreadable tool list>"];
+}
+
+/** A short, stable fingerprint of an argument list: the real-CLI run saves it with each turn, so what was asked of the CLI is on the record. */
+export const argvDigest = (args: readonly string[]): string => createHash("sha256").update(JSON.stringify(args)).digest("hex").slice(0, 16);
+
+export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not confirm an empty tool list";
+
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
 export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
   return withDecide(async function* (input, signal) {
@@ -304,15 +322,33 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     });
     let buf = "";
     let failed = false;
+    // A restricted turn runs only if the init line confirms an empty tool list. Until it does, nothing from the CLI is passed on.
+    let confirmed = input.restricted !== true;
+    let refused = false;
     try {
       for await (const chunk of child.stdout) {
         buf += (chunk as Buffer).toString();
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          if (!confirmed) {
+            const tools = initTools(line);
+            if (tools === undefined) continue; // anything before the init line is dropped, never passed on
+            if (tools.length > 0) { refused = true; failed = true; kill(); yield { type: "init", tools }; yield { type: "error", message: `${RESTRICTED_GATE_REFUSED} (it listed: ${tools.slice(0, 5).join(", ")})` }; return; }
+            confirmed = true; yield { type: "init", tools }; continue;
+          }
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
           for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
         }
+      }
+      if (!confirmed && !refused) {
+        // No init line at all. If the CLI itself failed (not signed in, missing binary), say that; otherwise it is the gate that refused.
+        const code0 = await exited;
+        failed = true;
+        if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
+        else if (code0 !== 0 && !signal.aborted) yield { type: "error", message: `claude exited with code ${code0}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
+        else yield { type: "error", message: `${RESTRICTED_GATE_REFUSED} (no init line)` };
+        return;
       }
       if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
       const code = await exited;

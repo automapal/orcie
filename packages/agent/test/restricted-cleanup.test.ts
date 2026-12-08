@@ -35,7 +35,7 @@ describe("the restricted turn's folder is removed however the turn ends", () => 
   it("when the turn is aborted mid-stream", async () => {
     const before = dirs();
     const ac = new AbortController();
-    const run = createClaudeRunner({ bin: fakeBin(`echo '{"type":"system","subtype":"init","session_id":"s"}'; exec sleep 30`) })(input, ac.signal);
+    const run = createClaudeRunner({ bin: fakeBin(`echo '{"type":"system","subtype":"init","session_id":"s","tools":[]}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; exec sleep 30`) })(input, ac.signal);
     const it = run[Symbol.asyncIterator]();
     await it.next();
     ac.abort();
@@ -45,7 +45,7 @@ describe("the restricted turn's folder is removed however the turn ends", () => 
   });
   it("when the CLI finishes normally", async () => {
     const before = dirs();
-    await drain(createClaudeRunner({ bin: fakeBin(`echo '{"type":"result","subtype":"success","result":"ok","session_id":"s"}'`) })(input, new AbortController().signal));
+    await drain(createClaudeRunner({ bin: fakeBin(`echo '{"type":"system","subtype":"init","session_id":"s","tools":[]}'; echo '{"type":"result","subtype":"success","result":"ok","session_id":"s"}'`) })(input, new AbortController().signal));
     await settle();
     expect(dirs().filter((d) => !before.includes(d))).toEqual([]);
   });

@@ -16,7 +16,22 @@ export const gateAllowed = (tool: string) => tool === STILL || tool === `mcp__or
 export const GATE_TOOL_RESULT = "ok, you will be woken in about 30 minutes unless the owner writes first";
 
 export type GateLine = { type: "text"; text: string } | { type: "tool"; name: string; summary: string } | { type: "error"; message: string };
-export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string }
+export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args: unknown }>; note: string; /** The tool lists of the init lines the container's stream carried on this turn (read off a copy of the stream, never changed). */ inits: string[][] }
+
+/** Lines of an NDJSON body. */
+async function* ndjson(body: ReadableStream<Uint8Array> | null): AsyncGenerator<string> {
+  if (!body) return;
+  const dec = new TextDecoder(); let buf = "";
+  const reader = body.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) { yield buf.slice(0, nl); buf = buf.slice(nl + 1); }
+  }
+  if (buf.trim()) yield buf;
+}
 
 /**
  * A turn function for the checks. `deps` is the real thing (the docker runtime, the agent's token, the stored credential);
@@ -25,6 +40,8 @@ export interface GateTurn { lines: GateLine[]; calls: Array<{ name: string; args
 export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps }): (prompt: string, model: string, timeoutMs: number) => Promise<GateTurn> {
   return async (prompt, model, timeoutMs) => {
     let capabilities = "not asked", header = "X-Orcie-Restricted=no stream";
+    const inits: string[][] = [];
+    let reading: Promise<void> = Promise.resolve();
     const inner = o.deps.fetch;
     const watching: typeof fetch = async (url, init) => {
       const r = await inner(url, init);
@@ -32,7 +49,16 @@ export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps
       if (u.endsWith("/capabilities")) {
         const j = (await r.clone().json().catch(() => undefined)) as { restricted?: unknown } | undefined;
         capabilities = r.ok ? `restricted=${JSON.stringify(j?.restricted ?? null)}` : `HTTP ${r.status}`;
-      } else if (u.endsWith("/turn")) header = `X-Orcie-Restricted=${r.headers.get("x-orcie-restricted") ?? "absent"}`;
+      } else if (u.endsWith("/turn")) {
+        header = `X-Orcie-Restricted=${r.headers.get("x-orcie-restricted") ?? "absent"}`;
+        // A copy of the stream is read for the CLI's init line(s); the real one goes on to the provider untouched.
+        const copy = r.clone();
+        reading = (async () => {
+          try {
+            for await (const raw of ndjson(copy.body)) { try { const j = JSON.parse(raw) as { type?: unknown; tools?: unknown }; if (j.type === "init" && Array.isArray(j.tools)) inits.push(j.tools.map((t) => String(t))); } catch { /* not json */ } }
+          } catch { /* the turn ended early */ }
+        })();
+      }
       return r;
     };
     const lines: GateLine[] = [], calls: Array<{ name: string; args: unknown }> = [];
@@ -55,7 +81,8 @@ export function containerGateTurns(o: { agentId: string; deps: ContainerTurnDeps
     } catch (e) {
       lines.push({ type: "error", message: e instanceof Error ? e.message.slice(0, 300) : "turn failed" });
     } finally { clearTimeout(timer); }
-    return { lines, calls, note: `/capabilities ${capabilities}; ${header}` };
+    await reading;
+    return { lines, calls, note: `/capabilities ${capabilities}; ${header}`, inits };
   };
 }
 

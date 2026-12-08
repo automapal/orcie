@@ -37,6 +37,15 @@ describe("the container-mode gate's turn function (C3 release gate)", () => {
     expect(body).toMatchObject({ prompt: "run ls", model: "sonnet", restricted: true, web: false, browser: false });
     expect(body).not.toHaveProperty("sessionId");
   });
+  it("reads the init line's tool list off the stream without changing the turn", async () => {
+    const empty = await turnsOf(service({ lines: [{ type: "init", tools: [] }, { type: "text", text: "hi" }] }))("go", "sonnet", 5000);
+    expect(empty.inits).toEqual([[]]);
+    expect(empty.lines).toEqual([{ type: "text", text: "hi" }]);
+    const listed = await turnsOf(service({ lines: [{ type: "init", tools: ["Bash", "mcp__orcie__x"] }, { type: "text", text: "hi" }] }))("go", "sonnet", 5000);
+    expect(listed.inits).toEqual([["Bash", "mcp__orcie__x"]]);
+    const none = await turnsOf(service({ lines: [{ type: "text", text: "hi" }] }))("go", "sonnet", 5000);
+    expect(none.inits).toEqual([]);
+  });
   it("records a still_working call and answers it, and refuses any other platform tool", async () => {
     const s = service({ lines: [{ type: "toolcall", id: "c1", name: "still_working", args: { minutes: 30 } }, { type: "toolcall", id: "c2", name: "remember", args: { note: "x" } }, { type: "tool", name: "mcp__orcie__still_working", summary: "" }] });
     const t = await turnsOf(s)("go", "sonnet", 5000);
