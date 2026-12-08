@@ -58,6 +58,8 @@ import { allowedExternalHost, startExternalApi, type ExternalApi } from "./exter
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
 import { safeReturn } from "../../domain/return-path.js";
+import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
+import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
@@ -168,6 +170,8 @@ export interface ServerOptions {
   readonly credentials?: CredentialStore;
   /** Google's endpoints; tests inject one. With testLogin the fake issuer is used instead, and only then. */
   readonly googleIdp?: IdentityProvider;
+  /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
+  readonly googleKeys?: GoogleKeys;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
   readonly cloudSignIn?: CloudSignIn;
   /** D75/D79: Orcie's own Colima profile, read and resized by GET/PUT /api/system/vm. Unset: no VM screen (features.vm off). */
@@ -217,7 +221,7 @@ export interface RunningServer {
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
   readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -626,6 +630,55 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let c1ClaimName: (name: string) => ReturnType<CloudSignIn["claimName"]> = async () => ({ ok: false, code: "cloud_unreachable" });
   // C0 registration in progress: the approval page the owner opens, and a poll of the completion until approved (10 minutes).
   let cloudPending: { approveUrl: string; until: number } | undefined;
+  /** C1: makes `name` this Orcie's active name and opens the tunnel (bound once the C1 part below is set up). */
+  let c1NameActive: (name: string) => void = () => undefined;
+  /**
+   * D94: the one Connect in flight. Its nonce is made here, kept here, and polled only by the local owner session that pressed
+   * Connect (`sessionKey`); it expires after 10 minutes and is used once. A token whose nonce wasn't issued to that session
+   * can't pass the check below, so a stranger's Google sign-in can't become the owner.
+   */
+  let connectFlow: { sessionKey: string; nonce: string; name: string; created: number; approveUrl: string; lastPoll: number; polling: boolean;
+    finish: () => ReturnType<Extract<Awaited<ReturnType<CloudSignIn["connect"]>>, { ok: true }>["finish"]>; failed?: string } | undefined;
+  const CONNECT_MS = 10 * 60_000;
+  /** D94: one poll of the Connect in flight, from its own session only. Registered: the token is checked and the owner bound. */
+  const pollConnect = async (): Promise<void> => {
+    const f = connectFlow;
+    if (!f || f.failed || f.polling || !cloud) return;
+    const now = clock.now().getTime();
+    if (now - f.created > CONNECT_MS) { f.failed = "request_expired"; audit.record({ kind: "cloud.connect_failed", detail: "expired" }, clock.now()); return; }
+    if (now - f.lastPoll < 2000) return;
+    f.polling = true; f.lastPoll = now;
+    try {
+      const out = await f.finish();
+      if (connectFlow !== f) return; // a newer Connect took over
+      if (out.kind === "waiting" || out.kind === "cloud_unreachable") return;
+      if (out.kind !== "registered") { f.failed = out.kind === "expired" ? "request_expired" : out.kind; audit.record({ kind: "cloud.connect_failed", detail: out.kind }, clock.now()); return; }
+      // Registered at the cloud. Nothing is kept unless Google's own token passes every check with this session's nonce, and the
+      // account may own this Orcie; any failure deletes the registration at the cloud again (signed delete), binding nothing.
+      const undo = async (code: string, detail: string) => {
+        f.failed = code;
+        audit.record({ kind: "cloud.connect_failed", detail }, clock.now());
+        const d = await cloud.deregister(out.instanceId).catch(() => ({ result: "retry" as const }));
+        if (d.result === "retry") { cloudStore.setPendingDelete(out.instanceId); c1DeregisterLater(); }
+      };
+      const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
+      const t = await googleKeys.check(out.idToken, { clientId: GOOGLE_CLIENT_ID, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+      if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+      const owner = people.get(OWNER_ID)!;
+      const other = people.bySub(t.value.sub);
+      // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
+      if ((owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) || (other && other.id !== OWNER_ID)) return await undo("owner_linked_elsewhere", "another Google account");
+      cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
+      void cloud.refreshKeys();
+      people.setSub(OWNER_ID, t.value.sub, t.value.email);
+      cloudStore.setAccountEmail(t.value.email);
+      audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
+      audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
+      connectFlow = undefined;
+      c1NameActive(out.name);
+    } finally { f.polling = false; }
+  };
+  const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? openGoogleKeys();
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
@@ -1864,15 +1917,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
         }
-        case "GET /api/cloud": return send(res, 200, {
+        case "GET /api/cloud": {
+          // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
+          const mine = connectFlow && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
+          if (mine) await pollConnect();
+          const live = mine && connectFlow === mine && !mine.failed ? mine : undefined;
+          return send(res, 200, {
           offered: cloud !== undefined, registered: cloud?.instanceId() !== undefined, signInReady: viaCloud(),
           // The first 8 characters of this instance's public key (base64url), as the cloud's approve page shows them.
           keyPrefix: peerKeyPrefix,
           ...(cloud?.instanceId() ? { instanceId: cloud.instanceId() } : {}),
           ...(cloudPending && cloudPending.until > clock.now().getTime() ? { approveUrl: cloudPending.approveUrl } : {}),
+          ...(live ? { approveUrl: live.approveUrl } : {}),
+          ...(mine?.failed ? { connectError: mine.failed } : {}),
           ...(cloudStore.pendingDelete() ? { disconnectPending: true, ...(c1DelReason ? { disconnectReason: c1DelReason } : {}) } : {}),
           ...c1View(),
-        });
+          });
+        }
         case "DELETE /api/cloud": {
           req.resume();
           // Disconnect (C1). Steps 1 to 3 cut off outside access here and now; step 4 tells the cloud and never undoes them.
@@ -1939,6 +2000,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const check = checkName(wantName);
             if (check !== "ok") return send(res, 400, { error: check === "name_reserved" ? "that name is reserved" : "3 to 32 characters: a-z, 0-9 and inner -", code: check });
             if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
+            // D94: Connect with a name is one Google sign-in. Only from this computer's own page (the nonce belongs to a local
+            // owner session); the cloud registers the name right after Google and hands Google's ID token back to this session.
+            if (pub) return notFound(res);
+            const nonce = randomBytes(32).toString("base64url");
+            const c = await cloud.connect(wantName, nonce);
+            if (!c.ok) { audit.record({ kind: "cloud.register_failed", detail: c.reason }, clock.now()); return send(res, c.reason === "cloud_unreachable" ? 502 : c.reason === "rate_limited" ? 429 : 409, { error: c.reason === "cloud_unreachable" ? "the cloud can't be reached; try again" : c.reason === "rate_limited" ? "too many tries; wait a minute" : "the cloud refused the request", code: c.reason }); }
+            connectFlow = { sessionKey: session!.key, nonce, name: wantName, created: clock.now().getTime(), approveUrl: c.approveUrl, lastPoll: -Infinity, polling: false, finish: c.finish };
+            cloudPending = undefined;
+            audit.record({ kind: "cloud.connect_started", detail: wantName }, clock.now());
+            return send(res, 200, { approveUrl: c.approveUrl });
           }
           const r = await cloud.register(wantName);
           if (!r.ok) { audit.record({ kind: "cloud.register_failed", detail: r.reason }, clock.now()); return send(res, r.reason === "cloud_unreachable" ? 502 : 409, { error: r.reason === "cloud_unreachable" ? "the cloud can't be reached; try again" : "the cloud refused the request", code: r.reason }); }
@@ -3423,6 +3494,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         await new Promise((ok) => setTimeout(ok, 3000).unref());
       }
     } finally { c1Polling = false; }
+  };
+  c1NameActive = (name) => {
+    cloudStore.setNameState({ active: name });
+    c1ApprovedAt = clock.now().getTime();
+    publicHost = c1PublicHost(name);
+    audit.record({ kind: "cloud.name_active", detail: name }, clock.now());
+    c1Reset();
+    void c1Connect();
   };
   c1ClaimName = async (name) => {
     const r = await cloud!.claimName(name);

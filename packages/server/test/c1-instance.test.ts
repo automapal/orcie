@@ -356,35 +356,36 @@ describe("Connect with a name (the name is typed once)", () => {
     fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: o.h(), body: JSON.stringify(body) });
   const audit = () => { const a = openSqliteAudit(dir, "default"); try { return a.recent(200).map((e) => `${e.kind} ${e.detail}`); } finally { a.close(); } };
 
-  it("the name from Connect goes to the cloud and is claimed once the owner approved; no second name screen", async () => {
+  it("D94: the name from Connect is registered with the Orcie at Google's return; no second name screen, no separate claim", async () => {
     await boot();
     const o = await owner(false);
     const r = await connect(o, { name: "ann" });
     expect(r.status).toBe(200);
     expect(srv!.testCloudNames!.lastRegister()).toMatchObject({ name: "ann" });
+    srv!.testCloudNames!.approveConnect({ sub: "111", email: "owner@example.com" });
     await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
     expect(await cloudState(o.cookie)).toMatchObject({ registered: true, name: "ann", nameState: "active" });
-    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
+    expect(audit().filter((l) => l.startsWith("cloud.name_active"))).toEqual(["cloud.name_active ann"]);
+    expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
   });
 
-  it("a taken name: Settings shows why and asks for another; nothing claims it again by itself", async () => {
+  it("D94: a name taken first by someone else: Connect ends with name_taken and nothing is registered; the owner picks another", async () => {
     await boot();
-    srv!.testCloudNames!.take("ann");
     const o = await owner(false);
     expect((await connect(o, { name: "ann" })).status).toBe(200);
-    await until(async () => (await cloudState(o.cookie))["nameState"] === "refused");
-    expect(await cloudState(o.cookie)).toMatchObject({ registered: true, nameState: "refused", nameError: "name_taken" });
-    await new Promise((ok) => setTimeout(ok, 400));
-    expect(audit().filter((l) => l.startsWith("cloud.name_refused"))).toEqual(["cloud.name_refused ann: name_taken"]);
+    srv!.testCloudNames!.approveConnect({ sub: "111", email: "owner@example.com", taken: true });
+    await until(async () => (await cloudState(o.cookie))["connectError"] === "name_taken");
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: false, nameState: "none" });
     expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
-    expect((await cloudState(o.cookie))["nameState"]).toBe("refused");
   });
 
   it("claiming the name that is already on its way answers with that claim; the cloud isn't asked twice", async () => {
     await boot();
-    srv!.testCloudNames!.hold(true); // the owner hasn't approved the name yet
     const o = await owner(false);
-    expect((await connect(o, { name: "ann" })).status).toBe(200);
+    expect((await connect(o, {})).status).toBe(200); // registered without a name (as an Orcie connected before D94)
+    await until(async () => (await cloudState(o.cookie))["registered"] === true);
+    srv!.testCloudNames!.hold(true); // the owner hasn't approved the name yet
+    expect((await claim(o, "ann")).status).toBe(200);
     await until(async () => (await cloudState(o.cookie))["nameState"] === "pending");
     const first = (await cloudState(o.cookie))["nameApproveUrl"];
     const again = await claim(o, "ann");
