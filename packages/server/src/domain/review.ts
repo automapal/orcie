@@ -25,8 +25,8 @@ export interface ReviewDeps {
 }
 
 export interface Review {
-  /** True if the agent's turn here is tainted by unreviewed lines; `orgs` are the peer ids among them (for `taint_orgs`). */
-  tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] };
+  /** True if the agent's turn here is tainted by unreviewed lines (with `among`, by those of the listed seqs only); `orgs` are the peer ids among them (for `taint_orgs`). */
+  tainting(conversationId: string, agentId: string, among?: readonly number[]): { tainted: boolean; orgs: string[] };
   /** Seq of the latest local-owner post that @mentions the agent (0 if none). */
   mentionSeq(conversationId: string, agentId: string): number;
   /** Members' lines after the owner's latest post: the owner can clear them by posting. Always false on a mirror. */
@@ -50,9 +50,10 @@ export function createReview(d: ReviewDeps): Review {
   const labelOf = (key: string) => key.startsWith("label:") ? key.slice(6) || "another Orcie" : d.peerLabel(key) ?? "another Orcie";
   return {
     mentionSeq: (c, a) => mentionSeqs(c, memberOf(a)).get(a) ?? 0,
-    tainting(conversationId, agentId) {
-      const members = d.src.memberLineAfter(conversationId, d.src.lastOwnerSeq(conversationId));
-      const orgs = d.src.peerKeysAfter(conversationId, mentionSeqs(conversationId, memberOf(agentId)).get(agentId) ?? 0);
+    tainting(conversationId, agentId, among) {
+      // `among`: only these lines count (the ones a turn is shown from another conversation); the rule for "reviewed" is the same.
+      const members = d.src.memberLineAfter(conversationId, d.src.lastOwnerSeq(conversationId), among);
+      const orgs = d.src.peerKeysAfter(conversationId, mentionSeqs(conversationId, memberOf(agentId)).get(agentId) ?? 0, among);
       return { tainted: members || orgs.length > 0, orgs };
     },
     clearable(conversationId) {

@@ -349,7 +349,7 @@ export function createRouter(d: RouterDeps): Router {
       const prior = rt === undefined && saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
       // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
       // The conversations its lines come from are collected: a line not reviewed for this agent in its own conversation taints the turn.
-      const blockSources = new Set<string>();
+      const blockSources: { conversationId: string; seq: number }[] = [];
       const block = rt !== undefined ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
       // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
@@ -451,17 +451,18 @@ export function createRouter(d: RouterDeps): Router {
       };
       ctx.taint = taintNow; // D63: fetch_file of a file the owner didn't upload
       // D93: a line pulled in from another conversation that isn't reviewed for this agent there (`tainting`, the one definition of
-      // "reviewed") taints this turn, and its peer orgs join `taint_orgs`. Checked once per conversation the memory block drew from, and
+      // "reviewed") taints this turn, and its peer orgs join `taint_orgs`. Checked for the lines the memory block shows from other conversations (per conversation, only those seqs), and
       // again for the conversations a recall or read_room result is about to show (before the result reaches the model).
-      const pulledIn = (sources: Iterable<string>) => {
+      const pulledIn = (lines: readonly { conversationId: string; seq: number }[]) => {
         if (!review) return;
-        for (const src of new Set(sources)) {
-          if (src === conversationId) continue; // this conversation's own taint was decided when the turn started
-          const t = review.tainting(src, agentId);
+        const by = new Map<string, number[]>();
+        for (const l of lines) { if (l.conversationId !== conversationId) (by.get(l.conversationId) ?? by.set(l.conversationId, []).get(l.conversationId)!).push(l.seq); }
+        for (const [src, seqs] of by) { // this conversation's own taint was decided when the turn started
+          const t = review.tainting(src, agentId, seqs);
           if (t.tainted) { for (const o of t.orgs) orgs.add(o); taintNow(); }
         }
       };
-      ctx.pulledIn = (ids) => pulledIn(ids);
+      ctx.pulledIn = (lines) => pulledIn(lines);
       pulledIn(blockSources);
       const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;

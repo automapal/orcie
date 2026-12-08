@@ -60,7 +60,7 @@ export function rankRelated(candidates: readonly JournalMessage[], query: string
  * older messages from other conversations (keyword relevance), and what happened elsewhere since this conversation was last
  * looked at. Owner-only conversations in v1, so every conversation of the agent may feed the block.
  */
-export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[]; /** D93: filled with the id of every other conversation a line of the block comes from. */ sources?: Set<string> }): string {
+export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[]; /** D93: filled with the lines (conversation and seq) the block shows from other conversations. */ sources?: { conversationId: string; seq: number }[] }): string {
   const parts: string[] = [];
   const notes = memory.notes(input.agentId);
   const since = memory.lastLookedAt(input.agentId, input.conversationId);
@@ -83,7 +83,7 @@ export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; 
   // Related older messages: not those the digest shows and, for a session with a cursor, only ones from before it (newer ones are the digest's).
   const pool = others.filter((m) => !shown.has(`${m.conversationId}:${m.seq}`) && (after === undefined || m.createdAt <= after));
   const related = rankRelated(pool, input.prompt).sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0));
-  for (const m of [...related, ...meanwhile]) input.sources?.add(m.conversationId);
+  for (const m of [...related, ...meanwhile]) input.sources?.push({ conversationId: m.conversationId, seq: m.seq });
   if (related.length) parts.push(`Possibly related, from earlier in your other conversations (found automatically; use recall for more):\n${related.map(digestLine).join("\n")}`);
   if (meanwhile.length) parts.push(`Meanwhile, in your other conversations ("you" = messages you sent):${omitted ? ` ${omitted} earlier message(s) omitted - use recall/read_room for more.` : ""}\n${kept.reverse().join("\n")}`);
   return parts.length ? `<memory>\n${HEADER}\n\n${parts.join("\n\n")}\n</memory>` : "";

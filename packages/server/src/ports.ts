@@ -255,8 +255,8 @@ export interface ToolContext {
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
   taint?: () => void;
-  /** D93: called with the conversations whose messages a tool result (recall, read_room) is about to show; the router taints the turn if any holds lines not reviewed for this agent, and adds their peer orgs. */
-  pulledIn?: (conversationIds: readonly string[]) => void;
+  /** D93: called with the lines (conversation and seq) a tool result (recall, read_room) is about to show; the router taints the turn if any is not reviewed for this agent in its own conversation, and adds their peer orgs. */
+  pulledIn?: (lines: readonly { readonly conversationId: string; readonly seq: number }[]) => void;
   /** D91: the peer ids behind this turn's taint and the agent's other tainted turns (set by the router); empty when none. */
   taintOrgs?: () => readonly string[];
 }
@@ -604,7 +604,7 @@ export interface ReviewSource {
   /** Local-owner messages, newest first, at most `limit`. */
   ownerPostsDesc(conversationId: string, limit: number): Array<{ seq: number; text: string }>;
   /** A tainted line after `seq` that is not a peer line (a member's, or an agent's with no `taint_orgs`). */
-  memberLineAfter(conversationId: string, seq: number): boolean;
+  memberLineAfter(conversationId: string, seq: number, among?: readonly number[]): boolean;
   /** Distinct peer keys of tainted peer lines after `seq`: a `senderPeer` or `taint_orgs` id, or `label:<senderOrg>` for a line stored before peer ids. */
-  peerKeysAfter(conversationId: string, seq: number): string[];
+  peerKeysAfter(conversationId: string, seq: number, among?: readonly number[]): string[];
 }

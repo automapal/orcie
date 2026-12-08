@@ -105,7 +105,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const want = count(a["limit"], 5, 20);
         // D93: recall searches everything the agent has seen, in every conversation, whoever else can read this one.
         const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), want);
-        ctx.pulledIn?.([...new Set(r.messages.map((m) => m.conversationId))]);
+        ctx.pulledIn?.(r.messages.map((m) => ({ conversationId: m.conversationId, seq: m.seq })));
         const out = [...r.notes.map((n) => `note: ${neutralize(flatten(n))}`), ...r.messages.map(line)];
         return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
       }
@@ -115,7 +115,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         // D93: read_room reads any conversation the agent is part of, in any room. A conversation that isn't its own gets one answer.
         const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
-        ctx.pulledIn?.([id as string]);
+        ctx.pulledIn?.(msgs.map((m) => ({ conversationId: m.conversationId, seq: m.seq })));
         return msgs.length ? `${QUOTED_DATA_HEADER}\n${msgs.map(line).join("\n")}` : "no messages";
       }
       case "send_message": {

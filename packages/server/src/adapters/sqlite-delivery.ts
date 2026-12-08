@@ -34,15 +34,19 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   const review: ReviewSource = {
     lastOwnerSeq: (c) => (q(`SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
     ownerPostsDesc: (c, limit) => q(`SELECT seq, text FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY seq DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
-    memberLineAfter(c, seq) {
+    memberLineAfter(c, seq, among) {
+      if (among && among.length === 0) return false;
+      const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const orgs = cols().has("taint_orgs") ? " AND (taint_orgs IS NULL OR taint_orgs='' OR taint_orgs='[]')" : "";
-      return q(`SELECT 1 FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs} LIMIT 1`).get(workspaceId, c, seq) !== undefined;
+      return q(`SELECT 1 FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs} ${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
     },
-    peerKeysAfter(c, seq) {
+    peerKeysAfter(c, seq, among) {
+      if (among && among.length === 0) return [];
+      const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const has = cols();
       const rows = q(`SELECT sender_org, ${has.has("sender_peer") ? "sender_peer" : "NULL AS sender_peer"}, ${has.has("taint_orgs") ? "taint_orgs" : "NULL AS taint_orgs"} FROM messages
-        WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND ((sender_org IS NOT NULL AND sender_org<>'')${has.has("taint_orgs") ? " OR (taint_orgs IS NOT NULL AND taint_orgs NOT IN ('','[]'))" : ""})`)
-        .all(workspaceId, c, seq) as Array<{ sender_org: string | null; sender_peer: string | null; taint_orgs: string | null }>;
+        WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND ((sender_org IS NOT NULL AND sender_org<>'')${has.has("taint_orgs") ? " OR (taint_orgs IS NOT NULL AND taint_orgs NOT IN ('','[]'))" : ""})${only}`)
+        .all(workspaceId, c, seq, ...(among ?? [])) as Array<{ sender_org: string | null; sender_peer: string | null; taint_orgs: string | null }>;
       const keys = new Set<string>();
       for (const r of rows) {
         if (r.sender_org) keys.add(r.sender_peer ? r.sender_peer : `label:${r.sender_org}`);

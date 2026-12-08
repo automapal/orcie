@@ -1918,6 +1918,22 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     expect(calls.find((c) => c.agentId === "ada")!.prompt).not.toContain("TOOLPULL-zebra"); // not in the block: only the tool result shows it
     const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).not.toContain("after the read"); m.close();
   });
+  it("per line: a recall that shows only a reviewed line does not taint the turn, though the room holds another, unreviewed line it did not show (mutation: check the whole conversation)", async () => {
+    const { ada, room } = world();
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "REVIEWED-quokkar plan", tainted: true });
+    store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "noted" });            // reviews the line above
+    store.append({ conversationId: room.id, senderId: "p1", senderName: "Pat", senderRole: "member", text: "UNSEEN-lemur other", tainted: true }); // after the owner's post: unreviewed
+    const filler = store.createRoom({ title: "Filler", agentIds: [ada.id] }); if (filler === "no-agent") throw new Error("room");
+    for (let i = 0; i < 30; i++) store.append({ conversationId: filler.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: `filler line ${i} wombat` }); // out of the block's digest
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["recall", { query: "quokkar" }], ["remember", { text: "after the recall" }]] } : "NO_REPLY");
+    calls.length = 0;
+    owner(ada.dmId, "look it up, then remember"); await router.idle();
+    const m = openSqliteMemory(dir, "w"); expect(m.notes(ada.id)).toContain("after the recall"); m.close(); // the turn stayed clean, so remember ran
+    // The same recall that does show the unreviewed line taints the turn.
+    script = ({ agentId }) => (agentId === "ada" ? { text: "ok", tools: [["recall", { query: "lemur" }], ["remember", { text: "after the lemur" }]] } : "NO_REPLY");
+    owner(ada.dmId, "look up the other one, then remember"); await router.idle();
+    const m2 = openSqliteMemory(dir, "w"); expect(m2.notes(ada.id)).not.toContain("after the lemur"); m2.close();
+  });
   it("a member-tainted turn still has the gated tools refused: remember, recall and read_room", async () => {
     const { ada, room } = world();
     script = ({ agentId }) => (agentId === "ada" ? { text: "done", tools: [["remember", { text: "MEMBER-NOTE" }], ["recall", { query: "x" }], ["read_room", { conversationId: ada.dmId }]] } : "NO_REPLY");
