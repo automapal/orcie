@@ -54,10 +54,11 @@ export function signedInLine(me: AccountView["me"]): string | undefined {
 }
 
 /** The cloud line, or undefined when there is nothing to say (no cloud field). */
-// D99: the address shows only while the cloud says the name is active; a server that sends no `nameState` shows no address.
+// D99 Settings display (lead, from the 1280/390 check): the address shows whenever the server sends one (the old, still-working
+// name during a pending or refused rename; none after name_lost), and the Google account is masked, as everywhere in Settings.
 export function cloudLine(c: AccountView["cloud"]): string | undefined {
   if (!c) return undefined;
-  if (c.name && c.nameState === "active") return c.email ? `Connected as ${c.name} with ${c.email}` : `Connected as ${c.name}`;
+  if (c.name) return c.email ? `Connected as ${c.name} with ${maskAccount(c.email)}` : `Connected as ${c.name}`;
   if (c.linked) return linkedNoAddress(c.account);
   return "Not connected to Automapal cloud yet.";
 }

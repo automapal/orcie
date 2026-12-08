@@ -112,6 +112,27 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-name")).toHaveValue("ann");
   });
 
+  it("D99 (lead): the address shows whenever the server sends one; a pending rename waits under it, a refused one says why", async () => {
+    const base = { offered: true, registered: true, signInReady: true, tunnel: "on" } as const;
+    // Pending rename: the old, still-working address stays, with "Waiting for approval: {new name}" under it.
+    render(<CloudSection api={fake([{ ...base, name: "ann", address: ADDR, nameState: "pending", pendingName: "bob", nameApproveUrl: NAME_APPROVE }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-address")).toHaveAttribute("href", ADDR);
+    expect(screen.getByTestId("cloud-rename-waiting")).toHaveTextContent("Waiting for approval: bob");
+    expect(screen.getByTestId("cloud-name-approve")).toHaveAttribute("href", NAME_APPROVE);
+    expect(screen.queryByTestId("cloud-name-pick")).toBeNull();
+    cleanup();
+    // Refused rename: the old address stays, and the refusal says why.
+    render(<CloudSection api={fake([{ ...base, name: "ann", address: ADDR, nameState: "refused", nameError: "name_taken" }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-address")).toHaveAttribute("href", ADDR);
+    expect(screen.getByTestId("cloud-name-refused")).toHaveTextContent("That name is taken. Pick another.");
+    cleanup();
+    // Refused with no address sent (a first claim refused, or after name_lost): no address, the name field instead.
+    render(<CloudSection api={fake([{ ...base, nameState: "refused", nameError: "name_taken" }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-name-pick")).toBeInTheDocument();
+    expect(screen.queryByTestId("cloud-address")).toBeNull();
+    expect(screen.queryByTestId("cloud-address-block")).toBeNull();
+  });
+
   it("connected without a name: pick one, claim it, approve it at the cloud, then the address with Copy and the tunnel state", async () => {
     const base = { offered: true, registered: true, signInReady: true, instanceId: "inst_1" } as const;
     const api = fake([

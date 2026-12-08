@@ -207,13 +207,23 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
           <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
-          {s.nameState === "active" && s.name ? (
+          {/* D99 Settings display (lead): the address shows whenever the server sends one. During a rename the old name still
+              works, so it stays, with the rename waiting under it. */}
+          {s.name ? (
             <div data-testid="cloud-address-block">
               <p className="cloud-address">Your address: {s.address
                 ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{breakAtDots(s.address)}</a>
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${NAME_DOMAIN}`)}</code>}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
+              {s.nameState === "pending" && s.pendingName ? (
+                <div data-testid="cloud-rename-waiting">
+                  <p>Waiting for approval: <code>{s.pendingName}</code></p>
+                  {s.nameApproveUrl ? <p><a className="google-signin" data-testid="cloud-name-approve" href={s.nameApproveUrl} target="_blank" rel="noopener noreferrer">Approve the name</a></p> : null}
+                  <KeyLine prefix={s.keyPrefix} testId="cloud-name-key" />
+                </div>
+              ) : null}
+              {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
             </div>
           ) : s.nameState === "pending" ? (
             <div data-testid="cloud-name-waiting">

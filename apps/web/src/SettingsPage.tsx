@@ -5,7 +5,7 @@ import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
-import { cloudLine, signedInLine, type AccountView } from "./account";
+import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -73,8 +73,10 @@ export function SettingsPage({ account = {}, api, vm = false, version, onSignedO
       {account.me ? <>
         <h2>Account</h2>
         <div className="account-lines" data-testid="settings-account">
-          {account.owner ? <p data-testid="settings-owner">Owner: <strong>{account.owner.email}</strong></p> : null}
-          <p data-testid="settings-signed-in">{signedInLine(account.me)}</p>
+          {/* D99 (lead): the Google account is masked everywhere in Settings, never in full next to a masked copy, since this page
+              can be opened through the public address. */}
+          {account.owner ? <p data-testid="settings-owner">Owner: <strong>{maskAccount(account.owner.email)}</strong></p> : null}
+          <p data-testid="settings-signed-in">{signedInLine({ ...account.me, email: maskAccount(account.me.email) })}</p>
           {account.cloud ? <p data-testid="settings-cloud">{breakAtDots(cloudLine(account.cloud) ?? "")}</p> : null}
         </div>
       </> : null}

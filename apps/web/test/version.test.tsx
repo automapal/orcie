@@ -49,8 +49,18 @@ describe("Settings > Account: the cloud line on a phone", () => {
     const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []) } as unknown as Api;
     render(<SettingsPage api={api} account={{ me: { email: "owner@example.com", role: "owner" }, cloud: { name: "demo-orcie.user.orcie.automapal.com", email: "owner@example.com", linked: true, nameState: "active" } }} onSignedOut={() => undefined} linkPending={false} />);
     const line = screen.getByTestId("settings-cloud");
-    expect(line.textContent).toBe("Connected as demo-orcie.user.orcie.automapal.com with owner@example.com");
+    expect(line.textContent).toBe("Connected as demo-orcie.user.orcie.automapal.com with o\u2022\u2022\u2022@example.com");
     expect(line.querySelectorAll("wbr").length).toBe(line.textContent!.split(".").length - 1);
     expect(line.querySelector("wbr")!.nextSibling?.textContent?.startsWith(".user")).toBe(true);
+  });
+});
+
+describe("Settings > Account: the Google account is masked everywhere (D99, lead)", () => {
+  it("Owner, the signed-in line and the cloud line show it masked, never in full", () => {
+    const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []) } as unknown as Api;
+    render(<SettingsPage api={api} account={{ me: { email: "ann@example.com", role: "owner" }, owner: { email: "ann@example.com" }, cloud: { name: "ann.user.orcie.automapal.com", email: "ann@example.com", linked: true, account: "ann@example.com", nameState: "active" } }} onSignedOut={() => undefined} linkPending={false} />);
+    expect(screen.getByTestId("settings-owner").textContent).toBe("Owner: a\u2022\u2022\u2022@example.com");
+    expect(screen.getByTestId("settings-signed-in").textContent).toContain("a\u2022\u2022\u2022@example.com");
+    expect(screen.getByTestId("settings-account").textContent).not.toContain("ann@example.com");
   });
 });

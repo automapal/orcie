@@ -10,7 +10,8 @@ describe("D94 account lines (owner and email shown to the owner only)", () => {
   it("the owner gets all three", () => {
     const a = parseAccount({ me: { email: "o@example.test", role: "owner" }, owner: { email: "o@example.test" }, cloud: { name: "x.user.orcie.automapal.com", email: "o@example.test", linked: true, nameState: "active" } });
     expect(a.owner).toEqual({ email: "o@example.test" });
-    expect(cloudLine(a.cloud)).toBe("Connected as x.user.orcie.automapal.com with o@example.test");
+    // D99 (lead): the Google account is masked everywhere in Settings.
+    expect(cloudLine(a.cloud)).toBe("Connected as x.user.orcie.automapal.com with o\u2022\u2022\u2022@example.test");
   });
   it("cloud line: not connected, name without email, and never null or undefined", () => {
     expect(cloudLine({ name: null, email: null })).toBe("Not connected to Automapal cloud yet.");
@@ -18,11 +19,11 @@ describe("D94 account lines (owner and email shown to the owner only)", () => {
     expect(cloudLine(undefined)).toBeUndefined();
     expect(cloudLine(parseAccount({ me: { email: "o@e.t", role: "owner" }, cloud: {} }).cloud)).toBe("Not connected to Automapal cloud yet.");
   });
-  it("D99: the address only while the cloud says the name is active; a linked Orcie without one says so", () => {
+  it("D99: the address whenever the server sends one (the old name during a pending or refused rename); a linked Orcie without one says so", () => {
     const name = "x.user.orcie.automapal.com";
-    // A server that sends no nameState shows no address.
-    expect(cloudLine({ name, email: null })).toBe("Not connected to Automapal cloud yet.");
-    for (const nameState of ["pending", "refused"] as const) expect(cloudLine({ name, email: null, linked: true, account: "ann@example.com", nameState })).toBe("Linked to a\u2022\u2022\u2022@example.com. No public address yet.");
+    for (const nameState of [undefined, "active", "pending", "refused"] as const) expect(cloudLine({ name, email: "ann@example.com", linked: true, ...(nameState ? { nameState } : {}) })).toBe(`Connected as ${name} with a\u2022\u2022\u2022@example.com`);
+    // No name sent (none yet, or after name_lost): no address.
+    for (const nameState of ["pending", "refused"] as const) expect(cloudLine({ name: null, email: null, linked: true, account: "ann@example.com", nameState })).toBe("Linked to a\u2022\u2022\u2022@example.com. No public address yet.");
     // The account is masked, never shown whole.
     expect(cloudLine({ name: null, email: null, linked: true, account: "ann@example.com" })).not.toContain("ann@");
     expect(cloudLine({ name: null, email: null, linked: true })).toBe("Linked to the Automapal cloud. No public address yet.");
@@ -30,7 +31,7 @@ describe("D94 account lines (owner and email shown to the owner only)", () => {
     expect(a).toEqual({ name, email: "o@e.t", linked: true, account: "o@e.t", nameState: "active" });
     const bad = parseAccount({ me: { email: "o@e.t", role: "owner" }, cloud: { name, email: null, linked: "yes", account: "<b>", nameState: "live" } }).cloud;
     expect(bad).toEqual({ name, email: null });
-    expect(cloudLine(bad)).toBe("Not connected to Automapal cloud yet.");
+    expect(cloudLine(bad)).toBe(`Connected as ${name}`);
   });
   it("D99: the linked account is masked to its first letter and domain", () => {
     expect(maskAccount("ann@example.com")).toBe("a\u2022\u2022\u2022@example.com");
