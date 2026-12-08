@@ -45,7 +45,7 @@
 - **Ends only by the owner:** a conversation stays tainted for an agent until an owner message newer than the latest tainted one has been handled by that agent. Acknowledgements, agent chatter, time and restarts change nothing.
 - Host-session and external agents are conservative: refused while any of their conversations holds an unhandled member message.
 - A member's request can create a **held** task or an owner request; it can never act with owner authority.
-- Each turn a member starts counts against a separate per-person member budget (defaults: 100 member-started turns and 1,000,000 tokens per day per person, owner-configurable). It applies whatever the agent's autonomy level.
+- Members have no agent-turn budget (D88, owner 2026-12-08: the per-person daily budget and the per-room limit are removed). What bounds a member: post limits (20 a minute, 200 an hour), each agent's own usage limit, the 12-message chain pause, and the owner turning the person off in People.
 
 ## 6. Agent-facing prompt rules
 - The platform writes a **roster** block per conversation (id, sanitized name, role per person), outside any message text.
