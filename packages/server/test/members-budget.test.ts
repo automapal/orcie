@@ -1,10 +1,13 @@
-// L2.4 (spec 04 section 5): a per-person daily budget of member-started turns and tokens, whatever the autonomy level.
+// D88 (owner 2026-12-08): the L2.4 daily member budget is removed. A member's turns are no longer counted per day; the post limits
+// (20 a minute, 200 an hour) stay. An install upgraded with the old member_usage and member_room_turns tables still in place starts
+// and lets members post.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
 
 let srv: RunningServer | undefined;
 const dirs: string[] = [];
@@ -20,38 +23,53 @@ async function login(dir: string, as: unknown): Promise<S & { id: string }> {
   return { cookie, csrf: me.csrfToken, id: me.personId };
 }
 let n = 0;
-const post = (s: S, room: string) => call(s, "POST", `/api/conversations/${room}/messages`, { text: "hi", clientMessageId: `b${++n}` });
+const post = (s: S, room: string, text = "hi") => call(s, "POST", `/api/conversations/${room}/messages`, { text, clientMessageId: `b${++n}` });
 
-describe("L2.4 member budget", () => {
-  it("the 4th post of a 3-turn budget is refused with member_budget and audited; the owner and another member are unaffected", async () => {
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+const agentReplies = async (owner: S, room: string) =>
+  ((await json(await call(owner, "GET", `/api/conversations/${room}/messages`))).messages as any[]).filter((m) => m.senderRole === "agent");
+
+describe("D88: no daily member budget", () => {
+  it("a member starts more than 100 agent turns in one UTC day, with no member_budget refusal or audit", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-b-")); dirs.push(dir);
-    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, memberBudget: { turns: 3, tokens: 1_000_000 } });
+    let nowMs = Date.parse("2026-12-08T00:00:00Z");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
     const owner = await login(dir, { as: "owner" });
     const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
-    const mk = async (email: string) => { const p = await login(dir, { as: "person", email }); await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" }); await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: true, rooms: [room], agents: ["echo"] }); return p; };
-    const mia = await mk("mia@example.com"), ben = await mk("ben@example.com");
-    for (let i = 0; i < 3; i++) expect((await post(mia, room)).status).toBe(201);
-    const over = await post(mia, room);
-    expect(over.status).toBe(429);
-    expect((await json(over)).code).toBe("member_budget");
-    expect((await post(ben, room)).status).toBe(201);
-    expect((await post(owner, room)).status).toBe(201);
-    const audit = await json(await call(owner, "GET", "/api/audit"));
-    expect(JSON.stringify(audit)).toContain("member.budget_exhausted");
+    const mia = await login(dir, { as: "person", email: "mia@example.com" });
+    await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" });
+    await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [room] });
+    for (let i = 0; i < 105; i++) { // one a minute: under the post limits, all in one UTC day
+      nowMs += 61_000;
+      const r = await post(mia, room, `ping ${i}`);
+      expect(r.status, `post ${i}`).toBe(201);
+      await srv!.idle();
+      // Every post is answered, past the old 100 turns a day (the list shows the latest 50, so check each one as it goes).
+      expect((await agentReplies(owner, room)).some((m) => m.text.includes(`ping ${i}`)), `reply ${i}`).toBe(true);
+    }
+    const audit = JSON.stringify(await json(await call(owner, "GET", "/api/audit")));
+    expect(audit).not.toContain("member.budget_exhausted");
   });
 
-  it("usage is per UTC day, survives reopening, and an old day is dropped", () => {
+  it("an upgraded install with the old usage tables full still starts and lets a member post", async () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-b-")); dirs.push(dir);
-    const a = openSqlitePeople(join(dir, "p.db"), "w", new Date("2026-12-06T10:00:00Z"));
-    a.addUsage("p1", "2026-12-06", 2, 500); a.addUsage("p1", "2026-12-06", 1, 250);
-    expect(a.dayUsage("p1", "2026-12-06")).toEqual({ turns: 3, tokens: 750 });
-    expect(a.dayUsage("p2", "2026-12-06")).toEqual({ turns: 0, tokens: 0 });
-    a.close();
-    const b = openSqlitePeople(join(dir, "p.db"), "w", new Date("2026-12-07T10:00:00Z"));
-    expect(b.dayUsage("p1", "2026-12-06")).toEqual({ turns: 3, tokens: 750 });
-    b.addUsage("p1", "2026-12-07", 1, 0);
-    expect(b.dayUsage("p1", "2026-12-06")).toEqual({ turns: 0, tokens: 0 });
-    expect(b.dayUsage("p1", "2026-12-07").turns).toBe(1);
-    b.close();
+    mkdirSync(dir, { recursive: true });
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    db.exec(`CREATE TABLE member_usage (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, day TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, person_id, day));
+      CREATE TABLE member_room_turns (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, room_id TEXT NOT NULL, at_ms INTEGER NOT NULL);`);
+    db.close();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const owner = await login(dir, { as: "owner" });
+    const room = (await json(await call(owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] }))).id as string;
+    const mia = await login(dir, { as: "person", email: "mia@example.com" });
+    await call(owner, "PATCH", `/api/people/${mia.id}`, { state: "approved" });
+    await call(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: true, rooms: [room] });
+    const day = new Date().toISOString().slice(0, 10), filled = new DatabaseSync(join(dir, "orcie.db"));
+    filled.prepare("INSERT INTO member_usage VALUES ('default', ?, ?, 1000, 9000000)").run(mia.id, day);
+    for (let i = 0; i < 300; i++) filled.prepare("INSERT INTO member_room_turns VALUES ('default', ?, ?, ?)").run(mia.id, room, Date.now());
+    filled.close();
+    expect((await post(mia, room)).status).toBe(201);
+    await srv!.idle();
+    expect((await agentReplies(owner, room)).length).toBeGreaterThan(0);
   });
 });

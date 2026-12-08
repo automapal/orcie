@@ -130,7 +130,6 @@ export function unsentReason(error?: string): string {
   switch (error) {
     case "cannot_send": return "The owner hasn't let you post here.";
     case "rate_limited": case "http_429": return "Too many messages. Wait a moment, then retry.";
-    case "member_budget": return "Daily limit reached. Try again tomorrow.";
     case "archived": case "http_409": return "This room is archived.";
     case "http_403": return "You can't post here.";
     default: return "";
