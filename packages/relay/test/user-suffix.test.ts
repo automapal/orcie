@@ -21,23 +21,23 @@ describe("the user-name suffix (owner's rule)", () => {
   });
 
   it("routes only one valid label directly under .user.orcie.automapal.com", () => {
-    expect(nameOfHost("steven.user.orcie.automapal.com")).toBe("steven");
+    expect(nameOfHost("alpha.user.orcie.automapal.com")).toBe("alpha");
     for (const h of [
-      "steven.orcie.automapal.com", // the old form
+      "alpha.orcie.automapal.com", // the old form
       "relay.orcie.automapal.com", // the tunnel host is never a name
       "x.relay.orcie.automapal.com",
       "orcie.automapal.com",
       "user.orcie.automapal.com",
       "a.b.user.orcie.automapal.com", // deeper than one label
-      "steven.user.orcie.automapal.com.", // trailing dot
-      "Steven.user.orcie.automapal.com",
-      "steven.user.orcie.automapal.com:443",
-      "steven.user.orcie.automapal.com.evil.com",
+      "alpha.user.orcie.automapal.com.", // trailing dot
+      "Alpha.user.orcie.automapal.com",
+      "alpha.user.orcie.automapal.com:443",
+      "alpha.user.orcie.automapal.com.evil.com",
     ]) expect(nameOfHost(h), h).toBeUndefined();
   });
 
   it("no name that passes checkName can produce an infrastructure host", () => {
-    const labels = ["relay", "www", "api", "user", "orcie", "cloud", "approve", "steven", "a-b", "x1"];
+    const labels = ["relay", "www", "api", "user", "orcie", "cloud", "approve", "alpha", "a-b", "x1"];
     for (const n of labels) {
       if (checkName(n) !== "ok") continue;
       const host = `${n}.${NAME_DOMAIN}`;
@@ -68,14 +68,14 @@ describe("the relay with its production defaults", () => {
   });
 
   it("answers bad_host for the tunnel host, a name under it, and the old name form, and never looks them up", async () => {
-    for (const h of [TUNNEL_HOST, "x.relay.orcie.automapal.com", "steven.orcie.automapal.com", "a.b.user.orcie.automapal.com"]) {
+    for (const h of [TUNNEL_HOST, "x.relay.orcie.automapal.com", "alpha.orcie.automapal.com", "a.b.user.orcie.automapal.com"]) {
       expect(await get(h), h).toEqual({ status: 400, code: "bad_host" });
     }
     expect(gets).toEqual([]);
   });
 
   it("looks up a name under .user. (unknown here, so 404 name_unknown)", async () => {
-    expect(await get("steven.user.orcie.automapal.com")).toEqual({ status: 404, code: "name_unknown" });
-    expect(gets).toEqual(["steven"]);
+    expect(await get("alpha.user.orcie.automapal.com")).toEqual({ status: 404, code: "name_unknown" });
+    expect(gets).toEqual(["alpha"]);
   });
 });

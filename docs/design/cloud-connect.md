@@ -188,7 +188,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
   where it is hosted is the owner's call, without spending.
 - **Names (owner, 2026-12-05):** `orcie.automapal.com` is the official website. The cloud's own pages live under it: sign-in,
   `/approve` (C0) and `/namespace/{namespace}`. Each instance is `{namespace}.user.orcie.automapal.com`, for example
-  `steven.user.orcie.automapal.com` for the owner's Mac. Names live one level down, under `user.` (owner, 2026-12-06), so no
+  `alpha.user.orcie.automapal.com` for the owner's Mac. Names live one level down, under `user.` (owner, 2026-12-06), so no
   name can ever be an infrastructure host such as `relay.orcie.automapal.com`; the suffix is `NAME_DOMAIN` in the contract.
 - **Certificates stay free (lead's ruling, 2026-12-05; the owner said "no more spend"):**
   - `{namespace}.user.orcie.automapal.com` never goes through Cloudflare's proxy. A two-level name there needs Advanced

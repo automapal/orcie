@@ -41,7 +41,9 @@ describe("release-brew.sh with a red live check (stub repo)", () => {
     const repo = join(t, "repo"), bin = join(t, "bin"), cache = join(t, "cache"), mark = join(t, "docker-job-ran");
     mkdirSync(repo); sh(repo, "init", "-q", "-b", "main");
     cpSync(join(root, "scripts", "release-brew.sh"), join(repo, "scripts", "release-brew.sh"));
-    put(join(repo, "tools", "local-ci.sh"), '#!/bin/bash\necho " FAIL  test/x.test.ts at $HOME/repo/x.test.ts:1"\necho "local CI passed $(git rev-parse HEAD) (with e2e)"\n');
+    // The stub CI records the release lock it sees, and whether that pid is one of its own ancestors (release-brew itself).
+    const seen = join(t, "lock-seen");
+    put(join(repo, "tools", "local-ci.sh"), `#!/bin/bash\nf="\${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release/release.pid"; l=$(cat "$f" 2>/dev/null); a=no; p=$$; while [ -n "$p" ] && [ "$p" -gt 1 ]; do [ "$p" = "$l" ] && a=yes; p=$(ps -o ppid= -p "$p" | tr -d ' '); done; echo "\${l:-none} $a" > "${seen}"\necho " FAIL  test/x.test.ts at $HOME/repo/x.test.ts:1"\necho "local CI passed $(git rev-parse HEAD) (with e2e)"\n`);
     put(join(repo, "tools", "local-ci-docker.sh"), `#!/bin/bash\nsleep 2; touch "${mark}"; echo "docker CI passed $1"\n`);
     put(join(repo, "tools", "check-pass-lines.sh"), `#!/bin/bash\n${ciPasses === "docker" ? '[ $# -ge 3 ] && exit 1' : ""}\nexit ${ciPasses === false ? 1 : 0}\n`);
     put(join(repo, "tools", "ci-ledger.sh"), "#!/bin/bash\nexit 1\n");
@@ -56,7 +58,7 @@ describe("release-brew.sh with a red live check (stub repo)", () => {
     const r = spawnSync("bash", ["scripts/release-brew.sh"], { cwd: repo, env: homeCache ? { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: t, XDG_CACHE_HOME: "" } : { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: cache }, encoding: "utf8", timeout: 60_000 });
     const out = `${r.stdout}${r.stderr}`;
     const short = sh(repo, "rev-parse", "--short=7", "HEAD");
-    return { r, out, short, repo, cache, mark, t };
+    return { r, out, short, repo, cache, mark, t, seen };
   };
   it("says not releasing, shows the last lines, keeps the whole log, removes the worktree, leaves no docker job, exits 1", () => {
     const { r, out, short, repo, cache, mark } = run(true);
@@ -91,6 +93,14 @@ describe("release-brew.sh with a red live check (stub repo)", () => {
     expect(out).toContain(`Full log: ~/.cache/orcie-release/${short}-local-ci.log`);
     expect(out).toContain(`red too: ~/.cache/orcie-release/${short}-live-host.log`);
     expect(out).not.toContain(t);
+  }, 90_000);
+  it("holds the release lock for tools/e2e.sh's guard while it runs, as its own pid, and removes it on exit (af611e2e)", () => {
+    const { r, out, cache, seen } = run(false);
+    expect(r.status, out).toBe(1);
+    const [pid, ancestor] = readFileSync(seen, "utf8").trim().split(" ");
+    expect(pid).toMatch(/^\d+$/);
+    expect(ancestor).toBe("yes"); // the pid in the lock is release-brew.sh itself, so its own e2e passes the guard
+    expect(existsSync(join(cache, "orcie-release", "release.pid"))).toBe(false);
   }, 90_000);
   it("keeps the live log when local CI fails too, and names it with the CI refusal (QA on e273b9a5)", () => {
     const { r, out, short, cache } = run(false);

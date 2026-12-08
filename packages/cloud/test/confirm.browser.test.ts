@@ -16,7 +16,7 @@ import { makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
 const CLIENT_ID = "client-123.apps.googleusercontent.com";
 const SECRET = "google-secret-never-shown";
-const PUBLIC = "https://steven.user.orcie.automapal.com";
+const PUBLIC = "https://alpha.user.orcie.automapal.com";
 const CALLBACK = `${PUBLIC}/api/auth/cloud/callback`;
 
 const freePort = (): Promise<number> => new Promise((ok) => {
@@ -39,16 +39,17 @@ describe("C0 confirmation page in a real browser", () => {
     const google = createGoogleClient({ clientId: CLIENT_ID, clientSecret: () => SECRET, doFetch: g.doFetch, nowMs: () => now * 1000 });
     const { server } = createCloudServer({ store: c.store, registry, names, google, subSecret: randomBytes(32), publicOrigin: origin, nowMs: () => now * 1000 });
     await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
-    // A registered instance that holds the name "steven".
+    // A registered instance that holds the name "alpha".
     const k = generateKeyPairSync("ed25519");
     const s = registry.start(rawX(k.publicKey), "test");
     if (!s.ok) throw new Error("start");
     const a = registry.approve(s.requestId, "google:google-sub-1");
     if (!a.ok) throw new Error("approve");
     const signed = (body: Record<string, unknown>) => { const raw = Buffer.from(JSON.stringify(body)); return [raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), k.privateKey).toString("base64url")] as const; };
-    const cl = names.claim(...signed({ instance_id: a.instanceId, name: "steven", nonce: randomBytes(16).toString("base64url"), iat: now }));
+    const cl = names.claim(...signed({ instance_id: a.instanceId, name: "alpha", nonce: randomBytes(16).toString("base64url"), iat: now }));
     const rid = cl.body["request_id"] as string;
-    expect(names.approve(rid, "google:google-sub-1")).toEqual({ ok: true, name: "steven" });
+    // D99: an instance's first name is approved at once, so there is nothing left to approve; the owner never sees /approve for it.
+    expect(names.approve(rid, "google:google-sub-1")).toEqual({ ok: false, code: "already_decided" });
     expect(names.complete(rid, ...signed({ instance_id: a.instanceId, request_id: rid, nonce: randomBytes(16).toString("base64url"), iat: now })).status).toBe(200);
     const close = () => { server.close(); names.close(); registry.close(); c.store.close(); };
     const signinUrl = `${origin}/signin?${new URLSearchParams({ instance: a.instanceId, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: CALLBACK })}`;
@@ -88,7 +89,7 @@ describe("C0 confirmation page in a real browser", () => {
     const w = await world();
     try {
       const { ctx, page, reached, blocked } = await open(w);
-      expect(await page.textContent("body")).toContain("https://steven.user.orcie.automapal.com");
+      expect(await page.textContent("body")).toContain("https://alpha.user.orcie.automapal.com");
       await page.getByRole("button", { name: "Sign in" }).click();
       await expect.poll(() => reached.length, { timeout: 10_000 }).toBe(1);
       const at = new URL(reached[0]!);

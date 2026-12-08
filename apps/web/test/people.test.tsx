@@ -205,9 +205,9 @@ describe("a Google sign-in outcome is shown once (commander's find)", () => {
 
 describe("member access (D78): the waiting page and the member state", () => {
   it("names the address the person typed, never the owner", () => {
-    render(<WaitingScreen onSignOut={() => undefined} host="steven.user.example.test" state={{ status: "pending" }} />);
+    render(<WaitingScreen onSignOut={() => undefined} host="alpha.user.example.test" state={{ status: "pending" }} />);
     const text = screen.getByTestId("waiting-approval").textContent ?? "";
-    expect(text).toContain("Waiting for the owner of steven.user.example.test to let you in");
+    expect(text).toContain("Waiting for the owner of alpha.user.example.test to let you in");
     expect(screen.getByTestId("waiting-approval")).toHaveAttribute("data-status", "pending");
   });
   it("a denied person is told when they can ask again", () => {

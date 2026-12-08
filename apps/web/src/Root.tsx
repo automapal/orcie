@@ -12,7 +12,7 @@ const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
 const loading = <main className="loading"><p>Loading…</p></main>;
 
 /** The public address allows a limited number of requests a minute; past it everything answers 429 for the rest of the minute.
- * Said plainly, with a reload, instead of a blank page (PM's find on steven.user…). */
+ * Said plainly, with a reload, instead of a blank page (PM's find on alpha.user…). */
 export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "load"; retryMs?: number; onRetry?: () => void }) {
   useEffect(() => {
     if (!onRetry || retryMs <= 0) return;
