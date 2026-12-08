@@ -5,8 +5,8 @@
 
 export const UNUSUAL_WINDOW_MS = 24 * 3600_000;
 
-export type SensitiveAction = "room_granted" | "can_send_granted" | "person_approved" | "invite_created" | "pairing_approved" | "vault_used" | "room_shared" | "peer_added";
-export const SENSITIVE_ACTIONS: readonly SensitiveAction[] = ["room_granted", "can_send_granted", "person_approved", "invite_created", "pairing_approved", "vault_used", "room_shared", "peer_added"];
+export type SensitiveAction = "room_granted" | "can_send_granted" | "person_approved" | "invite_created" | "pairing_approved" | "vault_used" | "room_shared" | "peer_added" | "room_trusted";
+export const SENSITIVE_ACTIONS: readonly SensitiveAction[] = ["room_granted", "can_send_granted", "person_approved", "invite_created", "pairing_approved", "vault_used", "room_shared", "peer_added", "room_trusted"];
 
 /** "<browser> on <system>" from a User-Agent, for the owner's notice. Only fixed words come out: nothing from the header is echoed. */
 export function deviceLabel(ua: string | undefined): string {

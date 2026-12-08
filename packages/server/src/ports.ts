@@ -30,6 +30,12 @@ export interface NewMessage {
    * on tainted agent posts. A line with any is a peer line for the clear rule (only the owner's @mention of an agent clears it).
    */
   readonly taintOrgs?: readonly string[];
+  /**
+   * Trust (request #87): set by the router on a tainted agent post whose taint came only from the unreviewed member lines of this
+   * conversation (no peer, web, tool-fetched or pulled-in text, and no other tainted turn of the agent). In a trusted room such a
+   * line counts as reviewed when it is shown elsewhere. Absent on every other line, and on rows stored before this existed.
+   */
+  readonly taintLocal?: boolean;
 }
 
 export type AppendResult =
@@ -251,12 +257,12 @@ export interface ToolContext {
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
   ownerOnly?: boolean;
-  /** D87: the conversation can be read by someone other than the owner (a room with members). read_room then reads only this conversation. */
-  sharedRoom?: () => boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
   taint?: () => void;
+  /** D93: called with the lines (conversation and seq) a tool result (recall, read_room) is about to show; the router taints the turn if any is not reviewed for this agent in its own conversation, and adds their peer orgs. */
+  pulledIn?: (lines: readonly { readonly conversationId: string; readonly seq: number }[]) => void;
   /** D91: the peer ids behind this turn's taint and the agent's other tainted turns (set by the router); empty when none. */
   taintOrgs?: () => readonly string[];
 }
@@ -495,6 +501,10 @@ export interface DeliveryStore {
   title(conversationId: string): string | undefined;
   /** Agent members in member order: a room's members (none while it is archived), or the one agent of an owner DM. */
   members(conversationId: string): Array<{ id: string; name: string }>;
+  /** Trust (owner's request #87, option C): the owner trusts a room, so its member lines count as reviewed when they show up in another conversation. */
+  trusted(conversationId: string): boolean;
+  /** Sets or clears the trust of a room. Returns whether it changed. */
+  setTrusted(conversationId: string, on: boolean, at: Date): boolean;
   /** "sequential" only for a room set so (U2); everything else answers in parallel. */
   replyMode(conversationId: string): ReplyMode;
   /** Last message number the agent has seen in the conversation (0 if none). */
@@ -606,7 +616,8 @@ export interface ReviewSource {
   /** Local-owner messages, newest first, at most `limit`. */
   ownerPostsDesc(conversationId: string, limit: number): Array<{ seq: number; text: string }>;
   /** A tainted line after `seq` that is not a peer line (a member's, or an agent's with no `taint_orgs`). */
-  memberLineAfter(conversationId: string, seq: number): boolean;
+  /** `webOnly` (a trusted room, Trust 2026-12-09): only agent lines tainted by the web count, not the members'. */
+  memberLineAfter(conversationId: string, seq: number, among?: readonly number[], webOnly?: boolean): boolean;
   /** Distinct peer keys of tainted peer lines after `seq`: a `senderPeer` or `taint_orgs` id, or `label:<senderOrg>` for a line stored before peer ids. */
-  peerKeysAfter(conversationId: string, seq: number): string[];
+  peerKeysAfter(conversationId: string, seq: number, among?: readonly number[]): string[];
 }

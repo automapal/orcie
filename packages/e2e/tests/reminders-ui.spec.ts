@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+import { CSRF, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // U7 reminders and promises page: echo sets a reminder and two promises (one past due), the owner sees them on
 // /reminders and from echo's agent menu, the overdue promise is marked, and cancelling the reminder takes two clicks.
@@ -10,19 +10,21 @@ const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + M
 test("reminders and promises show per agent; overdue is marked; a reminder can be cancelled", async ({ page }) => {
   const session = await signInAsOwner(page.request);
   const tag = letters();
+  // A hired agent, not echo: echo's journal holds other specs' unreviewed lines, which taint its turns since D93 (gated tools refused).
+  const agent = (await (await page.request.post("/api/agents", { data: { name: `Rem${tag}`, providerId: "fake" }, headers: { [CSRF]: session.csrfToken } })).json()) as { id: string; dmId: string };
   const past = new Date(Date.now() - 3600_000).toISOString();
   expect((await control("POST", "/api/test/script", { replies: [{ text: "noted", tools: [
     { name: "remind_me", args: { in: "2h", note: `check the build ${tag}` } },
     { name: "promise_add", args: { text: `send the notes ${tag}`, due: past } },
     { name: "promise_add", args: { text: `tidy the docs ${tag}` } },
   ] }] })).status).toBe(200);
-  await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: "plan your day", clientMessageId: `rm-${tag}` }, headers: { [CSRF]: session.csrfToken } });
-  await expect.poll(async () => ((await (await page.request.get("/api/promises?agentId=echo")).json()) as { promises: { text: string }[] }).promises.filter((p) => p.text.endsWith(tag)).length, { timeout: 10_000 }).toBe(2);
+  await page.request.post(`/api/conversations/${agent.dmId}/messages`, { data: { text: "plan your day", clientMessageId: `rm-${tag}` }, headers: { [CSRF]: session.csrfToken } });
+  await expect.poll(async () => ((await (await page.request.get(`/api/promises?agentId=${agent.id}`)).json()) as { promises: { text: string }[] }).promises.filter((p) => p.text.endsWith(tag)).length, { timeout: 10_000 }).toBe(2);
 
-  await page.goto(`/c/${ECHO_DM}`);
+  await page.goto(`/c/${agent.dmId}`);
   await page.getByTestId("agent-menu").click();
   await page.getByTestId("menu-reminders").click();
-  await expect(page).toHaveURL(/\/reminders\/echo$/);
+  await expect(page).toHaveURL(new RegExp(`/reminders/${agent.id}$`));
   const notes = page.locator('[data-testid="promise-row"]', { hasText: `send the notes ${tag}` });
   await expect(notes).toHaveAttribute("data-overdue", "true");
   await expect(page.locator('[data-testid="promise-row"]', { hasText: `tidy the docs ${tag}` })).toContainText("no due date");

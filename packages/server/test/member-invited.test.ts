@@ -93,6 +93,19 @@ const invite = (email: string, grants: Partial<{ role: "member" | "viewer"; canS
 const status = async (cookie: string) => (await sessionOf(cookie));
 
 describe("an invited email (D78 part c)", () => {
+  it("accepting an invite that holds a trusted room ends the owner's trust of it, audited; other rooms stay trusted (Trust, request #87)", async () => {
+    const w = await world();
+    const mk = async (title: string) => (await (await local(w.owner, "POST", "/api/rooms", { title, agentIds: ["echo"] })).json() as any).id as string;
+    const [a, b] = [await mk("Open"), await mk("Closed")];
+    for (const r of [a, b]) expect((await local(w.owner, "PUT", `/api/rooms/${r}/trust`, {})).status).toBe(200);
+    invite("ivy@example.com", { role: "member", canSend: true, rooms: [a], agents: ["echo"] });
+    expect((await w.signIn("sub-ivy", "ivy@example.com")).headers["location"]).toBe("/");
+    const view = async (r: string) => (await (await local(w.owner, "GET", `/api/conversations/${r}`)).json() as any).trusted;
+    expect(await view(a)).toBeFalsy();
+    expect(await view(b)).toBe(true);
+    const ended = ((await (await local(w.owner, "GET", "/api/audit")).json() as any).entries as any[]).filter((e) => e.kind === "room.trust_cleared").map((e) => e.detail);
+    expect(ended).toEqual([`${a}: invite_accepted`]);
+  });
   it("is approved at once with exactly the invite's grants, signs in with Google alone and is not a pending request", async () => {
     const w = await world();
     const room = (await (await local(w.owner, "POST", "/api/rooms", { title: "Open", agentIds: ["echo"] })).json() as any).id as string;
