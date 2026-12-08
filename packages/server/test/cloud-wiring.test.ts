@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { CLOUD_URL, RELAY_URL } from "../src/adapters/cloud-client.js";
 import { cloudWiring, startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { localCloudCerts, parseLocalCloud } from "../src/adapters/local-cloud.js";
+import { generateKeyPairSync } from "node:crypto";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 
 let dir = "", srv: RunningServer | undefined;
@@ -132,5 +134,34 @@ describe("what an install resolves to (D76: options only tests pass must not be 
   it("test login keeps the in-process cloud and no relay unless a test passes one; an injected client is only a constructor option", () => {
     expect(cloudWiring({ testLogin: true })).toEqual({ root: "test", peerKey: "data_dir" });
     expect(cloudWiring({ testLogin: true, relay: { url: "http://127.0.0.1:1" } })).toMatchObject({ root: "test", relay: { url: "http://127.0.0.1:1" } });
+  });
+});
+
+// D101 gate e2e (owner #98, o3): ORCIE_TEST_LOCAL_CLOUD points an instance at a cloud and relay the test runs. It must never
+// take effect on an install: refused without test login at parse and in cloudWiring; main.ts's start-up refusal is checked on
+// the built server in packages/e2e (d101-local-cloud.spec.ts).
+describe("ORCIE_TEST_LOCAL_CLOUD (D101 gate e2e)", () => {
+  const root = generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x as string;
+  const raw = JSON.stringify({ cloud: "http://127.0.0.1:4100", root, relay: "http://127.0.0.1:4101", googleCerts: "http://127.0.0.1:4102/certs" });
+  it("is refused without test login: at parse, and in cloudWiring", () => {
+    expect(() => parseLocalCloud(raw, false)).toThrow(/needs ORCIE_TEST_LOGIN=1/);
+    const lc = parseLocalCloud(raw, true)!;
+    expect(() => cloudWiring({ testLogin: false, localCloud: lc })).toThrow(/needs test login/);
+    expect(cloudWiring({ testLogin: true, localCloud: lc })).toEqual({ root: "local", relay: { url: "http://127.0.0.1:4101", tunnelHost: new URL(RELAY_URL).host }, peerKey: "data_dir" });
+  });
+  it("takes only loopback http addresses and a well-formed root", () => {
+    const bad = (o: Record<string, unknown>) => () => parseLocalCloud(JSON.stringify({ ...JSON.parse(raw), ...o }), true);
+    expect(bad({ cloud: "https://orcie.automapal.com" })).toThrow(/cloud/);
+    expect(bad({ cloud: "http://10.0.0.1:4100" })).toThrow(/cloud/);
+    expect(bad({ relay: "http://127.0.0.1:4101/x" })).toThrow(/relay/);
+    expect(bad({ googleCerts: "http://evil.example/certs" })).toThrow(/googleCerts/);
+    expect(bad({ root: "short" })).toThrow(/root/);
+    expect(() => parseLocalCloud("{", true)).toThrow(/JSON/);
+    expect(parseLocalCloud(undefined, false)).toBeUndefined();
+  });
+  it("the Google key fetch reads only Google's key list from it; any other address is refused", async () => {
+    const certs = localCloudCerts(parseLocalCloud(raw, true)!);
+    await expect(certs("https://oauth2.googleapis.com/token")).rejects.toThrow(/only the Google key list/);
+    await expect(certs("http://127.0.0.1:4102/certs")).rejects.toThrow(/only the Google key list/);
   });
 });

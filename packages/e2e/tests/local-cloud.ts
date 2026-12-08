@@ -1,0 +1,126 @@
+// D101 gate e2e (owner #98, option o3): one local cloud that several own-servers share. The real `packages/cloud` server (names,
+// invites, keys, registry) and the real relay run in this worker on loopback, with a stand-in for Google passed in code (the
+// cloud has no switch for one). An instance reaches them through ORCIE_TEST_LOCAL_CLOUD, which it honours only with test login.
+//
+//   const lc = await startLocalCloud();
+//   const a = ownServer("d101-a", lc.env()); await a.setup();
+//   await lc.link(a, "alpha");       // any time: register, Google, claim, tunnel up
+//   lc.journal();                    // the relay's log lines (tunnel_up and so on)
+//   await lc.stop();
+import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "@playwright/test";
+import { NAME_DOMAIN } from "@orcie/contract";
+import { createGoogleClient } from "../../cloud/src/google.js";
+import { KeyStore } from "../../cloud/src/keystore.js";
+import { Names } from "../../cloud/src/names.js";
+import { Invites } from "../../cloud/src/invites.js";
+import { Registry } from "../../cloud/src/registry.js";
+import { createCloudServer } from "../../cloud/src/server.js";
+import { FLOW_COOKIE } from "../../cloud/src/web.js";
+import { newWrappingKey, wrappingPublicFromRaw } from "../../cloud/src/seal.js";
+import { makeFakeGoogle } from "../../cloud/test/fake-google.js";
+import { macKey, makeRoot } from "../../cloud/test/helpers.js";
+import { createRelay } from "../../relay/src/relay.js";
+import { createLookups } from "../../relay/src/lookup.js";
+import { TrafficCap } from "../../relay/src/cap.js";
+import { GOOGLE_CLIENT_ID } from "../../server/src/domain/google-idtoken.js";
+import type { OwnServer } from "./own-server";
+
+const DAY = 86_400;
+const TUNNEL_HOST = "relay.orcie.automapal.com";
+const nowS = () => Math.floor(Date.now() / 1000);
+const listen = (s: Server) => new Promise<number>((r) => s.listen(0, "127.0.0.1", () => r((s.address() as AddressInfo).port)));
+const rawX = (k: import("node:crypto").KeyObject) => k.export({ format: "jwk" }).x as string;
+
+export interface LocalCloud {
+  /** The cloud's origin (http://127.0.0.1:<port>). */
+  readonly base: string;
+  /** ORCIE_TEST_LOCAL_CLOUD for an own-server: `ownServer(ws, lc.env())`. */
+  env(): Record<string, string>;
+  /** Links `srv` to this cloud under `name`: Connect, Google's consent, the first-name claim; waits for the name and the tunnel. */
+  link(srv: OwnServer, name: string, account?: { sub?: string; email?: string }): Promise<void>;
+  /** The relay's log lines so far (each a parsed JSON line). */
+  journal(): readonly Record<string, unknown>[];
+  stop(): Promise<void>;
+}
+
+export async function startLocalCloud(): Promise<LocalCloud> {
+  const dir = mkdtempSync(join(tmpdir(), "orcie-d101-cloud-"));
+  const db = join(dir, "cloud.db");
+  // Keys: a root, a sealed signing key under it, and the relay's own key the cloud checks lookups with.
+  const root = makeRoot();
+  const wrap = newWrappingKey();
+  const store = new KeyStore({ dbPath: db, wrappingPrivatePem: wrap.privatePem, root: root.publicKey });
+  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
+  const run = store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] });
+  if (!("ok" in run) || !run.ok) throw new Error(`local cloud: key import refused: ${JSON.stringify(run)}`);
+  const relayKey = generateKeyPairSync("ed25519");
+  const registry = new Registry({ dbPath: db });
+
+  // The approve links carry the cloud's origin, so its port is chosen before the server is built.
+  const cloudPort = await new Promise<number>((r) => { const t = createNetServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as AddressInfo).port; t.close(() => r(p)); }); });
+  const base = `http://127.0.0.1:${cloudPort}`;
+  const names = new Names({ dbPath: db, registry, origin: base, nameDomain: NAME_DOMAIN, relayPublic: relayKey.publicKey });
+  const invites = new Invites({ dbPath: db, registry, names });
+  const secret = randomBytes(16).toString("hex");
+  const g = makeFakeGoogle({ clientId: GOOGLE_CLIENT_ID, secret, nowS });
+  const { server: cloudServer } = createCloudServer({ store, registry, names, invites, google: createGoogleClient({ clientId: GOOGLE_CLIENT_ID, clientSecret: () => secret, doFetch: g.doFetch }), subSecret: randomBytes(32), publicOrigin: base, nameDomain: NAME_DOMAIN });
+  const cloudHttp = cloudServer as Server;
+  await new Promise<void>((r) => cloudHttp.listen(cloudPort, "127.0.0.1", r));
+
+  // Google's key list, for the instances' own check of Google's token (D94).
+  const certsHttp = createServer((req, res) => {
+    if (req.url !== "/certs") { res.writeHead(404).end(); return; }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ keys: [{ ...g.publicKey.export({ format: "jwk" }), kid: g.kid, kty: "RSA", alg: "RS256" }] }));
+  });
+  const certsPort = await listen(certsHttp);
+
+  const lines: Record<string, unknown>[] = [];
+  const relay = createRelay({
+    tunnelHost: TUNNEL_HOST, domain: NAME_DOMAIN, recheckMs: 1_000,
+    lookups: createLookups({ cloud: base, key: relayKey.privateKey }),
+    cap: new TrafficCap({ file: join(dir, "traffic.json"), readIface: () => undefined }),
+    log: (l) => { lines.push({ t: new Date().toISOString(), ...l }); },
+  });
+  const relayPort = await listen(relay.server as Server);
+
+  const env = { ORCIE_TEST_LOCAL_CLOUD: JSON.stringify({ cloud: base, root: rawX(root.publicKey), relay: `http://127.0.0.1:${relayPort}`, googleCerts: `http://127.0.0.1:${certsPort}/certs` }) };
+
+  return {
+    base,
+    env: () => ({ ...env }),
+    journal: () => lines.slice(),
+    async link(srv, name, account = {}) {
+      const { request, csrf } = await srv.owner();
+      const r = await request.post("/api/cloud/register", { data: { name }, headers: { "x-csrf-token": csrf } });
+      expect(r.status(), await r.text()).toBe(200);
+      const approveUrl = ((await r.json()) as { approveUrl: string }).approveUrl;
+      expect(approveUrl.startsWith(`${base}/`), approveUrl).toBe(true);
+      // The owner's browser: the cloud's link, Google's consent, back to the cloud (D94: it registers right after Google).
+      const start = await fetch(approveUrl, { redirect: "manual" });
+      expect(start.status).toBe(302);
+      const cookie = new RegExp(`${FLOW_COOKIE}=([^;]+)`).exec(start.headers.get("set-cookie") ?? "")?.[1];
+      expect(cookie, "the cloud set its flow cookie").toBeTruthy();
+      const claims = { sub: account.sub ?? String(100000000000000000000n + BigInt(parseInt(createHash("sha256").update(name).digest("hex").slice(0, 12), 16))), email: account.email ?? `${name}@example.test`, name };
+      const back = await fetch(`${base}/auth/google/callback?${new URLSearchParams(g.consent(start.headers.get("location")!, claims))}`, { headers: { cookie: `${FLOW_COOKIE}=${cookie}` } });
+      expect(back.status, await back.clone().text()).toBe(200);
+      // The instance polls the cloud, checks Google's token, claims the name; then its tunnel comes up at the relay.
+      await expect.poll(async () => {
+        const c = (await (await request.get("/api/cloud")).json()) as { registered?: boolean; nameState?: string; tunnel?: string };
+        return `${c.registered}/${c.nameState}/${c.tunnel}`;
+      }, { timeout: 30_000 }).toBe("true/active/ready");
+    },
+    async stop() {
+      relay.close();
+      await new Promise((r) => cloudHttp.close(r));
+      await new Promise((r) => certsHttp.close(r));
+      invites.close(); names.close(); registry.close(); store.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
