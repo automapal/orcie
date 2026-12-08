@@ -30,14 +30,14 @@ beforeEach(() => {
     audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
     isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
     host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
-    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); } },
   });
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.reply"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.reply"]);
   });
 
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {

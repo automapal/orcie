@@ -15,6 +15,8 @@ export interface GuestHooks {
   msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): void | Promise<void>;
   /** The host removed one agent (agentId) or this whole Orcie from the room. */
   ended(r: { peerId: string; org: string; roomId: string; agentId?: string }): void | Promise<void>;
+  /** The host shared the room with one more Orcie (step 33): the full list of the other orgs in it, in the host's words. */
+  orgs(r: { peerId: string; org: string; roomId: string; orgs: readonly string[] }): void | Promise<void>;
 }
 
 export interface RoomLinkDeps {
@@ -34,6 +36,7 @@ export interface RoomLinkDeps {
 
 export interface RoomLink {
   readonly receiver: RoomReceiver;
+  sendOrgs(peerId: string, r: { roomId: string; orgs: readonly string[] }): boolean;
   sendInvite(peerId: string, r: { roomId: string; roomName: string; orgs: readonly string[] }): boolean;
   sendAgents(peerId: string, roomId: string, r: { add?: readonly { agentId: string; displayName: string }[]; remove?: readonly string[] }): boolean;
   sendLeave(peerId: string, roomId: string, agentId?: string): boolean;
@@ -81,6 +84,11 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (d.isMirror(f.roomId, ctx.peerId)) return refuse(ctx, "room.invite", "already_known");
     await d.guest.invited({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomName: f.roomName, orgs: f.orgs });
   });
+  d.peers.register("room.orgs", async (ctx) => {
+    const got = take(ctx, "room.orgs"); if (!got) return;
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.orgs", "not_a_mirror");
+    await d.guest.orgs({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, orgs: got.frame.orgs });
+  });
   d.peers.register("room.msg", async (ctx) => {
     const got = take(ctx, "room.msg"); if (!got) return;
     const f = got.frame;
@@ -92,6 +100,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
 
   return {
     receiver,
+    sendOrgs: (peerId, r) => send(peerId, "room.orgs", { roomId: r.roomId, orgs: [...r.orgs] }),
     sendInvite: (peerId, r) => send(peerId, "room.invite", { roomId: r.roomId, roomName: r.roomName, orgs: [...r.orgs] }),
     sendAgents: (peerId, roomId, r) => send(peerId, "room.agents", { roomId, ...(r.add ? { add: [...r.add] } : {}), ...(r.remove ? { remove: [...r.remove] } : {}) }),
     sendLeave: (peerId, roomId, agentId) => send(peerId, "room.leave", { roomId, ...(agentId !== undefined ? { agentId } : {}) }),

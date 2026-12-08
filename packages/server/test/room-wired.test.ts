@@ -103,6 +103,33 @@ describe("C4 rooms over a real link", () => {
     expect(got.filter((g) => /joined the room|left the room/.test(g.text))).toEqual([]);
   });
 
+  it("a remote agent's reply is stored as a tainted peer line, wakes nobody, and only the owner's @mention of our agent clears it", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const shared = await room(a);
+    const agent = a.srv.store.agents()[0]!;
+    a.srv.roomsForTest!.share(shared, aToB);
+    b.srv.roomsForTest!.guest.isMirror = (roomId, peerId) => peerId === bToA && roomId === shared;
+    b.srv.roomsForTest!.guest.msg = () => undefined;
+    const link = b.srv.roomsForTest!.link();
+    link.sendAgents(bToA, shared, { add: [{ agentId: "scout", displayName: "Scout" }] });
+    await until(async () => (await a.audit("room.agent_joined")).length === 1);
+    link.sendReply(bToA, { roomId: shared, agentId: "scout", text: "from beta", inReplyTo: 1 });
+    const msgs = async () => ((await a.get(`/api/conversations/${shared}/messages`)).messages ?? []) as any[];
+    await until(async () => (await msgs()).some((m) => m.text === "from beta"));
+    const line = (await msgs()).find((m) => m.text === "from beta");
+    expect(line).toMatchObject({ senderRole: "agent", senderName: "Scout", senderOrg: "Beta", tainted: true });
+    await new Promise((r) => setTimeout(r, 400));
+    // No wake: no agent of ours answered the remote line.
+    expect((await msgs()).filter((m) => m.senderRole === "agent" && m.senderName !== "Scout")).toEqual([]);
+    // A plain owner post does not clear a peer line for our agent; an @mention of it does.
+    expect(a.srv.roomsForTest!.tainting(shared, agent.id)).toEqual({ tainted: true, orgs: [aToB] });
+    await post(a, `/api/conversations/${shared}/messages`, { text: "thanks all", clientMessageId: "o1" });
+    expect(a.srv.roomsForTest!.tainting(shared, agent.id)).toEqual({ tainted: true, orgs: [aToB] });
+    await post(a, `/api/conversations/${shared}/messages`, { text: `@${agent.name} go on`, clientMessageId: "o2" });
+    await until(() => a.srv.roomsForTest!.tainting(shared, agent.id).tainted === false);
+  });
+
   it("the guest's first add is its acceptance: the share, made for 7 days, no longer lapses", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB, bToA } = await pair(a, b);
