@@ -229,7 +229,11 @@ describe("C1 on the instance", () => {
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
     const r = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "ann" }) });
-    expect(r.status).toBe(409); // not joined yet; D94: never 2fa_required
+    // D99: claiming needs a session that passed the second factor, before anything else is said.
+    expect([r.status, await r.json()]).toEqual([403, { error: "2fa_required" }]);
+    const o = await owner(false);
+    const r2 = await fetch(`${srv!.url}/api/cloud/name`, { method: "POST", headers: o.h(), body: JSON.stringify({ name: "ann" }) });
+    expect(r2.status).toBe(409); // passed, but not joined yet
   });
 });
 
@@ -372,6 +376,47 @@ describe("Connect with a name (the name is typed once)", () => {
     expect(srv!.testCloudNames!.lookup("ann")?.instanceId).toBe("inst_test");
   });
 
+  it("D99 claim route: a first name is active in the reply (no approve link), audited as name_claimed; a rename is pending with its link, then active once approved, with no second claim", async () => {
+    await boot();
+    const o = await owner(false);
+    expect((await connect(o, {})).status).toBe(200); // linked, no name
+    await until(async () => (await cloudState(o.cookie))["registered"] === true);
+    const s0 = (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).json()) as Record<string, unknown>;
+    expect(s0["cloud"]).toMatchObject({ linked: true, name: null });
+    expect((s0["cloud"] as Record<string, unknown>)["nameState"]).toBeUndefined();
+    const first = await claim(o, "ann");
+    expect([first.status, await first.json()]).toEqual([200, { name: { value: "ann", state: "active" } }]);
+    expect(audit().filter((l) => l.startsWith("access.sensitive"))).toEqual(["access.sensitive name_claimed name ann"]);
+    await until(() => relay!.tunnels().join() === "ann");
+    // A rename waits for the owner at the cloud: pending, with the link; the old name stays active meanwhile.
+    srv!.testCloudNames!.hold(true);
+    const re = await claim(o, "bea");
+    const rb = await re.json() as Record<string, unknown>;
+    expect(rb).toMatchObject({ name: { value: "bea", state: "pending" }, approveUrl: expect.any(String) });
+    const s1 = (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).json()) as Record<string, unknown>;
+    expect(s1["cloud"]).toMatchObject({ linked: true, nameState: "pending", name: `ann.${DOMAIN}` });
+    // The owner approves at the cloud: the poll picks it up, the name turns active and the tunnel moves, with no new claim.
+    srv!.testCloudNames!.hold(false);
+    await until(() => relay!.tunnels().join() === "bea", 10_000);
+    expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed bea", "cloud.name_claimed ann"]);
+    expect(audit()).toContain("cloud.name_active ann -> bea");
+  });
+
+  it("D99 repair: a name another instance holds now is refused on start, not kept active; the tunnel stays down and nothing is claimed", async () => {
+    const keep = newInProcessCloudKeep();
+    await boot(false, keep);
+    const o = await owner(); // the session is kept in the data folder across the restart
+    await srv!.stop(); srv = undefined;
+    const cs = openSqliteCloud(dir); cs.setNameState({ active: "ann" }); cs.close();
+    keep.names.set("inst_other", { name: "ann", revoked: false }); // someone else claimed it meanwhile
+    await boot(true, keep);
+    await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
+    expect(await cloudState(o.cookie)).toMatchObject({ nameState: "refused", nameError: "name_taken" });
+    expect((await cloudState(o.cookie))["address"]).toBeUndefined();
+    expect(relay!.tunnels()).toEqual([]);
+    expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
+  });
+
   it("D99 repair: an Orcie left holding a name the cloud doesn't know claims it once on start; a later start doesn't claim again", async () => {
     const keep = newInProcessCloudKeep();
     await boot(false, keep);
@@ -412,7 +457,7 @@ describe("Connect with a name (the name is typed once)", () => {
     await until(async () => (await cloudState(o.cookie))["nameState"] === "pending");
     const first = (await cloudState(o.cookie))["nameApproveUrl"];
     const again = await claim(o, "ann");
-    expect([again.status, await again.json()]).toEqual([200, { approveUrl: first }]);
+    expect([again.status, await again.json()]).toEqual([200, { name: { value: "ann", state: "pending" }, approveUrl: first }]);
     expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed ann"]);
     // another name is a new claim, as before
     expect((await claim(o, "bea")).status).toBe(200);

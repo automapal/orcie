@@ -23,9 +23,12 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & 
   readonly owner?: { readonly email: string };
   /**
    * D94, owner's session only: the cloud connection. `name` is the full `<name>.user.orcie.automapal.com` while this Orcie holds
-   * a name, else null; `email` is the Google account it was connected with, if known.
+   * a name the cloud approved, else null; `email` is the Google account it was connected with, if known.
+   * D99: `linked` once this Orcie has an approved registration at the cloud (link first, then name); `account` is that Google
+   * account (the web masks it); `nameState` is the claim as the cloud answered it: `active` (the only state with an address),
+   * `pending` (waiting for the owner on the cloud's approve page, a rename) or `refused`; absent when there is no claim.
    */
-  readonly cloud?: { readonly name: string | null; readonly email: string | null };
+  readonly cloud?: { readonly name: string | null; readonly email: string | null; readonly linked?: boolean; readonly account?: string; readonly nameState?: "active" | "pending" | "refused" };
 };
 
 /** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */

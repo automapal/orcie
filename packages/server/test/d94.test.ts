@@ -73,9 +73,12 @@ describe("D94: the owner's code is asked once, at sign-in; nothing after it", ()
     expect(r.status).toBe(200);
   });
 
-  it("no route on this server answers 2fa_required except the sign-in step itself", () => {
+  it("no route on this server answers 2fa_required except the sign-in step itself and D99's name claim", () => {
     const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
-    expect(src.match(/2fa_required/g)?.length).toBe(2); // the public listener's and the local listener's sign-in step
+    // The public listener's and the local listener's sign-in step, and D99's claim route (lead: the claim and unlink routes
+    // need a session that passed the second factor).
+    expect(src.match(/2fa_required/g)?.length).toBe(3);
+    expect(src).toMatch(/case "POST \/api\/cloud\/name": \{\n\s+\/\/ D99[^\n]*\n\s+if \(!session!\.passed\) \{ req\.resume\(\); return send\(res, 403, \{ error: "2fa_required" \}\); \}/);
     expect(src).not.toMatch(/browserTwoFactorOk|reauth_required/);
   });
 });
@@ -87,7 +90,7 @@ describe("D94: GET /api/session says who is signed in; the owner also sees the o
     const b = await json(await call(o, "GET", "/api/session"));
     expect(b["me"]).toEqual({ email: "owner@example.com", role: "owner" });
     expect(b["owner"]).toEqual({ email: "owner@example.com" });
-    expect(b["cloud"]).toEqual({ name: null, email: null });
+    expect(b["cloud"]).toEqual({ name: null, email: null, linked: false });
   });
 
   it("a member and a viewer get only their own address: no owner or cloud key, no other address anywhere", async () => {
@@ -110,7 +113,7 @@ describe("D94: GET /api/session says who is signed in; the owner also sees the o
     const b = await json(await call(await login({ as: "owner" }), "GET", "/api/session"));
     expect(b["me"]).toBeUndefined();
     expect(b["owner"]).toBeUndefined();
-    expect(b["cloud"]).toEqual({ name: null, email: null });
+    expect(b["cloud"]).toEqual({ name: null, email: null, linked: false });
   });
 });
 
@@ -203,7 +206,7 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(after["approveUrl"]).toBeUndefined();
     const s = await json(await call(w.owner, "GET", "/api/session"));
     expect(s["owner"]).toEqual({ email: "owner@example.com" });
-    expect(s["cloud"]).toEqual({ name: "alice.user.orcie.automapal.com", email: "owner@example.com" });
+    expect(s["cloud"]).toEqual({ name: "alice.user.orcie.automapal.com", email: "owner@example.com", linked: true, account: "owner@example.com", nameState: "active" });
     expect((await w.audits()).filter((e) => e.kind === "owner.linked")).toEqual([expect.objectContaining({ detail: "owner@example.com" })]);
     expect(w.names.lookup("alice")?.instanceId).toBe("inst_test");
   });
