@@ -19,7 +19,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onNeedTwoFactor, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { account?: AccountView; api: Api; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onNeedTwoFactor?: (() => void) | undefined; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
+export function SettingsPage({ account = {}, api, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords }: { account?: AccountView; api: Api; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -84,14 +84,14 @@ export function SettingsPage({ account = {}, api, vm = false, version, onSignedO
         : google
           ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
           : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link on the computer running Orcie: run <code>orcie signin</code> in Terminal (installed with Homebrew), or <code>./orcie signin</code> in the Orcie folder.<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>Go to Automapal cloud</button></p>}
-      <ProvidersSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
+      <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
       <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
       {onOpenPasswords ? <>
         <h2>Passwords</h2>
         <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
-      {vm ? <VmSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} /> : null}
-      <CloudSection api={api} onSignedOut={onSignedOut} onNeedTwoFactor={onNeedTwoFactor} />
+      {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
+      <CloudSection api={api} onSignedOut={onSignedOut} />
       <PairingSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>

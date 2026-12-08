@@ -52,15 +52,13 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
   });
 
-  it("turns refusals into words, and offers two-step set-up when that's what's missing", async () => {
-    const need = vi.fn();
+  it("D94: a stray 2fa_required on Connect is not worded as a two-step prompt", async () => {
     const api = fake([{ offered: true, registered: false, signInReady: false }], async () => { throw new ApiError(403, "2fa_required"); });
-    render(<CloudSection api={api} onSignedOut={() => undefined} onNeedTwoFactor={need} pollMs={0} />);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
     await typeName();
     fireEvent.click(await screen.findByTestId("cloud-connect"));
-    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("Turn on two-step sign-in first");
-    fireEvent.click(screen.getByTestId("cloud-2fa"));
-    expect(need).toHaveBeenCalled();
+    expect((await screen.findByTestId("cloud-error")).textContent).not.toMatch(/two-step/i);
+    expect(screen.queryByTestId("cloud-2fa")).toBeNull();
   });
 
   it("Connect asks for the name first: off until it looks right, the early check in words, the address previewed, and the name sent along", async () => {
@@ -205,16 +203,14 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     expect(note).toHaveTextContent("your address no longer reaches it");
     expect(note).toHaveTextContent("clock is more than 5 minutes off");
   });
-  it("without two-step sign-in it says so and offers to set it up; Connect while the cloud is still being told explains the wait", async () => {
+  it("D94: Unlink refused with a stray 2fa_required isn't a two-step prompt; Connect while the cloud is still being told explains the wait", async () => {
     const { ApiError } = await import("../src/api");
     const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) };
-    const setUp = vi.fn();
-    const { unmount } = render(<CloudSection api={api} onSignedOut={() => undefined} onNeedTwoFactor={setUp} pollMs={0} />);
+    const { unmount } = render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
     fireEvent.click(await screen.findByTestId("cloud-disconnect"));
     fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
-    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("Turn on two-step sign-in first");
-    fireEvent.click(screen.getByTestId("cloud-2fa"));
-    expect(setUp).toHaveBeenCalled();
+    expect((await screen.findByTestId("cloud-error")).textContent).not.toMatch(/two-step/i);
+    expect(screen.queryByTestId("cloud-2fa")).toBeNull();
     unmount();
     const api2 = fake([{ ...OFF, disconnectPending: true, disconnectReason: "cloud_not_updated" }], async () => { throw new ApiError(409, "disconnect_pending"); });
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);

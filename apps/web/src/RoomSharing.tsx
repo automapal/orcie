@@ -9,8 +9,7 @@ const SHARE_REFUSAL: Readonly<Record<string, string>> = {
   archived: "This room is archived, so it can't be shared.",
   peer_unreachable: "That Orcie can't be reached right now. Nothing was changed.",
 };
-const shareErrorText = (e: unknown) => (e instanceof ApiError && e.code === "2fa_required" ? "Set up two-factor sign-in first, then try again."
-  : e instanceof ApiError && e.status === 409 && e.code && SHARE_REFUSAL[e.code]) || roomErrorText(e);
+const shareErrorText = (e: unknown) => (e instanceof ApiError && e.status === 409 && e.code && SHARE_REFUSAL[e.code]) || roomErrorText(e);
 
 /** An Orcie this room is shared with, and its agents in the room (C4, owner view only). */
 export interface SharedOrg { readonly peerId: string; readonly org: string }

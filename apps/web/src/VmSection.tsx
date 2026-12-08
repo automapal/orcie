@@ -30,8 +30,6 @@ export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): s
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
-    // The server sends 2fa_required everywhere (QA); the older contract spelling is kept until the contract changes with it.
-    if (e.code === "2fa_required" || e.code === "twofa_required") return "Turn on two-step sign-in to resize the VM.";
     if (e.code === "no_change") return "The VM already has this size. The page has been refreshed.";
     if (e.code === "busy") return "A resize is already running. Wait for it to finish.";
     if (e.code === "not_resizable") return "Orcie can only resize a Colima VM. Resize this one in your Docker app.";
@@ -67,8 +65,8 @@ function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { labe
   );
 }
 
-export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_MS, slowMs = VM_SLOW_MS }: {
-  api: Pick<Api, "vmStatus" | "vmResize">; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number; slowMs?: number;
+export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_SLOW_MS }: {
+  api: Pick<Api, "vmStatus" | "vmResize">; onSignedOut: () => void; pollMs?: number; slowMs?: number;
 }) {
   const [s, setS] = useState<VmStatus | undefined>(undefined);
   // The owner's pick, tied to the VM size it was made from: a new size (after a resize) starts the steppers over, without an
@@ -154,10 +152,7 @@ export function VmSection({ api, onSignedOut, onNeedTwoFactor, pollMs = VM_POLL_
           : "Restarting the Docker VM. Agents pause until it's back; this page updates by itself."}</p>
       ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">The last resize didn't finish{s.reason ? `: ${s.reason}` : ""}.</p> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vm-note">{note.text}</p> : null}
-      {!d ? (
-        <p data-testid="vm-2fa">Turn on two-step sign-in to see the full sizes and to resize.{onNeedTwoFactor
-          ? <> <button type="button" className="link" data-testid="vm-2fa-setup" onClick={onNeedTwoFactor}>Set up two-step sign-in</button></> : null}</p>
-      ) : (
+      {!d ? null : (
         <>
           <dl className="vm-facts" data-testid="vm-facts">
             <dt>This Mac</dt><dd>{d.host.cpus} CPUs, {gib(d.host.memGiB)} memory</dd>

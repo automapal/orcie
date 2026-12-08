@@ -23,17 +23,14 @@ function fake(states: VmStatus[], resize: () => Promise<{ restartAt: string; als
 }
 
 describe("VmSection (D75)", () => {
-  it("without two-step sign-in: the low-disk warning and the free disk show, sizes and Resize don't", async () => {
-    const onNeed = vi.fn();
+  it("without sizes from the server: the low-disk warning and the free disk show, sizes and Resize don't, and nothing asks for two-step sign-in (D94)", async () => {
     const { detail: _d, ...noDetail } = ok({ warnings: ["low_disk"], diskFreeGiB: 9.5 });
-    render(<VmSection api={fake([noDetail])} onSignedOut={() => undefined} onNeedTwoFactor={onNeed} pollMs={0} />);
+    render(<VmSection api={fake([noDetail])} onSignedOut={() => undefined} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("vm-warning-low-disk").textContent).toContain("9.5 GB free"));
     expect(screen.getByTestId("vm-section").textContent).toContain("9.5 GB of disk free");
-    expect(screen.getByTestId("vm-2fa").textContent).toContain("Turn on two-step sign-in to see the full sizes and to resize");
+    expect(screen.getByTestId("vm-section").textContent).not.toMatch(/two-step/i);
     expect(screen.queryByTestId("vm-facts")).toBeNull();
     expect(screen.queryByTestId("vm-resize")).toBeNull();
-    fireEvent.click(screen.getByTestId("vm-2fa-setup"));
-    expect(onNeed).toHaveBeenCalled();
   });
 
   it("steppers are whole numbers capped at the recommended maximum, and the disk can't go below its size", async () => {
@@ -134,17 +131,15 @@ describe("VmSection (D75)", () => {
     expect(screen.queryByTestId("vm-confirm")).toBeNull();
   });
 
-  it("2fa_required (what the server sends) says to turn on two-step sign-in, not a generic error (QA)", async () => {
-    for (const code of ["2fa_required", "twofa_required"]) {
-      const api = fake([ok()], async () => { throw new ApiError(403, code); });
-      const { unmount } = render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-      await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
-      fireEvent.click(screen.getByTestId("vm-cpus-more"));
-      fireEvent.click(screen.getByTestId("vm-resize"));
-      fireEvent.click(screen.getByTestId("vm-resize-now"));
-      await waitFor(() => expect(screen.getByTestId("vm-note").textContent).toBe("Turn on two-step sign-in to resize the VM."));
-      unmount();
-    }
+  it("D94: a stray 2fa_required on resize is not worded as a two-step prompt", async () => {
+    const api = fake([ok()], async () => { throw new ApiError(403, "2fa_required"); });
+    render(<VmSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    await waitFor(() => expect(screen.getByTestId("vm-resize")).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId("vm-cpus-more"));
+    fireEvent.click(screen.getByTestId("vm-resize"));
+    fireEvent.click(screen.getByTestId("vm-resize-now"));
+    await waitFor(() => expect(screen.getByTestId("vm-note")).toBeInTheDocument());
+    expect(screen.getByTestId("vm-note").textContent).not.toMatch(/two-step|two-factor/i);
   });
 
   it("a refused resize says why in plain words and doesn't start following", async () => {

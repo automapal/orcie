@@ -787,12 +787,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     window.history.pushState({}, "", formatLocation({ kind: "passwords" }));
     setLocation({ kind: "passwords" });
   }
-  // A vault write needs two-step sign-in: set it up in the app, then come back to the Passwords page.
-  const vaultNeedsTwoFactor = onTwoFactorDone && twoFactor && !twoFactor.enrolled ? () => {
-    setPanel("none");
-    window.history.pushState({}, "", `${formatLocation({ kind: "twofa" })}?then=passwords`);
-    setLocation({ kind: "twofa" });
-  } : undefined;
   const auditOpen = location.kind === "audit";
   const needsOpen = location.kind === "needs";
   function openNeeds() {
@@ -930,12 +924,6 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     </p>
   );
   const reloadClaude = () => { void api.providers().then(takeProviders).catch(() => undefined); };
-  // The server refuses a provider's sign-in until two-step sign-in is on: set it up in the app, then come back to the card.
-  const claudeNeedsTwoFactor = onTwoFactorDone && twoFactor && !twoFactor.enrolled ? () => {
-    setPanel("none");
-    window.history.pushState({}, "", `${formatLocation({ kind: "twofa" })}?then=claude`);
-    setLocation({ kind: "twofa" });
-  } : undefined;
   return (
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionHere}>
@@ -997,8 +985,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
-          onNeedTwoFactor={claudeNeedsTwoFactor} onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
-        {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")} onNeedTwoFactor={vaultNeedsTwoFactor}
+          onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
+        {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label="Not found">
@@ -1040,7 +1028,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
-              twoFactorOk /* D94: no second-factor gate after sign-in */ onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
+              onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

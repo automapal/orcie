@@ -73,18 +73,13 @@ describe("Claude token card", () => {
       expect(await screen.findByTestId("claude-signin-error")).toHaveTextContent(text);
       expect(field().value).toBe("");
     });
-  it("on 2fa_required offers two-step set-up, or says to sign in again when it is already on", async () => {
-    const onNeed = vi.fn();
-    const { unmount } = render(<ClaudeTokenSignIn api={cardApi(async () => { throw new ApiError(403, "2fa_required"); })} onSignedIn={() => undefined} onSignedOut={() => undefined} onNeedTwoFactor={onNeed} startOpen />);
-    fireEvent.change(field(), { target: { value: TOKEN } });
-    fireEvent.click(screen.getByTestId("claude-token-save"));
-    fireEvent.click(await screen.findByTestId("claude-signin-2fa-setup"));
-    expect(onNeed).toHaveBeenCalled();
-    unmount();
+  it("D94: a stray 2fa_required is a plain refusal, never a two-step prompt", async () => {
     render(<ClaudeTokenSignIn api={cardApi(async () => { throw new ApiError(403, "2fa_required"); })} onSignedIn={() => undefined} onSignedOut={() => undefined} startOpen />);
     fireEvent.change(field(), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("claude-token-save"));
-    expect(await screen.findByTestId("claude-signin-2fa")).toHaveTextContent("Sign out, sign in again");
+    expect(await screen.findByTestId("claude-signin-error")).toBeInTheDocument();
+    expect(screen.queryByTestId("claude-signin-2fa")).toBeNull();
+    expect(screen.getByTestId("claude-signin-card").textContent).not.toMatch(/two-step/i);
   });
 });
 

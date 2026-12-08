@@ -10,7 +10,6 @@ import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "2fa_required") return "Turn on two-step sign-in first: connecting to the cloud lets you sign in from anywhere, so it needs it.";
     if (e.code === "cloud_unreachable") return "The Automapal cloud can't be reached right now. Try again in a minute.";
     if (e.code === "already_registered") return "This Orcie is already connected.";
     if (e.code === "disconnect_pending") return "Orcie is still telling the cloud about the last disconnect. Try again in a minute.";
@@ -35,7 +34,6 @@ export function nameRefusal(code: string | undefined): string {
     case "cloud_unreachable": return "The Automapal cloud can't be reached right now. Try again in a minute.";
     case "public_fixed": return "This Orcie has a fixed public address, so it doesn't use a cloud name.";
     case "not_registered": return "Connect this Orcie to the Automapal cloud first.";
-    case "2fa_required": return "Turn on two-step sign-in first.";
     default: return "The cloud refused that name. Try another.";
   }
 }
@@ -111,10 +109,10 @@ function tunnelText(s: CloudStatus): string {
   return "Not reachable yet.";
 }
 
-export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; onNeedTwoFactor?: (() => void) | undefined; pollMs?: number }) {
+export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number }) {
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ text: string; twoFactor: boolean } | undefined>(undefined);
+  const [error, setError] = useState<{ text: string } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
   const [name, setName] = useState("");
@@ -126,7 +124,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
   const fail = useCallback((e: unknown, forName = false) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const code = e instanceof ApiError ? e.code : undefined;
-    setError({ text: forName && code !== "2fa_required" ? nameRefusal(code) : refusal(e), twoFactor: code === "2fa_required" });
+    setError({ text: forName ? nameRefusal(code) : refusal(e) });
   }, [onSignedOut]);
   const load = useCallback(async () => { try { setS(await api.cloudStatus()); } catch (e) { fail(e); } }, [api, fail]);
   useEffect(() => { void load(); }, [load]);
@@ -236,8 +234,7 @@ export function CloudSection({ api, onSignedOut, onNeedTwoFactor, pollMs = 3000 
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>
         </>
       )}
-      {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}{error.twoFactor && onNeedTwoFactor
-        ? <> <button type="button" className="link" data-testid="cloud-2fa" onClick={onNeedTwoFactor}>Set up two-step sign-in</button></> : null}</p> : null}
+      {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}
     </div>
   );
 }

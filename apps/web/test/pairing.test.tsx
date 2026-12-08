@@ -71,12 +71,12 @@ describe("pairing api (C2)", () => {
 
 describe("pairing texts", () => {
   it("writes its own text for every refusal", () => {
-    for (const code of ["bad_code", "code_expired", "code_spoiled", "already_paired", "peer_refused", "peer_closed", "peer_unreachable", "too_many", "fingerprint_mismatch", "no_listener", "2fa_required"]) {
+    for (const code of ["bad_code", "code_expired", "code_spoiled", "already_paired", "peer_refused", "peer_closed", "peer_unreachable", "too_many", "fingerprint_mismatch", "no_listener"]) {
       const t = pairingErrorText(new ApiError(400, code));
       expect(t).not.toBe("That didn't work. Try again.");
       expect(t).not.toContain(code);
     }
-    expect(pairingErrorText(new ApiError(403, "2fa_required"))).toContain("two-step sign-in");
+    expect(pairingErrorText(new ApiError(403, "2fa_required"))).not.toContain("two-step sign-in"); // D94
   });
   it("checks a pasted code before anything is sent", () => {
     expect(pasteProblem("")).toContain("Paste");

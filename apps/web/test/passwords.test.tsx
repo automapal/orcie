@@ -176,14 +176,14 @@ describe("Passwords page", () => {
     await waitFor(() => expect(screen.queryByTestId("vault-entry-github")).toBeNull());
     expect(api.vaultRemove).toHaveBeenCalledWith(e.id);
   });
-  it("a write without two-step sign-in offers to turn it on", async () => {
-    const onNeedTwoFactor = vi.fn();
+  it("D94: a stray 2fa_required on a write is a plain refusal, never a two-step prompt", async () => {
     const api = fakeApi([entry("github")], { vaultRemove: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) });
-    page(api, { onNeedTwoFactor });
+    page(api);
     fireEvent.click(await screen.findByTestId("vault-remove-github"));
     fireEvent.click(screen.getByTestId("vault-remove-confirm-github"));
-    fireEvent.click(await screen.findByTestId("vault-2fa-setup"));
-    expect(onNeedTwoFactor).toHaveBeenCalled();
+    expect(await screen.findByTestId("vault-note")).toBeInTheDocument();
+    expect(screen.getByTestId("passwords-page").textContent).not.toMatch(/two-step|two-factor/i);
+    expect(screen.queryByTestId("vault-2fa")).toBeNull();
   });
   it("shows a vault that can't open as such, without the server's words", async () => {
     page(fakeApi([], { vaultList: vi.fn(async () => { throw new ApiError(503, "vault_unavailable"); }) }));
