@@ -1,11 +1,13 @@
 // C4 guest turns (D101, Dec 9): two real instances over a real pairing. The host's room.msg names the guest's added agent; the guest runs
 // that agent's turn in the mirror under the guest gate (no tools, tainted, no session kept) and sends its answer back as a room.reply.
 // Nothing else from a mirror is ever sent, and nothing stored in a mirror wakes anyone on the guest by itself.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteTurns } from "../src/adapters/sqlite-turns.js";
 import { ownerSession } from "./browser-auth.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
@@ -21,7 +23,7 @@ async function instance(name: string) {
   const ctl = (path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const ctlGet = (path: string) => fetch(`${srv.url}${path}`, { headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` } });
   const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
-  return { srv, call, get, ctl, ctlGet, audit };
+  return { srv, dir, call, get, ctl, ctlGet, audit };
 }
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
@@ -135,6 +137,64 @@ describe("C4 guest turns", () => {
     // C's agent runs once per line the host itself started (its owner's and its own agent's), never for another guest's answer.
     const hostLines = lines.filter((m) => m.senderOrg === "Alpha").length;
     expect((await turnsOf(c)).length).toBe(hostLines);
+  });
+
+  /** After one answered host line, a second host line that names nobody: shown in the mirror, unseen by B's agent, no wake for it. */
+  async function unseenHostLine() {
+    const r = await sharedRoom();
+    const { a, b, rid, mirror } = r;
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "first", clientMessageId: "m5" })).status).toBeLessThan(300);
+    await until(async () => (await b.audit("room.reply_sent")).length >= 1);
+    for (let i = 0; i < 3; i++) { await a.srv.idle(); await b.srv.idle(); await new Promise((x) => setTimeout(x, 100)); }
+    const peerId = ((await b.get("/api/peers")).peers as any[])[0].id as string;
+    await b.srv.roomsForTest!.guest.msg({ peerId, org: "Alpha", roomId: rid, roomSeq: 900, sender: { org: "Alpha", displayName: "Ann", kind: "person" }, text: "nobody was asked", wake: [] });
+    const line = (await msgs(b, mirror.id)).find((m) => m.text === "nobody was asked");
+    expect(line).toBeDefined();
+    return { ...r, lineSeq: line.seq as number, sent0: (await b.audit("room.reply_sent")).length };
+  }
+  const askedAbout = async (x: I) => (await turnsOf(x)).filter((t) => t.prompt.includes("nobody was asked"));
+  const settle = async (x: I) => { for (let i = 0; i < 3; i++) { await x.srv.idle(); await new Promise((r) => setTimeout(r, 100)); } };
+
+  it("only the host wakes a mirror: resuming the instance after a pause (resumeAll) starts no turn there and sends no room.reply", async () => {
+    const { b, sent0 } = await unseenHostLine();
+    expect((await b.call("POST", "/api/pause", {})).status).toBe(200);
+    expect((await b.call("POST", "/api/resume", {})).status).toBe(200);
+    await settle(b);
+    expect(await askedAbout(b)).toEqual([]);
+    expect((await b.audit("room.reply_sent")).length).toBe(sent0);
+  });
+
+  it("only the host wakes a mirror: a lay-off that rolls back (release) starts no turn there and sends no room.reply", async () => {
+    const { b, bAgent, sent0 } = await unseenHostLine();
+    writeFileSync(join(b.dir, "archives"), "not a folder"); // the archive cannot be written, so the lay-off stops and releases the agent
+    const r = await b.call("POST", `/api/agents/${bAgent.id}/layoff`, { confirm: bAgent.name, archive: true });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(((await b.get("/api/agents")).agents as any[]).some((x) => x.id === bAgent.id)).toBe(true);
+    await settle(b);
+    expect(await askedAbout(b)).toEqual([]);
+    expect((await b.audit("room.reply_sent")).length).toBe(sent0);
+  });
+
+  it("only the host wakes a mirror: a mirror turn left by a restart (recover) is ended, not retried, and sends no room.reply", async () => {
+    const { b, bAgent, mirror, lineSeq, sent0 } = await unseenHostLine();
+    servers.splice(servers.indexOf(b.srv), 1); await b.srv.stop();
+    const t = openSqliteTurns(b.dir, "default");
+    try { t.begin({ turnKey: "left-in-mirror", agentId: bAgent.id, conversationId: mirror.id, upto: lineSeq, attempt: 1, tainted: true, startedAt: new Date().toISOString(), chargedTokens: 0, chargedActions: 0 }); } finally { t.close(); }
+    // Restarted with the service token only: the owner's 2FA is already enrolled in this folder.
+    const srv2 = await startServer({ port: 0, dataDir: b.dir, testLogin: true, instanceName: "Beta", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+    servers.push(srv2);
+    await settle({ srv: srv2 } as I);
+    const tok = readFileSync(join(b.dir, "service-token"), "utf8").trim();
+    const turns2 = (await j(await fetch(`${srv2.url}/api/test/turns`, { headers: { authorization: `Bearer ${tok}` } }))).turns as any[];
+    expect(turns2).toEqual([]);
+    const db = new DatabaseSync(join(b.dir, "orcie.db"));
+    try {
+      const kinds = (db.prepare("SELECT kind FROM audit").all() as Array<{ kind: string }>).map((r) => r.kind);
+      expect(kinds.filter((k) => k === "turn.retry")).toEqual([]);
+      expect(kinds.filter((k) => k === "room.reply_sent")).toHaveLength(sent0); // only the answers sent before the restart
+    } finally { db.close(); }
+    const left = openSqliteTurns(b.dir, "default");
+    try { expect(left.leftover()).toEqual([]); } finally { left.close(); }
   });
 
   it("only the host wakes a mirror: a resume with unseen host lines there starts no turn and sends no room.reply (QA on dea83fdb)", async () => {
