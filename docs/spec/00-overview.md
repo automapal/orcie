@@ -68,6 +68,7 @@ database, non-subscription AI providers. These are listed as later phases in 09.
 ## 7. Decisions fixed for v1 (from review)
 - **AI tool:** provider-agnostic behind an adapter. Setup needs at least one provider; each agent names its provider and model. v1 ships the adapter for Anthropic's Claude command-line tool with subscription login; further subscription providers are added as adapters without changes to conversations, routing or memory. Model identifiers are validated strings.
 - **Connected agents:** a connector interface ships in v1; individual third-party connectors are added one by one (07.5b).
+- **Public address through the Automapal cloud (D97):** "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not." Self-hosters who connect to the cloud see this in Settings and in `orcie status`. A cloudflared tunnel of your own (`orcie public`) doesn't go through our relay.
 - **Sign-in:** Google only in v1; a self-hoster registers their own OAuth client (documented). Other providers or passkeys later.
 - **Platforms:** the server and container agents run on macOS and Linux hosts; host-session agents need a terminal multiplexer and are optional. The stack (language, database, container runtime) is the implementers' choice.
 - **Clients:** the web app (installable, phone-friendly) is v1. The native iOS app is a later phase.
