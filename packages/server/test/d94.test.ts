@@ -149,3 +149,21 @@ describe("D94: Google's account chooser and the return path", () => {
     expect(await signIn("/\\evil.example")).toBe("/");
   });
 });
+
+describe("D94: GET /api/connect/name, the Connect screen's inline check", () => {
+  it("free, taken, reserved and invalid; only the owner; 30 a minute per session", async () => {
+    await boot("owner@example.com");
+    const o = await login({ as: "owner" });
+    const ask = async (s: S, name: string) => { const r = await call(s, "GET", `/api/connect/name?name=${encodeURIComponent(name)}`); return [r.status, r.status === 404 ? undefined : await json(r)]; };
+    expect(await ask(o, "freebird")).toEqual([200, { name: "freebird", available: true }]);
+    srv!.testCloudNames!.take("takenone");
+    expect(await ask(o, "takenone")).toEqual([200, { name: "takenone", available: false, reason: "taken" }]);
+    expect(await ask(o, "admin")).toEqual([200, { name: "admin", available: false, reason: "reserved" }]);
+    expect(await ask(o, "No_Way")).toEqual([200, { name: "No_Way", available: false, reason: "invalid" }]);
+    const mia = await person(o, "mia@example.com", "member");
+    expect((await ask(mia, "freebird"))[0]).toBe(404);
+    for (let i = 0; i < 26; i++) expect((await ask(o, `name${i}x`))[0]).toBe(200);
+    expect((await ask(o, "onemore"))[0]).toBe(429);
+    expect((await ask(await login({ as: "owner" }), "onemore"))[0]).toBe(200); // per session
+  });
+});

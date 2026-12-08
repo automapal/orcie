@@ -200,6 +200,14 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const r = nm.complete(comp[1]!, raw, req.headers["orcie-instance-signature"]);
         return json(res, r.status, r.body);
       }
+      // D94: is a name free? Public, no signature, the general per-address limit; the answer says only taken, held, reserved or
+      // invalid. `key` (the asking instance's public key, optional) makes its own name count as free.
+      if (nm && path === "/api/v1/name-check") {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const name = url.searchParams.get("name") ?? "", key = url.searchParams.get("key") ?? undefined;
+        if (name.length > 64 || (key !== undefined && !/^[A-Za-z0-9_-]{43}$/.test(key))) return json(res, 400, { error: "malformed" });
+        return json(res, 200, { name, ...nm.availability(name, key) });
+      }
       const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       if (nm && look) {
         if (m !== "GET") return json(res, 405, { error: "method" });

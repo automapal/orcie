@@ -108,6 +108,15 @@ export function createInProcessCloud(nowS: () => number) {
       nonces.add(b["nonce"]);
       return b;
     };
+    // D94: the Connect screen's check, answered as the cloud does (taken, reserved or invalid; this instance's own name is free).
+    if (u.pathname === "/api/v1/name-check" && (init?.method ?? "GET") === "GET") {
+      const name = u.searchParams.get("name") ?? "", key = u.searchParams.get("key") ?? "";
+      const c = checkName(name);
+      if (c !== "ok") return Response.json({ name, available: false, reason: c === "name_reserved" ? "reserved" : "invalid" });
+      const owner = [...names].find(([, v]) => v.name === name);
+      if (owner && instances.get(owner[0]) !== key) return Response.json({ name, available: false, reason: "taken" });
+      return Response.json({ name, available: true });
+    }
     if (u.pathname === "/api/v1/names" && init?.method === "POST") {
       const b = signedBody();
       if (!b) return new Response("", { status: 404 });

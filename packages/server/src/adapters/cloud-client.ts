@@ -37,6 +37,8 @@ export interface CloudSignIn {
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
   register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  /** D94: the Connect screen's inline check. Unsigned; sends this instance's public key so its own name counts as free. */
+  nameAvailable(name: string): Promise<NameAvailability | undefined>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -49,6 +51,7 @@ export interface CloudSignIn {
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
 export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
+export type NameAvailability = { available: true } | { available: false; reason: "taken" | "held" | "reserved" | "invalid" };
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
 async function capped(r: Response): Promise<string | undefined> {
@@ -133,6 +136,20 @@ export function createCloudSignIn(o: {
   };
   const api: CloudSignIn = {
     instanceId: () => o.store.registration()?.instanceId,
+    async nameAvailable(name) {
+      const q = new URLSearchParams({ name, key: o.instancePublic.toString("base64url") });
+      try {
+        const r = await doFetch(`${base}/api/v1/name-check?${q}`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5_000) });
+        const text = await capped(r);
+        if (r.status !== 200 || !text) return undefined;
+        const j = JSON.parse(text) as Record<string, unknown>;
+        // Only an answer for exactly this name, in the known shape; anything else is "can't tell".
+        if (j["name"] !== name || typeof j["available"] !== "boolean") return undefined;
+        if (j["available"]) return { available: true };
+        const reason = j["reason"];
+        return reason === "taken" || reason === "held" || reason === "reserved" || reason === "invalid" ? { available: false, reason } : undefined;
+      } catch { return undefined; }
+    },
     available: () => api.instanceId() !== undefined && liveKeys(held(), o.nowS()).length > 0,
     authorizeUrl(p) {
       const q = new URLSearchParams({ instance: api.instanceId() ?? "", purpose: p.purpose, state: p.state, nonce: p.nonce, redirect_uri: p.redirectUri });

@@ -1912,6 +1912,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!r.ok) return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
           return send(res, 200, { approveUrl: r.approveUrl });
         }
+        case "GET /api/connect/name": {
+          // D94: the inline check on the Connect screen. The format is checked here first, so only a well-formed name goes out;
+          // the cloud says free, taken, held or reserved. 30 a minute per session; the page waits 300 ms after typing stops.
+          const name = url.searchParams.get("name") ?? "";
+          if (limited(`namecheck:${session!.key}`, 30, 60_000, true)) return send(res, 429, { error: "too many checks; wait a minute", code: "rate_limited" });
+          const local0 = checkName(name);
+          if (local0 !== "ok") return send(res, 200, { name, available: false, reason: local0 === "name_reserved" ? "reserved" : "invalid" });
+          if (!cloud) return send(res, 409, { error: "this Orcie can't connect to the Automapal cloud yet", code: "cloud_unavailable" });
+          const a = await cloud.nameAvailable(name);
+          if (!a) return send(res, 502, { error: "the cloud can't be reached; try again", code: "cloud_unreachable" });
+          return send(res, 200, { name, ...a });
+        }
         case "POST /api/cloud/register": {
           // The name typed on the Connect screen comes along and is claimed as soon as the owner has approved (it used to be dropped,
           // so Settings asked for it a second time). Optional: no body, or {}, registers without a name, as before.
