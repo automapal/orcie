@@ -1403,10 +1403,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const method = (req.method ?? "GET") as RoutePolicy["method"];
 
       // C1: the relay limits every public response without this mark (30 a minute per address, 256 KB, 50 MB a month) and strips
-      // it. Only the owner can sign in on the public address, and only past two-step sign-in does the session count.
+      // it. The mark goes on a signed-in session's responses: the owner's once past two-step sign-in, and an approved member's or
+      // viewer's (D78/D88: they sign in on the public address with Google alone). A pending person's session isn't marked.
       if (pub) {
         const s0 = sessionOf(req);
-        if (s0 && s0.person.role === "owner" && s0.passed) {
+        if (s0 && (s0.person.role === "owner" ? s0.passed : s0.person.state === "approved")) {
           res.setHeader("orcie-auth", "session");
           // A body from a session: an early 100 tells the relay (through the tunnel client) to let it past its 256 KB pre-answer limit.
           if (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) res.writeContinue();
