@@ -428,7 +428,7 @@ describe("Connect with a name (the name is typed once)", () => {
       const health = () => new Promise<number>((resolve) => {
         const u = new URL(srv!.publicListenUrl!);
         const r = request({ host: u.hostname, port: u.port, path: "/api/health", headers: { host: `ann.${DOMAIN}`, "orcie-client-ip": "192.0.2.1" } }, (res) => { res.resume(); resolve(res.statusCode!); });
-        r.on("error", () => resolve(0)); r.end();
+        r.on("error", () => resolve(0)); r.setTimeout(3000, () => { r.destroy(); resolve(-1); }); r.end();
       });
       expect(await health()).toBe(200); // the public address answers while the name is still believed to be ours
       await until(() => audit().some((l) => l.startsWith("cloud.name_lost")));
@@ -440,7 +440,7 @@ describe("Connect with a name (the name is typed once)", () => {
     expect((await cloudState(o.cookie))["address"]).toBeUndefined();
     expect(relay!.tunnels()).toEqual([]);
     expect(audit().some((l) => l.startsWith("cloud.name_claimed"))).toBe(false);
-  });
+  }, 30_000); // lead: a broken version fails fast instead of stalling the run
 
   it("D99 repair: an Orcie left holding a name the cloud doesn't know claims it once on start; a later start doesn't claim again", async () => {
     const keep = newInProcessCloudKeep();
