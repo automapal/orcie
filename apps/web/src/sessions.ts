@@ -7,7 +7,7 @@ export type Slot = "owner" | "member";
 export type HeldRole = "owner" | "member" | "viewer";
 export interface HeldSession { slot: Slot; name: string; role: HeldRole; current: boolean }
 
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g;
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const NAME_MAX = 80;
 
 function name(v: unknown): string | undefined {

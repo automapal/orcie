@@ -18,13 +18,13 @@ describe("D94 switcher: held sessions", () => {
       { slot: "member", name: "X", role: "owner", current: false },
       { slot: "guest", name: "X", role: "viewer", current: false },
       { slot: "member", name: "X", role: "admin", current: false },
-      { slot: "member", name: "​ ", role: "member", current: false },
+      { slot: "member", name: "\u200b ", role: "member", current: false },
     ] })).toEqual([]);
     expect(parseHeld(null)).toEqual([]);
     expect(parseHeld({ sessions: "x" })).toEqual([]);
   });
   it("strips hidden characters and caps a long name", () => {
-    const [s] = parseHeld({ sessions: [{ slot: "member", name: `A‮da${"x".repeat(200)}`, role: "member", current: false }] });
+    const [s] = parseHeld({ sessions: [{ slot: "member", name: `A\u202eda${"x".repeat(200)}`, role: "member", current: false }] });
     expect(s!.name.startsWith("Adax")).toBe(true);
     expect(s!.name.length).toBe(80);
   });
