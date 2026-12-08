@@ -148,6 +148,19 @@ describe("D98 invites: the receiver (Needs you)", () => {
     fireEvent.click(screen.getByTestId("invite-in-cancel"));
     await waitFor(() => expect(api.cancelInvite).toHaveBeenCalledWith("inv_1"));
   });
+  it("a 2fa_required on Accept or Invite leaves no refusal line (the two-step screen takes over)", async () => {
+    const { api } = fake([{ id: "inv_1", direction: "in", name: "ann", state: "code", code: "654 321" }], { send: async () => { throw new ApiError(403, "2fa_required"); } });
+    api.acceptInvite.mockRejectedValueOnce(new ApiError(403, "2fa_required"));
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("invite-accept"));
+    await waitFor(() => expect(api.acceptInvite).toHaveBeenCalled());
+    fireEvent.change(screen.getByTestId("invite-name"), { target: { value: "ann" } });
+    fireEvent.click(screen.getByTestId("invite-send"));
+    await waitFor(() => expect(api.sendInvite).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId("invite-send")).toBeEnabled());
+    expect(screen.queryByTestId("invite-error")).toBeNull();
+    expect(screen.queryByTestId("invite-form-error")).toBeNull();
+  });
   it("Accept on an ended invite says so", async () => {
     const { api } = fake([{ id: "inv_1", direction: "in", name: "ann", state: "code", code: "654 321" }]);
     api.acceptInvite.mockRejectedValueOnce(new ApiError(409, "invite_ended"));

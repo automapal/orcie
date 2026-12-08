@@ -23,6 +23,9 @@ export const INVITE_TEXT = {
   blocked: "You can't invite this name right now.",
 } as const;
 
+/** 403 `2fa_required` means "verify your two-step code": the app's two-step screen takes over, so no refusal line is left behind. */
+const twoStep = (e: unknown) => e instanceof ApiError && e.code === "2fa_required";
+
 export function inviteErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "invite_ended") return INVITE_TEXT.ended;
@@ -73,7 +76,7 @@ export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut
   async function act(f: () => Promise<void>) {
     setBusy(true); setError(undefined);
     try { await f(); onDone(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(inviteErrorText(e)); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
     finally { setBusy(false); }
   }
   return (
@@ -120,7 +123,7 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
   async function cancel() {
     setBusy(true); setError(undefined);
     try { await api.cancelInvite(invite.id); onDone(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(inviteErrorText(e)); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else if (!twoStep(e)) setError(inviteErrorText(e)); }
     finally { setBusy(false); }
   }
   const open = invite.state === "waiting" || invite.state === "code";
@@ -156,7 +159,7 @@ export function InviteSection({ api, publicAddress, pollMs = 5000, onPaired, onS
     if (checkName(n) !== "ok") { setError(inviteErrorText(new ApiError(400, "name_invalid"))); return; }
     setBusy(true);
     try { await api.sendInvite(n); setName(""); await load(); }
-    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else setError(inviteErrorText(err)); }
+    catch (err) { if (err instanceof SignedOutError) onSignedOut(); else if (!twoStep(err)) setError(inviteErrorText(err)); }
     finally { setBusy(false); }
   }
   const out = invites.filter((i): i is Extract<InviteView, { direction: "out" }> => i.direction === "out" && i.state !== "paired" && i.state !== "cancelled");
