@@ -172,7 +172,11 @@ describe("a tool call written as plain text is stripped, never stored (commander
     for (const body of ["_to_user\n\n\n_to_user", "<reply_to_user>_to_user</reply_to_user>", "<reply_to_user", "<a_b>", "<x:y>_ok_</x:y>", "_to_user <invoke>a</invoke> _to_user"]) {
       expect([body, texts(await run(`${init([])}; ${text(body)}; ${result}`, true))]).toEqual([body, [RESTRICTED_NO_TOOLS_REPLY]]);
     }
-    expect(readsAsProse("_to_user")).toBe(false); expect(readsAsProse("👍")).toBe(true); expect(readsAsProse("…")).toBe(false); expect(readsAsProse("Hello there")).toBe(true);
+    expect(readsAsProse("_to_user")).toBe(false); expect(readsAsProse("👍")).toBe(true); expect(readsAsProse("…")).toBe(true); expect(readsAsProse("Hello there")).toBe(true);
+  });
+  it("a reply of only 👍 or … is kept as written; only identifier fragments get the refusal line (lead, Dec 8)", async () => {
+    for (const body of ["👍", "…", "ok"]) expect(texts(await run(`${init([])}; ${text(body)}; ${result}`, true))).toEqual([body]);
+    expect(texts(await run(`${init([])}; ${text("<b>…</b>")}; ${result}`, true))).toEqual(["<b>…</b>"]);
   });
   it("does not touch a normal turn", async () => {
     expect(texts(await run(`${init(["Bash"])}; ${text("use <invoke> in docs")}`, false))).toEqual(["use <invoke> in docs"]);
