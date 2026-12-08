@@ -38,10 +38,11 @@ const mount = (api: Api, extra: Record<string, unknown> = {}) => {
 describe("unsentReason", () => {
   it.each([
     ["cannot_send", "hasn't let you post"], ["rate_limited", "Too many messages"], ["http_429", "Too many messages"],
-    ["member_budget", "Daily limit reached"], ["archived", "archived"], ["http_403", "can't post"],
+    ["archived", "archived"], ["http_403", "can't post"],
   ])("%s says why", (code, text) => { expect(unsentReason(code)).toContain(text); });
   it("an unknown or missing reason says nothing extra, and never shows server text", () => {
     expect(unsentReason(undefined)).toBe("");
+    expect(unsentReason("member_budget")).toBe(""); // the members' daily budget is gone (owner, Dec 8)
     expect(unsentReason("<b>x</b> from the server")).toBe("");
   });
 });
