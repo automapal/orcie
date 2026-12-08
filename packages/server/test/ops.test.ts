@@ -510,6 +510,30 @@ describe("D48: two installs on one machine never touch each other", () => {
     const a = namespaceFor("/x/one"), b = namespaceFor("/x/two");
     expect(a).toMatch(/^[0-9a-f]{12}$/); expect(a).not.toBe(b); expect(namespaceFor("/x/one")).toBe(a);
   });
+  it("a data folder behind a symlink gets the same namespace before and after it exists (macOS: /var -> /private/var)", () => {
+    const real = mkdtempSync(join(tmpdir(), "orcie-ns-real-")), links = mkdtempSync(join(tmpdir(), "orcie-ns-link-"));
+    try {
+      const link = join(links, "home");
+      symlinkSync(real, link);
+      const data = join(link, "orcie", "data");
+      const before = namespaceFor(data);
+      mkdirSync(data, { recursive: true });
+      expect(namespaceFor(data)).toBe(before);
+      expect(before).toBe(namespaceFor(join(real, "orcie", "data")));
+    } finally { rmSync(real, { recursive: true, force: true }); rmSync(links, { recursive: true, force: true }); }
+  });
+  it("setup on a data folder behind a symlink records the namespace a later read computes (main's red on the Mac)", async () => {
+    const links = mkdtempSync(join(tmpdir(), "orcie-ns-link-"));
+    try {
+      symlinkSync(root, join(links, "root"));
+      dataDir = join(links, "root", ".data"); // not made yet: setup makes it
+      const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
+      expect(await setup(w.deps)).toBe(0);
+      const ns = readSettings(w.deps)!.dockerNamespace;
+      expect(ns).toBe(namespaceFor(dataDir));
+      expect(ns).toBe(namespaceFor(join(root, ".data")));
+    } finally { rmSync(links, { recursive: true, force: true }); }
+  });
   it("setup records the namespace; up passes it, the build-tagged images and the browser image to the server", async () => {
     const w = world({ buildId: "0.0.41+abc1234", confirm: async () => false });
     expect(await setup(w.deps)).toBe(0);
