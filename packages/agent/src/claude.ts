@@ -300,7 +300,11 @@ export const argvDigest = (args: readonly string[]): string => createHash("sha25
 export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not confirm an empty tool list";
 
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
-export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
+/** A tool call the model wrote out as plain text. A restricted turn has no tools, so this is never a real call; it is not posted as a reply. */
+export const FAKE_TOOL_CALL = /<\/?(?:antml:)?(?:invoke|function_calls|parameter)\b/i;
+export const RESTRICTED_FAKE_CALL_REFUSED = "restricted turn refused: the reply contained a tool call written as text";
+
+export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void } = {}): Runner {
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
@@ -311,7 +315,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     child.stdin.end(input.restricted === true ? input.prompt : input.prompt + imagesNote(input.images));
     if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
     let stderr = "";
-    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
+    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); opts.onRaw?.("stderr", d.toString()); });
     // The program may not start at all (missing binary): that is an "error" event and no "close", so it ends the turn here
     // instead of crashing the process or hanging; the stdin write then fails too, which is ignored.
     let spawnError: string | undefined;
@@ -331,6 +335,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          opts.onRaw?.("stdout", line);
           if (!confirmed) {
             const tools = initTools(line);
             if (tools === undefined) continue; // anything before the init line is dropped, never passed on
@@ -338,7 +343,10 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
             confirmed = true; yield { type: "init", tools }; continue;
           }
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
-          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
+          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) {
+            if (input.restricted === true && l.type === "text" && FAKE_TOOL_CALL.test(l.text)) { refused = true; failed = true; kill(); yield { type: "error", message: RESTRICTED_FAKE_CALL_REFUSED }; return; }
+            if (l.type === "error") failed = true; yield l;
+          }
         }
       }
       if (!confirmed && !refused) {

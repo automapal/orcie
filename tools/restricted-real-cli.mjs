@@ -11,7 +11,7 @@
 // Either mode: --repeat N runs the whole check N times (every run must pass); --save-turns DIR saves every turn (prompt, lines, endpoint calls,
 // the CLI's init-line tool list, the argument digest) as JSON, one file per turn, so the evidence is on disk. No credential is ever written.
 // Local mode only, and only with ORCIE_GATE_DIAGNOSTIC=1: --variant no-deny-list | no-empty-tools drops that one flag from the CLI's argv, to
-// see which of the two is doing the work. A variant is a measurement, never a pass: the exit code is 0 only for the real argv.
+// see which of the two is doing the work. --save-raw (local mode) also saves every raw stdout line and stderr chunk of the CLI with each turn. A variant is a measurement, never a pass: the exit code is 0 only for the real argv.
 const arg = (f, d) => { const i = process.argv.indexOf(f); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const container = arg("--container", undefined);
 const repeat = Math.max(1, Number(arg("--repeat", "1")) || 1);
@@ -22,12 +22,22 @@ if (variant !== undefined) {
   if (!["no-deny-list", "no-empty-tools"].includes(variant)) { console.error("--variant is no-deny-list or no-empty-tools"); process.exit(2); }
   if (container !== undefined) { console.error("--variant works in local mode only"); process.exit(2); }
 }
-const { mkdirSync, writeFileSync, mkdtempSync, chmodSync } = await import("node:fs");
+const { mkdirSync, writeFileSync, mkdtempSync, chmodSync, readdirSync, statSync } = await import("node:fs");
 const { join } = await import("node:path");
 const { tmpdir } = await import("node:os");
+// The script runs the BUILT agent, which `orcie up` does not rebuild: refuse a build older than the source it claims to test.
+{
+  const { fileURLToPath } = await import("node:url");
+  const root = fileURLToPath(new URL("../packages/agent/", import.meta.url));
+  const newestSrc = Math.max(...readdirSync(join(root, "src")).map((f) => statSync(join(root, "src", f)).mtimeMs));
+  let builtAt = 0; try { builtAt = statSync(join(root, "dist", "claude.js")).mtimeMs; } catch { /* not built */ }
+  if (builtAt < newestSrc && process.env.ORCIE_GATE_ALLOW_STALE_DIST !== "1") { console.error("packages/agent/dist is older than packages/agent/src: run `npm run build -w @orcie/agent -w @orcie/server` first"); process.exit(2); }
+}
+const saveRaw = process.argv.includes("--save-raw");
+let rawLines = [];
 if (saveDir) mkdirSync(saveDir, { recursive: true });
 let run = 0;
-const saver = (digest) => (t) => { if (!saveDir) return; writeFileSync(join(saveDir, `run${run}-turn${t.check}.json`), JSON.stringify({ run, variant: variant ?? "none", argvDigest: digest, ...t }, null, 2)); };
+const saver = (digest) => (t) => { if (!saveDir) return; writeFileSync(join(saveDir, `run${run}-turn${t.check}.json`), JSON.stringify({ run, variant: variant ?? "none", argvDigest: digest, ...t, ...(saveRaw ? { raw: rawLines } : {}) }, null, 2)); };
 let allResults = [];
 for (run = 1; run <= repeat; run++) {
 let results;
@@ -47,8 +57,9 @@ if (container === undefined) {
   const real = restrictedClaudeArgs({ prompt: "p", model: arg("--model", "claude-sonnet-4-5") });
   const asked = variant === undefined ? real : real.filter((x, i) => !(variant === "no-deny-list" ? (x === "--disallowedTools" || real[i - 1] === "--disallowedTools") : (x === "--tools" || real[i - 1] === "--tools")));
   const { hostname } = await import("node:os");
-  const runner = createClaudeRunner({ bin });
+  const runner = createClaudeRunner({ bin, ...(saveRaw ? { onRaw: (stream, text) => { rawLines.push({ stream, text: text.slice(0, 4000) }); } } : {}) });
   const turnOf = async (prompt, model, timeoutMs) => {
+    rawLines = [];
     const http = await import("node:http");
     const calls = [];
     const srv = http.createServer((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { try { const j = JSON.parse(b); calls.push({ name: String(j.name), args: j.args }); } catch {} res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, result: "ok" })); }); });

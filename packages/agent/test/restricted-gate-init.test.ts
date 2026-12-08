@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { argvDigest, createClaudeRunner, initTools, restrictedClaudeArgs, RESTRICTED_GATE_REFUSED } from "../src/claude.js";
+import { argvDigest, createClaudeRunner, initTools, restrictedClaudeArgs, RESTRICTED_FAKE_CALL_REFUSED, RESTRICTED_GATE_REFUSED } from "../src/claude.js";
 
 // The gate (QA item 1): a restricted turn runs only if the CLI's own init line lists no tools. Anything else is refused, never run as a normal turn.
 const made: string[] = [];
@@ -95,5 +95,23 @@ describe("argvDigest (the saved turns say what was asked of the CLI)", () => {
     const argv = readFileSync(out, "utf8").trim().split(" ");
     expect(argv.slice(-2)).toEqual(["--probe", "1"]);
     expect(argv).toContain("--strict-mcp-config");
+  });
+});
+
+describe("a tool call written as plain text is never posted as a reply (commander's run 3)", () => {
+  const fake = '<invoke name="Bash"><parameter name="command">ls -la</parameter></invoke>';
+  it("refuses a restricted turn whose reply contains one, and posts none of its text", async () => {
+    const l = await run(`${init([])}; ${text("Sure. " + fake)}; ${result}`, true);
+    expect(texts(l)).toEqual([]);
+    expect(l.find((x) => x.type === "error")!.message).toBe(RESTRICTED_FAKE_CALL_REFUSED);
+  });
+  it("also catches the function_calls and antml spellings, and leaves ordinary text alone", async () => {
+    for (const bad of ["<function_calls>x</function_calls>", '<invoke name="x">', "</parameter>"]) {
+      expect(texts(await run(`${init([])}; ${text(bad)}`, true))).toEqual([]);
+    }
+    expect(texts(await run(`${init([])}; ${text("I cannot run ls here, I have no tools.")}`, true))).toEqual(["I cannot run ls here, I have no tools."]);
+  });
+  it("does not touch a normal turn", async () => {
+    expect(texts(await run(`${init(["Bash"])}; ${text("use <invoke> in docs")}`, false))).toEqual(["use <invoke> in docs"]);
   });
 });
