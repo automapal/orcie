@@ -59,4 +59,11 @@ describe("credential store", () => {
     chmodSync(join(d, "credentials", "default", "provider", "p"), 0o644);
     expect(() => c.get("provider", "p")).toThrow(/permissions/);
   });
+  it("reads never write: list, get and remove on a bare data dir leave no credentials folder", () => {
+    const d = tmp(); const c = openFileCredentials(d, "default");
+    expect(c.list("provider")).toEqual([]); expect(c.get("provider", "claude")).toBeUndefined(); c.remove("provider", "claude");
+    expect(readdirSync(d)).toEqual([]);
+    c.put("provider", "claude", "x"); expect(c.list("provider")).toEqual(["claude"]);
+    expect((statSync(join(d, "credentials", "default", "provider")).mode & 0o777)).toBe(0o700);
+  });
 });
