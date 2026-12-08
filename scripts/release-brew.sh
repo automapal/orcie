@@ -111,6 +111,8 @@ IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
 git worktree add -q --detach "$work/src" "$sha"
 ( cd "$work/src" && scripts/package-release.sh "$ver" "$work/pkg" >/dev/null )
 rm -rf "$work/pkg/.git"
+# The Linux installer ships in the release repo too, so it goes through the same package check (QA).
+cp "$work/src/scripts/install.sh" "$work/pkg/install.sh"
 # Every package is checked before it ships (lead's rule): no data, tokens or test files, the content scan, and no test
 # controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
 if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
@@ -119,7 +121,7 @@ if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The pack
 gh repo clone "$TAP_REPO" "$work/tap" -- -q
 sed -e "s|^  url .*|  url \"https://github.com/$REL_REPO.git\", using: :git, tag: \"v#{version}\"|" "$work/tap/Casks/orcie.rb" > "$work/cask-preview.rb"
 if ! bash "$work/src/tools/check-closed-source.sh" --links "$work/cask-preview.rb"; then echo "The cask for $ver links to a private repo; not releasing."; exit 1; fi
-( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && cp "$work/src/scripts/install.sh" install.sh && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
+( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.

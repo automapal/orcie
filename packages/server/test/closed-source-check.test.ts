@@ -124,6 +124,16 @@ describe("closed-source package check", () => {
     expect(check).toBeLessThan(firstPush);
     expect(rb.slice(check, check + 200)).toMatch(/exit 1/);
   });
+  it("install.sh is in the package before the package check, and points at orcie-downloads (QA)", () => {
+    const rb = readFileSync(join(root, "scripts", "release-brew.sh"), "utf8");
+    const copy = rb.indexOf('cp "$work/src/scripts/install.sh" "$work/pkg/install.sh"');
+    expect(copy).toBeGreaterThan(0);
+    expect(copy).toBeLessThan(rb.indexOf('check-release-package.sh" "$work/pkg"'));
+    expect(rb).not.toContain('cp "$work/src/scripts/install.sh" install.sh');
+    const sh = readFileSync(join(root, "scripts", "install.sh"), "utf8");
+    put("install.sh", sh); expect(run().ok).toBe(true);
+    put("install.sh", sh.replace("orcie-downloads", "orcie-releases")); expect(run()).toMatchObject({ ok: false, out: expect.stringContaining("private repo") });
+  });
   it("check-release-package.sh runs it", async () => {
     const { readFileSync } = await import("node:fs");
     expect(readFileSync(join(dirname(script), "check-release-package.sh"), "utf8")).toMatch(/check-closed-source\.sh" "\$pkg"[^\n]*\|\| fail=1/);

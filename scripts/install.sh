@@ -11,7 +11,7 @@ main() { # Everything is in main(), called on the very last line: a download cut
 #   3. The release: unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
 # Your data lives in ~/.local/share/automapal-orcie (Linux) and is never touched here. Uninstall: `orcie uninstall`.
 
-RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases}"   # see step 3 for the layout
+RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-downloads/releases}"   # see step 3 for the layout
 VERSION="${ORCIE_VERSION_WANTED:-}"
 DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
 BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
