@@ -1,0 +1,7 @@
+# Email addresses allowed in the release package (D95, lead: a generic pattern with a short allowlist, so nobody types
+# the owner's addresses anywhere). Lowercase shell globs.
+*@example.com
+*@example.org
+*@example.net
+*@example.test
+*@*.example

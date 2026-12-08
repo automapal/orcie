@@ -1,0 +1,7 @@
+# JS files of ours allowed in the release package (D95): the bundles only. Shell globs, relative to the package root;
+# a * also matches across /. The bundle hash sets the exact server, agent, browser and contract names.
+apps/web/dist/assets/*.js
+apps/web/dist/third-party/*
+packages/server/dist/orcie-server.js
+packages/agent/dist/orcie-agent.js
+packages/browser/dist/orcie-browser.js
