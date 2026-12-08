@@ -107,6 +107,16 @@ const MEMBER_GONE = "The owner no longer shares this room with you.";
 
 /** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
  *  and a long name is cut elsewhere so it stays on one line. */
+/** The owner's agent checklist for a room: every agent, plus any room member the agent list no longer has (laid off), so the
+ * owner can still untick it. Such a member shows by the room's own name for it, or "Former agent". */
+export function roomPickable(room: { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] } | object, agents: readonly { id: string; name: string; status: string; profile?: { role?: string } }[]): { id: string; name: string; status: string; role?: string }[] {
+  const r = room as { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] };
+  const known = new Set(agents.map((a) => a.id));
+  const named = new Map((r.agents ?? []).map((a) => [a.id ?? a.agentId ?? "", a.name]));
+  const orphans = (r.memberIds ?? []).filter((id) => !known.has(id)).map((id) => ({ id, name: named.get(id) ?? "Former agent", status: "stopped" }));
+  return [...agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role })), ...orphans];
+}
+
 export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
   if (phone) return "Message";
   const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
@@ -441,6 +451,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const mentionAll = useMemo(() => ["user", ...new Set([...allAgents.map((a) => a.name),
     ...conversations.flatMap((c) => (c as { agents?: readonly { name: string }[] }).agents ?? []).map((a) => a.name)])], [allAgents, conversations]); // names shown as @mention chips in message text
   const agentNames = useMemo(() => Object.fromEntries(allAgents.map((a) => [a.id, a.name])), [allAgents]);
+  // In a room, only its current agents get a chip: an @name of an agent that left (or never joined) is plain text (owner, Dec 8).
+  const mentionHere = useMemo(() => {
+    if (!selected || selected.kind !== "room" || selected.mirror) return mentionAll;
+    const ids = (selected as { memberIds?: readonly string[] }).memberIds ?? [];
+    const named = (selected as { agents?: readonly { name: string }[] }).agents ?? [];
+    return ["user", ...new Set([...ids.map((id) => agentNames[id]).filter((n): n is string => !!n), ...named.map((a) => a.name)])];
+  }, [selected, mentionAll, agentNames]);
   // Agents with their live status from the stream, and the conversations where an agent is working.
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
@@ -906,7 +923,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   } : undefined;
   return (
     <DetailLoader.Provider value={detailLoader}>
-    <MentionNames.Provider value={mentionAll}>
+    <MentionNames.Provider value={mentionHere}>
     <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
       <Sidebar agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => undefined).finally(goSignedOut); }} page={page} memberView={!isOwner} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount}
@@ -995,7 +1012,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  agents={agentsLive.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role }))}
+                  agents={roomPickable(selected, agentsLive)}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}

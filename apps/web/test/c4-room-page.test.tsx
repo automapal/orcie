@@ -1,6 +1,6 @@
 // C4 on the room page (commander's findings on f119b8e7): a guest's mirror has none of the host's room controls and its own
 // empty text, and the header counts the agents really in the room on both sides.
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, composerPlaceholder } from "../src/App";
 import type { Api } from "../src/api";
@@ -63,5 +63,35 @@ describe("the message box's hint", () => {
     expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname", false)).toBe("Message #Quarterly planning with…");
     expect(composerPlaceholder("dm", "echo", false)).toBe("Message echo");
     expect(composerPlaceholder("room", "Quarterly planning with Acme and Globex longname", true)).toBe("Message");
+  });
+});
+
+describe("mention chips in a room (owner, Dec 8)", () => {
+  it("only the room's current agents get a chip; a removed agent's @name is plain text", async () => {
+    const a = api({ ...base, memberIds: ["a1"] });
+    (a as unknown as { agents: unknown }).agents = vi.fn(async () => [{ id: "a1", name: "Quiet", status: "idle" }, { id: "a3", name: "Gone", status: "idle" }]);
+    (a as unknown as { messages: unknown }).messages = vi.fn(async () => [{ conversationId: "room1", seq: 1, senderId: "a1", senderName: "Quiet", senderRole: "agent", text: "@Gone can say, ask @Quiet too", createdAt: "2026-12-08T10:00:00Z", attachments: [], lastReplyAt: null }]);
+    window.history.replaceState({}, "", "/c/room1");
+    render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
+    expect(await screen.findByText("@Quiet")).toHaveAttribute("data-mention", "Quiet");
+    expect(document.querySelector("[data-mention='Gone']")).toBeNull();
+    expect(screen.getByTestId("message")).toHaveTextContent("@Gone can say");
+  });
+});
+
+describe("the owner's agent checklist (owner, Dec 8)", () => {
+  it("lists a room member the agent list no longer has, ticked, and unticking it removes it from the room", async () => {
+    const a = api({ ...base, memberIds: ["a1", "a9"] });
+    (a as unknown as { agents: unknown }).agents = vi.fn(async () => [{ id: "a1", name: "Quiet", status: "idle" }]);
+    const remove = vi.fn(async () => undefined);
+    (a as unknown as { removeRoomMember: unknown }).removeRoomMember = remove;
+    window.history.replaceState({}, "", "/c/room1");
+    render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
+    fireEvent.click(await screen.findByTestId("room-agents"));
+    const gone = screen.getAllByTestId("room-agent-toggle").find((r) => r.getAttribute("aria-label") === "Former agent") as HTMLInputElement;
+    expect(gone).toBeDefined();
+    expect(gone.checked).toBe(true);
+    fireEvent.click(gone);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("room1", "a9"));
   });
 });
