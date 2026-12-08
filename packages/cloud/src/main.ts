@@ -7,6 +7,7 @@ import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
 import { createGoogleClient } from "./google.js";
 import { KeyStore } from "./keystore.js";
 import { Names } from "./names.js";
+import { Invites } from "./invites.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
 import { createCloudServer } from "./server.js";
@@ -36,13 +37,14 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
   const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); registry.close(); names.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -6,6 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { CLOUD_ISSUER, type KeyStore } from "./keystore.js";
 import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
+import type { Invites } from "./invites.js";
 import type { Registry } from "./registry.js";
 import { createWeb } from "./web.js";
 import { SITE_CSP, type Site } from "./site.js";
@@ -14,6 +15,8 @@ export interface CloudServerOptions {
   readonly store: KeyStore;
   readonly registry?: Registry;
   readonly names?: Names;
+  /** D98: the invite mailbox and its limits. */
+  readonly invites?: Invites;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
   readonly publicOrigin?: string;
   readonly nowMs?: () => number;
@@ -177,6 +180,14 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           case "name_taken": return json(res, 409, { error: "name_taken" });
           default: return json(res, 404, { error: "not_found" });
         }
+      }
+      const inv = o.invites;
+      if (inv && (path === "/api/v1/invites" || path === "/api/v1/mailbox" || path === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(path))) {
+        if (m !== "GET" && m !== "POST" && m !== "DELETE") return json(res, 405, { error: "method" });
+        const raw = m === "GET" || m === "DELETE" ? Buffer.alloc(0) : await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = inv.handle({ method: m, path, raw, headers: req.headers });
+        return json(res, r.status, r.body);
       }
       const nm = o.names;
       if (nm && path === "/api/v1/names") {

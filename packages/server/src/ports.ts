@@ -144,7 +144,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites"; [k: string]: unknown }): void;
   close(): void;
 }
 
@@ -594,6 +594,32 @@ export interface TurnRow {
   /** Tokens and actions this batch has been charged so far, across attempts: a retry charges only beyond them. */
   chargedTokens: number; chargedActions: number;
 }
+/** D98: one Orcie-to-Orcie invite as its owner sees it. Never a fingerprint, key or Google address. */
+export type InviteSenderState = "waiting" | "code" | "paired" | "not_accepted" | "failed" | "cancelled";
+export type InviteReceiverState = "code" | "confirming" | "paired" | "failed" | "declined";
+export type InviteView =
+  | { id: string; direction: "out"; name: string; state: InviteSenderState; code?: string; expiresAt?: string }
+  | { id: string; direction: "in"; name: string; state: InviteReceiverState; code?: string; expiresAt?: string };
+/** Refusals the store throws as `new InviteError(code)`; the owner API maps each to its HTTP status. */
+// `no_name`: this Orcie has no active cloud name (the owner claims one in Settings); checked on `start` before anything is sent.
+export type InviteErrorCode = "name_unknown" | "self_invite" | "already_open" | "invite_blocked" | "invite_ended" | "rate_limited" | "cloud_unreachable" | "no_name";
+export class InviteError extends Error { constructor(readonly code: InviteErrorCode) { super(code); this.name = "InviteError"; } }
+
+/** D98: the invite and pairing record (orcie-backend-dev implements it; the owner API in d98-owner-api only calls it).
+ *  - `start` is the sender's Invite (sends `invite`); `cancel` is the sender's.
+ *  - `accept` is the receiver's press, only in state `code` (sends `confirm`); a second press while `confirming` returns the view and
+ *    sends nothing. `decline` is the receiver's.
+ *  - An ended invite throws `invite_ended`; an unknown id, or an id of the other direction, returns undefined (the API answers 404). */
+export interface PairingStore {
+  list(): InviteView[];
+  start(name: string): Promise<InviteView>;
+  accept(id: string): Promise<InviteView | undefined>;
+  decline(id: string): Promise<boolean>;
+  cancel(id: string): Promise<boolean>;
+  /** Fires on every added invite and every state change. Returns the unsubscribe. */
+  onChange(f: () => void): () => void;
+}
+
 export interface TurnLog {
   begin(r: TurnRow): void;
   update(turnKey: string, patch: Partial<Pick<TurnRow, "upto" | "attempt" | "tainted" | "taintOrgs" | "chargedTokens" | "chargedActions">>): void;

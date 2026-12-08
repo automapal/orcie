@@ -99,7 +99,8 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
-import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, Store } from "../../ports.js";
+import type { AgentRow, AiProvider, Clock, CredentialStore, PairingStore, ProviderRegistry, Store } from "../../ports.js";
+import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
@@ -199,6 +200,8 @@ export interface ServerOptions {
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
+  /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: the list is empty and the other invite routes answer 503 `invites_unavailable`. */
+  readonly pairing?: PairingStore;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -224,7 +227,7 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
-  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
   readonly store: Store;
@@ -554,7 +557,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
         senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true });
     },
-    notice: (conversationId, text) => roomLine(conversationId, text),
+    // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
+    notice: (conversationId, text) => roomLine(conversationId, text, true),
+    selfOrg: () => roomLabel(opts.instanceName ?? "Orcie", "Orcie"),
+    notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
+      const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
+      if ("request" in r && r.request) publishRequest(r.request);
+    },
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
     turn: (r) => router.wakeIn(r.conversationId, r.agentIds),
   });
@@ -2757,6 +2766,39 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           req.resume();
           return (await peers!.cancelCode(id!)) ? send(res, 204) : send(res, 404, { error: "no such code waiting", code: "not_found" });
         }
+        // D98: invites by name. The record keeps the protocol; these routes are owner only (registry), 2FA-gated like every
+        // owner route, and answer only ownerInviteView's fields. An unknown id, or one of the other direction, is 404 invite_ended.
+        case "GET /api/peers/invites":
+        case "POST /api/peers/invites":
+        case "POST /api/peers/invites/:id/accept":
+        case "POST /api/peers/invites/:id/decline":
+        case "DELETE /api/peers/invites/:id": {
+          const pairing = opts.pairing;
+          if (!pairing) { req.resume(); return key === "GET /api/peers/invites" ? send(res, 200, { invites: [] }) : send(res, 503, { error: "invites_unavailable", code: "invites_unavailable" }); }
+          const refuse = (e: unknown) => { const r = inviteRefusal(e); return send(res, r.status, { error: r.code, code: r.code }); };
+          const ended = () => send(res, 404, { error: "invite_ended", code: "invite_ended" });
+          if (key === "GET /api/peers/invites") return send(res, 200, { invites: pairing.list().map((v) => ownerInviteView(v, clock.now())) });
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> | null : null;
+          if (key === "POST /api/peers/invites") {
+            if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "bad_body", code: "bad_body" });
+            const check = checkName(b["name"]);
+            if (check === "name_invalid") return send(res, 400, { error: "name_invalid", code: "name_invalid" });
+            if (check === "name_reserved") return send(res, 404, { error: "name_unknown", code: "name_unknown" }); // no Orcie holds one
+            try { return send(res, 201, { invite: ownerInviteView(await pairing.start(b["name"]), clock.now()) }); } catch (e) { return refuse(e); }
+          }
+          if (key !== "DELETE /api/peers/invites/:id" && (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length > 0)) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          try {
+            if (key === "POST /api/peers/invites/:id/accept") {
+              const v = await pairing.accept(id!);
+              if (!v) return ended();
+              recordSensitive(session!, "pairing_approved", { name: v.name }); // who pressed Accept, from which device
+              return send(res, 200, { invite: ownerInviteView(v, clock.now()) });
+            }
+            const ok = key === "DELETE /api/peers/invites/:id" ? await pairing.cancel(id!) : await pairing.decline(id!);
+            return ok ? send(res, 204) : ended();
+          } catch (e) { return refuse(e); }
+        }
         case "POST /api/peers/accept": {
           const body = await readJson(req);
           const b = body.ok ? body.value as Record<string, unknown> | null : null;
@@ -3734,13 +3776,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
       roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
-    }, reply: () => { /* no guest turn yet */ } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r) },
+    }, reply: (r) => {
+      // A remote agent's answer shows in the room as a peer line: stored tainted with the org and pairing from the pairing record
+      // (never from the frame), by `store.append` only. It never goes through the router, so it wakes nobody (no loop between Orcies).
+      const name = netRooms.member(r.roomId, r.peerId, r.agentRef)?.name ?? "Remote agent";
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: cleanPeerName(name).slice(0, 60), senderRole: "agent" as const,
+        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true };
+      // The forwarder below sees this append synchronously: it is from this pairing, so it never goes back to it (no ping-pong), and
+      // it goes on to any other pairing in the room waking nobody there (a remote reply never starts a turn anywhere).
+      appendingFromPeer = r.peerId;
+      try {
+        const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
+        if (res.status === "no-parent") store.append(base);
+      } finally { appendingFromPeer = undefined; }
+    } },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });
+  let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
+  // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
+  const offInvites = opts.pairing?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(opts.pairing!.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
-    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; parentSeq?: number } };
+    let ev: { type?: string; message?: { conversationId: string; seq: number; senderId: string; senderName: string; senderRole: string; text: string; senderOrg?: string; parentSeq?: number } };
     try { ev = JSON.parse(json); } catch { return; }
     const m = ev.type === "message" ? ev.message : undefined;
     if (!m || m.senderRole === "system") return;
@@ -3749,9 +3807,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (mirrors.byConversation(m.conversationId)) { if (m.senderRole === "agent") { const x = m; queueMicrotask(() => roomGuest.agentPosted(x.conversationId, x.senderId, x.text)); } return; }
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
+    const fromPeer = appendingFromPeer;
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
-      const wake = netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
+      const wake = fromPeer !== undefined ? [] : netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
@@ -3764,7 +3824,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
       shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
       members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
-      link: () => roomLink!, guest: guestTap, restricted: (cid: string, aid: string) => router.restrictedFor(cid, aid) } } : {}),
+      link: () => roomLink!, tainting: (c, a) => review.tainting(c, a), guest: guestTap, restricted: (cid: string, aid: string) => router.restrictedFor(cid, aid) } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
@@ -3778,7 +3838,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); netRooms.close(); mirrors.close();
+      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

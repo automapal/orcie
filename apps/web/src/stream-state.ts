@@ -155,6 +155,9 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     case "notices":
       // D94: the owner's security notices changed; the bell takes `open`, the Needs-you page refetches GET /api/notices.
       return { ...base, notices: { open: typeof ev.open === "number" && Number.isSafeInteger(ev.open) && ev.open >= 0 ? ev.open : (state.notices?.open ?? 0), changes: (state.notices?.changes ?? 0) + 1 } };
+    case "invites":
+      // D98: frontend-dev wires the invite card's refetch and the Needs-you count to this; until then it changes nothing.
+      return base;
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

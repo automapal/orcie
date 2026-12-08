@@ -39,6 +39,9 @@ export interface MirrorStore {
   hostRemoved(conversationId: string, agentId: string): boolean;
   hasAgent(conversationId: string, agentId: string): boolean;
   count(peerId: string): number;
+  /** The other orgs the host says are in the room (replaced by each `room.orgs`). */
+  orgs(conversationId: string): string[];
+  setOrgs(conversationId: string, orgs: readonly string[]): void;
 }
 
 export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorStore & { close(): void } {
@@ -54,6 +57,7 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
   CREATE TABLE IF NOT EXISTS net_mirror_removed (
     workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
     PRIMARY KEY (workspace_id, conversation_id, agent_id));`);
+  try { db.exec("ALTER TABLE net_mirrors ADD COLUMN orgs TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already there */ }
   type Raw = { conversation_id: string; peer_id: string; room_id: string; room_name: string; host_org: string; state: string; ended: string | null; created_at: string };
   const row = (r: Raw | undefined): MirrorRow | undefined => r === undefined ? undefined : {
     conversationId: r.conversation_id, peerId: r.peer_id, roomId: r.room_id, roomName: r.room_name, hostOrg: r.host_org,
@@ -81,6 +85,8 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     hostRemoved: (id, a) => db.prepare("SELECT 1 FROM net_mirror_removed WHERE workspace_id = ? AND conversation_id = ? AND agent_id = ?").get(w, id, a) !== undefined,
     hasAgent: (id, a) => db.prepare("SELECT 1 FROM net_mirror_agents WHERE workspace_id = ? AND conversation_id = ? AND agent_id = ?").get(w, id, a) !== undefined,
     count: (peerId) => (db.prepare("SELECT COUNT(*) AS n FROM net_mirrors WHERE workspace_id = ? AND peer_id = ? AND state = 'active'").get(w, peerId) as { n: number }).n,
+    orgs: (id) => { const r = db.prepare("SELECT orgs FROM net_mirrors WHERE workspace_id = ? AND conversation_id = ?").get(w, id) as { orgs: string } | undefined; try { const v = JSON.parse(r?.orgs ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
+    setOrgs: (id, orgs) => { db.prepare("UPDATE net_mirrors SET orgs = ? WHERE workspace_id = ? AND conversation_id = ?").run(JSON.stringify([...orgs]), w, id); },
     close: () => db.close(),
   };
 }
