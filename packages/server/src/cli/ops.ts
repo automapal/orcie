@@ -105,9 +105,23 @@ const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-ag
 
 /** D48: a short id for this install's Docker objects, from its data folder's real path. */
 export function namespaceFor(dataDir: string): string {
-  let p = dataDir;
-  try { p = realpathSync(dataDir); } catch { /* not made yet: the path as given */ }
-  return createHash("sha256").update(p).digest("hex").slice(0, 12);
+  return createHash("sha256").update(canonicalPath(dataDir)).digest("hex").slice(0, 12);
+}
+/**
+ * One spelling of a path whether or not it exists yet: the real path of its nearest existing folder, plus the rest as given.
+ * Without it a folder not made yet hashed as typed and the same folder later as its real path; on macOS the temp and home
+ * folders sit behind symlinks (/var -> /private/var), so `setup` and a later read got two namespaces for one data folder.
+ */
+export function canonicalPath(p: string): string {
+  const rest: string[] = [];
+  let cur = resolve(p);
+  for (;;) {
+    try { return join(realpathSync(cur), ...rest.reverse()); } catch { /* not there yet: try its parent */ }
+    const up = resolve(cur, "..");
+    if (up === cur) return resolve(p);
+    rest.push(basename(cur));
+    cur = up;
+  }
 }
 /** The label every image setup builds carries: the build it came from. `up` and the server refuse an image from another build. */
 export { IMAGE_BUILD_LABEL } from "../domain/agent-containers.js";
