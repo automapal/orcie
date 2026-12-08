@@ -56,7 +56,11 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
  * the cloud would give); `authorize` stands in for the user at Google: it makes the one-time code the callback trades for the
  * assertion.
  */
-export function createInProcessCloud(nowS: () => number) {
+/** What a test keeps across restarts of the server (the cloud would): registered keys and names, by instance id. */
+export type InProcessCloudKeep = { instances: Map<string, string>; names: Map<string, { name: string; revoked: boolean }>; /** name-check answers this much later (tests that need a tunnel open first) */ nameCheckDelayMs?: number };
+export const newInProcessCloudKeep = (): InProcessCloudKeep => ({ instances: new Map(), names: new Map() });
+
+export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep) {
   const cloud = createTestCloud(nowS);
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
@@ -71,8 +75,8 @@ export function createInProcessCloud(nowS: () => number) {
     const head = b64u({ alg: "RS256", kid: googleKid, typ: "JWT" }), body = b64u(claims);
     return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), google.privateKey).toString("base64url")}`;
   };
-  const instances = new Map<string, string>(); // instance id -> raw public key, once registered
-  const names = new Map<string, { name: string; revoked: boolean }>(); // by instance id
+  const instances = keep?.instances ?? new Map<string, string>(); // instance id -> raw public key, once registered
+  const names = keep?.names ?? new Map<string, { name: string; revoked: boolean }>(); // by instance id
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
   const nonces = new Set<string>();
   const state: { holdNames: boolean; failDelete: boolean; oldCloud: boolean; lastRegister?: Record<string, unknown> } = { holdNames: false, failDelete: false, oldCloud: false };
@@ -120,7 +124,8 @@ export function createInProcessCloud(nowS: () => number) {
         if (!r.d94.idToken) return Response.json({ status: "waiting" }, { status: 202 });
         requests.delete(m[1]!);
         instances.set("inst_test", r.pk);
-        names.set("inst_test", { name: r.d94.name, revoked: false });
+        // As the real cloud: approving the Connect writes no `names` row. The instance claims the name next (D84 first-name
+        // auto-approve); until then the relay doesn't know it.
         return Response.json({ instance_id: "inst_test", name: r.d94.name, id_token: r.d94.idToken });
       }
       requests.delete(m[1]!);
@@ -141,6 +146,7 @@ export function createInProcessCloud(nowS: () => number) {
     };
     // D94: the Connect screen's check, answered as the cloud does (taken, reserved or invalid; this instance's own name is free).
     if (u.pathname === "/api/v1/name-check" && (init?.method ?? "GET") === "GET") {
+      if (keep?.nameCheckDelayMs) await new Promise((r) => setTimeout(r, keep.nameCheckDelayMs));
       const name = u.searchParams.get("name") ?? "", key = u.searchParams.get("key") ?? "";
       const c = checkName(name);
       if (c !== "ok") return Response.json({ name, available: false, reason: c === "name_reserved" ? "reserved" : "invalid" });
@@ -206,6 +212,8 @@ export function createInProcessCloud(nowS: () => number) {
         for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
         return undefined;
       },
+      /** Whether the cloud still holds this instance's registration (a delete it took removes it). */
+      registered(instanceId: string): boolean { return instances.has(instanceId); },
       revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
       /** Another instance already holds `name`, so a claim for it is refused as taken. */
       take(name: string) { names.set("inst_other", { name, revoked: false }); },
