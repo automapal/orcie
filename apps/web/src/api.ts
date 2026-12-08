@@ -728,6 +728,12 @@ export class Api {
   async agents(): Promise<readonly AgentView[]> {
     return (await this.call<{ agents: AgentView[] }>("GET", "/api/agents")).agents.map(normalizeAgent);
   }
+  /** Owner only: laid-off agents by id and name (GET /api/agents?include=retired), for naming a room member that was laid off. */
+  async retiredAgents(): Promise<readonly { id: string; name: string }[]> {
+    const r = await this.call<{ agents?: unknown }>("GET", "/api/agents?include=retired");
+    const list = Array.isArray(r?.agents) ? r.agents as { id?: unknown; name?: unknown; retired?: unknown }[] : [];
+    return list.filter((a) => a.retired === true && typeof a.id === "string" && isValidId(a.id) && typeof a.name === "string").map((a) => ({ id: a.id as string, name: a.name as string }));
+  }
   async createAgent(body: CreateAgentBody): Promise<AgentView> {
     if (!AGENT_NAME_PATTERN.test(body.name)) throw new Error("invalid agent name");
     const closed: Record<string, unknown> = { name: body.name, providerId: body.providerId };

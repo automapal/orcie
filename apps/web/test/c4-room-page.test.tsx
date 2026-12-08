@@ -80,18 +80,28 @@ describe("mention chips in a room (owner, Dec 8)", () => {
 });
 
 describe("the owner's agent checklist (owner, Dec 8)", () => {
-  it("lists a room member the agent list no longer has, ticked, and unticking it removes it from the room", async () => {
+  it("lists a laid-off room member by its own name, ticked, and unticking it removes it from the room", async () => {
     const a = api({ ...base, memberIds: ["a1", "a9"] });
     (a as unknown as { agents: unknown }).agents = vi.fn(async () => [{ id: "a1", name: "Quiet", status: "idle" }]);
     const remove = vi.fn(async () => undefined);
     (a as unknown as { removeRoomMember: unknown }).removeRoomMember = remove;
+    (a as unknown as { retiredAgents: unknown }).retiredAgents = vi.fn(async () => [{ id: "a9", name: "Surfy" }]);
     window.history.replaceState({}, "", "/c/room1");
     render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
     fireEvent.click(await screen.findByTestId("room-agents"));
-    const gone = screen.getAllByTestId("room-agent-toggle").find((r) => r.getAttribute("aria-label") === "Former agent") as HTMLInputElement;
-    expect(gone).toBeDefined();
+    await waitFor(() => expect(screen.getAllByTestId("room-agent-toggle").map((r) => r.getAttribute("aria-label"))).toContain("Surfy"));
+    const gone = screen.getAllByTestId("room-agent-toggle").find((r) => r.getAttribute("aria-label") === "Surfy") as HTMLInputElement;
+    expect(gone.closest("label")).toHaveTextContent("Surfy (laid off)");
+    expect(screen.queryByText(/Former agent/)).toBeNull();
     expect(gone.checked).toBe(true);
     fireEvent.click(gone);
     await waitFor(() => expect(remove).toHaveBeenCalledWith("room1", "a9"));
+  });
+});
+
+describe("roomPickable", () => {
+  it("names a laid-off member by id when its name can't be found", async () => {
+    const { roomPickable } = await import("../src/App");
+    expect(roomPickable({ memberIds: ["a1", "zz"] }, [{ id: "a1", name: "Quiet", status: "idle" }]).map((a) => [a.name, a.role])).toEqual([["Quiet", undefined], ["Laid-off agent (zz)", "(laid off)"]]);
   });
 });
