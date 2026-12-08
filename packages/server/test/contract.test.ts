@@ -60,6 +60,7 @@ describe("stream events", () => {
         case "hire_plan": return `plan ${ev.plan.conversationId}`;
         case "access": return `waiting ${ev.waiting}`;
         case "notices": return `notices ${ev.open}`;
+        case "invites": return `invites ${ev.waiting}`;
         default: return assertNever(ev);
       }
     };
