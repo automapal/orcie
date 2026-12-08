@@ -90,6 +90,7 @@ import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
 import { openSqliteDelivery } from "../sqlite-delivery.js";
+import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
@@ -535,9 +536,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `Shared room from ${hostOrg}`, urgency: "normal", conversationId }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
-    show: ({ conversationId, sender, text }) => {
+    show: ({ conversationId, peerId, sender, text }) => {
       store.append({ conversationId, senderId: "remote", senderName: cleanPeerName(sender.displayName).slice(0, 60), senderRole: sender.kind === "agent" ? "agent" : "member",
-        senderOrg: cleanPeerName(sender.org).slice(0, 60), text, tainted: true });
+        senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true });
     },
     // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
     notice: (conversationId, text) => roomLine(conversationId, text, true),
@@ -895,7 +896,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
-  const router = createRouter({ ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  // D91 clear rule: per-agent taint for the router; `clearable` and `peerPending` for the owner's marker (false / [] on a mirror).
+  const review = createReview({
+    src: delivery.review!, agentName: (id) => store.agent(id)?.name, members: (c) => delivery.members(c),
+    isMirror: (c) => roomGuest.view(c) !== undefined, peerLabel: (id) => peerStore.peer(id)?.name,
+  });
+  const router = createRouter({ review, ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;

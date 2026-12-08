@@ -20,7 +20,7 @@ export interface RoomGuestDeps {
   /** The Needs-you item: a platform `fyi` request "Shared room from <org>", pointing at the mirror. */
   notify(r: { conversationId: string; hostOrg: string; roomName: string }): void;
   /** Shows a host message in the mirror (stored tainted: it is another Orcie's text). */
-  show(r: { conversationId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number }): void;
+  show(r: { conversationId: string; peerId: string; roomSeq: number; sender: { org: string; displayName: string; kind: "person" | "agent" }; text: string; parentSeq?: number }): void;
   /** Starts the guest turn for these of the owner's own agents (the gated, tainted turn). Left out until it ships: then nothing runs. */
   turn?(r: { conversationId: string; peerId: string; roomId: string; agentIds: readonly string[]; text: string; hostOrg: string; roomSeq: number; parentSeq?: number }): void;
   /** Step 33: the Needs-you notice that the host shared the room with one more org (Leave is on the mirror). */
@@ -89,7 +89,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         // Every agent to wake must be one this Orcie's owner added to this mirror; otherwise nothing is shown and nobody runs.
         const added = new Set(d.store.agents(m.conversationId));
         if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
-        d.show({ conversationId: m.conversationId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
         d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
