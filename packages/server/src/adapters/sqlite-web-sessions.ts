@@ -12,6 +12,8 @@ export interface WebSession {
   /** Whose sign-in it is ("owner" for the owner). */ personId: string;
   /** A random id the owner sees in the sessions list; never the cookie or its hash. */ publicId: string;
   /** C1 (QA): the public Host it was made on, or "" for the local address. It works only there. */ host?: string;
+  /** D94: the browser and system it was made from ("Chrome on Android"), for the owner's notice. */ device?: string;
+  /** D94: made on a device that had never signed in before. */ deviceNew?: boolean;
 }
 export interface WebSessionRow extends WebSession { keyHash: string }
 
@@ -32,6 +34,8 @@ export interface WebSessionStore {
   deleteAll(): string[];
   /** Disconnect: ends every sign-in made through a public address (a non-empty Host); local ones stay. Returns their key hashes. */
   deletePublic(): string[];
+  /** D94: records a device id (its hash) and says whether it had signed in before (the install's first device counts as known). */
+  knownDevice(idHash: string, at: number): boolean;
   /** Removes every sign-in past the idle or absolute limit. */
   purge(now: number, idleMs: number, maxMs: number): void;
   close(): void;
@@ -58,7 +62,11 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
   }
   // C1: sign-ins made before it have no Host: they keep working on the local address and are refused on a public name.
   if (!cols.includes("host")) db.exec("ALTER TABLE web_sessions ADD COLUMN host TEXT NOT NULL DEFAULT ''");
-  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? "") });
+  // D94: sign-ins from before it count as known devices (no notice for them).
+  if (!cols.includes("device")) db.exec("ALTER TABLE web_sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("device_new")) db.exec("ALTER TABLE web_sessions ADD COLUMN device_new INTEGER NOT NULL DEFAULT 0");
+  db.exec("CREATE TABLE IF NOT EXISTS web_devices (workspace_id TEXT NOT NULL, id_hash TEXT NOT NULL, first_seen INTEGER NOT NULL, PRIMARY KEY (workspace_id, id_hash))");
+  const row = (r: any): WebSessionRow => ({ keyHash: r.key_hash, csrf: r.csrf, created: Number(r.created), last: Number(r.last), passed: Number(r.passed) === 1, personId: r.person_id, publicId: r.public_id, host: String(r.host ?? ""), device: String(r.device ?? ""), deviceNew: Number(r.device_new) === 1 });
   const q = (sql: string) => db.prepare(sql);
   return {
     get(keyHash) {
@@ -68,12 +76,18 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
       return rest;
     },
     add(keyHash, s, max) {
-      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host) VALUES (?,?,?,?,?,?,?,?,?)")
-        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "");
+      q("INSERT OR REPLACE INTO web_sessions (workspace_id, key_hash, csrf, created, last, passed, person_id, public_id, host, device, device_new) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .run(workspaceId, keyHash, s.csrf, s.created, s.last, s.passed ? 1 : 0, s.personId, s.publicId, s.host ?? "", s.device ?? "", s.deviceNew ? 1 : 0);
       // Oldest first by the order they were added (rowid), not by their clock time: a clock set back must not make the new
       // sign-in look oldest. The one just added is never removed.
       q(`DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>? AND key_hash NOT IN
            (SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=? ORDER BY rowid DESC LIMIT ?)`).run(workspaceId, s.personId, keyHash, workspaceId, s.personId, Math.max(1, max));
+    },
+    knownDevice(idHash, at) {
+      // The first device an install ever sees (its owner's, at setup) has nothing to be new against: it counts as known.
+      const first = !q("SELECT 1 FROM web_devices WHERE workspace_id=? LIMIT 1").get(workspaceId);
+      const added = Number(q("INSERT OR IGNORE INTO web_devices (workspace_id, id_hash, first_seen) VALUES (?,?,?)").run(workspaceId, idHash, at).changes) === 1;
+      return first || !added;
     },
     touch(keyHash, last) { q("UPDATE web_sessions SET last=MAX(last, ?) WHERE workspace_id=? AND key_hash=?").run(last, workspaceId, keyHash); },
     delete(keyHash) { q("DELETE FROM web_sessions WHERE workspace_id=? AND key_hash=?").run(workspaceId, keyHash); },

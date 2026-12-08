@@ -24,6 +24,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
   const q = (sql: string) => db.prepare(sql);
   const msg = (r: Row): JournalMessage => ({ conversationId: r.conversation_id, conversationTitle: r.title, seq: r.seq, senderName: r.sender_name, text: r.text, createdAt: r.created_at, ...(r.mine === 1 ? { mine: true } : {}) });
   const agentExists = (id: string) => q("SELECT 1 AS x FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id) !== undefined;
+  const dmOf = (agentId: string): string | undefined => (q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined)?.dm_id;
   const conversationIds = (agentId: string): string[] => {
     const dm = q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined;
     if (!dm) return [];
@@ -37,6 +38,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
 
   return {
     conversationIds,
+    dmOf,
     notes: (agentId) => (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "",
     notesUpdatedAt: (agentId) => (q("SELECT updated_at FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { updated_at: string | null } | undefined)?.updated_at ?? undefined,
     remember(agentId, text, at) {

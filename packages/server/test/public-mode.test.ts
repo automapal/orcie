@@ -393,3 +393,19 @@ describe("D85: first-time two-step setup on the public address", () => {
     expect(key.length).toBeGreaterThan(8);
   });
 });
+
+describe("D94: the cookies on the public address, pinned", () => {
+  it("the session cookie is __Host-, Secure, HttpOnly, SameSite=Strict, Path=/, no Domain; the device cookie is __Host-, Secure, HttpOnly, Lax", async () => {
+    const s = await start();
+    const link = new URL(await publicLink(s));
+    const r = await pub("GET", link.pathname + link.search);
+    expect(r.status).toBe(303);
+    const set = [r.headers["set-cookie"]].flat().map(String);
+    const sid = set.find((c) => c.startsWith("__Host-sid="))!;
+    expect(sid).toMatch(/^__Host-sid=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+    const dev = set.find((c) => c.startsWith("__Host-orcie_dev="))!;
+    expect(dev).toMatch(/^__Host-orcie_dev=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=34560000; Secure$/);
+    for (const c of set) expect(c).not.toMatch(/domain=/i);
+    expect(set.every((c) => c.startsWith("__Host-"))).toBe(true);
+  });
+});

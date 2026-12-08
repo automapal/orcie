@@ -40,14 +40,14 @@ const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 200; i+
 const host = { cpus: 10, memGiB: 16 };
 
 describe("GET /api/system/vm and features.vm (D79: the runtime setup chose)", () => {
-  it("Orcie's Colima profile: features.vm on; defaults and recommendedMax from the shared functions; detail only after two-step", async () => {
+  it("Orcie's Colima profile: features.vm on; defaults and recommendedMax from the shared functions; detail for every owner session (D94)", async () => {
     const vm = fakeVm({ names: ["automapal-orcie-main-hr", "automapal-orcie-acceptance-hr", "automapal-orcie-acceptance-x", "postgres"] });
     const s = await start(vm);
     const plain = await ownerSession(s.url, dir, false);
     expect((await features(plain))?.vm).toBe(true);
     const p = await status(plain);
     expect(p).toMatchObject({ runtime: "colima", state: "ok", diskFreeGiB: 40, warnings: [] });
-    expect(p.detail).toBeUndefined();
+    expect(p.detail?.host).toEqual(host);
     const full = await ownerSession(s.url, dir, true);
     const d = (await status(full)).detail!;
     expect(d.defaults).toEqual(recommendedVmSize(host));
@@ -82,12 +82,11 @@ describe("GET /api/system/vm and features.vm (D79: the runtime setup chose)", ()
 
 describe("PUT /api/system/vm (owner, two-step sign-in, CSRF; restarts only the orcie profile)", () => {
   const ok = { cpus: 6, memGiB: 10, diskGiB: 80, confirm: true };
-  it("without two-step sign-in: 403 2fa_required, and nothing runs", async () => {
+  it("D94: an owner session with no code set up resizes (no second-factor gate after sign-in)", async () => {
     const vm = fakeVm(); const s = await start(vm);
     const r = await call("PUT", "/api/system/vm", await ownerSession(s.url, dir, false), ok);
-    expect(r.status).toBe(403);
-    expect(((await r.json()) as { code: string }).code).toBe("2fa_required");
-    expect(vm.resized).toEqual([]);
+    expect(r.status).not.toBe(403);
+    expect(vm.resized).not.toEqual([]);
   });
   it("without the CSRF token: 403, and nothing runs", async () => {
     const vm = fakeVm(); const s = await start(vm);

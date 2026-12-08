@@ -17,6 +17,11 @@ docker run -d --name "$name" --network none --user 1000:1000 --cap-drop ALL --se
   || fail "the sidecar did not start (is the orcie-browser profile loaded? docs/design/agent-browser.md)"
 attr=$(docker exec "$name" cat /proc/1/attr/current | tr -d '\0\n')
 [ "$attr" = "orcie-browser (enforce)" ] || fail "the sidecar runs as '$attr', not orcie-browser (enforce)"
+# D69: the sidecar starts held (every browser call refused) until the server says whether a password is held. A turn with no
+# password gets `unhold`, the same command the server sends (docker-runtime.ts), so the check has to send it too.
+unheld=""
+for i in $(seq 30); do unheld=$(echo '{"cmd":"unhold"}' | docker exec -i "$name" node /app/src/ctl.mjs 2>/dev/null) && [[ "$unheld" == *'"held":false'* ]] && break; unheld=""; sleep 2; done
+[ -n "$unheld" ] || fail "the sidecar did not accept unhold (D69)"
 painted=""
 for i in $(seq 30); do painted=$(docker exec -i "$name" node --input-type=module - < packages/browser/test/paint-photo.mjs 2>/dev/null) && break; painted=""; sleep 2; done
 [ -n "$painted" ] || fail "Chromium did not draw the photo page"
@@ -29,6 +34,6 @@ for(const p of fs.readdirSync("/proc").filter(x=>/^\d+$/.test(x))){let a;try{a=f
  if(a.includes("--type=renderer")){r++;try{if(fs.readlinkSync("/proc/"+p+"/ns/user")!==init)own++}catch{}}}
 process.stdout.write(r>0&&own===r&&nosb===0?"sandbox on ("+r+" renderers in their own user namespace)":"sandbox OFF: renderers="+r+" own-userns="+own+" no-sandbox="+nosb)')
 case "$sb" in "sandbox on"*) ;; *) fail "$sb" ;; esac
-(cd packages/e2e && ORCIE_LIVE_SIDECAR="$name" npx playwright test -c live/playwright.config.ts --reporter=line 2>&1 | tee /tmp/orcie-live-host.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view check failed"
+(ORCIE_LIVE_SIDECAR="$name" tools/e2e.sh -c live/playwright.config.ts --reporter=line 2>&1 | tee /tmp/orcie-live-host.log; test "${PIPESTATUS[0]}" -eq 0) || fail "the live-view check failed"
 grep -q "2 passed" /tmp/orcie-live-host.log && ! grep -qE "skipped|failed" /tmp/orcie-live-host.log || fail "the photo check and its probe did not both run and pass"
 echo "browser-live (host) passed $(git rev-parse HEAD): $name: $attr; $sb"

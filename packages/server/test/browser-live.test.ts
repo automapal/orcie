@@ -205,9 +205,9 @@ describe("the live view over WebSocket (B3)", () => {
     await expect.poll(() => b.closeCode).toBe(1008);
   });
 
-  it("needs 2FA set up and passed, even when the gate doesn't require it yet (QA on ba5f01c)", async () => {
+  it("D94: an owner session with no code set up opens the live view (no gate after sign-in)", async () => {
     const { cookie, host } = await boot(false);
-    expect((await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` })).status).toBe(403);
+    expect((await open(`${srv!.url}/api/agents/cy/browser/live`, { cookie, origin: `http://${host}` })).status).toBe(101);
   });
 
   it("fails closed: when the sidecar stops answering, input is dropped even if the owner held control", async () => {

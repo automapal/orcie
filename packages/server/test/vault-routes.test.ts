@@ -82,24 +82,12 @@ describe("vault owner routes (V 1b)", () => {
     expect((await fetch(`${srv.url}/api/vault`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
   });
 
-  it("D56: the four writes need the owner's two-step sign-in (403 2fa_required without it); the list stays open", async () => {
-    const plain = await login(false); // not enrolled: the global gate lets this session in, the vault writes do not
-    const refused = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" };
-    const writes: Array<[string, string, unknown]> = [
-      ["POST", "/api/vault", { service: "GitHub", account: "qa@example.com", secret: CANARY, url: "https://github.com/login" }],
-      ["PATCH", "/api/vault/v_abcdefgh12", { account: "x" }],
-      ["DELETE", "/api/vault/v_abcdefgh12", undefined],
-      ["PUT", "/api/vault/v_abcdefgh12/grants", { agentIds: [] }],
-    ];
-    for (const [m, p, b] of writes) {
-      const r = await call(plain, m, p, b);
-      expect(r.status, `${m} ${p}`).toBe(403);
-      expect(await j(r)).toEqual(refused);
-    }
-    const g = await call(plain, "GET", "/api/vault");
-    expect(g.status).toBe(200);
-    expect((await j(g)).entries).toEqual([]);
-    // With 2FA passed, each of the four goes through.
+  it("D94: the four writes need no second factor after sign-in, with or without a code set up", async () => {
+    const plain = await login(false); // not enrolled: nothing after sign-in asks for a code
+    const made = await create(plain, { service: "GitHub", account: "qa@example.com", secret: CANARY, url: "https://github.com/login" });
+    expect(made.status).toBe(201);
+    expect((await call(plain, "DELETE", `/api/vault/${made.body.id}`)).status).toBe(204);
+    // With a code set up and passed at sign-in, each of the four goes through.
     const s = await login();
     const c = await create(s, { service: "GitHub", account: "qa@example.com", secret: CANARY });
     expect(c.status).toBe(201);

@@ -12,7 +12,7 @@ import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
 import { browserProfileCommand, down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
-import { openSqliteCloud } from "../adapters/sqlite-cloud.js";
+import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
 import { createCloudSignIn, pinnedCloudRoot } from "../adapters/cloud-client.js";
 import { COLIMA_PROFILE, findCommand } from "./engine.js";
@@ -82,6 +82,7 @@ const deps: Deps = {
   buildId: buildIdOf(root),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
+  cloudName: () => readCloudName(dataDir),
   interactive: process.stdin.isTTY === true && process.stdout.isTTY === true,
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
   confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },

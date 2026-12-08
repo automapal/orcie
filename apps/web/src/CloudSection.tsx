@@ -3,10 +3,18 @@
 // C0 (D40): connect this Orcie to the Automapal cloud, so the owner can sign in with Google from anywhere. The owner starts it
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
+
+// D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
+export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+
+/** An address with a line-break chance before each dot, so a phone wraps it at ".user…" rather than mid-word. Text only. */
+export function breakAtDots(address: string): ReactNode[] {
+  return address.split(".").flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, `.${part}`]));
+}
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
@@ -178,11 +186,12 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
           <p data-testid="cloud-connected">Connected. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
+          <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
           {s.nameState === "active" && s.name ? (
             <div data-testid="cloud-address-block">
               <p className="cloud-address">Your address: {s.address
-                ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{s.address}</a>
-                : <code data-testid="cloud-address">{`https://${s.name}.${NAME_DOMAIN}`}</code>}
+                ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{breakAtDots(s.address)}</a>
+                : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${NAME_DOMAIN}`)}</code>}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
             </div>
@@ -229,6 +238,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000 }: { api: Pick<Ap
             <p className="notice" role="status" data-testid="cloud-disconnected">Disconnected. Your address no longer works, and the name stays reserved for you for 30 days.</p>
           ) : null}
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
+          <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
           <NameField value={name} onChange={setName} disabled={busy} testId="cloud-connect-name" check={nameCheck} />
           {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || !nameOk} onClick={() => void connect()}>{busy ? "Connecting…" : "Connect to the Automapal cloud"}</button></div>

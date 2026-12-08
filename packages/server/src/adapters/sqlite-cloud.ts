@@ -2,8 +2,9 @@
 // id), the last root-verified signing-key list with the highest version accepted (no rollback), and the assertion ids already
 // used (single use until they expire).
 import { createRequire } from "node:module";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -22,6 +23,9 @@ export interface CloudStore {
   /** Disconnect: the instance id whose registration the cloud has not yet confirmed deleted. Survives a restart. */
   pendingDelete(): string | undefined;
   setPendingDelete(instanceId: string | undefined): void;
+  /** D94: the Google account this Orcie was connected with (shown to the owner only). Cleared on disconnect. */
+  accountEmail(): string | undefined;
+  setAccountEmail(email: string | undefined): void;
 }
 
 /** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
@@ -77,6 +81,27 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     setNameState(n) { put("c1_name", JSON.stringify(n)); },
     pendingDelete() { const v = get("pending_delete"); return v !== undefined && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : undefined; },
     setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
+    accountEmail: () => get("account_email"),
+    setAccountEmail(e) { if (e === undefined) del("account_email"); else put("account_email", e); },
     close: () => db.close(),
   };
+}
+
+/**
+ * D97: the active cloud name for `orcie status`. Read only (QA on 9ff24770): it opens orcie.db read-only, with no pragma and no
+ * CREATE, so it never writes to a live database or makes one. Any failure (no file, no table, a lock, a bad file) gives nothing.
+ */
+export function readCloudName(dataDir: string): string | undefined {
+  const path = join(dataDir, "orcie.db");
+  if (!existsSync(path)) return undefined;
+  let db: InstanceType<typeof DatabaseSync> | undefined;
+  try {
+    // With no -wal file the server isn't writing: open immutable, so not even -wal/-shm sidecars get made (a sudo run would leave
+    // them root-owned). While the server runs they already exist, and a plain read-only open uses them without writing the database.
+    const target = existsSync(`${path}-wal`) ? path : `${pathToFileURL(path).href}?immutable=1`;
+    db = new DatabaseSync(target, { readOnly: true });
+    const row = db.prepare("SELECT v FROM cloud_state WHERE k = 'c1_name'").get() as { v: string } | undefined;
+    const v = row ? JSON.parse(row.v) as CloudName : undefined;
+    return typeof v?.active === "string" && v.active ? v.active : undefined;
+  } catch { return undefined; } finally { try { db?.close(); } catch { /* already closed */ } }
 }

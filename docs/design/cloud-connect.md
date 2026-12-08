@@ -4,6 +4,8 @@
 
 Status: direction from the owner; steps to be scheduled by the lead. **Peers connect directly first, and the cloud is optional on top (D44).** Two instances can pair and share agents and rooms over LAN or Tailscale with no account and no cloud, so the free self-hosted version is complete for a private group of machines. The cloud adds discovery by name, reachability from anywhere through a tunnel, Google sign-in and a public URL, and carries the same protocol. The cloud only connects and routes. Every instance keeps running on its owner's own compute, and keeps its own data.
 
+> **What owners are told (D97 (b), until TLS passthrough ships):** "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not." The same sentence is in Settings, on the connect step and in `orcie status` while this Orcie holds a cloud name. The relay ends TLS for the public address today; D97 (a) moves that to the instance.
+
 ## C0. Instance registration and sign-in through the cloud (D40)
 
 The owner's rule: nobody sets up Google Cloud. `orcie setup` is all an install needs, and Automapal owns the Google OAuth client.

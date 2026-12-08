@@ -1,0 +1,422 @@
+// D94: one Google sign-in (plus the owner's code), then nothing asks again. Server side.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ownerSession } from "./browser-auth.js";
+import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { createFakeIdp, createGoogleIdp, type IdentityProvider } from "../src/adapters/google-idp.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { safeReturn } from "../src/domain/return-path.js";
+
+let dir = "", srv: RunningServer | undefined;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d94-")); });
+afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
+
+type S = { cookie: string; csrf: string };
+const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+async function login(as: { as: "owner" } | { as: "person"; email: string }): Promise<S> {
+  const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify(as) });
+  const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+  const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+  return { cookie, csrf };
+}
+const call = (s: S, method: string, path: string, body?: unknown) =>
+  fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const json = async (r: Response) => (await r.json()) as Record<string, any>;
+async function boot(ownerEmail?: string) {
+  if (ownerEmail) { const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "1234567890", ownerEmail); }
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+}
+/** A signed-in person the owner approved with `role`; their own session. */
+async function person(owner: S, email: string, role: "member" | "viewer"): Promise<S> {
+  const s = await login({ as: "person", email });
+  const id = ((await json(await call(owner, "GET", "/api/people"))).people as Array<{ id: string; email: string }>).find((p) => p.email === email)!.id;
+  expect((await call(owner, "POST", `/api/people/${id}/approve`, { role, canSend: role === "member" })).status).toBe(200);
+  return s;
+}
+
+describe("D94: the owner's code is asked once, at sign-in; nothing after it", () => {
+  it("an enrolled owner's new session is stopped until the code is entered, on every owner route; after it, nothing asks again", async () => {
+    await boot();
+    const passed = await ownerSession(srv!.url, dir, true); // enrolls and passes
+    const fresh = await login({ as: "owner" });              // a new device: Google done, the code not yet
+    const routes: Array<[string, string, unknown]> = [
+      ["POST", "/api/vault", { service: "GitHub", account: "a", secret: "s3cret-value", url: "https://github.com/login" }],
+      ["POST", "/api/invites", { email: "a@x.org" }],
+      ["PUT", "/api/system/vm", { cpus: 2, memGiB: 4, diskGiB: 40 }],
+      ["POST", "/api/cloud/register", {}],
+      ["GET", "/api/people", undefined],
+    ];
+    for (const [m, p, b] of routes) {
+      const r = await call(fresh, m, p, b);
+      expect([p, r.status, (await json(r)).error]).toEqual([p, 403, "2fa_required"]);
+    }
+    // The session body is open, and says the code is still needed.
+    expect(await json(await call(fresh, "GET", "/api/session"))).toMatchObject({ secondFactorRequired: true, secondFactorPassed: false });
+    // The session that passed it reaches every one of them without another prompt.
+    for (const [m, p, b] of routes) {
+      const r = await call(passed, m, p, b);
+      expect([p, r.status === 403 ? (await json(r)).error : "ok"]).toEqual([p, "ok"]);
+    }
+  });
+
+  it("a member signs in with Google alone: never asked for a code, even once the owner has one", async () => {
+    await boot();
+    const owner = await ownerSession(srv!.url, dir, true);
+    const mia = await person(owner, "mia@example.com", "member");
+    const body = await json(await call(mia, "GET", "/api/session"));
+    expect(body).toMatchObject({ role: "member", secondFactorRequired: false, secondFactorPassed: true });
+    const r = await call(mia, "GET", "/api/conversations");
+    expect(r.status).toBe(200);
+  });
+
+  it("no route on this server answers 2fa_required except the sign-in step itself", () => {
+    const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
+    expect(src.match(/2fa_required/g)?.length).toBe(2); // the public listener's and the local listener's sign-in step
+    expect(src).not.toMatch(/browserTwoFactorOk|reauth_required/);
+  });
+});
+
+describe("D94: GET /api/session says who is signed in; the owner also sees the owner and the cloud", () => {
+  it("the owner gets me, owner and cloud (not connected: name null)", async () => {
+    await boot("owner@example.com");
+    const o = await login({ as: "owner" });
+    const b = await json(await call(o, "GET", "/api/session"));
+    expect(b["me"]).toEqual({ email: "owner@example.com", role: "owner" });
+    expect(b["owner"]).toEqual({ email: "owner@example.com" });
+    expect(b["cloud"]).toEqual({ name: null, email: null });
+  });
+
+  it("a member and a viewer get only their own address: no owner or cloud key, no other address anywhere", async () => {
+    await boot("owner@example.com");
+    const o = await login({ as: "owner" });
+    for (const [email, role] of [["mia@example.com", "member"], ["vic@example.com", "viewer"]] as const) {
+      const s = await person(o, email, role);
+      const r = await call(s, "GET", "/api/session");
+      const raw = await r.text();
+      const b = JSON.parse(raw) as Record<string, unknown>;
+      expect(b["me"]).toEqual({ email, role });
+      expect(Object.keys(b)).not.toContain("owner");
+      expect(Object.keys(b)).not.toContain("cloud");
+      expect(raw.match(/[^"\s]+@[^"\s]+/g)).toEqual([email]);
+    }
+  });
+
+  it("an owner with no Google bound gets no me or owner key (nothing to show), but still the cloud line", async () => {
+    await boot();
+    const b = await json(await call(await login({ as: "owner" }), "GET", "/api/session"));
+    expect(b["me"]).toBeUndefined();
+    expect(b["owner"]).toBeUndefined();
+    expect(b["cloud"]).toEqual({ name: null, email: null });
+  });
+});
+
+describe("D94: Google's account chooser and the return path", () => {
+  it("the Google start URL asks Google to show the account chooser", () => {
+    const u = new URL(createGoogleIdp().authorizeUrl({ clientId: "c", redirectUri: "http://127.0.0.1:1/cb", state: "s", nonce: "n", codeChallenge: "x" }));
+    expect(u.searchParams.get("prompt")).toBe("select_account");
+  });
+
+  it("safeReturn keeps a same-site path and turns everything else into /", () => {
+    for (const ok of ["/", "/settings", "/c/room_1?x=1#m-3", "/people/p_1"]) expect(safeReturn(ok)).toBe(ok);
+    for (const bad of [null, undefined, "", "settings", "//evil.example", "/\\evil.example", "/\\/evil.example", "https://evil.example/", "/%2F%2Fevil.example",
+      "/%5Cevil.example", "/a%0d%0aSet-Cookie:x=1", "/a\r\nSet-Cookie: x", "/ spaced", "/caf\u00e9", "/api/auth/google/start", "/api", "/api?x", `/${"a".repeat(600)}`, "javascript:alert(1)"]) {
+      expect([bad, safeReturn(bad)]).toEqual([bad, "/"]);
+    }
+  });
+
+  it("a sign-in lands on the path the page asked for, and a foreign one lands on /", async () => {
+    const fake = createFakeIdp({ now: () => new Date() });
+    const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
+    const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
+    const c = openFileCredentials(dir, "default");
+    c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
+    srv = await startServer({ port: 0, dataDir: dir, googleIdp: idp });
+    const signIn = async (ret: string) => {
+      const st = await fetch(`${srv!.url}/api/auth/google/start?return=${encodeURIComponent(ret)}`, { redirect: "manual" });
+      const pre = (st.headers.getSetCookie().find((x) => x.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+      const state = new URL(st.headers.get("location")!, srv!.url).searchParams.get("state")!;
+      const a = asked.get(state);
+      if (!a) throw new Error(`start went to ${st.status} ${st.headers.get("location")}`);
+      const code = fake.issue({ clientId: a.clientId, redirectUri: a.redirectUri, challenge: a.codeChallenge, nonce: a.nonce, sub: "42", email: "mia@example.com", verified: true });
+      const cb = await fetch(`${srv!.url}/api/auth/google/callback?${new URLSearchParams({ code, state })}`, { redirect: "manual", headers: { cookie: pre } });
+      return cb.headers.get("location");
+    };
+    expect(await signIn("/c/room_1")).toBe("/c/room_1");
+    expect(await signIn("//evil.example/x")).toBe("/");
+    expect(await signIn("/\\evil.example")).toBe("/");
+  });
+});
+
+describe("D94: GET /api/connect/name, the Connect screen's inline check", () => {
+  it("free, taken, reserved and invalid; only the owner; 30 a minute per session", async () => {
+    await boot("owner@example.com");
+    const o = await login({ as: "owner" });
+    const ask = async (s: S, name: string) => { const r = await call(s, "GET", `/api/connect/name?name=${encodeURIComponent(name)}`); return [r.status, r.status === 404 ? undefined : await json(r)]; };
+    expect(await ask(o, "freebird")).toEqual([200, { name: "freebird", available: true }]);
+    srv!.testCloudNames!.take("takenone");
+    expect(await ask(o, "takenone")).toEqual([200, { name: "takenone", available: false, reason: "taken" }]);
+    expect(await ask(o, "admin")).toEqual([200, { name: "admin", available: false, reason: "reserved" }]);
+    expect(await ask(o, "No_Way")).toEqual([200, { name: "No_Way", available: false, reason: "invalid" }]);
+    const mia = await person(o, "mia@example.com", "member");
+    expect((await ask(mia, "freebird"))[0]).toBe(404);
+    for (let i = 0; i < 26; i++) expect((await ask(o, `name${i}x`))[0]).toBe(200);
+    expect((await ask(o, "onemore"))[0]).toBe(429);
+    expect((await ask(await login({ as: "owner" }), "onemore"))[0]).toBe(200); // per session
+  });
+});
+
+describe("D94: Connect is one Google sign-in; the nonce belongs to the local owner session that pressed Connect", () => {
+  let nowMs = 0;
+  async function world(o: { ownerSub?: string } = {}) {
+    nowMs = Date.now();
+    if (o.ownerSub) { const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, o.ownerSub, "old@example.com"); }
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
+    const owner = await login({ as: "owner" });
+    const cloudOf = async (s: S) => { nowMs += 2500; return json(await call(s, "GET", "/api/cloud")); };
+    const audits = async () => ((await json(await call(owner, "GET", "/api/audit"))).entries as Array<{ kind: string; detail: string }>);
+    return { owner, cloudOf, audits, names: srv.testCloudNames! };
+  }
+
+  it("Connect with a name: Google once, then registered, the name active, the owner bound by Google's sub, no confirm step", async () => {
+    const w = await world();
+    const start = await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    expect(start.status).toBe(200);
+    const approveUrl = new URL((await json(start)).approveUrl);
+    expect(approveUrl.searchParams.get("t")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // What the instance signed and sent: the name and a 32-byte nonce of its own.
+    expect(w.names.lastRegister()).toMatchObject({ name: "alice", nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/), sig: expect.any(String) });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, approveUrl: approveUrl.toString() });
+    expect(w.names.approveConnect({ sub: "111222333", email: "owner@example.com" })).toBe(true);
+    const after = await w.cloudOf(w.owner);
+    expect(after).toMatchObject({ registered: true, nameState: "active", name: "alice" });
+    expect(after["approveUrl"]).toBeUndefined();
+    const s = await json(await call(w.owner, "GET", "/api/session"));
+    expect(s["owner"]).toEqual({ email: "owner@example.com" });
+    expect(s["cloud"]).toEqual({ name: "alice.user.orcie.automapal.com", email: "owner@example.com" });
+    expect((await w.audits()).filter((e) => e.kind === "owner.linked")).toEqual([expect.objectContaining({ detail: "owner@example.com" })]);
+    expect(w.names.lookup("alice")?.instanceId).toBe("inst_test");
+  });
+
+  it("only the session that pressed Connect sees the link and collects the result; another owner session changes nothing", async () => {
+    const w = await world();
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    const other = await login({ as: "owner" });
+    expect((await w.cloudOf(other))["approveUrl"]).toBeUndefined();
+    w.names.approveConnect({ sub: "111222333", email: "owner@example.com" });
+    expect(await w.cloudOf(other)).toMatchObject({ registered: false });
+    expect(await w.cloudOf(other)).toMatchObject({ registered: false });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true });
+  });
+
+  const refusals: Array<[string, Parameters<NonNullable<RunningServer["testCloudNames"]>["approveConnect"]>[0], string]> = [
+    ["a token carrying another nonce (a stranger's sign-in)", { sub: "999", email: "eve@example.com", over: { nonce: "x".repeat(43) } }, "token_invalid"],
+    ["a token for another client id", { sub: "999", email: "eve@example.com", over: { aud: "other.apps.googleusercontent.com" } }, "token_invalid"],
+    ["a token signed more than 10 minutes ago", { sub: "111", email: "owner@example.com", over: { iat: Math.floor(Date.now() / 1000) - 11 * 60 } }, "token_stale"],
+    ["an unverified email", { sub: "111", email: "owner@example.com", verified: false }, "email_unverified"],
+  ];
+  for (const [what, p, code] of refusals) {
+    it(`refuses ${what} (${code}): nothing bound, the cloud registration deleted`, async () => {
+      const w = await world();
+      await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+      w.names.approveConnect(p);
+      const c = await w.cloudOf(w.owner);
+      expect(c).toMatchObject({ registered: false, connectError: code });
+      expect(w.names.lookup("alice")).toBeUndefined(); // the signed delete went out
+      const s = await json(await call(w.owner, "GET", "/api/session"));
+      expect(s["owner"]).toBeUndefined();
+      expect((await w.audits()).some((e) => e.kind === "owner.linked")).toBe(false);
+    });
+  }
+
+  it("when the cloud doesn't take the delete at once, it stays queued (disconnect pending) and is retried", async () => {
+    const w = await world();
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    w.names.failDelete(true);
+    w.names.approveConnect({ sub: "999", email: "eve@example.com", over: { nonce: "x".repeat(43) } });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "token_invalid", disconnectPending: true });
+    expect(w.names.lookup("alice")).toBeDefined();
+  });
+
+  it("an owner already bound to another Google account is not replaced (owner_linked_elsewhere)", async () => {
+    const w = await world({ ownerSub: "555" });
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "owner_linked_elsewhere" });
+    expect((await json(await call(w.owner, "GET", "/api/session")))["owner"]).toEqual({ email: "old@example.com" });
+    expect(w.names.lookup("alice")).toBeUndefined();
+  });
+
+  it("the same Google account again is fine; a name someone else took first ends the Connect with name_taken", async () => {
+    const w = await world({ ownerSub: "111" });
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    w.names.approveConnect({ sub: "111", email: "owner@example.com", taken: true });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "name_taken" });
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice2" });
+    w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: true, name: "alice2" });
+  });
+
+  it("the Connect expires after 10 minutes; a token arriving later binds nothing", async () => {
+    const w = await world();
+    await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+    nowMs += 10 * 60_000;
+    w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+    expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "request_expired" });
+    expect((await json(await call(w.owner, "GET", "/api/session")))["owner"]).toBeUndefined();
+  });
+});
+
+describe("D94: on a new device the owner signs in through the cloud and is recognised by Google's own token", () => {
+  let nowMs = 0;
+  async function world() {
+    nowMs = Date.now();
+    const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "111222333", "owner@example.com");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
+    const reg = await (await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { result: string };
+    expect(reg.result).toBe("registered");
+  }
+  async function signIn(q: Record<string, string>) {
+    const st = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    const pre = (st.headers.getSetCookie().find((c) => c.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const state = new URL(st.headers.get("location")!).searchParams.get("state")!;
+    const a = await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, ...q })}`, { headers: { authorization: `Bearer ${token()}` } });
+    const cb = await fetch(`${srv!.url}${((await a.json()) as { callback: string }).callback}`, { redirect: "manual", headers: { cookie: pre } });
+    const cookie = (cb.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    return (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as Record<string, unknown>;
+  }
+
+  it("Google's token for the owner's sub, with this browser's nonce: the owner (who still enters the code if one is set up)", async () => {
+    await world();
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", google_sub: "111222333" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+  });
+
+  it("without Google's token, with another flow's nonce, or another Google account: a stranger, never the owner", async () => {
+    await world();
+    for (const q of <Array<Record<string, string>>>[
+      { sub: "pairwise-o", email: "owner@example.com" },
+      { sub: "pairwise-o2", email: "owner@example.com", google_sub: "111222333", "gover.nonce": "n".repeat(32) },
+      { sub: "pairwise-o3", email: "owner@example.com", google_sub: "111222333", "gover.iat": String(Math.floor(nowMs / 1000) - 11 * 60) },
+      { sub: "pairwise-e", email: "eve@example.com", google_sub: "999" },
+    ]) {
+      const s = await signIn(q);
+      expect([q, s["role"]]).not.toEqual([q, "owner"]);
+      expect(s["personId"]).toEqual(expect.stringMatching(/^p_|^[A-Za-z0-9_-]+$/));
+      expect(s["personId"]).not.toBe(OWNER_ID);
+    }
+  });
+});
+
+describe("D94: sensitive actions write an audit row; a new device's first day also raises a Needs-you notice", () => {
+  let nowMs = 0;
+  const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+  /** A sign-in from a browser: `dev` is its device cookie (none: a browser that never signed in here). */
+  async function signIn(as: { as: "owner" } | { as: "person"; email: string }, dev?: string): Promise<S & { dev: string }> {
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}`, "user-agent": ANDROID, ...(dev ? { cookie: dev } : {}) }, body: JSON.stringify(as) });
+    const set = l.headers.getSetCookie();
+    const cookie = (set.find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const madeDev = (set.find((c) => c.startsWith("orcie_dev=")) ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    return { cookie, csrf, dev: dev ?? madeDev };
+  }
+  async function world() {
+    nowMs = Date.now();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) }, sessionIdleMs: 30 * 86_400_000, sessionMaxMs: 60 * 86_400_000 });
+    const usual = await signIn({ as: "owner" }); // the install's first device: the owner's usual one
+    const audits = async () => ((await json(await call(usual, "GET", "/api/audit"))).entries as Array<{ kind: string; detail: string }>).filter((e) => e.kind === "access.sensitive").map((e) => e.detail);
+    const open = async () => (await json(await call(usual, "GET", "/api/notices"))).notices as Array<Record<string, unknown>>;
+    return { usual, audits, open };
+  }
+
+  it("the device cookie: HttpOnly, SameSite=Lax, long-lived, set once; the same browser keeps it", async () => {
+    await world();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+    const dev = l.headers.getSetCookie().find((c) => c.startsWith("orcie_dev="))!;
+    expect(dev).toMatch(/^orcie_dev=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
+    const again = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}`, cookie: dev.split(";")[0]! }, body: JSON.stringify({ as: "owner" }) });
+    expect(again.headers.getSetCookie().some((c) => c.startsWith("orcie_dev="))).toBe(false);
+  });
+
+  it("the owner's usual device writes the row and raises nothing; a one-hour-old session on a device never seen raises the notice too", async () => {
+    const w = await world();
+    expect((await call(w.usual, "POST", "/api/invites", { email: "a@x.org" })).status).toBe(201);
+    expect(await w.audits()).toEqual(["invite_created"]);
+    expect(await w.open()).toEqual([]);
+    const phone = await signIn({ as: "owner" }); // a new phone
+    nowMs += 3600_000;
+    expect((await call(phone, "POST", "/api/invites", { email: "b@x.org" })).status).toBe(201);
+    expect((await w.audits())[0]).toBe("invite_created (new device)");
+    expect(await w.open()).toEqual([{ id: expect.any(Number), type: "access.unusual_device", action: "invite_created", device: "Chrome on Android", createdAt: expect.any(String) }]);
+  });
+
+  it("after 24 hours that session counts as usual; signing in again on the same phone is not a new device", async () => {
+    const w = await world();
+    const phone = await signIn({ as: "owner" });
+    nowMs += 25 * 3600_000;
+    await call(phone, "POST", "/api/invites", { email: "a@x.org" });
+    const again = await signIn({ as: "owner" }, phone.dev);
+    await call(again, "POST", "/api/invites", { email: "b@x.org" });
+    expect(await w.audits()).toEqual(["invite_created", "invite_created"]);
+    expect(await w.open()).toEqual([]);
+  });
+
+  it("approving a pending person who holds a room, from a new device: the approval and the room, by name; dismissing clears it", async () => {
+    const w = await world();
+    const room = (await json(await call(w.usual, "POST", "/api/rooms", { title: "Ops", agentIds: [] })))["id"] as string;
+    const mia = await signIn({ as: "person", email: "mia@example.com" });
+    const miaId = ((await json(await call(w.usual, "GET", "/api/people"))).people as Array<{ id: string; email: string }>).find((p) => p.email === "mia@example.com")!.id;
+    void mia;
+    const phone = await signIn({ as: "owner" });
+    expect((await call(phone, "POST", `/api/people/${miaId}/approve`, { role: "member", canSend: true, rooms: [room] })).status).toBe(200);
+    const open = await w.open();
+    expect(open.map((n) => [n["action"], n["room"], n["person"]])).toEqual(expect.arrayContaining([["person_approved", undefined, "mia"], ["room_granted", "Ops", "mia"], ["can_send_granted", "Ops", "mia"]]));
+    for (const n of open) expect((await call(w.usual, "POST", `/api/notices/${n["id"]}/dismiss`)).status).toBe(204);
+    expect(await w.open()).toEqual([]);
+    expect((await call(w.usual, "POST", `/api/notices/${open[0]!["id"]}/dismiss`)).status).toBe(404);
+    // Taking access away raises nothing.
+    expect((await call(phone, "PUT", `/api/people/${miaId}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
+    expect(await w.open()).toEqual([]);
+  });
+});
+
+describe("D94: widensAccess and the device label", () => {
+  it("what a change opens up", async () => {
+    const { widensAccess, deviceLabel, unusualDevice } = await import("../src/domain/sensitive.js");
+    expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
+    expect(widensAccess({ state: "disabled", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([{ action: "person_approved" }, { action: "room_granted", room: "r1" }]);
+    expect(widensAccess({ state: "approved", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: false, rooms: ["r1", "r2"] })).toEqual([{ action: "room_granted", room: "r2" }]);
+    expect(widensAccess({ state: "approved", canSend: false, rooms: ["r1"] }, { state: "approved", canSend: true, rooms: ["r1"] })).toEqual([{ action: "can_send_granted", room: "r1" }]);
+    expect(widensAccess({ state: "approved", canSend: true, rooms: ["r1", "r2"] }, { state: "approved", canSend: false, rooms: ["r1"] })).toEqual([]);
+    expect(widensAccess({ state: "approved", canSend: true, rooms: ["r1"] }, { state: "disabled", canSend: true, rooms: ["r1"] })).toEqual([]);
+    expect(widensAccess({ state: "pending", canSend: false, rooms: [] }, { state: "approved", canSend: false, rooms: [] })).toEqual([]);
+    expect(deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")).toBe("Safari on iOS");
+    expect(deviceLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0")).toBe("Edge on macOS");
+    expect(deviceLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0")).toBe("Firefox on Windows");
+    expect(deviceLabel("<script>alert(1)</script>")).toBe("a browser on an unknown system");
+    expect(deviceLabel(undefined)).toBe("a browser on an unknown system");
+    expect(unusualDevice({ created: 0, deviceNew: true }, 23 * 3600_000)).toBe(true);
+    expect(unusualDevice({ created: 0, deviceNew: true }, 24 * 3600_000)).toBe(false);
+    expect(unusualDevice({ created: 0, deviceNew: false }, 1)).toBe(false);
+  });
+});
+
+describe("D94: every write needs the session's CSRF token (nothing else asks after sign-in, so this check must hold everywhere)", () => {
+  it("each non-GET route an owner session can reach: 403 csrf without the token, and with another session's token", async () => {
+    const { M1_ROUTES } = await import("@orcie/contract");
+    await boot();
+    const owner = await ownerSession(srv!.url, dir, true);
+    const other = await login({ as: "owner" });
+    const exempt = ["/api/test", "/api/local-signin", "/api/fleet", "/api/2fa/reset", "/api/2fa/setup-code"];
+    const writes = M1_ROUTES.filter((r) => r.method !== "GET" && r.access !== "public" && r.access !== "health" && !exempt.some((e) => r.pattern === e || r.pattern.startsWith(`${e}/`)));
+    expect(writes.length).toBeGreaterThan(60);
+    for (const r of writes) {
+      const path = r.pattern.replace(/:[A-Za-z]+/g, "x1");
+      for (const tok of [undefined, other.csrf]) {
+        const res = await fetch(`${srv!.url}${path}`, { method: r.method, headers: { "content-type": "application/json", cookie: owner.cookie, ...(tok ? { "x-csrf-token": tok } : {}) }, body: "{}" });
+        expect([r.method, r.pattern, res.status, (await json(res)).error]).toEqual([r.method, r.pattern, 403, "csrf"]);
+      }
+    }
+  });
+});

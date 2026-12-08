@@ -109,6 +109,23 @@ export class Names {
     return true;
   }
 
+  /**
+   * D94: the inline check on the Connect screen, before anything is signed or registered. `publicKey` is the asking instance's
+   * own key, so its own name (or its own hold) counts as free; an unknown or missing key just sees what everyone sees. Says only
+   * taken, held, reserved or invalid: never whose name it is.
+   */
+  availability(name: string, publicKey?: string): { available: true } | { available: false; reason: "taken" | "held" | "reserved" | "invalid" } {
+    const c = checkName(name);
+    if (c !== "ok") return { available: false, reason: c === "name_reserved" ? "reserved" : "invalid" };
+    const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
+    const mine = (instanceId: string) => publicKey !== undefined && this.o.registry.instanceAny(instanceId)?.publicKey === publicKey;
+    if (have && !mine(have.instance_id)) return { available: false, reason: "taken" };
+    const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
+    if (hold && hold.until > this.nowS() && !(publicKey !== undefined && hold.instance_id === `key:${publicKey}`) && !mine(hold.instance_id)) return { available: false, reason: "held" };
+    // A name a pending D84 Connect asked for is not reserved by it: the first approved request gets it (d84-connect.md).
+    return { available: true };
+  }
+
   /** `POST /api/v1/names`: the raw body and the `orcie-instance-signature` header. */
   claim(raw: Buffer, sigHeader: unknown): Reply {
     const s = this.signed(raw, sigHeader);

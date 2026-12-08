@@ -29,7 +29,9 @@ import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
 import { openSqliteInvites } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
-import { preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
+import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
+import { openSqliteNotices } from "../sqlite-notices.js";
+import { deviceLabel, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
@@ -57,6 +59,9 @@ import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
+import { safeReturn } from "../../domain/return-path.js";
+import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
+import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
@@ -98,6 +103,7 @@ import type { AgentRow, AiProvider, Clock, CredentialStore, ProviderRegistry, St
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
+import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
 import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
@@ -167,6 +173,8 @@ export interface ServerOptions {
   readonly credentials?: CredentialStore;
   /** Google's endpoints; tests inject one. With testLogin the fake issuer is used instead, and only then. */
   readonly googleIdp?: IdentityProvider;
+  /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
+  readonly googleKeys?: GoogleKeys;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
   readonly cloudSignIn?: CloudSignIn;
   /** D75/D79: Orcie's own Colima profile, read and resized by GET/PUT /api/system/vm. Unset: no VM screen (features.vm off). */
@@ -214,9 +222,9 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
-  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -303,6 +311,8 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/test/google/authorize", access: "local" },
   { method: "GET", pattern: "/api/test/cloud/authorize", access: "local" },
   { method: "POST", pattern: "/api/test/cloud/register", access: "local" },
+  /** D94: stands in for the owner's Google sign-in on the Connect in flight (the in-process cloud then registers at once). */
+  { method: "POST", pattern: "/api/test/cloud/connect", access: "local" },
   { method: "GET", pattern: "/api/test/turns", access: "local" },
   { method: "POST", pattern: "/api/test/script", access: "local" },
   { method: "POST", pattern: "/api/test/block", access: "local" },
@@ -625,11 +635,60 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   let c1ClaimName: (name: string) => ReturnType<CloudSignIn["claimName"]> = async () => ({ ok: false, code: "cloud_unreachable" });
   // C0 registration in progress: the approval page the owner opens, and a poll of the completion until approved (10 minutes).
   let cloudPending: { approveUrl: string; until: number } | undefined;
+  /** C1: makes `name` this Orcie's active name and opens the tunnel (bound once the C1 part below is set up). */
+  let c1NameActive: (name: string) => void = () => undefined;
+  /**
+   * D94: the one Connect in flight. Its nonce is made here, kept here, and polled only by the local owner session that pressed
+   * Connect (`sessionKey`); it expires after 10 minutes and is used once. A token whose nonce wasn't issued to that session
+   * can't pass the check below, so a stranger's Google sign-in can't become the owner.
+   */
+  let connectFlow: { sessionKey: string; nonce: string; name: string; created: number; approveUrl: string; lastPoll: number; polling: boolean;
+    finish: () => ReturnType<Extract<Awaited<ReturnType<CloudSignIn["connect"]>>, { ok: true }>["finish"]>; failed?: string } | undefined;
+  const CONNECT_MS = 10 * 60_000;
+  /** D94: one poll of the Connect in flight, from its own session only. Registered: the token is checked and the owner bound. */
+  const pollConnect = async (): Promise<void> => {
+    const f = connectFlow;
+    if (!f || f.failed || f.polling || !cloud) return;
+    const now = clock.now().getTime();
+    if (now - f.created > CONNECT_MS) { f.failed = "request_expired"; audit.record({ kind: "cloud.connect_failed", detail: "expired" }, clock.now()); return; }
+    if (now - f.lastPoll < 2000) return;
+    f.polling = true; f.lastPoll = now;
+    try {
+      const out = await f.finish();
+      if (connectFlow !== f) return; // a newer Connect took over
+      if (out.kind === "waiting" || out.kind === "cloud_unreachable") return;
+      if (out.kind !== "registered") { f.failed = out.kind === "expired" ? "request_expired" : out.kind; audit.record({ kind: "cloud.connect_failed", detail: out.kind }, clock.now()); return; }
+      // Registered at the cloud. Nothing is kept unless Google's own token passes every check with this session's nonce, and the
+      // account may own this Orcie; any failure deletes the registration at the cloud again (signed delete), binding nothing.
+      const undo = async (code: string, detail: string) => {
+        f.failed = code;
+        audit.record({ kind: "cloud.connect_failed", detail }, clock.now());
+        const d = await cloud.deregister(out.instanceId).catch(() => ({ result: "retry" as const }));
+        if (d.result === "retry") { cloudStore.setPendingDelete(out.instanceId); c1DeregisterLater(); }
+      };
+      const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
+      const t = await googleKeys.check(out.idToken, { clientId: GOOGLE_CLIENT_ID, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+      if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+      const owner = people.get(OWNER_ID)!;
+      const other = people.bySub(t.value.sub);
+      // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
+      if ((owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) || (other && other.id !== OWNER_ID)) return await undo("owner_linked_elsewhere", "another Google account");
+      cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
+      void cloud.refreshKeys();
+      people.setSub(OWNER_ID, t.value.sub, t.value.email);
+      cloudStore.setAccountEmail(t.value.email);
+      audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
+      audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
+      connectFlow = undefined;
+      c1NameActive(out.name);
+    } finally { f.polling = false; }
+  };
+  const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? openGoogleKeys();
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
   cloudRefresh.unref();
   if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined);
   const googleConfigured = () => viaCloud() || !!(credentials.get("signin", "google-client-id") && credentials.get("signin", "google-client-secret"));
-  type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean };
+  type Flow = { kind: "signin" | "link"; via?: "cloud"; preHash?: string; sessionKey?: string; nonce: string; verifier: string; redirectUri: string; created: number; used: boolean; result?: { sub: string; email: string }; done?: boolean; returnTo?: string };
   const FLOW_MS = 10 * 60_000;
   const flows = new Map<string, Flow>(); // keyed by the state value
   const newFlow = (f: Omit<Flow, "created" | "used" | "nonce" | "verifier">) => {
@@ -667,6 +726,24 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // D78 part (b): who may ask, how many wait, how long a request or a denial lasts.
   const REQUEST_CAP = 20, REQUEST_TTL_MS = 14 * 86_400_000, DENY_MS = 7 * 86_400_000, SIGNUPS_PER_HOUR = 5;
   const publishAccess = () => store.publishEvent({ type: "access", waiting: people.pendingOpen(clock.now()).length });
+  const notices = openSqliteNotices(opts.dataDir, workspaceId);
+  /**
+   * D94: the one place every sensitive action reports to. Always an audit row; and a Needs-you notice when the session it comes
+   * from was made in the last 24 hours on a device that had never signed in before (lead's rule, never by IP address).
+   */
+  const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean }, action: SensitiveAction, what: { room?: string; person?: string } = {}) => {
+    const unusual = unusualDevice(s, clock.now().getTime());
+    audit.record({ kind: "access.sensitive", detail: `${action}${what.room ? ` room ${what.room}` : ""}${what.person ? ` person ${what.person}` : ""}${unusual ? " (new device)" : ""}` }, clock.now());
+    if (!unusual) return;
+    notices.add({ type: "access.unusual_device", action, ...(what.room !== undefined ? { room: what.room } : {}), ...(what.person !== undefined ? { person: what.person } : {}), device: s.device || "unknown device" }, clock.now());
+    store.publishEvent({ type: "notices", open: notices.open().length });
+  };
+  /** The room's title for a notice (never its id when it has a name). */
+  const roomTitle = (id: string) => store.conversation(id)?.title ?? id;
+  /** Reports what a change to one person's access opens up, through recordSensitive. */
+  const reportWidening = (s: Parameters<typeof recordSensitive>[0], person: { displayName: string }, before: { state: string; canSend: boolean; rooms: readonly string[] }, after: { state: string; canSend: boolean; rooms: readonly string[] }) => {
+    for (const w of widensAccess(before, after)) recordSensitive(s, w.action, { person: person.displayName, ...(w.room ? { room: roomTitle(w.room) } : {}) });
+  };
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
@@ -890,12 +967,20 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
     containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
+  // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
+  const guestHook = guestRestricted({
+    mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
+    agentName: (aid) => store.agent(aid)?.name,
+    say: (cid, text) => roomLine(cid, text),
+    tellOwner: (aid, text) => { const a = store.agent(aid); if (a) roomLine(a.dmId, text); },
+  });
   // D91 clear rule: per-agent taint for the router; `clearable` and `peerPending` for the owner's marker (false / [] on a mirror).
   const review = createReview({
     src: delivery.review!, agentName: (id) => store.agent(id)?.name, members: (c) => delivery.members(c),
     isMirror: (c) => roomGuest.view(c) !== undefined, peerLabel: (id) => peerStore.peer(id)?.name,
   });
-  const router = createRouter({ review, ...(opts.restricted ? { restricted: opts.restricted } : {}), codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+  const restrictedFor = (cid: string, aid: string) => opts.restricted?.(cid, aid) ?? guestHook(cid, aid); // the one hook the router is given
+  const router = createRouter({ review, restricted: restrictedFor, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -946,17 +1031,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const lastBrowser = new Map<string, string>();
   /** Who holds each browser, as last read from its sidecar; the live view lets input through only for "owner". */
   const browserHolder = new Map<string, BrowserHolder>();
-  /**
-   * Controlling or watching a browser (take, release, type, restart, screenshot, live) needs 2FA set up and passed, whether or not
-   * the gate requires it yet (QA on ca26f1b): the browser is signed in to the owner's sites. The one check for routes and upgrade.
-   */
+  /** D94: the owner-only part of GET /api/session: the owner's Google email and the cloud connection. */
+  const accountOf = (): { owner?: { email: string }; cloud: { name: string | null; email: string | null } } => {
+    const o = people.get(OWNER_ID);
+    const active = cloud?.instanceId() ? cloudStore.nameState().active : undefined;
+    return {
+      ...(o?.email ? { owner: { email: o.email } } : {}),
+      cloud: { name: active ? `${active}.${NAME_DOMAIN}` : null, email: cloud?.instanceId() ? cloudStore.accountEmail() ?? null : null },
+    };
+  };
   /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
   const setHolder = (agentId: string, holder: BrowserHolder) => {
     const was = browserHolder.get(agentId);
     browserHolder.set(agentId, holder);
     if (was === "owner" && holder !== "owner") for (const v of liveViews.values()) if (v.agentId === agentId) v.releaseKeys();
   };
-  const browserTwoFactorOk = (s: { passed?: boolean } | undefined) => !!s && s.passed === true && twofa.enrolled();
   // D75/D79: the VM. Which engine Docker uses is asked at most every 30 s (it shows in every GET /api/session).
   let vmRuntimeAt = 0, vmRuntimeLast: VmRuntime = process.platform === "linux" ? "linux" : "docker-desktop";
   const vmRuntime = async (): Promise<VmRuntime> => {
@@ -984,8 +1073,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return [...[...stacks].map(([name, count]): VmAlsoStops => ({ kind: "orcie-stack", name, count })), ...others];
   };
   const hostDiskFreeGiB = () => { try { const f = statfsSync(opts.dataDir); return Math.floor((f.bavail * f.bsize) / 1024 ** 3); } catch { return 0; } };
-  const BROWSER_2FA = { error: "turn on two-step sign-in to control the browser", code: "2fa_required" } as const;
-  const VAULT_2FA = { error: "turn on two-step sign-in to add or share passwords", code: "2fa_required" } as const;
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
     const { running, ...state } = st;
     if ((browserRunning.get(agentId) ?? false) !== running) { browserRunning.set(agentId, running); publishBrowserStatus(agentId); }
@@ -1071,9 +1158,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   };
   /** A new cookie and CSRF token for this browser; the old cookie stops working (spec 04 section 2). */
   const rotate = (req: IncomingMessage, res: ServerResponse, oldKey: string, passed: boolean, personId: string = OWNER_ID) => {
+    const old = sessions.get(oldKey);
     sessions.delete(oldKey);
     const sid = randomBytes(32).toString("base64url");
-    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId);
+    addSession(req, sid, randomBytes(24).toString("base64url"), passed, personId, old ? { created: old.created, ...(old.device !== undefined ? { device: old.device } : {}), ...(old.deviceNew !== undefined ? { deviceNew: old.deviceNew } : {}) } : undefined);
     res.setHeader("Set-Cookie", `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`);
     const newKey = hash(sid);
     for (const f of flows.values()) if (f.sessionKey === oldKey) f.sessionKey = newKey; // an open Google link goes with the browser
@@ -1238,9 +1326,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   }
 
   /** C1 (QA): a sign-in is stamped with the Host it was made on (the public name, or "" for the local address) and works only there. */
-  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID) => {
+  /**
+   * Adds a sign-in. D94: it also notes which device it comes from (the device cookie, made here when the browser has none) and
+   * whether that device had signed in before. Returns the device cookie to set when a new one was made. `carry`: a session that
+   * replaces another one in the same browser (the owner's code step) keeps the first one's device and time.
+   */
+  const addSession = (req: IncomingMessage, sid: string, csrf: string, passed = false, personId: string = OWNER_ID, carry?: { created: number; device?: string; deviceNew?: boolean }): string | undefined => {
     const now = clock.now().getTime();
-    sessions.add(hash(sid), { csrf, created: now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "" }, MAX_SESSIONS);
+    let devCookie: string | undefined;
+    let device = carry?.device, deviceNew = carry?.deviceNew;
+    if (!carry) {
+      let dev = readCookie(req.headers.cookie, deviceCookieName(isPub(req)));
+      if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: isPub(req), value: dev }); }
+      deviceNew = !sessions.knownDevice(hash(dev), now);
+      device = deviceLabel(req.headers["user-agent"]);
+    }
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
   const liveViews = new Map<string, { ws: WsConn; stop: () => void; agentId: string; releaseKeys: () => void }>();
@@ -1387,8 +1489,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           signInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
-          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
         case "GET /api/fleet": {
@@ -1440,9 +1542,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
           publicSignInTokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"));
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
           audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
-          res.writeHead(303, { Location: "/", "Set-Cookie": `${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, "Content-Length": 0 });
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
         case "POST /api/test/peers/reconnect": {
@@ -1565,8 +1667,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             personId = found.id;
           }
           const token = randomBytes(32).toString("base64url");
-          addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
-          res.setHeader("Set-Cookie", `${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`);
+          const dev = addSession(req, token, randomBytes(24).toString("base64url"), false, personId);
+          res.setHeader("Set-Cookie", [`${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           return send(res, 200, { ok: true });
         }
         case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
@@ -1593,7 +1695,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
           }
           const pre = randomBytes(24).toString("base64url");
-          const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, ...(cloudFlow ? { via: "cloud" as const } : {}) });
+          // D94: the page's own path comes back after sign-in, if it is a same-site path; anything else lands on "/".
+          const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, returnTo: safeReturn(url.searchParams.get("return")), ...(cloudFlow ? { via: "cloud" as const } : {}) });
           res.setHeader("Set-Cookie", preSigninCookie({ publicMode: isPub(req), value: pre, maxAgeSec: FLOW_MS / 1000 }));
           if (cloudFlow) return redirect(cloud!.authorizeUrl({ purpose: "signin", state, nonce: flow.nonce, redirectUri }));
           return redirect(idp.authorizeUrl({ clientId: client!.clientId, redirectUri, state, nonce: flow.nonce, codeChallenge: pkceChallenge(flow.verifier) }));
@@ -1603,7 +1706,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           req.resume();
           const client0 = clientAddress(req);
           const clearPre = `${preSigninCookieName(isPub(req))}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isPub(req) ? "; Secure" : ""}`;
-          // Always "/" (or the settings page for a link), with a code from a fixed list: nothing from the request goes in.
+          // "/" or the checked return path stored at start (D94), or the settings page for a link, with a code from a fixed list.
           const land = (where: string, extra: string[] = []) => { res.writeHead(302, { Location: where, "Set-Cookie": [clearPre, ...extra], "Content-Length": 0 }); return res.end(); };
           // A failure counts toward the client limit only once the callback has shown it belongs to this browser's own flow
           // (its state, and for a sign-in its pre-sign-in cookie). Junk callbacks cost nothing (no call to Google) and must not
@@ -1634,7 +1737,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (!r.ok && r.reason === "cloud_unreachable") { audit.record({ kind: "google.signin_failed", detail: "cloud_unreachable" }, clock.now()); return land("/?signin=cloud_unreachable"); }
             if (!r.ok) return fail(`cloud: ${r.reason}`);
             // Kept apart from a direct Google sub in the same column (QA on C0): a cloud sub is pairwise per instance.
-            claims = { ...r.value, sub: `cloud:${r.value.sub}` };
+            const { idToken, ...assertion } = r.value;
+            claims = { ...assertion, sub: `cloud:${assertion.sub}` };
+            // D94 (d84-connect.md): the owner is bound by Google's own sub, so the owner is recognised only through Google's token,
+            // checked here with this browser's flow nonce (spent with the flow). A token that fails any check, or names another
+            // account, leaves the person as the assertion says: never the owner by email or by the cloud's word.
+            if (idToken) {
+              const t = await googleKeys.check(idToken, { clientId: GOOGLE_CLIENT_ID, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+              const ownerSub = people.get(OWNER_ID)?.googleSub;
+              if (t.ok && ownerSub && t.value.sub === ownerSub) claims = { ...assertion, sub: t.value.sub };
+              else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
+            }
           } else {
           const client = googleClient();
           if (!client) return fail("sign-in is not configured");
@@ -1688,9 +1801,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return land("/?signin=disabled"); }
           const sid = randomBytes(32).toString("base64url");
-          addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), false, person.id);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with Google` }, clock.now());
-          return land("/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`]);
+          return land(flow.returnTo ?? "/", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
         }
         case "POST /api/auth/google/link/complete": {
           req.resume();
@@ -1754,6 +1867,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
           people.setAccess(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
           const p = people.get(person.id)!;
@@ -1773,8 +1887,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
         case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
         case "POST /api/invites": {
-          // An invite approves a stranger in advance, so it needs the owner's two-step like the vault and VM routes.
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before inviting someone", code: "2fa_required" }); }
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
@@ -1789,6 +1901,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const made = invites.create(email, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds }, clock.now());
           if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
           audit.record({ kind: "invite.created", detail: `${made.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          recordSensitive(session!, "invite_created");
           const { grants: _g, ...pub } = made;
           return send(res, 201, pub);
         }
@@ -1818,7 +1931,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const known = new Set(store.agents().map((a) => a.id));
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
+          const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
           people.setAccess(person.id, { role, canSend: can, rooms, agents: agentIds });
+          reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, role: p.role, canSend: p.canSend, grants: people.grants(p.id) });
@@ -1832,6 +1947,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (person.role === "owner") return send(res, 409, { error: "owner_record" });
           people.setState(person.id, b["state"], clock.now());
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
+          { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
           const p = people.get(person.id)!;
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
@@ -1862,19 +1978,26 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
         }
-        case "GET /api/cloud": return send(res, 200, {
+        case "GET /api/cloud": {
+          // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
+          const mine = connectFlow && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
+          if (mine) await pollConnect();
+          const live = mine && connectFlow === mine && !mine.failed ? mine : undefined;
+          return send(res, 200, {
           offered: cloud !== undefined, registered: cloud?.instanceId() !== undefined, signInReady: viaCloud(),
           // The first 8 characters of this instance's public key (base64url), as the cloud's approve page shows them.
           keyPrefix: peerKeyPrefix,
           ...(cloud?.instanceId() ? { instanceId: cloud.instanceId() } : {}),
           ...(cloudPending && cloudPending.until > clock.now().getTime() ? { approveUrl: cloudPending.approveUrl } : {}),
+          ...(live ? { approveUrl: live.approveUrl } : {}),
+          ...(mine?.failed ? { connectError: mine.failed } : {}),
           ...(cloudStore.pendingDelete() ? { disconnectPending: true, ...(c1DelReason ? { disconnectReason: c1DelReason } : {}) } : {}),
           ...c1View(),
-        });
+          });
+        }
         case "DELETE /api/cloud": {
           req.resume();
           // Disconnect (C1). Steps 1 to 3 cut off outside access here and now; step 4 tells the cloud and never undoes them.
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings first", code: "2fa_required" });
           if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
           const id = cloud?.instanceId();
           if (!id && !cloudStore.pendingDelete()) return send(res, 409, { error: "this Orcie is not connected to the cloud", code: "not_registered" });
@@ -1882,7 +2005,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             c1Reset();                                     // 1. the tunnel closes, and nothing reconnects it
             cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
             cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
-            cloudStore.setNameState({});
+            cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
             cloudPending = undefined;
             publicHost = undefined;                        // the public listener answers nobody, and no public session matches
             const ended = sessions.deletePublic();         // 3. public sign-ins end, local ones stay
@@ -1894,9 +2017,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
         }
         case "POST /api/cloud/name": {
-          // C1: claim (or change) this instance's name. The owner, past two-step sign-in, as for registering.
           const body = await readJson(req);
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings first", code: "2fa_required" });
           const b = body.ok ? body.value as Record<string, unknown> : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "bad request", code: "bad_request" });
           const name = b["name"];
@@ -1913,12 +2034,30 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!r.ok) return send(res, r.code === "cloud_unreachable" ? 502 : r.code === "name_taken" || r.code === "name_held" ? 409 : 400, { error: NAME_TEXT[r.code] ?? "the cloud refused the name", code: r.code });
           return send(res, 200, { approveUrl: r.approveUrl });
         }
+        case "GET /api/notices": return send(res, 200, { notices: notices.open() });
+        case "POST /api/notices/:id/dismiss": {
+          req.resume();
+          const n = /^[0-9]{1,15}$/.test(id ?? "") ? Number(id) : NaN;
+          if (!Number.isSafeInteger(n) || !notices.dismiss(n)) return send(res, 404, { error: "not_found" });
+          store.publishEvent({ type: "notices", open: notices.open().length });
+          return send(res, 204);
+        }
+        case "GET /api/connect/name": {
+          // D94: the inline check on the Connect screen. The format is checked here first, so only a well-formed name goes out;
+          // the cloud says free, taken, held or reserved. 30 a minute per session; the page waits 300 ms after typing stops.
+          const name = url.searchParams.get("name") ?? "";
+          if (limited(`namecheck:${session!.key}`, 30, 60_000, true)) return send(res, 429, { error: "too many checks; wait a minute", code: "rate_limited" });
+          const local0 = checkName(name);
+          if (local0 !== "ok") return send(res, 200, { name, available: false, reason: local0 === "name_reserved" ? "reserved" : "invalid" });
+          if (!cloud) return send(res, 409, { error: "this Orcie can't connect to the Automapal cloud yet", code: "cloud_unavailable" });
+          const a = await cloud.nameAvailable(name);
+          if (!a) return send(res, 502, { error: "the cloud can't be reached; try again", code: "cloud_unreachable" });
+          return send(res, 200, { name, ...a });
+        }
         case "POST /api/cloud/register": {
           // The name typed on the Connect screen comes along and is claimed as soon as the owner has approved (it used to be dropped,
           // so Settings asked for it a second time). Optional: no body, or {}, registers without a name, as before.
           const body = req.headers["content-type"] === undefined && (req.headers["content-length"] ?? "0") === "0" && !req.headers["transfer-encoding"] ? (req.resume(), { ok: true as const, value: {} as unknown }) : await readJson(req);
-          // Binds this instance to a cloud account: the owner, with two-step sign-in set up and passed (as provider sign-in).
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before connecting to the cloud", code: "2fa_required" });
           if (!cloud) return send(res, 409, { error: "this Orcie can't connect to the Automapal cloud yet", code: "cloud_unavailable" });
           if (cloud.instanceId()) return send(res, 409, { error: "already connected to the cloud", code: "already_registered" });
           // A disconnect the cloud hasn't confirmed yet: a late retry could delete the new registration, so finish it first.
@@ -1930,6 +2069,16 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const check = checkName(wantName);
             if (check !== "ok") return send(res, 400, { error: check === "name_reserved" ? "that name is reserved" : "3 to 32 characters: a-z, 0-9 and inner -", code: check });
             if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
+            // D94: Connect with a name is one Google sign-in. Only from this computer's own page (the nonce belongs to a local
+            // owner session); the cloud registers the name right after Google and hands Google's ID token back to this session.
+            if (pub) return notFound(res);
+            const nonce = randomBytes(32).toString("base64url");
+            const c = await cloud.connect(wantName, nonce);
+            if (!c.ok) { audit.record({ kind: "cloud.register_failed", detail: c.reason }, clock.now()); return send(res, c.reason === "cloud_unreachable" ? 502 : c.reason === "rate_limited" ? 429 : 409, { error: c.reason === "cloud_unreachable" ? "the cloud can't be reached; try again" : c.reason === "rate_limited" ? "too many tries; wait a minute" : "the cloud refused the request", code: c.reason }); }
+            connectFlow = { sessionKey: session!.key, nonce, name: wantName, created: clock.now().getTime(), approveUrl: c.approveUrl, lastPoll: -Infinity, polling: false, finish: c.finish };
+            cloudPending = undefined;
+            audit.record({ kind: "cloud.connect_started", detail: wantName }, clock.now());
+            return send(res, 200, { approveUrl: c.approveUrl });
           }
           const r = await cloud.register(wantName);
           if (!r.ok) { audit.record({ kind: "cloud.register_failed", detail: r.reason }, clock.now()); return send(res, r.reason === "cloud_unreachable" ? 502 : 409, { error: r.reason === "cloud_unreachable" ? "the cloud can't be reached; try again" : "the cloud refused the request", code: r.reason }); }
@@ -1953,6 +2102,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           void poll();
           return send(res, 200, { approveUrl: r.approveUrl });
         }
+        case "POST /api/test/cloud/connect": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!testCloud || !local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> : undefined;
+          if (!b || typeof b["sub"] !== "string" || !/^[0-9]{1,64}$/.test(b["sub"]) || typeof b["email"] !== "string" || !b["email"].includes("@")) return send(res, 400, { error: "send {sub, email}" });
+          return send(res, testCloud.names.approveConnect({ sub: b["sub"], email: b["email"] }) ? 200 : 404, {});
+        }
         case "POST /api/test/cloud/register":
         case "GET /api/test/cloud/authorize": {
           // C0 test stand-ins (ORCIE_TEST_LOGIN=1 only, local, service token): the owner's approval at the cloud, and the user at
@@ -1972,7 +2130,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!flow || flow.via !== "cloud" || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@")) return send(res, 400, { error: "bad_request" });
           const over: Record<string, unknown> = {};
           for (const [k, v] of url.searchParams) if (k.startsWith("over.")) over[k.slice(5)] = /^-?[0-9]+$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
-          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over });
+          const gsub = url.searchParams.get("google_sub");
+          const gover: Record<string, unknown> = {};
+          for (const [k, v] of url.searchParams) if (k.startsWith("gover.")) gover[k.slice(6)] = /^-?[0-9]+$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
+          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over }, gsub && /^[0-9]{1,64}$/.test(gsub) ? { sub: gsub, over: gover } : undefined);
           return send(res, 200, { callback: `/api/auth/cloud/callback?${new URLSearchParams({ code, state })}` });
         }
         case "GET /api/system/vm": {
@@ -1989,19 +2150,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (ceiling.memGiB > r.size.memGiB) warnings.push("overcommit");
           const body: VmStatus = {
             runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings, diskFreeGiB,
-            // The sizes and the Mac's hardware only after two-step sign-in; the warnings and free disk go to any owner session.
-            ...(browserTwoFactorOk(session) ? { detail: {
+            // D94: every owner session has passed sign-in (and the owner's code where it applies), so it gets the details too.
+            detail: {
               host: vmHost(),
               vm: { ...r.size, memUsedGiB: r.memUsedGiB ?? 0, diskUsedGiB: r.diskUsedGiB ?? 0 },
               defaults: recommendedVmSize(vmHost()), recommendedMax: maxVmSize(vmHost()),
               agentsCeiling: ceiling, alsoStops: await vmAlsoStops(),
-            } } : {}),
+            },
           };
           return send(res, 200, body);
         }
         case "PUT /api/system/vm": {
-          // Restarts the VM every agent runs in: the owner with two-step sign-in set up and passed (CSRF is checked above).
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before resizing the VM", code: "2fa_required" }); }
+          // Restarts the VM every agent runs in: owner only (the route table); CSRF is checked above.
           // One resize at a time: the slot is taken here, before any await, and given back on every refusal below.
           if (vmClaimed || vmState.state === "restarting") { req.resume(); return send(res, 409, { error: "a resize is already running", code: "busy" }); }
           vmClaimed = true;
@@ -2054,6 +2214,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima" }, // the same pair the browser routes check
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
+            // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
+            // viewer's body carries no address but their own (the keys are left out, never sent empty).
+            ...(me.email ? { me: { email: me.email, role: me.role } } : {}),
+            ...(isOwner ? accountOf() : {}),
           };
           return send(res, 200, body);
         }
@@ -2224,7 +2388,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, { providers: list });
         }
         // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
-        // need 2FA set up and passed; a flow belongs to the session that started it (404 for any other). The user code is in the
+        // is open to any owner session (D94: no gate after sign-in); a flow belongs to the session that started it (404 for any other). The user code is in the
         // start response only; polls return the status only; the tokens never leave the server.
         case "POST /api/providers/:id/signin":
         case "DELETE /api/providers/:id/signin":
@@ -2234,8 +2398,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
           const signIns = deviceSignIns.get(pid);
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
-          // Whose account receives every agent's conversation: the same check as pairing and browser control (2FA set up and passed).
-          if (!browserTwoFactorOk(session)) return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's sign-in", code: "2fa_required" });
           const sk = hash(cookieToken(req) ?? "");
           if (req.method === "POST") {
             const r = await signIns.start(sk);
@@ -2258,9 +2420,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const keys = opts.providerKeys?.[pid];
           if (!keys) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           if (req.method === "PUT" && !keys.paste) return send(res, 400, { error: "OpenAI signs in with a ChatGPT account, not an API key", code: "sign_in_with_chatgpt" });
-          // The key decides whose account receives every agent's conversation: the same check as pairing and browser control,
-          // 2FA set up and passed (QA, lead a3e33cf). Nothing is stored or removed without it; `orcie setup` on the machine stays open.
-          if (!browserTwoFactorOk(session)) { if (req.method === "PUT") req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before changing a provider's key", code: "2fa_required" }); }
           if (req.method === "PUT") {
             // D59 step 1: a token the owner pasted (Claude, from `claude setup-token`). Exactly {token}; the raw body is capped
             // before anything is parsed or cleaned; the token is never returned, logged or audited, and is used on the next turn.
@@ -2558,6 +2717,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             return send(res, 400, { error: isConfirm ? "send {fingerprint}" : "send {}", code: "bad_body" });
           }
           const r = isConfirm ? await peers!.confirm(id!, b["fingerprint"] as string) : await peers!.reject(id!);
+          if (r.ok && isConfirm) recordSensitive(session!, "pairing_approved");
           return r.ok ? send(res, 200, { peer: await peers!.view(r.value) }) : send(res, r.status, { error: r.error, code: r.code });
         }
         case "DELETE /api/peers/:id": {
@@ -2796,7 +2956,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const a = store.agent(id ?? "");
           if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
           if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
-          if (key !== "GET /api/agents/:id/browser" && !browserTwoFactorOk(session)) return send(res, 403, BROWSER_2FA);
           const ctl = (cmd: Record<string, unknown>, ms?: number) => opts.containers!.browserControl(a.id, cmd, ms).catch(() => undefined);
           const busy = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_busy" });
           // No answer from the sidecar: browser_busy while its container is running (slow, mid-turn; left alone), else
@@ -3028,7 +3187,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "DELETE /api/conversations/:id/mirror/agents/:agentId":
         case "POST /api/conversations/:id/mirror/leave": {
           if (session!.person.role !== "owner") { req.resume(); return notFound(res); } // also owner-only in the route table
-          if (!browserTwoFactorOk(session)) { req.resume(); return send(res, 403, { error: "turn on two-step sign-in in Settings before sharing rooms with another Orcie", code: "2fa_required" }); }
           const peerId = hit.params["peerId"], agentId = hit.params["agentId"];
           if ((peerId !== undefined && !isValidId(peerId)) || (agentId !== undefined && !isValidId(agentId))) { req.resume(); return notFound(res); }
           let r: { ok: true } | { ok: false; status: number; code: string };
@@ -3043,6 +3201,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             if (key.endsWith("/peers")) {
               const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
               r = roomHost.share(id!, b.peerId);
+              if (r.ok) recordSensitive(session!, "peer_added", { room: roomTitle(id!) });
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
               r = roomGuest.addAgent(id!, b.agentId);
@@ -3070,9 +3229,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "GET /api/vault": case "POST /api/vault": case "PATCH /api/vault/:id": case "DELETE /api/vault/:id": case "PUT /api/vault/:id/grants": {
           // Owner only (the route table); no route ever returns a secret or its length. Refusals are {error: code}.
           if (!vault) { req.resume(); return send(res, 503, { error: "vault_unavailable", message: vaultDown ?? "the vault is closed" }); }
-          // D56: adding, changing, removing or sharing a password needs the owner's two-step sign-in (enrolled and passed this
-          // session), the same rule as browser control. Reading the list stays open: it never holds a secret.
-          if (key !== "GET /api/vault" && !browserTwoFactorOk(session)) { req.resume(); return send(res, 403, VAULT_2FA); }
           const v = vault;
           const vid = hit.params["id"] ?? "";
           if (key !== "GET /api/vault" && key !== "POST /api/vault" && !/^v_[A-Za-z0-9_-]{8,32}$/.test(vid)) { req.resume(); return send(res, 404, { error: "not_found" }); }
@@ -3092,6 +3248,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!p.ok) return bad(p.code);
                 const e = v.create(p.value);
                 audit.record({ kind: "vault.created", detail: `${e.id} ${e.service}${e.short ? " (short: owner's own use)" : ""}` }, clock.now());
+                recordSensitive(session!, "vault_used");
                 return send(res, 201, e);
               }
               case "PATCH /api/vault/:id": {
@@ -3101,12 +3258,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (!p.ok) return bad(p.code);
                 const e = v.update(vid, p.value);
                 audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
+                recordSensitive(session!, "vault_used");
                 return send(res, 200, e);
               }
               case "DELETE /api/vault/:id": {
                 req.resume();
                 v.remove(vid);
                 audit.record({ kind: "vault.removed", detail: vid }, clock.now());
+                recordSensitive(session!, "vault_used");
                 res.writeHead(204).end();
                 return;
               }
@@ -3134,6 +3293,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
                 if (v.get(vid)?.kind === "code_host" && ids.some((a) => !had.has(a) && active.get(a)!.sudo) && !codeHostSudoScopeOk(v.get(vid)!.host ?? "", v.secretFor(vid))) return send(res, 400, { error: "bad_request", code: "token_scope" });
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
+                recordSensitive(session!, "vault_used");
                 return send(res, 200, e);
               }
             }
@@ -3249,7 +3409,6 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers) return refuseUpgrade(sock, 409);
-      if (!browserTwoFactorOk(session)) return refuseUpgrade(sock, 403);
       const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
       if (st) noteBrowserState(a.id, st);
       const pipe = await opts.containers.browserLive(a.id).catch(() => undefined);
@@ -3423,6 +3582,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       }
     } finally { c1Polling = false; }
   };
+  c1NameActive = (name) => {
+    cloudStore.setNameState({ active: name });
+    c1ApprovedAt = clock.now().getTime();
+    publicHost = c1PublicHost(name);
+    audit.record({ kind: "cloud.name_active", detail: name }, clock.now());
+    c1Reset();
+    void c1Connect();
+  };
   c1ClaimName = async (name) => {
     const r = await cloud!.claimName(name);
     if (!r.ok) { audit.record({ kind: "cloud.name_refused", detail: `${name}: ${r.code}` }, clock.now()); return r; }
@@ -3499,7 +3666,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       share: (roomId: string, peerId: string, ttlMs = 365 * 86_400_000) => netRooms.addInvite({ roomId, peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + ttlMs).toISOString() }),
       shareExpiry: (roomId: string, peerId: string) => netRooms.invite(roomId, peerId, ORG_REF, clock.now())?.expiresAt,
       members: (roomId: string) => netRooms.members(roomId).map((m) => ({ peerId: m.peerId, agentRef: m.agentRef, name: m.name })),
-      link: () => roomLink!, guest: guestTap } } : {}),
+      link: () => roomLink!, guest: guestTap, restricted: (cid: string, aid: string) => router.restrictedFor(cid, aid) } } : {}),
     ...(opts.testLogin ? { peersForTest: { reconnectNow: () => peers!.reconnectNow(), dropSessions: async () => peers!.dropSessions(), openGate: async () => peers!.openGateForTest(), markCutInStore: (id: string) => { peerStore.update(id, { state: "cut" }); } } } : {}),
     get peers() { return peers!; },
     store,
@@ -3536,7 +3703,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       memory.close();
       delivery.close();
       audit.close();
-      reminders.close(); tasks.close();
+      reminders.close(); tasks.close(); notices.close();
       requests.close();
       control.close();
       activity.close();

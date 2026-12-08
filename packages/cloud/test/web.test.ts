@@ -89,7 +89,7 @@ function exchange(t: T, inst: { id: string; key: KeyObject }, body: Record<strin
 }
 
 describe("C0 sign-in at the cloud", () => {
-  it("/signin -> Google -> the instance's callback with a code; the exchange returns an assertion the instance accepts, once", async () => {
+  it("/signin -> Google -> the instance's callback with a code; the exchange returns an assertion the instance accepts, once, and Google's token (D94)", async () => {
     const t = await boot();
     const inst = instance(t);
     const { start, back, loc } = await signIn(t, inst);
@@ -105,7 +105,10 @@ describe("C0 sign-in at the cloud", () => {
 
     const r = await exchange(t, inst, { code, nonce: "n".repeat(32) });
     expect(r.status).toBe(200);
-    const { assertion } = await r.json() as { assertion: string };
+    const { assertion, id_token } = await r.json() as { assertion: string; id_token?: string };
+    // D94: Google was asked with the instance's own nonce, and Google's token comes back unchanged next to the assertion.
+    expect(new URL(start.headers.get("location")!).searchParams.get("nonce")).toBe("n".repeat(32));
+    expect(JSON.parse(Buffer.from(id_token!.split(".")[1]!, "base64url").toString())).toMatchObject({ sub: "google-sub-1", nonce: "n".repeat(32) });
     const used = new Set<string>();
     const v = verifyAssertion(assertion, { keys: t.keys, instanceId: inst.id, purpose: "signin", nonce: "n".repeat(32), nowS: now, useJti: (j) => !used.has(j) && !!used.add(j) });
     expect(v.ok && v.value).toMatchObject({ email: "owner@example.com", emailVerified: true, name: "Owner", sub: instanceSub(t.subSecret, "google-sub-1", inst.id) });
@@ -325,7 +328,7 @@ describe("C0 /approve at the cloud", () => {
     expect(await (await approvePage(t, `/approve?request=${plain.requestId}`)).page.text()).not.toContain("with the address");
   });
 
-  it("D84 signed register: the code and own approve link; Google gets the instance's nonce; Cancel comes first; the id_token once", async () => {
+  it("D84/D94 signed register: the code and own approve link; Google gets the instance's nonce; registered right after Google, no approve page; the id_token once", async () => {
     const t = await boot();
     const k = generateKeyPairSync("ed25519");
     const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
@@ -345,17 +348,17 @@ describe("C0 /approve at the cloud", () => {
     const start = await get(t, `/approve?t=${tok}`);
     expect(start.status).toBe(302);
     expect(new URL(start.headers.get("location")!).searchParams.get("nonce")).toBe(n);
-    const page = await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(start.headers.get("location")!))}`, cookieFrom(start));
-    const html = await page.text();
-    expect(html).toContain("Only continue if you just started Connect");
-    expect(html).toContain(pk.slice(0, 8));
-    expect(html.indexOf('value="deny"')).toBeGreaterThan(-1);
-    expect(html.indexOf('value="deny"')).toBeLessThan(html.indexOf('value="approve"'));
-    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
     const done = (key: KeyObject = k.privateKey) => fetch(`${t.base}/api/v1/instances/${r.request_id}/complete`, { method: "POST", body: JSON.stringify({ signature: sign(null, Buffer.from(SIGN_REGISTER + r.challenge), key).toString("base64url") }) });
-    expect((await done()).status).toBe(202);
-    const ok = await fetch(`${t.base}/approve`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${FLOW_COOKIE}=${cookieFrom(start)}`, origin: ORIGIN }, body: new URLSearchParams({ decision: "approve", csrf }).toString() });
-    expect(ok.status).toBe(200);
+    expect((await done()).status).toBe(202); // nothing before Google
+    // D94: Google's return registers it at once: no approve page, no form, nothing more to press.
+    const page = await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(start.headers.get("location")!))}`, cookieFrom(start));
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("Your Orcie is connected");
+    expect(html).not.toMatch(/<form|name="decision"/);
+    // The flow is spent: the old approve post finds nothing.
+    const late = await fetch(`${t.base}/approve`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${FLOW_COOKIE}=${cookieFrom(start)}`, origin: ORIGIN }, body: new URLSearchParams({ decision: "approve", csrf: "x".repeat(43) }).toString() });
+    expect(late.status).toBe(400);
     expect((await done(generateKeyPairSync("ed25519").privateKey)).status).toBe(404);
     const fin = await done();
     expect(fin.status).toBe(200);
@@ -484,9 +487,8 @@ describe("C0 /approve at the cloud", () => {
     expect(t.names.approve(rid, "google:google-sub-1").ok).toBe(true);
     const a = await d84(t, "alice");
     const p = await approvePage(t, new URL(a.approve_url).pathname + new URL(a.approve_url).search);
-    const r = await answer(t, p.cookie, { decision: "approve", csrf: p.csrf! });
-    expect(r.status).toBe(409);
-    expect(await r.text()).toContain("Another Orcie has this address now");
+    expect(p.page.status).toBe(409); // D94: checked on Google's return, which now registers
+    expect(await p.page.text()).toContain("Another Orcie has this address now");
     const c = await a.done();
     expect(c.status).toBe(409);
     expect(await c.json()).toEqual({ error: "name_taken" });

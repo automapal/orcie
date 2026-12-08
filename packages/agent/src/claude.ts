@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +9,8 @@ import { VAULT_FILL_ENABLED } from "./tools.js";
 export type TurnLine =
   | { type: "toolcall"; id: string; name: string; args: unknown }
   | { type: "session"; id: string }
+  /** A restricted turn only: the tool names the CLI's own init line listed (always empty on a turn that ran). For the real-CLI check's evidence; consumers ignore it. */
+  | { type: "init"; tools: string[] }
   | { type: "text"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
   | { type: "tool"; name: string; summary: string; host?: string; id?: string }
@@ -239,21 +242,20 @@ export const MCP_SERVER_PATH = "/app/dist/mcp.js";
 
 /** Every built-in tool the CLI has, for a restricted turn's deny list (belt and braces beside `--tools ""`). */
 export const RESTRICTED_DENIED: readonly string[] = ["Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS", "Task", "TodoWrite", "ToolSearch", "WebFetch", "WebSearch", "KillShell", "BashOutput", "ExitPlanMode", BROWSER_SERVER];
-export const RESTRICTED_TOOL = "mcp__orcie__still_working";
 
 /**
- * A restricted turn (C3 peer turns, D81 guest turns): the CLI starts with no built-in tools at all, one MCP server that offers
- * only `still_working`, no browser, never a resumed session, and no settings from the container. Built from nothing else, so
- * a restricted turn can't pick up a tool a normal turn gets.
+ * A restricted turn (C3 peer turns, D81 guest turns): the CLI starts with no built-in tools at all and no MCP server at all,
+ * so the `tools` list in its init line is empty and a turn that shows anything else is refused (see `restricted-gate.ts`).
+ * No browser, never a resumed session, no settings from the container. Built from nothing else, so a restricted turn can't
+ * pick up a tool a normal turn gets. `--strict-mcp-config` with an empty server list makes the CLI ignore every other MCP config.
  */
 export function restrictedClaudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined) throw new Error("a restricted turn is never resumed");
-  const servers = input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ONLY: "still_working" } } } : {};
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config",
-    "--allowedTools", RESTRICTED_TOOL, "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
+    "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
     ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
-    "--mcp-config", JSON.stringify({ mcpServers: servers })];
+    "--mcp-config", JSON.stringify({ mcpServers: {} })];
 }
 
 export function claudeArgs(input: RunInput): string[] {
@@ -282,19 +284,113 @@ export function imagesNote(images: readonly string[] | undefined): string {
   return `\n\n[platform note] The images attached above are saved in your storage: ${images.join(", ")}. Open each with Read to see it before you answer.`;
 }
 
+/** The CLI's init line: `{"type":"system","subtype":"init","tools":[...]}`. Returns its tool names, or undefined for any other line. */
+export function initTools(line: string): string[] | undefined {
+  let j: unknown;
+  try { j = JSON.parse(line); } catch { return undefined; }
+  if (typeof j !== "object" || j === null) return undefined;
+  const o = j as { type?: unknown; subtype?: unknown; tools?: unknown };
+  if (o.type !== "system" || o.subtype !== "init") return undefined;
+  return Array.isArray(o.tools) ? o.tools.map((t) => String(t)) : ["<unreadable tool list>"];
+}
+
+/** A short, stable fingerprint of an argument list: the real-CLI run saves it with each turn, so what was asked of the CLI is on the record. */
+export const argvDigest = (args: readonly string[]): string => createHash("sha256").update(JSON.stringify(args)).digest("hex").slice(0, 16);
+
+export const RESTRICTED_GATE_REFUSED = "restricted turn refused: the CLI did not confirm an empty tool list";
+
 /** `extraArgs` is for the local hook test only (it passes `--settings`, as it cannot write managed settings); main.ts never sets it. */
-export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[] } = {}): Runner {
+/** Posted (as the agent's tainted reply) when a restricted reply held nothing but fake tool-call markup. */
+export const RESTRICTED_NO_TOOLS_REPLY = "I can't run commands or use tools in this room. I can only answer in words.";
+/** Posted (tainted) when a restricted turn hit its idle or total limit. Any partial text is discarded. */
+export const RESTRICTED_TIMEOUT_REPLY = "I couldn't finish my answer in time. Please ask again.";
+/** True unless the text is only identifier fragments: some token has no underscore. "_to_user" is a fragment; "👍" and "…" are answers, kept as written. */
+export function readsAsProse(text: string): boolean {
+  return text.split(/\s+/).some((w) => w !== "" && !w.includes("_"));
+}
+/** The tag names a tool call written as text can use. The strip, the check and the tests all read this one list. */
+export const FAKE_CALL_TAGS = ["invoke", "function_calls", "function_results", "parameter", "tool_use", "tool_call", "tool_result"] as const;
+const NAME_CHAR = /[A-Za-z0-9_:.-]/;
+const isNameChar = (c: string | undefined) => c !== undefined && NAME_CHAR.test(c);
+interface TagAt { end: number; closing: boolean; selfClosing: boolean; partial: boolean }
+/** The fake-call tag starting at s[i] (a "<"), or undefined. Namespaces (x:invoke), any case and spaces after "<" or "</" are allowed. A "<" that runs off the end of the text as a prefix of a tag name is a partial tag. Linear in the tag's length. */
+function tagAt(s: string, i: number): TagAt | undefined {
+  let j = i + 1;
+  while (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r") j++;
+  let closing = false;
+  if (s[j] === "/") { closing = true; j++; while (s[j] === " " || s[j] === "\t" || s[j] === "\n" || s[j] === "\r") j++; }
+  const n0 = j;
+  while (isNameChar(s[j])) j++;
+  const name = s.slice(n0, j).toLowerCase();
+  const local = name.slice(name.lastIndexOf(":") + 1);
+  // Listed names, and any other name that looks like tool syntax: it has a namespace prefix ("x:name") or an underscore ("reply_to_user").
+  const toolish = name.includes(":") || name.includes("_");
+  if (j >= s.length) { // the text ends inside what could be a tag name
+    return (local !== "" && FAKE_CALL_TAGS.some((t) => t.startsWith(local))) || (name !== "" && toolish) ? { end: s.length, closing, selfClosing: false, partial: true } : undefined;
+  }
+  if (!(FAKE_CALL_TAGS as readonly string[]).includes(local) && !toolish) return undefined;
+  const gt = s.indexOf(">", j);
+  if (gt < 0) return { end: s.length, closing, selfClosing: false, partial: true }; // an opening tag that never ends
+  return { end: gt + 1, closing, selfClosing: s[gt - 1] === "/", partial: false };
+}
+/** True if the text holds anything that reads as a fake tool-call tag. */
+export function hasFakeCall(text: string): boolean {
+  for (let i = text.indexOf("<"); i >= 0; i = text.indexOf("<", i + 1)) if (tagAt(text, i)) return true;
+  return false;
+}
+const STRIP_PASSES = 50;
+/**
+ * Removes tool-call markup the model wrote as text: every tag, and everything between an opening tag and its closing tag; an opening
+ * tag with no end takes the rest of the text with it. Each pass is linear. Passes repeat while the text shrinks (removing a block can
+ * join the halves of a new tag), up to a cap. `ok` is false if the cap was hit or markup is still there: the caller stores the fixed line.
+ */
+export function stripFakeCalls(text: string, maxPasses = STRIP_PASSES): { text: string; ok: boolean } {
+  let t = text;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    let out = "", depth = 0, keep = 0;
+    for (let i = t.indexOf("<"); i >= 0;) {
+      const tag = tagAt(t, i);
+      if (!tag) { i = t.indexOf("<", i + 1); continue; }
+      if (depth === 0) out += t.slice(keep, i);
+      if (tag.partial) { depth = 1; keep = t.length; break; }
+      if (tag.closing) depth = Math.max(0, depth - 1); else if (!tag.selfClosing) depth++;
+      keep = tag.end;
+      i = t.indexOf("<", tag.end);
+    }
+    if (depth === 0) out += t.slice(keep);
+    if (out === t) return { text: t.trim(), ok: !hasFakeCall(t) };
+    t = out;
+  }
+  return { text: "", ok: false };
+}
+
+/** A restricted turn never waits longer than this in total, nor this long without a byte from the CLI. A guest is never left waiting for a hung model call. */
+export const RESTRICTED_TOTAL_MS = 35_000, RESTRICTED_IDLE_MS = 30_000, RESTRICTED_KILL_GRACE_MS = 3_000;
+export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: NodeJS.ProcessEnv; extraArgs?: readonly string[]; /** Diagnostics only (the real-CLI script's --save-raw): every raw stdout line and stderr chunk of the CLI. Never set by main.ts. */ onRaw?: (stream: "stdout" | "stderr", text: string) => void; /** Limits of a restricted turn (tests shorten them). */ restrictedLimits?: { totalMs?: number; idleMs?: number; killGraceMs?: number } } = {}): Runner {
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
     const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
-    const kill = () => child.kill("SIGTERM");
+    // SIGTERM, then SIGKILL after a short grace if the CLI hasn't closed: a stop from the caller (the service aborts when the
+    // server drops the request) and our own limits both end a CLI that ignores SIGTERM.
+    const kill = () => {
+      child.kill("SIGTERM");
+      setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, opts.restrictedLimits?.killGraceMs ?? RESTRICTED_KILL_GRACE_MS).unref();
+    };
     signal.addEventListener("abort", kill, { once: true });
+    // A restricted turn has a hard total limit and an idle limit; hitting either ends the CLI and the turn posts the fixed line.
+    let limitHit: "total" | "idle" | undefined;
+    // Ends the CLI and stops reading: a child it left behind may hold the pipe open, and the guest must not wait for it.
+    const stop = () => { kill(); child.stdout.destroy(); };
+    let idleTimer: NodeJS.Timeout | undefined, totalTimer: NodeJS.Timeout | undefined;
+    const idleMs = opts.restrictedLimits?.idleMs ?? RESTRICTED_IDLE_MS;
+    const armIdle = () => { if (input.restricted !== true) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => { limitHit ??= "idle"; stop(); }, idleMs); };
+    if (input.restricted === true) { totalTimer = setTimeout(() => { limitHit ??= "total"; stop(); }, opts.restrictedLimits?.totalMs ?? RESTRICTED_TOTAL_MS); armIdle(); }
     child.stdin.end(input.restricted === true ? input.prompt : input.prompt + imagesNote(input.images));
     if (emptyDir) child.on("close", () => { try { rmSync(emptyDir, { recursive: true, force: true }); } catch { /* best effort */ } });
     let stderr = "";
-    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
+    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); opts.onRaw?.("stderr", d.toString()); });
     // The program may not start at all (missing binary): that is an "error" event and no "close", so it ends the turn here
     // instead of crashing the process or hanging; the stdin write then fails too, which is ignored.
     let spawnError: string | undefined;
@@ -305,21 +401,68 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     });
     let buf = "";
     let failed = false;
+    // A restricted turn runs only if the init line confirms an empty tool list. Until it does, nothing from the CLI is passed on.
+    let confirmed = input.restricted !== true;
+    let refused = false;
+    const heldText: string[] = [];
+    // What a restricted turn posts: the held text with any written tool call removed; the fixed line when nothing clean is left (or `force`).
+    const flush = (force: boolean): TurnLine | undefined => {
+      const joined = heldText.join("\n\n").trim(); heldText.length = 0;
+      if (joined === "") return force ? { type: "text", text: RESTRICTED_NO_TOOLS_REPLY } : undefined;
+      if (!hasFakeCall(joined)) return { type: "text", text: readsAsProse(joined) ? joined : RESTRICTED_NO_TOOLS_REPLY };
+      const r = stripFakeCalls(joined);
+      return { type: "text", text: r.ok && r.text !== "" && !hasFakeCall(r.text) && readsAsProse(r.text) ? r.text : RESTRICTED_NO_TOOLS_REPLY };
+    };
     try {
+      try {
       for await (const chunk of child.stdout) {
+        armIdle();
         buf += (chunk as Buffer).toString();
         let nl: number;
         while ((nl = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+          opts.onRaw?.("stdout", line);
+          if (!confirmed) {
+            const tools = initTools(line);
+            if (tools === undefined) continue; // anything before the init line is dropped, never passed on
+            if (tools.length > 0) { refused = true; failed = true; kill(); yield { type: "init", tools }; yield { type: "error", message: `${RESTRICTED_GATE_REFUSED} (it listed: ${tools.slice(0, 5).join(", ")})` }; return; }
+            confirmed = true; yield { type: "init", tools }; continue;
+          }
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
-          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
+          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) {
+            // A restricted reply is held and checked as one text (a call can be split across blocks), then posted once at the end.
+            if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
+            if (l.type === "error") failed = true; yield l;
+          }
         }
       }
-      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) { if (l.type === "error") failed = true; yield l; }
+      } catch (e) { if (limitHit === undefined) throw e; } // a read cut short by our own limit is the limit, not a failure
+      if (limitHit !== undefined && !signal.aborted) {
+        // A stalled turn says so, with its own line; any partial text is dropped.
+        heldText.length = 0;
+        yield { type: "text", text: RESTRICTED_TIMEOUT_REPLY };
+        return;
+      }
+      if (!confirmed && !refused) {
+        // No init line at all. If the CLI itself failed (not signed in, missing binary), say that; otherwise it is the gate that refused.
+        const code0 = await exited;
+        failed = true;
+        if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
+        else if (code0 !== 0 && !signal.aborted) yield { type: "error", message: `claude exited with code ${code0}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
+        else yield { type: "error", message: `${RESTRICTED_GATE_REFUSED} (no init line)` };
+        return;
+      }
+      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) {
+        if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
+        if (l.type === "error") failed = true; yield l;
+      }
+      { const f = signal.aborted ? undefined : flush(false); if (f) yield f; }
       const code = await exited;
       if (spawnError !== undefined && !signal.aborted) yield { type: "error", message: `claude could not be started: ${spawnError}` };
       else if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `claude exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
     } finally {
+      if (idleTimer) clearTimeout(idleTimer);
+      if (totalTimer) clearTimeout(totalTimer);
       signal.removeEventListener("abort", kill);
       kill();
       // However the turn ended (done, failed, never started, aborted), the restricted turn's folder goes too.

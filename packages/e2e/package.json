@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "e2e": "playwright test",
+    "e2e": "bash ../../tools/e2e.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": { "@orcie/contract": "*" },

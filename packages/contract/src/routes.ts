@@ -37,6 +37,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/system/vm", access: "owner" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
+  /** D94: is this name free at the cloud? The Connect screen asks as the owner types (30 a minute per session). Owner. */
+  { method: "GET", pattern: "/api/connect/name", access: "owner" },
+  /** D94: the owner's security notices (Needs you: access.unusual_device); dismissing one. Owner. */
+  { method: "GET", pattern: "/api/notices", access: "owner" },
+  { method: "POST", pattern: "/api/notices/:id/dismiss", access: "owner" },
   /** C1: claim or change this instance's name ({name}.user.orcie.automapal.com); the owner approves it at the cloud. Owner, 2FA. */
   { method: "POST", pattern: "/api/cloud/name", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },

@@ -29,7 +29,8 @@ export interface CloudSignIn {
   /** Where to send the browser to sign in or link. */
   authorizeUrl(p: { purpose: Purpose; state: string; nonce: string; redirectUri: string }): string;
   /** Trades the one-time code for the assertion and checks it. `cloud_unreachable` if the cloud can't be reached. */
-  exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims>>;
+  /** `idToken`: Google's own ID token when the cloud passed it along (D94); the caller checks it before trusting any of it. */
+  exchange(p: { code: string; purpose: Purpose; nonce: string }): Promise<Checked<CloudClaims & { idToken?: string }>>;
   /** Fetches the key list: at most once in 5 minutes (the background job and an unknown kid share that window). */
   refreshKeys(): Promise<void>;
   /**
@@ -37,6 +38,14 @@ export interface CloudSignIn {
    * `finish` that proves the key by signing the challenge and stores the instance id once the owner has approved.
    */
   register(name?: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<"registered" | "waiting" | "refused" | "cloud_unreachable"> } | { ok: false; reason: "cloud_unreachable" | "refused" }>;
+  /** D94: the Connect screen's inline check. Unsigned; sends this instance's public key so its own name counts as free. */
+  nameAvailable(name: string): Promise<NameAvailability | undefined>;
+  /**
+   * D94 (on D84's signed register): registers this instance under `name` with the owner's Google sign-in, carrying `nonce`, which
+   * Google puts into the ID token. `finish` polls once; on `registered` it returns Google's ID token for the caller to check and
+   * stores nothing: the caller binds the owner and stores the registration, or deletes it at the cloud.
+   */
+  connect(name: string, nonce: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<ConnectPoll> } | { ok: false; reason: "cloud_unreachable" | "refused" | "rate_limited" }>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -49,6 +58,11 @@ export interface CloudSignIn {
   completeName(requestId: string): Promise<{ kind: "waiting" } | { kind: "approved"; name: string; changed: boolean } | { kind: "refused"; code: string } | { kind: "cloud_unreachable" }>;
 }
 export type DisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
+export type ConnectPoll =
+  | { kind: "waiting" }
+  | { kind: "registered"; instanceId: string; name: string; idToken: string }
+  | { kind: "refused" | "name_taken" | "expired" | "cloud_unreachable" };
+export type NameAvailability = { available: true } | { available: false; reason: "taken" | "held" | "reserved" | "invalid" };
 export type NameClaimRefusal = "name_invalid" | "name_reserved" | "name_taken" | "name_held" | "not_registered" | "cloud_unreachable" | "refused";
 
 async function capped(r: Response): Promise<string | undefined> {
@@ -69,6 +83,7 @@ export const SIGN_REGISTER = "orcie-c0-register\n";
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
+export const SIGN_D84_REGISTER = "orcie-d84-register\n";
 const REQUEST_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes, base64url
 
@@ -133,6 +148,20 @@ export function createCloudSignIn(o: {
   };
   const api: CloudSignIn = {
     instanceId: () => o.store.registration()?.instanceId,
+    async nameAvailable(name) {
+      const q = new URLSearchParams({ name, key: o.instancePublic.toString("base64url") });
+      try {
+        const r = await doFetch(`${base}/api/v1/name-check?${q}`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(5_000) });
+        const text = await capped(r);
+        if (r.status !== 200 || !text) return undefined;
+        const j = JSON.parse(text) as Record<string, unknown>;
+        // Only an answer for exactly this name, in the known shape; anything else is "can't tell".
+        if (j["name"] !== name || typeof j["available"] !== "boolean") return undefined;
+        if (j["available"]) return { available: true };
+        const reason = j["reason"];
+        return reason === "taken" || reason === "held" || reason === "reserved" || reason === "invalid" ? { available: false, reason } : undefined;
+      } catch { return undefined; }
+    },
     available: () => api.instanceId() !== undefined && liveKeys(held(), o.nowS()).length > 0,
     authorizeUrl(p) {
       const q = new URLSearchParams({ instance: api.instanceId() ?? "", purpose: p.purpose, state: p.state, nonce: p.nonce, redirect_uri: p.redirectUri });
@@ -174,6 +203,41 @@ export function createCloudSignIn(o: {
           lastTry = -Infinity; // fetch the key list now
           await api.refreshKeys();
           return "registered";
+        },
+      };
+    },
+    async connect(name, nonce) {
+      const pk = o.instancePublic.toString("base64url"), iat = o.nowS();
+      const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${nonce}\n${iat}`), o.instanceKey).toString("base64url");
+      const post = async (path: string, body: unknown): Promise<{ status: number; json?: Record<string, unknown> }> => {
+        try {
+          const r = await doFetch(`${base}${path}`, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+          const text = await capped(r);
+          let json: unknown; try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
+          return { status: r.status, ...(typeof json === "object" && json !== null && !Array.isArray(json) ? { json: json as Record<string, unknown> } : {}) };
+        } catch { return { status: 0 }; }
+      };
+      const start = await post("/api/v1/instances", { public_key: pk, name, nonce, iat, sig });
+      if (start.status === 0 || start.status >= 500) return { ok: false, reason: "cloud_unreachable" };
+      if (start.status === 429) return { ok: false, reason: "rate_limited" };
+      const requestId = start.json?.["request_id"], challenge = start.json?.["challenge"], approve = start.json?.["approve_url"];
+      let approveUrl: URL | undefined;
+      try { approveUrl = typeof approve === "string" ? new URL(approve) : undefined; } catch { approveUrl = undefined; }
+      // The Google step must be the cloud's own page, opened by its one-time link (never a bare request id).
+      if (start.status !== 200 || typeof requestId !== "string" || !REQUEST_ID.test(requestId) || typeof challenge !== "string" || !CHALLENGE.test(challenge)
+        || !approveUrl || approveUrl.origin !== new URL(base).origin || !approveUrl.searchParams.get("t")) return { ok: false, reason: "refused" };
+      const signature = sign(null, Buffer.from(SIGN_REGISTER + challenge), o.instanceKey).toString("base64url");
+      return {
+        ok: true, approveUrl: approveUrl.toString(),
+        async finish(): Promise<ConnectPoll> {
+          const r = await post(`/api/v1/instances/${requestId}/complete`, { signature });
+          if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
+          if (r.status === 202 || r.status === 429) return { kind: "waiting" };
+          if (r.status === 409) return { kind: "name_taken" };
+          if (r.status === 410) return { kind: "expired" };
+          const id = r.json?.["instance_id"], got = r.json?.["name"], tok = r.json?.["id_token"];
+          if (r.status !== 200 || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id) || got !== name || typeof tok !== "string" || tok.length > 8192) return { kind: "refused" };
+          return { kind: "registered", instanceId: id, name, idToken: tok };
         },
       };
     },
@@ -221,7 +285,7 @@ export function createCloudSignIn(o: {
       if (!instanceId) return { ok: false, reason: "not_registered" };
       // The nonce goes too: the cloud refuses a code whose /signin was given another one (the instance still checks the assertion's).
       const body = JSON.stringify({ instance_id: instanceId, code: p.code, nonce: p.nonce, iat: o.nowS() });
-      let assertion: unknown;
+      let assertion: unknown, idToken: unknown;
       try {
         const r = await doFetch(`${base}/api/v1/signin/exchange`, {
           method: "POST", redirect: "manual", signal: AbortSignal.timeout(15_000),
@@ -230,7 +294,8 @@ export function createCloudSignIn(o: {
         });
         if (r.status !== 200) { await r.body?.cancel().catch(() => undefined); return { ok: false, reason: r.status >= 500 ? "cloud_unreachable" : "exchange_refused" }; }
         const text = await capped(r);
-        assertion = text === undefined ? undefined : (JSON.parse(text) as { assertion?: unknown }).assertion;
+        const j = text === undefined ? undefined : JSON.parse(text) as { assertion?: unknown; id_token?: unknown };
+        assertion = j?.assertion; idToken = j?.id_token;
       } catch (e) {
         return { ok: false, reason: e instanceof SyntaxError ? "exchange_refused" : "cloud_unreachable" };
       }
@@ -239,7 +304,7 @@ export function createCloudSignIn(o: {
       let r = check(held());
       // An unknown kid: one refetch of the list (at most once in the refresh window), then once more.
       if (!r.ok && r.reason === "unknown_kid") { await api.refreshKeys(); r = check(held()); }
-      return r;
+      return r.ok && typeof idToken === "string" && idToken.length <= 8192 ? { ok: true, value: { ...r.value, idToken } } : r;
     },
   };
   return api;

@@ -17,6 +17,15 @@ export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & 
   readonly retryAfter?: number;
   /** On an approved member's session only (never the owner's): whether they may post. false for a viewer. Lets the page show the read-only note before a first refused post. */
   readonly canSend?: boolean;
+  /** D94: who is signed in, on every session whose person has an email. */
+  readonly me?: { readonly email: string; readonly role: PersonRole };
+  /** D94, owner's session only (never sent to a member or viewer): the owner's Google email, if one is bound. */
+  readonly owner?: { readonly email: string };
+  /**
+   * D94, owner's session only: the cloud connection. `name` is the full `<name>.user.orcie.automapal.com` while this Orcie holds
+   * a name, else null; `email` is the Google account it was connected with, if known.
+   */
+  readonly cloud?: { readonly name: string | null; readonly email: string | null };
 };
 
 /** Every locked 2FA attempt, whichever limit tripped: 429 with this body (spec 04 section 2). */
