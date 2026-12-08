@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { CLOUD_URL, RELAY_URL } from "../src/adapters/cloud-client.js";
 import { cloudWiring, startServer, type RunningServer } from "../src/adapters/http/server.js";
-import { parseLocalCloud } from "../src/adapters/local-cloud.js";
+import { localCloudCerts, parseLocalCloud } from "../src/adapters/local-cloud.js";
 import { generateKeyPairSync } from "node:crypto";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 
@@ -158,5 +158,10 @@ describe("ORCIE_TEST_LOCAL_CLOUD (D101 gate e2e)", () => {
     expect(bad({ root: "short" })).toThrow(/root/);
     expect(() => parseLocalCloud("{", true)).toThrow(/JSON/);
     expect(parseLocalCloud(undefined, false)).toBeUndefined();
+  });
+  it("the Google key fetch reads only Google's key list from it; any other address is refused", async () => {
+    const certs = localCloudCerts(parseLocalCloud(raw, true)!);
+    await expect(certs("https://oauth2.googleapis.com/token")).rejects.toThrow(/only the Google key list/);
+    await expect(certs("http://127.0.0.1:4102/certs")).rejects.toThrow(/only the Google key list/);
   });
 });
