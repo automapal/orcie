@@ -93,5 +93,8 @@ for df in "$pkg"/packages/*/Dockerfile*; do
   done < <(grep -E '^COPY ' "$df" | grep -v -- '--from=' | sed -E 's/^COPY +(--[a-z]+=[^ ]+ +)*//' | awk '{ for (i = 1; i < NF; i++) print $i }')
 done
 
+# 5. Closed source (owner 2026-12-07, D95): the package carries no source of ours, and our licence isn't Apache.
+"$(dirname "$0")/check-closed-source.sh" "$pkg" >/dev/null || fail=1
+
 [ "$fail" = 0 ] && echo "release package check passed: $pkg"
 exit $fail
