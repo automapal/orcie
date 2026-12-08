@@ -469,6 +469,8 @@ export interface JournalMessage {
 export interface MemoryStore {
   /** Conversations the agent takes part in: its own DM and the rooms it is a member of. */
   conversationIds(agentId: string): string[];
+  /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
+  dmOf(agentId: string): string | undefined;
   notes(agentId: string): string;
   /** When the notes last changed (ISO), if ever. */
   notesUpdatedAt(agentId: string): string | undefined;

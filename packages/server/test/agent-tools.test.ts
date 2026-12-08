@@ -26,6 +26,13 @@ function setup() {
 }
 
 describe("agent tools", () => {
+  it("dmOf names the agent's own DM by its id, whatever the order of its conversations; nothing for an unknown agent", () => {
+    const { ada, bo, room } = setup();
+    expect(mem.dmOf(ada.id)).toBe(ada.dmId);
+    expect(mem.dmOf(bo.id)).toBe(bo.dmId);
+    expect(mem.dmOf(ada.id)).not.toBe(room.id);
+    expect(mem.dmOf("nobody")).toBeUndefined();
+  });
   it("remember writes the calling agent's own notes, recall finds them", async () => {
     const { ada, bo, asAda, asBo } = setup();
     expect(await asAda("remember", { text: "Owner likes tea" })).toBe("saved");
