@@ -235,3 +235,27 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     expect(st).not.toHaveProperty("disconnectReason");
   });
 });
+
+describe("D97 (b): the cloud could read or change public-address traffic", () => {
+  const LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+  it("says so on the connect step and once connected, word for word", async () => {
+    const { unmount } = render(<CloudSection api={fake([{ offered: true, registered: false, signInReady: false }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-trust")).toHaveTextContent(LINE);
+    unmount();
+    render(<CloudSection api={fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "ada" } as CloudStatus])} onSignedOut={() => undefined} pollMs={0} />);
+    await screen.findByTestId("cloud-connected");
+    expect(screen.getByTestId("cloud-trust")).toHaveTextContent(LINE);
+  });
+});
+
+describe("the cloud address wraps at a dot on a phone", () => {
+  it("puts a break chance before each dot and keeps the text and link the same", async () => {
+    render(<CloudSection api={fake([{ offered: true, registered: true, signInReady: true, nameState: "active", name: "qa-cloud" } as CloudStatus])} onSignedOut={() => undefined} pollMs={0} />);
+    const a = await screen.findByTestId("cloud-address");
+    expect(a.textContent).toBe(`https://qa-cloud.${NAME_DOMAIN}`);
+    expect(a.querySelectorAll("wbr").length).toBe(`qa-cloud.${NAME_DOMAIN}`.split(".").length - 1);
+    const first = a.querySelector("wbr")!;
+    expect(first.previousSibling?.textContent).toBe("https://qa-cloud");
+    expect(first.nextSibling?.textContent).toBe(".user");
+  });
+});

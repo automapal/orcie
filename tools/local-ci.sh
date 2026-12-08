@@ -82,7 +82,7 @@ tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 tools/test-ci-pass-line.sh || fail "the pass-line builder's own tests failed"
 
 if [ "${ORCIE_CI_E2E:-0}" = "1" ]; then
-  (cd packages/e2e && ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser npx playwright test)
+  (ORCIE_E2E_STRICT=1 ORCIE_E2E_ALLOW_SKIP=containers,browser tools/e2e.sh)
   npm run -s test:browser -w @orcie/cloud   # the cloud's pages in a real Chromium (form-action and Origin rules fetch ignores)
 fi
 

@@ -10,7 +10,8 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
 3. **Pre-push checks before main** (owner, 2026-12-06: full testing per push was too slow). On your own commit run:
    `npm run typecheck`; the unit tests of each package you touched plus every package that imports it (a `contract`
    change counts as all of them); `test:browser` for each touched package that has those tests; and e2e
-   (`ORCIE_CI_E2E=1`) only when `apps/web` or `packages/server` changed. Post `pre-push <sha>: <what ran> passed`.
+   (`ORCIE_CI_E2E=1 tools/e2e.sh`, never a bare `npx playwright test`: the wrapper gives each checkout its own
+   compiled-test cache) only when `apps/web` or `packages/server` changed. Post `pre-push <sha>: <what ran> passed`.
    A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
    tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
    Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
