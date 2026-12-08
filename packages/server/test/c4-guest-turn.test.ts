@@ -1,0 +1,106 @@
+// C4 guest turns (D101, Dec 9): two real instances over a real pairing. The host's room.msg names the guest's added agent; the guest runs
+// that agent's turn in the mirror under the guest gate (no tools, tainted, no session kept) and sends its answer back as a room.reply.
+// Nothing else from a mirror is ever sent, and nothing stored in a mirror wakes anyone on the guest by itself.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { ownerSession } from "./browser-auth.js";
+
+let dirs: string[] = []; let servers: RunningServer[] = [];
+const j = (r: Response) => r.json() as Promise<any>;
+async function instance(name: string) {
+  const dir = mkdtempSync(join(tmpdir(), "orcie-c4g-")); dirs.push(dir);
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  servers.push(srv);
+  const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  const call = (method: string, path: string, body?: unknown) =>
+    fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const get = async (path: string) => j(await call("GET", path));
+  const ctl = (path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const ctlGet = (path: string) => fetch(`${srv.url}${path}`, { headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` } });
+  const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
+  return { srv, call, get, ctl, ctlGet, audit };
+}
+type I = Awaited<ReturnType<typeof instance>>;
+beforeEach(() => { dirs = []; servers = []; });
+afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
+const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
+async function pair(a: I, b: I) {
+  const code = await j(await a.call("POST", "/api/peers/codes", {}));
+  expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
+  await until(async () => (await peersOf(a)).length === 1 && (await peersOf(a))[0].connected === true);
+  const pa = (await peersOf(a))[0], pb = (await peersOf(b))[0];
+  await a.call("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
+  await b.call("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
+  await until(async () => (await peersOf(a))[0].state === "active" && (await peersOf(b))[0].state === "active");
+  return { aToB: pa.id as string, bToA: pb.id as string };
+}
+
+/** A shares a room with B; B's owner adds B's first agent to the mirror. */
+async function sharedRoom() {
+  const a = await instance("Alpha"), b = await instance("Beta");
+  const { aToB } = await pair(a, b);
+  const aAgent = ((await a.get("/api/agents")).agents as any[])[0];
+  const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [aAgent.id] }))).id as string;
+  expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+  const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+  await until(async () => !!(await mirrorOf()));
+  const mirror = await mirrorOf();
+  const bAgent = ((await b.get("/api/agents")).agents as any[])[0];
+  expect((await b.call("POST", `/api/conversations/${mirror.id}/mirror/agents`, { agentId: bAgent.id })).status).toBe(200);
+  await until(async () => (await a.audit("room.agent_joined")).length === 1);
+  return { a, b, rid, mirror, bAgent, aAgent };
+}
+const turnsOf = async (x: I) => (await j(await x.ctlGet("/api/test/turns"))).turns as any[];
+const msgs = async (x: I, cid: string) => ((await x.get(`/api/conversations/${cid}/messages?limit=200`)).messages as any[]);
+
+describe("C4 guest turns", () => {
+  it("the host's message wakes the guest's added agent: a gated, tainted turn in the mirror, and its answer goes back as a room.reply", async () => {
+    const { a, b, rid, mirror, bAgent } = await sharedRoom();
+    await b.ctl("/api/test/script", { replies: [{ text: "Beta's answer", tools: [{ name: "remember", args: { text: "GUEST-NOTE" } }] }] });
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "hello both sides", clientMessageId: "m1" })).status).toBeLessThan(300);
+    await until(async () => (await b.audit("room.reply_sent")).length >= 1);
+    await b.srv.idle();
+    // The guest's turn: in the mirror, for the added agent, under the gate (the provider is told restricted; no tool ran), with no
+    // session carried in, answering the host owner's line.
+    const t = (await turnsOf(b))[0];
+    expect(t.agentId).toBe(bAgent.id);
+    expect(t.prompt).toContain("hello both sides");
+    expect(t.restricted).toBe(true);
+    expect(t.sessionIn).toBeNull();
+    expect(t.toolResults).toEqual([{ name: "remember", ok: false, out: "not available in this conversation" }]);
+    const mine = (await msgs(b, mirror.id)).filter((m) => m.senderId === bAgent.id);
+    expect(mine[0].text).toBe("Beta's answer");
+    expect(mine.every((m) => m.tainted === true)).toBe(true);
+    // Sent back as a room.reply answering the host's room message; the host's floor took it (no refusal).
+    const ownerSeq = (await msgs(a, rid)).find((m) => m.text === "hello both sides").seq;
+    expect(await b.audit("room.reply_sent")).toContain(`mirror ${mirror.id}: agent ${bAgent.id} answered room message ${ownerSeq}`);
+    await a.srv.idle();
+    expect(await a.audit("room.refused")).toEqual([]);
+  });
+
+  it("nothing stored in a mirror wakes anyone by itself: a guest agent's answer naming another guest agent starts no turn", async () => {
+    const { a, b, rid, mirror, bAgent } = await sharedRoom();
+    const second = b.srv.store.createAgent({ name: "Second", providerId: "fake", model: "fake" });
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/mirror/agents`, { agentId: second.id })).status).toBe(200);
+    await until(async () => (await a.audit("room.agent_joined")).length === 2);
+    // Every answer names the other guest agent and @all. In an ordinary room that wakes it; in a mirror only the host wakes anyone.
+    await b.ctl("/api/test/script", { replies: Array.from({ length: 8 }, () => ({ text: `@${second.name} @${bAgent.name} @all over to you` })) });
+    const before = (await turnsOf(b)).length;
+    const remoteBefore = (await msgs(b, mirror.id)).filter((m) => m.senderId === "remote").length;
+    // A line naming nobody on A's side. A's own agent answers it too, and that answer reaches B as a second host line.
+    expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "one question", clientMessageId: "m2" })).status).toBeLessThan(300);
+    await until(async () => (await b.audit("room.reply_sent")).length >= 2);
+    for (let i = 0; i < 5; i++) { await b.srv.idle(); await a.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
+    // Every host line names both guest agents in `wake`, so each wakes both once. No other turn runs: the guest agents' own answers,
+    // stored in the mirror and naming each other, wake nobody.
+    const hostLines = (await msgs(b, mirror.id)).filter((m) => m.senderId === "remote").length - remoteBefore;
+    const turns = (await turnsOf(b)).slice(before);
+    expect(hostLines).toBeGreaterThanOrEqual(1);
+    expect(turns.length).toBe(hostLines * 2);
+    for (const id of [bAgent.id, second.id]) expect(turns.filter((t) => t.agentId === id).length).toBe(hostLines);
+  });
+});

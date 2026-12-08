@@ -85,6 +85,35 @@ describe("C4 guest: a shared room", () => {
     expect(refusals()).toEqual(["pairing pH: room.msg refused: not_added"]);
   });
 
+  it("C4 guest turns: an added agent's post goes back as a room.reply only after the host woke it there, answering the last wake", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); g.addAgent("conv_1", "me2");
+    sent = [];
+    // Not woken yet: nothing of ours leaves a mirror on its own.
+    expect(g.agentPosted("conv_1", "me1", "unasked")).toBe(false);
+    expect(sent).toEqual([]);
+    await g.hooks.msg(msg(["me1"]));
+    const first = n;
+    await g.hooks.msg({ ...msg(["me1"]), parentSeq: 7 });
+    expect(g.agentPosted("conv_1", "me1", "an answer")).toBe(true);
+    expect(sent).toEqual([{ peerId: "pH", type: "room.reply", body: { roomId: "room1", agentId: "me1", text: "an answer", inReplyTo: first + 1, parentSeq: 7 } }]);
+    expect(audits.at(-1)).toEqual({ kind: "room.reply_sent", detail: `mirror conv_1: agent me1 answered room message ${first + 1}` });
+    // me2 was added but never woken; an agent not added, an unknown conversation and an unreachable host send nothing.
+    expect(g.agentPosted("conv_1", "me2", "x")).toBe(false);
+    expect(g.agentPosted("conv_1", "nobody", "x")).toBe(false);
+    expect(g.agentPosted("conv_9", "me1", "x")).toBe(false);
+    reachable = false;
+    expect(g.agentPosted("conv_1", "me1", "lost")).toBe(false);
+    expect(audits.at(-1)).toEqual({ kind: "room.reply_unsent", detail: `mirror conv_1: agent me1 answered room message ${first + 1} (host unreachable)` });
+    expect(sent).toHaveLength(1);
+    // A left mirror sends nothing, and its agents are no one's to wake.
+    reachable = true;
+    expect(g.leave("conv_1")).toEqual({ ok: true });
+    expect(g.agentPosted("conv_1", "me1", "after")).toBe(false);
+    expect(g.activeAgents("conv_1")).toEqual([]);
+  });
+
   it("a room.msg for a room from another pairing is refused, even with the same room id", async () => {
     const g = guest();
     await g.hooks.invited(invite());

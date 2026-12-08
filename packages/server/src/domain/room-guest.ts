@@ -44,6 +44,14 @@ export interface RoomGuest {
   leave(conversationId: string): GuestResult;
   /** A cut pairing ends every mirror of it, with no frame needed. */
   peerCut(peerId: string): void;
+  /**
+   * C4 guest turns: one of our agents posted in a mirror. If the host woke it there, the text goes back as a room.reply answering the
+   * host message that woke it last. False (nothing sent) for anything else: not a mirror, an ended one, an agent not added or never
+   * woken there, or the host can't be reached.
+   */
+  agentPosted(conversationId: string, agentId: string, text: string): boolean;
+  /** Every agent the owner added to this mirror while it is active ([] otherwise): the agents a guest turn can run for. */
+  activeAgents(conversationId: string): readonly string[];
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -61,6 +69,9 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     turns.set(peerId, list);
     return true;
   };
+  // The host message that last woke each agent in each mirror (conversation, agent -> its roomSeq), so a reply says what it answers.
+  const wokenBy = new Map<string, { roomSeq: number; parentSeq?: number }>();
+  const wkey = (conversationId: string, agentId: string) => `${conversationId}\u0000${agentId}`;
   const active = (conversationId: string) => {
     const m = d.store.byConversation(conversationId);
     return m && m.state === "active" ? m : undefined;
@@ -87,6 +98,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
+        for (const a of new Set(f.wake)) wokenBy.set(wkey(m.conversationId, a), { roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         d.turn({ conversationId: m.conversationId, peerId: f.peerId, roomId: f.roomId, agentIds: [...new Set(f.wake)], text: f.text, hostOrg: m.hostOrg, roomSeq: f.roomSeq, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },
       ended(f) {
@@ -105,6 +117,17 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       },
     },
     isMirror: (roomId, peerId) => d.store.byRoom(peerId, roomId) !== undefined,
+    activeAgents: (conversationId) => (active(conversationId) ? d.store.agents(conversationId) : []),
+    agentPosted(conversationId, agentId, text) {
+      const m = active(conversationId);
+      if (!m || !d.store.hasAgent(conversationId, agentId)) return false;
+      const w = wokenBy.get(wkey(conversationId, agentId));
+      if (!w) return false; // only an answer to the host: nothing else of ours is ever sent from a mirror
+      const body = { roomId: m.roomId, agentId, text: text.slice(0, ROOM_LIMITS.textMax), inReplyTo: w.roomSeq, ...(w.parentSeq !== undefined ? { parentSeq: w.parentSeq } : {}) };
+      const ok = d.send(m.peerId, "room.reply", body);
+      d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
+      return ok;
+    },
     view(conversationId) {
       const m = d.store.byConversation(conversationId);
       if (!m) return undefined;
