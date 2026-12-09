@@ -4,7 +4,7 @@
 //
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
-import { ROOM_LIMITS, type RoomRouteRefusal, type MirrorInfo } from "@orcie/contract";
+import { ROOM_LIMITS, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import type { GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
@@ -32,6 +32,10 @@ export interface RoomGuestDeps {
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
   now(): Date;
+  /** D105: a new id for one room.post (the id alphabet). */
+  newPostId?(): string;
+  /** D105: how long the owner's post waits for the host's answer before it counts as host_unreachable (default 10 s). */
+  postTimeoutMs?: number;
 }
 
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
@@ -63,11 +67,12 @@ export interface RoomGuest {
   /** Every agent the owner added to this mirror while it is active ([] otherwise): the agents a guest turn can run for. */
   activeAgents(conversationId: string): readonly string[];
   /**
-   * D105: this Orcie's owner posts in a mirror. The host is told first (room.post); if it can't be, nothing happens here either.
-   * Then the owner's own added agents are woken, as the host's message wakes them (the same guest turn), and their answers go back
-   * as room.reply. `storeLine` stores the owner's line here, after the host was told and before anyone is woken.
+   * D105 (lead: option a): this Orcie's owner posts in a mirror. The host is sent room.post and answers with room.post_result; only
+   * when it stored the post (accepted) is the owner's line stored here (`storeLine`) and are the owner's own added agents woken, as
+   * the host's message wakes them (the same guest turn); their answers go back as room.reply. Refused, unreachable or no answer in
+   * time: nothing is stored here and nobody wakes.
    */
-  post(conversationId: string, text: string, storeLine: () => void): GuestResult;
+  post(conversationId: string, text: string, storeLine: () => void): Promise<GuestResult>;
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -85,6 +90,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     turns.set(peerId, list);
     return true;
   };
+  // D105: the owner's posts waiting for the host's answer, by post id.
+  const pending = new Map<string, { peerId: string; roomId: string; done: (r: RoomPostResult | "timeout") => void }>();
   // The latest host room message seen in each mirror: an answer to the owner's own post says it follows that one (room.reply needs one).
   const lastSeq = new Map<string, number>();
   // The host message that last woke each agent in each mirror (conversation, agent -> its roomSeq), so a reply says what it answers.
@@ -136,6 +143,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
           d.notifyOrgAdded({ conversationId: m.conversationId, roomId: m.roomId, roomName: m.roomName, hostOrg: m.hostOrg, newOrg: org });
         }
       },
+      postResult(f) {
+        const p = pending.get(f.postId);
+        if (!p || p.peerId !== f.peerId || p.roomId !== f.roomId) return refuse(f.peerId, "room.post_result", "unknown_post");
+        p.done(f.result);
+      },
       ended(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
         if (!m || m.state !== "active") return refuse(f.peerId, "room.leave", "no_mirror");
@@ -176,14 +188,25 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
       return ok;
     },
-    post(conversationId, text, storeLine) {
+    async post(conversationId, text, storeLine) {
       const byId = d.store.byConversation(conversationId);
       if (!byId) return NOT_FOUND;
       const m = active(conversationId);
       if (!m) return refusal("mirror_ended");
       const body = text.slice(0, ROOM_LIMITS.textMax);
-      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, text: body })) return refusal("peer_unreachable");
-      d.audit("room.post_sent", `mirror ${conversationId}: the owner posted`);
+      const postId = d.newPostId?.() ?? `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answered = new Promise<RoomPostResult | "timeout">((done) => {
+        pending.set(postId, { peerId: m.peerId, roomId: m.roomId, done });
+        timer = setTimeout(() => done("timeout"), d.postTimeoutMs ?? 10_000);
+      });
+      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, postId, text: body })) { clearTimeout(timer); pending.delete(postId); return refusal("host_unreachable"); }
+      const result = await answered;
+      clearTimeout(timer); pending.delete(postId);
+      d.audit(result === "accepted" ? "room.post_sent" : "room.post_refused", `mirror ${conversationId}: the owner's post ${result === "timeout" ? "got no answer" : result}`);
+      if (result === "timeout") return refusal("host_unreachable");
+      if (result !== "accepted") return refusal(result);
+      if (!active(conversationId)) return refusal("mirror_ended"); // ended while waiting: the host has it, but nothing more here
       storeLine();
       const agents = d.store.agents(conversationId);
       if (agents.length > 0 && d.turn && turnOk(m.peerId, agents.length)) {

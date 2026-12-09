@@ -2564,7 +2564,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               return notFound(res);
             }
             let stored: ReturnType<typeof store.append> | undefined;
-            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); });
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); });
             if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
             mirrorPostsSent.add(dupKey);
             if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
@@ -4014,12 +4014,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") res = store.append(base);
       } finally { appendingFromPeer = undefined; }
-      if (res.status !== "created") return;
+      if (res.status !== "created") return false;
       audit.record({ kind: "room.post_received", detail: `pairing ${r.peerId}: the guest owner posted in a shared room` }, clock.now());
       const c = store.conversation(r.roomId);
       router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [] });
+      return true;
     } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), postResult: (r) => guestTap.postResult(r) },
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.

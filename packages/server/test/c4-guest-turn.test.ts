@@ -137,8 +137,8 @@ describe("C4 guest turns", () => {
     await a.ctl("/api/test/script", { replies: [{ text: "Alpha's answer", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] });
     const r = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "hello from Beta's owner", clientMessageId: "g1" });
     expect(r.status).toBe(201);
+    // 201 means the host already stored it (it answered room.post_result before the guest replied).
     // Host: a person of Beta's org, peer text, tainted; it wakes Alpha's agent in a tainted turn (the gated tool is refused).
-    await until(async () => (await msgs(a, rid)).some((m) => m.text === "hello from Beta's owner"));
     const shown = (await msgs(a, rid)).find((m) => m.text === "hello from Beta's owner");
     expect(shown).toMatchObject({ senderId: "remote", senderName: "Owner", senderRole: "member", senderOrg: "Beta", tainted: true });
     await until(async () => (await turnsOf(a)).some((t) => t.prompt.includes("hello from Beta's owner")));

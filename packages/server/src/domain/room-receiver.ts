@@ -3,7 +3,7 @@
 // sent it is ignored: the pairing it arrived on is the sender, and the org label is that pairing's own record, never a name from a frame.
 //
 // Wired in server.ts where the peer link is built.
-import { parseRoomFrame, ROOM_LIMITS, type RoomFrame } from "@orcie/contract";
+import { parseRoomFrame, ROOM_LIMITS, type RoomFrame, type RoomPostResult } from "@orcie/contract";
 import type { PeerFrameContext, PeerFrameHandler } from "../adapters/peer-link.js";
 import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
 
@@ -13,13 +13,15 @@ export interface RoomReceiverDeps {
   peer(id: string): { state: string; name: string } | undefined;
   audit(kind: string, detail: string): void;
   now(): Date;
+  /** D105: the host's answer to a `room.post` (room.post_result), sent on the pairing it came on. */
+  answer?(peerId: string, r: { roomId: string; postId: string; result: RoomPostResult }): void;
   hooks?: {
     /** A reply from an agent that is in the room. `org` is the pairing's name. Delivery (posting) is the next part. */
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
-    /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. */
-    post?(r: { peerId: string; org: string; roomId: string; text: string; parentSeq?: number }): void | Promise<void>;
+    /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. True: stored. */
+    post?(r: { peerId: string; org: string; roomId: string; text: string; parentSeq?: number }): boolean | Promise<boolean>;
   };
 }
 
@@ -83,13 +85,16 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         await d.hooks?.reply?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId, text: f.text, inReplyTo: f.inReplyTo, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },
       "room.post": async (ctx) => {
-        const got = take(ctx, "room.post"); if (!got) return;
+        const got = take(ctx, "room.post"); if (!got) return; // a bad frame or a pairing not active gets no answer: the guest times out
         const f = got.frame;
+        // Every parsed post is answered (lead, D105 option a): the guest stores its line only when the host has stored it.
+        const answer = (result: RoomPostResult) => d.answer?.(ctx.peerId, { roomId: f.roomId, postId: f.postId, result });
         // Only from an Orcie the room is shared with (the host's own act) that has not left it.
-        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.post", "left");
-        if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.post", "not_shared");
-        if (!postOk(ctx.peerId)) return refuse(ctx, "room.post", "rate");
-        await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) { refuse(ctx, "room.post", "left"); return answer("not_shared"); }
+        if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) { refuse(ctx, "room.post", "not_shared"); return answer("not_shared"); }
+        if (!postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
+        const stored = await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        answer(stored === true ? "accepted" : "not_shared");
       },
       "room.agents": (ctx) => {
         const got = take(ctx, "room.agents"); if (!got) return;
