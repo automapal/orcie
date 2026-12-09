@@ -124,6 +124,14 @@ const testCap = (k: string) => {
 // set without it, start-up stops (parseLocalCloud), as with the caps below.
 const localCloud = parseLocalCloud(env["ORCIE_TEST_LOCAL_CLOUD"], env["ORCIE_TEST_LOGIN"] === "1");
 const testMaxAgents = testCap("ORCIE_TEST_MAX_AGENTS"), testPerHour = testCap("ORCIE_TEST_HIRES_PER_HOUR");
+// D98: ORCIE_TEST_PAIRING_POLL_MS (50-5000) speeds up the invite mailbox poll for the gate e2e. Test login only, like the caps above.
+const testPairingPoll = (() => {
+  const v = env["ORCIE_TEST_PAIRING_POLL_MS"];
+  if (v === undefined) return undefined;
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_PAIRING_POLL_MS is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (!/^[0-9]{2,4}$/.test(v) || Number(v) < 50 || Number(v) > 5000) throw new Error("ORCIE_TEST_PAIRING_POLL_MS must be a whole number of milliseconds from 50 to 5000");
+  return Number(v);
+})();
 // ORCIE_TEST_BLOCK_FIRST_TURN=1 (G4's retry e2e): the fake provider's first turn after start-up waits for /api/test/release, so a
 // spec can kill the server again during a retry. Test login only, like the caps above.
 if (env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== undefined && (env["ORCIE_TEST_LOGIN"] !== "1" || env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== "1")) {
@@ -152,6 +160,7 @@ const server = await startServer({
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
+  ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",
