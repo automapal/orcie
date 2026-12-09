@@ -61,7 +61,9 @@ done < "$list"
 # Every commit names its agent (lead, 2026-12-06: commits on main that no agent could be traced to). A non-merge commit in
 # the pushed range needs an "Agent:" trailer, or an author ending in "(orcie agent)". Skipped for the whole-history scan.
 if [ "$range" != "$head" ]; then
-  for c in $(git rev-list --no-merges "$range"); do
+  # CHECK_CONTENT_SKIP (pre-push hook: origin/main): commits already on that ref were checked when they landed, so a
+  # branch that merges main is not refused for main's history.
+  for c in $(git rev-list --no-merges "$range" ${CHECK_CONTENT_SKIP:+--not "$CHECK_CONTENT_SKIP"}); do
     agent=$(git log -1 --format='%(trailers:key=Agent,valueonly)' "$c" | tr -d '[:space:]')
     author=$(git log -1 --format='%an' "$c")
     if [ -z "$agent" ] && [ "${author% (orcie agent)}" = "$author" ]; then
