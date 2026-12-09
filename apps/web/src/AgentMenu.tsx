@@ -229,9 +229,10 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
         <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} onClose={() => setResources(false)}
-          onSave={async (c) => {
+          onSave={async (c, providerName) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
+            if ("providerId" in c) { setNote({ text: `${agent.name} now runs on ${providerName ?? c.providerId} with ${c.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false }); return; }
             const s = { ...agent.size!, ...c };
             setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false });
           }} />

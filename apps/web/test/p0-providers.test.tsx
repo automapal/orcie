@@ -5,7 +5,7 @@ import { HireForm } from "../src/HireForm";
 import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
 import { ChatHeader } from "../src/ChatHeader";
 import { ProvidersSection } from "../src/Providers";
-import { ApiError, type Api, type ProviderModels } from "../src/api";
+import { Api, ApiError, type ProviderModels } from "../src/api";
 
 const claude: ProviderModels = { id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus", "haiku"], defaultModel: "sonnet" };
 const openai: ProviderModels = { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-5.5"], defaultModel: "gpt-5.5" };
@@ -36,7 +36,7 @@ describe("Hire: provider, then model (P0)", () => {
   it("with two signed in, picking a provider lists only its models and resets to its default", async () => {
     const { onDone } = hire([claude, openai]);
     await screen.findByTestId("hire-provider");
-    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can't be changed after the hire");
+    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can both change later");
     expect(screen.queryByTestId("hire-ai-signin")).toBeNull();
     fireEvent.click(screen.getByTestId("hire-ai-openai").querySelector("input")!);
     expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("OpenAI");
@@ -73,9 +73,84 @@ describe("Resources: only the agent's own provider's models (P0)", () => {
     expect([...(select as HTMLSelectElement).options].map((o) => o.value)).toEqual(["gpt-5.5"]);
     expect(screen.getByTestId("resources-provider")).toHaveTextContent("AI provider: OpenAI");
   });
-  it("explains the two provider refusals", () => {
+  it("explains the provider refusals, D100's included", () => {
     expect(resourcesErrorText(new ApiError(400, "model_not_for_provider"))).toMatch(/isn't one of this agent's provider's models/);
-    expect(resourcesErrorText(new ApiError(400, "provider_fixed"))).toMatch(/hire a new agent/);
+    expect(resourcesErrorText(new ApiError(400, "provider_not_signed_in"))).toMatch(/Sign in under Settings/);
+    expect(resourcesErrorText(new ApiError(409, "switch_running"))).toMatch(/already running/);
+    expect(resourcesErrorText(new ApiError(503, "switch_failed"))).toMatch(/stays on its current one/);
+    expect(resourcesErrorText(new ApiError(400, "provider_via_resources"))).toMatch(/Resources and model only/);
+    expect(resourcesErrorText(new ApiError(400, "provider_fixed"))).not.toMatch(/hire a new agent/);
+  });
+});
+
+describe("Resources: switching the provider (D100)", () => {
+  const host = { cpus: 8, memoryMb: 16384, cpusMin: 1, cpusMax: 4, memoryMinMb: 1024, memoryMaxMb: 8192, presets: [] };
+  const luna: ProviderModels = { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-6-luna", "gpt-5.6-luna"], defaultModel: "gpt-6-luna" };
+  const open = (providers: ProviderModels[], onSave: (c: unknown, n?: string) => Promise<void> = vi.fn(async () => undefined), onClose = vi.fn()) => {
+    render(<ResourcesDialog name="Ada" current={{ cpus: 2, memoryMb: 4096, model: "opus", diskGb: 20 }} onSave={onSave} onClose={onClose}
+      load={async () => ({ host, models: [...claude.models], providerName: "Claude", providerId: "claude", providers })} />);
+    return { onSave, onClose };
+  };
+  it("sends only {providerId, model} with the new provider's default, says what happens, and holds CPU, memory and disk", async () => {
+    const { onSave, onClose } = open([claude, luna]);
+    const pick = await screen.findByTestId("resources-provider-pick") as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.textContent)).toEqual(["Claude (now)", "OpenAI"]);
+    expect(screen.queryByTestId("resources-switch-note")).toBeNull();
+    fireEvent.change(screen.getByTestId("resources-cpus"), { target: { value: "3" } });
+    fireEvent.change(pick, { target: { value: "openai" } });
+    expect([...(screen.getByTestId("resources-model") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
+    expect((screen.getByTestId("resources-model") as HTMLSelectElement).value).toBe("gpt-6-luna");
+    expect(screen.getByTestId("resources-switch-note")).toHaveTextContent("current work finish first");
+    expect(screen.getByTestId("resources-switch-note")).toHaveTextContent("memory, notes, files, rooms and history stay");
+    expect((screen.getByTestId("resources-cpus") as HTMLInputElement).value).toBe("2");
+    expect(screen.getByTestId("resources-cpus")).toBeDisabled();
+    expect(screen.getByTestId("resources-memory")).toBeDisabled();
+    expect(screen.getByTestId("resources-disk")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("resources-model"), { target: { value: "gpt-5.6-luna" } });
+    expect(screen.getByTestId("resources-save")).toHaveTextContent("Switch to OpenAI");
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.6-luna" }, "OpenAI");
+  });
+  it("a signed-out provider can't be picked; going back to the current one restores its model", async () => {
+    open([claude, { ...luna, signedIn: false }]);
+    const pick = await screen.findByTestId("resources-provider-pick") as HTMLSelectElement;
+    expect([...pick.options].find((o) => o.value === "openai")).toMatchObject({ disabled: true, textContent: "OpenAI (not signed in)" });
+    fireEvent.change(pick, { target: { value: "openai" } });
+    expect(pick.value).toBe("claude");
+    expect(screen.queryByTestId("resources-switch-note")).toBeNull();
+    expect(screen.getByTestId("resources-save")).toBeDisabled();
+  });
+  it("keeps the dialog open while it waits, and shows the refusal when the switch fails", async () => {
+    let fail!: (e: unknown) => void;
+    const onSave = vi.fn(() => new Promise<void>((_, bad) => { fail = bad; }));
+    const { onClose } = open([claude, luna], onSave);
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(screen.getByTestId("resources-save")).toHaveTextContent("waits for current work"));
+    expect(screen.getByTestId("resources-cancel")).toBeDisabled();
+    fail(new ApiError(503, "switch_failed"));
+    expect(await screen.findByTestId("resources-error")).toHaveTextContent("stays on its current one");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("the client sends a switch as exactly {providerId, model}, never with a size", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const agent = { id: "ada", name: "Ada", kind: "container", dmId: "d_1", status: "idle", model: "gpt-6-luna", providerId: "openai", workingIn: [], role: "worker" };
+    const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => { calls.push([String(u), i]); return new Response(JSON.stringify(String(u) === "/api/session" ? { csrfToken: "t" } : { agent }), { status: 200, headers: { "Content-Type": "application/json" } }); });
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    const r = await api.setResources("ada", { providerId: "openai", model: "gpt-6-luna" });
+    expect([calls.at(-1)![0], calls.at(-1)![1]!.method, JSON.parse(String(calls.at(-1)![1]!.body))]).toEqual(["/api/agents/ada/resources", "PUT", { providerId: "openai", model: "gpt-6-luna" }]);
+    expect(r.agent.providerId).toBe("openai");
+    await expect(api.setResources("ada", { providerId: "openai" })).rejects.toThrow("provider and model only");
+    await expect(api.setResources("ada", { providerId: "openai", model: "gpt-6-luna", cpus: 2 })).rejects.toThrow("provider and model only");
+    await expect(api.setResources("ada", { providerId: "../x", model: "gpt-6-luna" })).rejects.toThrow("invalid provider");
+  });
+  it("with one provider known, there's no picker, as before", async () => {
+    open([claude]);
+    await screen.findByTestId("resources-model");
+    expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
+    expect(screen.getByTestId("resources-provider")).toHaveTextContent("AI provider: Claude");
   });
 });
 

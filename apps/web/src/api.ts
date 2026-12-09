@@ -1052,8 +1052,14 @@ export class Api {
     return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
-  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number }): Promise<{ agent: AgentView; warning?: string }> {
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
+    // D100: a provider switch is exactly {providerId, model}. The server waits for running turns, so this request can take minutes.
+    if (r.providerId !== undefined) {
+      if (!isValidId(r.providerId)) throw new Error("invalid provider");
+      if (r.model === undefined || r.cpus !== undefined || r.memoryMb !== undefined || r.diskGb !== undefined) throw new Error("a provider switch is the provider and model only");
+      body["providerId"] = r.providerId;
+    }
     // The disk size goes on its own (the server refuses it with anything else), one of the sizes it offers.
     if (r.diskGb !== undefined) {
       if (!(DISK_SIZES_GB as readonly number[]).includes(r.diskGb)) throw new Error("invalid disk size");
