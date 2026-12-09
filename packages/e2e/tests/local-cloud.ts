@@ -13,7 +13,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type APIRequestContext } from "@playwright/test";
 import { NAME_DOMAIN } from "@orcie/contract";
 import { createGoogleClient } from "../../cloud/src/google.js";
 import { KeyStore } from "../../cloud/src/keystore.js";
@@ -42,8 +42,12 @@ export interface LocalCloud {
   readonly base: string;
   /** ORCIE_TEST_LOCAL_CLOUD for an own-server: `ownServer(ws, lc.env())`. */
   env(): Record<string, string>;
-  /** Links `srv` to this cloud under `name`: Connect, Google's consent, the first-name claim; waits for the name and the tunnel. */
-  link(srv: OwnServer, name: string, account?: { sub?: string; email?: string }): Promise<void>;
+  /**
+   * Links `srv` to this cloud under `name`: Connect, Google's consent, the first-name claim; waits for the name and the tunnel.
+   * Pass `session` (an `srv.owner()` result the spec already holds) to reuse it: `owner()` moves the test clock 30 s for a fresh
+   * 2FA step, and a link needs no fresh step of its own.
+   */
+  link(srv: OwnServer, name: string, account?: { sub?: string; email?: string }, session?: { request: APIRequestContext; csrf: string }): Promise<void>;
   /** The relay's log lines so far (each a parsed JSON line). */
   journal(): readonly Record<string, unknown>[];
   stop(): Promise<void>;
@@ -95,8 +99,8 @@ export async function startLocalCloud(): Promise<LocalCloud> {
     base,
     env: () => ({ ...env }),
     journal: () => lines.slice(),
-    async link(srv, name, account = {}) {
-      const { request, csrf } = await srv.owner();
+    async link(srv, name, account = {}, session) {
+      const { request, csrf } = session ?? await srv.owner();
       const r = await request.post("/api/cloud/register", { data: { name }, headers: { "x-csrf-token": csrf } });
       expect(r.status(), await r.text()).toBe(200);
       const approveUrl = ((await r.json()) as { approveUrl: string }).approveUrl;
