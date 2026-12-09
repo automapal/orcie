@@ -648,11 +648,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const peerId = loadPeerIdentity(opts.dataDir);
+  // Time for everything that goes to a real cloud: with the local test cloud (a real cloud checking real time, 30 s skew) it is the real clock,
+  // not the test clock that the owner() helper moves; everywhere else it is the app's clock (the same thing in production).
+  const cloudMs = () => (localCloud ? Date.now() : clock.now().getTime());
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
     const id = peerId;
     return createCloudSignIn({
       store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : localCloud ? localCloud.root : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
-      nowS: () => Math.floor(clock.now().getTime() / 1000), nowMs: () => clock.now().getTime(), ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : {}),
+      nowS: () => Math.floor(cloudMs() / 1000), nowMs: cloudMs, ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : {}),
       onKeyListRefused: (why) => audit.record({ kind: "cloud.keys_refused", detail: why }, clock.now()),
     });
   })();
@@ -665,7 +668,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const base = localCloud ? localCloud.base : CLOUD_URL;
     const root = localCloud ? localCloud.root : pinnedCloudRoot();
     const key = createPrivateKey(peerId.keyPem);
-    const nowS = () => Math.floor(clock.now().getTime() / 1000);
+    const nowS = () => Math.floor(cloudMs() / 1000);
     const p = createPairingStore({
       record: pairingRecord,
       client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url") }),
