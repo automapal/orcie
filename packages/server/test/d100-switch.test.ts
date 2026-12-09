@@ -35,7 +35,8 @@ async function boot() {
   const say = async (text: string) => { const r = await call("POST", `/api/conversations/${ada.dmId}/messages`, { text, clientMessageId: `m${++n}` }); expect(r.status).toBeLessThan(300); };
   const sw = (body: unknown) => call("PUT", `/api/agents/${ada.id}/resources`, body);
   const messages = async () => ((await (await call("GET", `/api/conversations/${ada.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
-  return { claude, openai, runtime, call, ada, say, sw, messages };
+  const agentNow = async () => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<Record<string, unknown> & { id: string }> }).agents.find((x) => x.id === ada.id)!;
+  return { claude, openai, runtime, call, ada, say, sw, messages, agentNow };
 }
 const code = async (r: Response) => [r.status, ((await r.json()) as { code?: string }).code];
 
@@ -56,7 +57,7 @@ describe("D100 provider switch over HTTP", () => {
   });
 
   it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", async () => {
-    const { claude, openai, runtime, call, ada, say, sw, messages } = await boot();
+    const { claude, openai, runtime, call, ada, say, sw, messages, agentNow } = await boot();
     claude.script([{ tools: [
       { name: "remember", args: { text: "the launch codename is Bluefin" } },
       { name: "promise_add", args: { text: "send the Bluefin summary" } },
@@ -69,8 +70,12 @@ describe("D100 provider switch over HTTP", () => {
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
 
     const r = await sw({ providerId: "openai", model: "gpt-6-luna" });
-    expect(r.status, await r.clone().text()).toBe(200);
-    expect(((await r.json()) as { agent: { providerId: string; model: string } }).agent).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
+    expect(r.status, await r.clone().text()).toBe(202); // accepted at once; the switch runs in the background
+    expect(((await r.json()) as { agent: Record<string, unknown> }).agent).toMatchObject({ providerId: "claude", providerSwitch: { providerId: "openai", model: "gpt-6-luna", stage: "waiting" } });
+    await srv!.idle();
+    const after = await agentNow();
+    expect(after).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
+    expect(after).not.toHaveProperty("providerSwitch");
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-codex:1"); // the new provider's image, same agent and storage
     const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: Array<{ agentId: string; detail: string }> }).entries;
     expect(audit).toEqual([expect.objectContaining({ agentId: ada.id, detail: "claude opus -> openai gpt-6-luna" })]);
@@ -95,7 +100,8 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.length).toBe(claudeTurns);
 
     // Back to Claude: its first session resumes, with what happened on OpenAI since its last turn.
-    expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(200);
+    expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(202);
+    await srv!.idle();
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
     await say("and now?");
     await srv!.idle();
@@ -110,20 +116,35 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.at(-1)!.prompt).not.toContain("<history>");
   });
 
+  it("a container that won't start on the new image leaves the agent on its provider, says so, and audits nothing", async () => {
+    const { runtime, call, ada, sw, messages, agentNow } = await boot();
+    const ensure = runtime.ensure.bind(runtime);
+    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") throw new Error("no such image"); return ensure(spec); };
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    await srv!.idle();
+    expect(await agentNow()).toMatchObject({ providerId: "claude", model: "opus" });
+    expect(await agentNow()).not.toHaveProperty("providerSwitch");
+    expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
+    expect((await messages()).filter((m) => /could not start on OpenAI, so it stays on Claude \(opus\)/.test(m.text))).toHaveLength(1);
+    const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: unknown[] }).entries;
+    expect(audit).toEqual([]);
+  });
+
   it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {
-    const { claude, openai, ada, say, sw, messages } = await boot();
+    const { claude, openai, ada, say, sw, messages, agentNow } = await boot();
     claude.script([{ text: "long work", tools: [{ name: "Bash", args: {}, hold: true }] }]);
     await say("start the long work");
     for (let i = 0; i < 100 && claude.turns.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-    const switching = sw({ providerId: "openai", model: "gpt-6-luna" });
-    await new Promise((r) => setTimeout(r, 50));
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await say("queued while switching");
     await new Promise((r) => setTimeout(r, 50));
     expect(openai.turns).toHaveLength(0); // nothing starts during the switch
     expect(claude.turns).toHaveLength(1);
+    expect(await agentNow()).toMatchObject({ providerId: "claude", providerSwitch: { providerId: "openai", stage: "waiting" } }); // a reload sees it
+    expect(await code(await sw({ providerId: "openai", model: "gpt-5.6-luna" }))).toEqual([409, "switch_running"]);
     claude.release(); // the running turn ends and posts, on Claude
-    expect((await switching).status).toBe(200);
     await srv!.idle();
+    expect(await agentNow()).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
     expect(claude.turns).toHaveLength(1);
     expect(openai.turns).toHaveLength(1);
     expect(openai.turns[0]!.prompt).toContain("queued while switching");

@@ -68,6 +68,16 @@ export interface ModelsView { readonly providers: readonly import("./providers.j
 /** Web access wants this much memory; below it a change gets a warning. */
 export const WEB_MEMORY_MB = 4096;
 
+/**
+ * D100: a running provider switch. `waiting`: its running turns are finishing (new ones wait); `restarting`: its container is
+ * restarting on the new provider's image. An agent event is published at each stage and at the end.
+ */
+export interface ProviderSwitchView {
+  readonly providerId: string;
+  readonly model: string;
+  readonly stage: "waiting" | "restarting";
+}
+
 export interface AgentView {
   readonly id: string;
   readonly name: string;
@@ -77,6 +87,8 @@ export interface AgentView {
   readonly status: AgentStatus;
   /** Conversations where a turn of this agent is running now, sorted; [] when not working. Live state, never replayed. */
   readonly workingIn: readonly string[];
+  /** D100: a provider switch the owner started and that hasn't ended; absent otherwise. Live state, lost on a restart. */
+  readonly providerSwitch?: ProviderSwitchView;
   /** When the agent last posted a message; absent if never (missing means null, D28 wire rule). */
   readonly lastReplyAt?: string;
   readonly role: AgentRole;

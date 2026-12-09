@@ -132,10 +132,10 @@ export interface Router {
   hold(agentId: string): boolean;
   /**
    * D100 provider switch: from now no turn of the agent starts (its messages stay unseen; reminders and wakes wait), while the
-   * turns already running finish and post as usual. Resolves true once none is running; false at once if the agent is already
-   * switching or held. `endSwitch` ends it.
+   * turns already running finish and post as usual. Returns a promise that resolves once none is running, or undefined at once
+   * (nothing changed) if the agent is already switching or held. `endSwitch` ends it.
    */
-  beginSwitch(agentId: string): Promise<boolean>;
+  beginSwitch(agentId: string): Promise<void> | undefined;
   /** Ends a switch: the agent gets one turn wherever it has unseen messages, on whatever provider it has now. */
   endSwitch(agentId: string): void;
   /** Ends a hold. The agent gets a turn wherever it has unseen messages (a rolled-back lay-off loses nothing). */
@@ -912,11 +912,11 @@ export function createRouter(d: RouterDeps): Router {
       scheduler.cancel(agentId);
       return true;
     },
-    async beginSwitch(agentId) {
-      if (held.has(agentId) || switching.has(agentId)) return false;
+    beginSwitch(agentId) {
+      if (held.has(agentId) || switching.has(agentId)) return undefined;
       switching.add(agentId);
-      if (entered.has(agentId)) await new Promise<void>((r) => { switchWaiters.set(agentId, [...(switchWaiters.get(agentId) ?? []), r]); });
-      return true;
+      if (!entered.has(agentId)) return Promise.resolve();
+      return new Promise<void>((r) => { switchWaiters.set(agentId, [...(switchWaiters.get(agentId) ?? []), r]); });
     },
     endSwitch(agentId) {
       if (!switching.delete(agentId)) return;

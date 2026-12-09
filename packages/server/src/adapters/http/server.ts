@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -840,12 +840,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
   /**
-   * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Running turns finish first
-   * and new ones wait (router.beginSwitch); then the provider is stored and the container restarted on that provider's image with
-   * the same disk. Memory, notes, promises, reminders, tasks, vault grants, rooms and history are server-side and stay as they
-   * are; each provider keeps its own sessions, so switching back resumes them. If the container won't start on the new image,
-   * the old provider is put back and nothing is audited.
+   * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
+   * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
+   * finish first and new ones wait (router.beginSwitch, stage "waiting"); then the provider is stored and the container restarted
+   * on that provider's image with the same disk ("restarting"). Each stage and the end publish an agent event. Memory, notes,
+   * promises, reminders, tasks, vault grants, rooms and history are server-side and stay; each provider keeps its own sessions,
+   * so switching back resumes them. If the container won't start on the new image, the old provider is put back, nothing is
+   * audited, and the agent's DM says so.
    */
+  const providerSwitches = new Map<string, ProviderSwitchView>();
+  const publishAgent = (agentId: string) => store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId) });
+  const providerName = (pid: string) => PROVIDERS[pid]?.name ?? pid;
   const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
     const to = body["providerId"], model = body["model"];
     if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
@@ -855,31 +860,43 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
-    if (!(await router.beginSwitch(a.id))) {
-      return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "switch_running" });
-    }
-    try {
-      const now = store.agent(a.id);
-      if (!now) return notFound(res);
-      const from = { providerId: now.providerId, model: now.model };
-      const moved = store.setProvider(a.id, to, model);
-      if (!moved) return notFound(res);
-      if (opts.containers) {
-        try { await opts.containers.recreate(a.id); } catch (e) {
-          console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
-          store.setProvider(a.id, from.providerId, from.model);
-          try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
-          return send(res, 503, { error: `${a.name}'s container could not start on ${PROVIDERS[to]?.name ?? to}; it stays on ${PROVIDERS[from.providerId]?.name ?? from.providerId}`, code: "switch_failed" });
+    const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
+    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "switch_running" });
+    providerSwitches.set(a.id, { providerId: to, model, stage: "waiting" });
+    const run = (async () => {
+      try {
+        await drained;
+        providerSwitches.set(a.id, { providerId: to, model, stage: "restarting" });
+        publishAgent(a.id);
+        const now = store.agent(a.id);
+        if (!now) return; // laid off meanwhile: nothing to switch
+        const from = { providerId: now.providerId, model: now.model };
+        const moved = store.setProvider(a.id, to, model);
+        if (!moved) return;
+        if (opts.containers) {
+          try { await opts.containers.recreate(a.id); } catch (e) {
+            console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
+            store.setProvider(a.id, from.providerId, from.model);
+            try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
+            store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+              text: `${moved.name} could not start on ${providerName(to)}, so it stays on ${providerName(from.providerId)} (${from.model}).` });
+            return;
+          }
         }
+        audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
+        store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+          text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
+      } catch (e) {
+        console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
+      } finally {
+        providerSwitches.delete(a.id);
+        router.endSwitch(a.id);
+        publishAgent(a.id);
       }
-      audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
-      store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
-        text: `${moved.name} now runs on ${PROVIDERS[to]?.name ?? to} (${model}). Its memory, notes, promises, reminders and work carry over.` });
-      router.publishStatus(a.id);
-      return send(res, 200, { agent: agentView(moved) });
-    } finally {
-      router.endSwitch(a.id);
-    }
+    })().finally(() => pending.delete(run));
+    pending.add(run);
+    publishAgent(a.id);
+    return send(res, 202, { agent: agentView(a) });
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
@@ -1048,7 +1065,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
-    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
+    const sw = providerSwitches.get(a.id);
+    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
