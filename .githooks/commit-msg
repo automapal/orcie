@@ -1,0 +1,13 @@
+#!/bin/sh
+# Optional (owner, 2026-12-09): prefixes the commit subject with [agent-name] when it has no [..] prefix yet.
+# The name comes from the message's `Agent:` trailer, else `git config orcie.agent`. Merge commits are left alone.
+# Enable once per clone with: git config core.hooksPath .githooks
+set -eu
+msg=$1
+name=$(sed -n 's/^Agent:[[:space:]]*\([^[:space:]].*\)$/\1/p' "$msg" | tail -n 1)
+[ -n "$name" ] || name=$(git config --get orcie.agent || true)
+[ -n "$name" ] || exit 0
+subject=$(sed -n '/^[^#]/{p;q;}' "$msg")
+case "$subject" in "["*|"Merge "*|"") exit 0 ;; esac
+tmp="$msg.tmp.$$"
+awk -v n="$name" 'BEGIN{d=0} !d && /^[^#]/ {print "[" n "] " $0; d=1; next} {print}' "$msg" > "$tmp" && mv "$tmp" "$msg"
