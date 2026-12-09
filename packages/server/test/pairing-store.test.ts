@@ -25,7 +25,7 @@ function memRecord(): PairingRecord & { rows: Map<string, InviteRow>; pins: Map<
     approved: () => false,
   };
 }
-function node(name: string, c: Cloud, record = memRecord()) {
+function node(name: string, c: Cloud, record = memRecord(), conflict = false) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const key = (publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32);
   c.names.set(name, { name, publicKey: key, instanceId: "i-" + name });
@@ -42,14 +42,16 @@ function node(name: string, c: Cloud, record = memRecord()) {
     poll: async () => { const ended = c.ended.get(name) ?? []; c.ended.set(name, []); return { frames: [...c.box(name)], ended }; },
     received: async (ids: number[]) => { c.boxes.set(name, c.box(name).filter((f) => !ids.includes(f.id))); },
   } as unknown as InviteClient;
-  const audits: string[] = [];
+  const audits: string[] = [], pinned: { name: string; key: Uint8Array }[] = [];
   const store = createPairingStore({
+    peerConflict: () => conflict,
+    onPinned: (peer) => { pinned.push({ name: peer.name, key: peer.publicKey }); },
     record, client, myName: () => name, myKey: () => key,
     sign: (m) => sign(null, Buffer.from(m), privateKey),
     verify: (k, m, s) => { try { return verify(null, Buffer.from(m), spki(k), Buffer.from(s)); } catch { return false; } },
     statement: async (n) => { if (c.busy > 0) { c.busy--; throw new PairingError("cloud_unreachable"); } return c.names.get(n); }, now: () => c.t, random: (n) => randomBytes(n), newId: () => "inv" + ++c.ids, audit: (e) => { audits.push(e); },
   });
-  return { name, store, record, sent, audits, key };
+  return { name, store, record, sent, audits, key, pinned };
 }
 (Cloud.prototype as unknown as { block?: string }).block = undefined;
 declare module "./pairing-store.test.js" {}
@@ -172,6 +174,27 @@ describe("D98 PairingStore (two adapters over one mailbox)", () => {
     const c = new Cloud(), a = node("alpha", c);
     const un = createPairingStore({ record: memRecord(), client: {} as InviteClient, myName: () => undefined, myKey: () => a.key, sign: () => new Uint8Array(64), verify: () => false, statement: async () => undefined, now: () => 1, random: randomBytes, newId: () => "x", audit: () => {} });
     await expect(un.start("beta")).rejects.toMatchObject({ code: "no_name" });
+  });
+  it("D101: a pairing that reaches paired hands the other side's name and checked key to onPinned, once per side", async () => {
+    const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
+    const v = await a.store.start("beta"); await pump(a, b);
+    expect(a.pinned).toEqual([]); expect(b.pinned).toEqual([]); // nothing before the owner accepts
+    await b.store.accept(v.id); await pump(a, b);
+    expect(a.pinned.map((p) => p.name)).toEqual(["beta"]); expect(Buffer.from(a.pinned[0]!.key)).toEqual(Buffer.from(b.key));
+    expect(b.pinned.map((p) => p.name)).toEqual(["alpha"]); expect(Buffer.from(b.pinned[0]!.key)).toEqual(Buffer.from(a.key));
+  });
+  it("D101: a pin conflict does not hand anything to onPinned", async () => {
+    const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
+    a.record.pins.set("beta", "other-fingerprint");
+    const v = await a.store.start("beta"); await pump(a, b);
+    await b.store.accept(v.id); await pump(a, b);
+    expect(only(a).state).toBe("failed"); expect(a.pinned).toEqual([]);
+  });
+  it("D101: another peer already holding the name with a different key fails the pairing, with no pin and no peer", async () => {
+    const c = new Cloud(), a = node("alpha", c, memRecord(), true), b = node("beta", c);
+    const v = await a.store.start("beta"); await pump(a, b);
+    await b.store.accept(v.id); await pump(a, b);
+    expect(only(a).state).toBe("failed"); expect(a.record.pins.has("beta")).toBe(false); expect(a.pinned).toEqual([]);
   });
   it("a pin conflict ends the pairing and keeps the old pin", async () => {
     const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
