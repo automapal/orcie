@@ -10,7 +10,7 @@ export const SAFETY_TEXT = {
   on: "Relaxed mode is on. Your agents work with fewer guards.",
   off: "Relaxed mode is off. All guards are back.",
   unavailable: "Relaxed mode isn't available on this Orcie's server yet.",
-  shared: "Your agents in rooms shared with other Orcies use their memory and tools too.",
+  shared: "When on, your agents in rooms shared with other Orcies also use their memory and tools.",
   needs2fa: "Turning relaxed mode on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
 } as const;
 
@@ -63,6 +63,7 @@ export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () 
           {confirming ? (
             <div className="confirm-card" role="alert" data-testid="safety-confirm">
               <p>{SAFETY_TEXT.risk}</p>
+              <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
               <div className="row">
                 <button type="button" className="danger" data-testid="safety-confirm-yes" disabled={busy} onClick={() => void set(true)}>Turn on relaxed mode</button>
                 <button type="button" data-testid="safety-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>

@@ -17,6 +17,7 @@ describe("Settings → Safety: relaxed mode (D102)", () => {
     expect(screen.getByTestId("safety-state")).toHaveTextContent("Off");
     fireEvent.click(sw);
     expect(screen.getByTestId("safety-confirm")).toHaveTextContent("Web pages and files your agents read could make them use your passwords or memory. Passwords your agents fetch can be sent to any site.");
+    expect(screen.getByTestId("safety-confirm-shared")).toHaveTextContent("When on, your agents in rooms shared with other Orcies also use their memory and tools.");
     expect(set).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("safety-confirm-no"));
     expect(screen.queryByTestId("safety-confirm")).toBeNull();
@@ -30,7 +31,7 @@ describe("Settings → Safety: relaxed mode (D102)", () => {
   it("says shared rooms follow it too (D104), and shows On in the warning tone", async () => {
     const { api } = fake(true);
     render(<SafetySection api={api} onSignedOut={() => undefined} />);
-    expect(await screen.findByTestId("safety-shared")).toHaveTextContent("Your agents in rooms shared with other Orcies use their memory and tools too.");
+    expect(await screen.findByTestId("safety-shared")).toHaveTextContent("When on, your agents in rooms shared with other Orcies also use their memory and tools.");
     expect(screen.getByTestId("safety-state")).toHaveClass("warn");
     expect(screen.getByTestId("safety-state")).not.toHaveClass("on");
   });
