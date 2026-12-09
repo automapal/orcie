@@ -217,6 +217,8 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     await input.fill("sam@example.org");
     await page.getByTestId("shared-name-save").click();
     await expect(page.getByTestId("shared-name-note")).toContainText("not an email address");
+    // Commander on 1ad806e6: the refusal reads red, not body colour.
+    expect(await page.getByTestId("shared-name-note").evaluate((el) => getComputedStyle(el).color)).toMatch(/^rgb\((1[5-9]\d|2\d\d), (\d|[1-9]\d), (\d|[1-9]\d)\)$/);
     expect((((await (await B.request.get("/api/settings/room-name")).json()) as { name: string | null }).name)).toBeNull();
   });
 });
