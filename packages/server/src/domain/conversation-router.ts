@@ -1,4 +1,4 @@
-import { VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
+import { PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import type { VaultEgress } from "./vault-egress.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
@@ -9,7 +9,7 @@ import { namedWithAt, wakeTargets } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
-import { BROWSER_NOTE, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
+import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
@@ -80,6 +80,11 @@ export interface RouterDeps {
    * turn ends, however it ends. Starting the sidecar never taints the turn.
    */
   browserLease?: ((agentId: string) => Promise<{ ok: boolean; release: () => void }>) | undefined;
+  /**
+   * D100: whether the agent's provider can have a browser at all (only Claude: the browser's vault guard is Claude Code hooks).
+   * False: no browser note and no lease; the agent is told instead that its browser is off on this provider. Absent: true.
+   */
+  browserForProvider?: ((agentId: string) => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -384,12 +389,15 @@ export function createRouter(d: RouterDeps): Router {
       await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
-      const browserOn = rt === undefined && d.browserAvailable === true && agent.browser === true;
+      const browserWanted = rt === undefined && d.browserAvailable === true && agent.browser === true;
+      // D100: an agent switched to a provider without a browser (Codex) is told so, never handed a note for tools it lacks.
+      const browserOn = browserWanted && (d.browserForProvider?.(agentId) ?? true);
+      const browserNote = browserOn ? BROWSER_NOTE : browserWanted ? noBrowserNote(PROVIDERS[agent.providerId]?.name ?? agent.providerId) : "";
       // D62: the sidecar for this turn. The note stays in the instructions either way (the session's hash must not change with
       // the sidecar), but the tools come only with a running sidecar.
       let browserNow = browserOn;
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
-      const system = rt !== undefined ? (profileFrame(agent.name, { ...agent.profile, startingMemory: "" }) || restrictedFrame(agent.name, agent.profile)) : [profileFrame(agent.name, agent.profile, agent.org), platformRules(agent.name), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
+      const system = rt !== undefined ? (profileFrame(agent.name, { ...agent.profile, startingMemory: "" }) || restrictedFrame(agent.name, agent.profile)) : [profileFrame(agent.name, agent.profile, agent.org), platformRules(agent.name), browserNote].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.

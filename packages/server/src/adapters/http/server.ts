@@ -1149,7 +1149,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -3204,6 +3204,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const a = store.agent(id ?? "");
           if (!a || a.providerId === EXTERNAL_PROVIDER) return notFound(res);
           if (!browserAvailable || !a.browser || !opts.containers) return send(res, 409, { error: "this agent has no browser on", code: "browser_off" });
+          // D100: on a provider without a browser (Codex), nothing starts a sidecar for it; the page shows the browser off.
+          if (opts.containers.hasBrowser?.(a.id) === false) return send(res, 409, { error: `${a.name} has no browser on ${PROVIDERS[a.providerId]?.name ?? a.providerId}`, code: "browser_off" });
           const ctl = (cmd: Record<string, unknown>, ms?: number) => opts.containers!.browserControl(a.id, cmd, ms).catch(() => undefined);
           const busy = () => send(res, 503, { error: "the agent's browser isn't answering", code: "browser_busy" });
           // No answer from the sidecar: browser_busy while its container is running (slow, mid-turn; left alone), else
@@ -3675,7 +3677,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (!session.passed && (twofa.required() || pub)) return refuseUpgrade(sock, 403);
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
-      if (!browserAvailable || !a.browser || !opts.containers) return refuseUpgrade(sock, 409);
+      if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
       const st = browserStateOf(await opts.containers.browserControl(a.id, { cmd: "state" }, 5000).catch(() => undefined));
       if (st) noteBrowserState(a.id, st);
       const pipe = await opts.containers.browserLive(a.id).catch(() => undefined);
