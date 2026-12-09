@@ -48,6 +48,7 @@ import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
+import { pairedPeerRefusal, addPairedPeer } from "../paired-peer.js";
 import { openSqlitePairing } from "../sqlite-pairing.js";
 import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
@@ -687,14 +688,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       audit: (event, detail) => audit.record({ kind: event, detail: Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(" ") }, clock.now()),
       // D101: a pairing that reached `paired` is a C2 peer too: the same row a relay pairing makes once both owners confirmed (the owner
       // confirmed here by accepting the code), so a room can be shared over it. The key is the one the cloud-signed statement gave.
-      peerConflict: (peer) => peerStore.peers().some((r) => r.state !== "cut" && r.address === `relay:${peer.name}` && !r.key.equals(Buffer.from(peer.publicKey))),
+      peerConflict: (peer) => pairedPeerRefusal(peerStore, peer) !== undefined,
       onPinned: (peer) => {
-        const key = Buffer.from(peer.publicKey), address = `relay:${peer.name}`;
-        const have = peerStore.byKey(key) ?? peerStore.byInstance(instanceIdOf(key));
-        if (have) { if (have.state === "active" && have.address !== address) peerStore.update(have.id, { address }); return; }
-        if (peerStore.peers().filter((r) => r.state !== "cut").length >= PEER_LIMITS.peersMax) { audit.record({ kind: "peer.pairing_peer_refused", detail: "too many pairings" }, clock.now()); return; }
-        peerStore.addPeer({ id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: instanceIdOf(key), name: cleanPeerName(peer.name), key, address, state: "active",
-          confirmedByMe: true, confirmedByPeer: true, createdAt: clock.now().toISOString() });
+        if (!addPairedPeer(peerStore, peer, clock.now())) return;
         audit.record({ kind: "peer.paired", detail: `pairing by invite with ${cleanPeerName(peer.name)}; active` }, clock.now());
         void peers?.reconnectNow().catch(() => undefined);
       },
