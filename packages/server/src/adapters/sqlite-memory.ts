@@ -63,7 +63,9 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const hits = (s: string) => { const l = s.toLowerCase(); return words.filter((w) => l.includes(w)).length; };
       const notes = this.notes(agentId).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
       // The whole history, matched and ranked in SQL: most keywords first, then newest. Ties on time fall back to the newest row.
-      const rows = q(`SELECT * FROM (${SELECT.replace("m.created_at FROM", "m.created_at, orcie_hits(m.text, ?) AS hits FROM")}
+      const rows = q(`SELECT * FROM (
+        SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, orcie_hits(m.text, ?) AS hits FROM messages m
+        JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id
         WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}))
         WHERE hits > 0 ORDER BY hits DESC, created_at DESC, conversation_id, seq DESC LIMIT ?`).all(JSON.stringify(words), workspaceId, ...ids, Math.max(0, Math.floor(limit))) as Row[];
       const messages = rows.map(msg);
