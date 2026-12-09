@@ -54,6 +54,8 @@ export interface Invite {
   readonly status: InviteStatus;
   readonly createdAt: string;
   readonly expiresAt: string; // 14 days after creation; single use
+  /** GET /api/invites only, and only on an open invite (owner route); never on create/PUT replies. */
+  readonly grants?: { readonly role: "member" | "viewer"; readonly canSend: boolean; readonly rooms: readonly string[]; readonly agents: readonly string[] };
 }
 export interface InvitesBody { readonly invites: readonly Invite[] }
 export interface InviteCreate extends ApproveBody { readonly email: string }

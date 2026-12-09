@@ -1992,7 +1992,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         // D78 part (c): invites. The owner names a Google email and its grants ahead of time; the first sign-in of a verified matching
         // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
-        case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
+        case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants, ...i }) => (i.status === "open" ? { ...i, grants } : i)) }); // GAPS 148: grants only on open rows, so Edit can show them
         case "POST /api/invites": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
