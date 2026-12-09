@@ -8,7 +8,7 @@ import { ownServer, type OwnServer } from "./own-server";
 // Order matters (one open invite per pair on the cloud): C first invites while still unlinked (no_name), then links; A invites B
 // and C, B declines, and A's two rows must look the same; A invites B again (already_open); then B invites A, both sides read
 // the same code, and one Accept on A links them with one pairing_approved row. The test fails, never skips, when the instance has no pairing store.
-type Invite = { id: string; direction: "out" | "in"; name: string; state: string; code?: string; expiresAt?: number };
+type Invite = { id: string; direction: "out" | "in"; name: string; state: string; code?: string; expiresAt?: string };
 type Owner = { request: APIRequestContext; csrf: string };
 const POLL = { ORCIE_TEST_PAIRING_POLL_MS: "200" };
 
@@ -87,7 +87,8 @@ test.describe("D101 gate: two Orcies link by name on the local test cloud", () =
       // Each receiver's Orcie answers the invite on its own (respond), so both read `code` whatever B's owner did (lead's ruling).
       expect(sameShape(rb)).toEqual(sameShape(rc));
       for (const r of [rb, rc]) { expect(r.state).toBe("code"); expect(r.code).toMatch(/^\d{6}$/); }
-      for (const r of [rb, rc]) expect(Math.abs((r.expiresAt ?? 0) - (Date.now() + 7 * 86_400_000))).toBeLessThan(120_000);
+      // expiresAt is the instance's app clock + 7 days; owner() moves that clock 30 s per call, so allow a few minutes.
+      for (const r of [rb, rc]) expect(Math.abs(Date.parse(r.expiresAt ?? "") - (Date.now() + 7 * 86_400_000)), r.expiresAt).toBeLessThan(5 * 60_000);
     }
     const again = await post(A, "/api/peers/invites", { name: "d101-bravo" });
     expect(again.status()).toBe(409);
