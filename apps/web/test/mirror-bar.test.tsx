@@ -3,13 +3,20 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MirrorBar } from "../src/MirrorBar";
 import { ApiError } from "../src/api";
+import { unsentReason } from "../src/MessagePane";
 
 const mine = [{ id: "a1", name: "Scout", status: "idle" }, { id: "a2", name: "Mina", status: "idle" }];
 
 describe("MirrorBar", () => {
-  it("is read-only: only Add my agent and Leave, no message box", () => {
+  it("an active mirror shows Add my agent, Leave and the message box it is given (D105)", () => {
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} composer={<textarea aria-label="Message" />} />);
+    expect(screen.getByTestId("mirror-line").textContent).toBe("Shared room from Acme. What you post here goes to their room, marked as from your Orcie.");
+    expect(screen.getByTestId("mirror-add")).toBeTruthy();
+    expect(screen.getByTestId("mirror-leave")).toBeTruthy();
+    expect(screen.getByRole("textbox")).toBeTruthy();
+  });
+  it("without a message box given, shows none", () => {
     render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
-    expect(screen.getByTestId("mirror-line").textContent).toContain("Acme");
     expect(screen.getByTestId("mirror-add")).toBeTruthy();
     expect(screen.getByTestId("mirror-leave")).toBeTruthy();
     expect(screen.queryByRole("textbox")).toBeNull();
@@ -28,8 +35,9 @@ describe("MirrorBar", () => {
     fireEvent.click(screen.getByTestId("mirror-leave"));
     await waitFor(() => expect(screen.getByTestId("mirror-error")).toBeTruthy());
   });
-  it("an ended room has no controls", () => {
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+  it("an ended room has no controls and no message box", () => {
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} composer={<textarea aria-label="Message" />} />);
+    expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByTestId("mirror-add")).toBeNull();
     expect(screen.queryByTestId("mirror-leave")).toBeNull();
     expect(screen.getByTestId("mirror-line").textContent).toContain("ended");
@@ -47,5 +55,11 @@ describe("MirrorBar", () => {
     fireEvent.click(screen.getByTestId("mirror-add"));
     fireEvent.click(screen.getByLabelText("Scout"));
     await waitFor(() => expect(screen.getByTestId("mirror-error").textContent).toBe("This agent was removed from this room and can't be added back yet."));
+  });
+  it("says why a post to a shared room wasn't sent (D105 codes)", () => {
+    expect(unsentReason("mirror_ended")).toBe("This shared room has ended.");
+    expect(unsentReason("room_post_rate")).toBe("Too many messages to this shared room. Wait a minute, then retry.");
+    expect(unsentReason("host_unreachable")).toBe("The host's Orcie couldn't be reached.");
+    expect(unsentReason("mirror_read_only")).toBe("The host's Orcie doesn't take posts from you yet.");
   });
 });

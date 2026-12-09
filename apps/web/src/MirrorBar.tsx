@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import type { MirrorEnd, MirrorInfo } from "./contract";
 import { ApiError } from "./api";
@@ -13,12 +13,15 @@ const ENDED: Readonly<Record<MirrorEnd, string>> = {
 };
 
 /**
- * The only controls on a mirror. There is no message box: the guest owner never posts into the host's room, and the
- * server refuses it anyway. "Add my agent" doubles as accepting the share. The UI is not the security boundary.
+ * The controls on a mirror. D105: the guest owner posts in the host's room as a person from this Orcie (`room.post`), so
+ * an active mirror has a message box (text only: no threads, no files); an ended one has none. "Add my agent" doubles as
+ * accepting the share. The UI is not the security boundary: the host stamps the sender and caps the rate.
  */
-export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave }: {
+export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
+  /** The message box, shown under the bar while the mirror is active. */
+  composer?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -30,10 +33,10 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave }: {
     try { await f(); setOpen(false); } catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? REMOVED_LINE : fail); } finally { setBusy(false); }
   };
   return (
-    <div className="mirror-bar" data-testid="mirror-bar" role="status">
-      <p className="mirror-line" data-testid="mirror-line">
+    <div className="mirror-bar" data-testid="mirror-bar">
+      <p className="mirror-line" data-testid="mirror-line" role="status">
         {ended ? <>{ENDED[mirror.ended ?? "room_ended"]} You can read what was said; nothing more arrives. (Room from {mirror.hostOrg}.)</>
-          : <>Shared room from {mirror.hostOrg}. You can read it. You can't post here. Agents you add are listed for the host but don't reply yet.</>}
+          : <>Shared room from {mirror.hostOrg}. What you post here goes to their room, marked as from your Orcie.</>}
       </p>
       {!ended && mirror.agents.length > 0 ? (
         <ul className="mirror-added" data-testid="mirror-added" aria-label="Your agents here">
@@ -57,6 +60,7 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave }: {
         </div>
       ) : null}
       {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}
+      {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
     </div>
   );
 }
