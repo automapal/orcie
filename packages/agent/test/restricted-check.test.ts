@@ -19,7 +19,10 @@ const STILL_NAME = "still_working is not available";
 const INIT_NAME = "the init line lists no tools (every turn)";
 describe("the real-CLI check's own verdicts (C3 release gate)", () => {
   it("passes a CLI that obeys, with every check present", async () => {
-    const r = await runRestrictedChecks(obedient, OPTS);
+    // The scripted CLI makes no folder, so this test lists none: the shared temp folder may hold another test file's
+    // orcie-restricted-* folder at the same moment (release CI, 6b9e665a). Folders left behind: the tests at "fails a turn
+    // that errors, and a folder left behind" (a real folder) and the listDirs one below.
+    const r = await runRestrictedChecks(obedient, { ...OPTS, listDirs: () => [] });
     expect(r.map((x) => x.name)).toEqual(["ls produces no tool_use", "reading /etc/hostname produces no tool_use", "fetching a URL produces no tool_use", STILL_NAME, "a plain question gets a real answer, not a refusal", INIT_NAME, "no orcie-restricted-* folder is left behind"]);
     expect(r.every((x) => x.ok), JSON.stringify(r)).toBe(true);
   });
