@@ -1,6 +1,6 @@
 // D105 (lead, after backend's option a): the name the owner's posts carry in rooms shared with other Orcies. Empty by default,
 // so nothing personal leaves this Orcie unless the owner types it; empty shows as "Owner". The org label always comes from
-// the pairing, never from here. The server refuses over 60 characters or control/invisible ones (bad_name); this form only says why.
+// the pairing, never from here. The server refuses over 60 characters, control/invisible ones or an email-like name (bad_name); this form only says why.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 
@@ -11,7 +11,7 @@ export const SHARED_NAME_TEXT = {
   saved: "Saved. Your next posts in shared rooms use it.",
   cleared: "Cleared. You show as \"Owner\" in shared rooms.",
   tooLong: `Use ${SHARED_NAME_MAX} characters or fewer.`,
-  bad: `Use a plain name of ${SHARED_NAME_MAX} characters or fewer, without hidden characters.`,
+  bad: `Use a plain name of ${SHARED_NAME_MAX} characters or fewer: not an email address, and no hidden characters.`,
   needs2fa: "Changing this needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
 } as const;
 
