@@ -170,6 +170,8 @@ export interface ServerOptions {
   readonly require2fa?: boolean;
   /** Where the server key file is (default: the platform's config folder); `serverKey` (base64) replaces the file. */
   readonly serverKeyPath?: string;
+  /** Tests only: how long the owner's post in a mirror waits for the host's answer (D105; default 10 s), read at each post. */
+  readonly roomPostTimeoutMs?: () => number;
   readonly serverKey?: string;
   /** The repository folder, which the key file must stay out of. */
   readonly repoDir?: string;
@@ -564,7 +566,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   const mirrorPostsSent = new Set<string>(); // D105: mirror + client id of the owner's posts already sent as room.post (recent 1000)
   const roomGuest = createRoomGuest({
-    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
+    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}),
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
     // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
     createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
@@ -2564,7 +2566,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
               return notFound(res);
             }
             let stored: ReturnType<typeof store.append> | undefined;
-            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); });
+            // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
+            const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId);
             if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
             mirrorPostsSent.add(dupKey);
             if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
@@ -4006,14 +4010,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // D105: the guest owner's own post shows here as a person of that org (the org and pairing from the pairing record, never the
       // frame), stored tainted as peer text. It is never echoed back to that pairing, and it goes on to any other pairing waking nobody
       // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
+      // Each post id is stored once per pairing (the store's client-id dedupe): a retry of a post already stored is answered accepted
+      // and wakes nobody again (GAPS, QA on d940954c).
       const base = { conversationId: r.roomId, senderId: "remote", senderName: "Owner", senderRole: "member" as const,
-        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true };
+        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true, clientMessageId: `room.post:${r.peerId}:${r.postId}` };
       appendingFromPeer = r.peerId;
       let res: ReturnType<typeof store.append>;
       try {
         res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") res = store.append(base);
       } finally { appendingFromPeer = undefined; }
+      if (res.status === "existing") { audit.record({ kind: "room.post_repeated", detail: `pairing ${r.peerId}: a post already stored was sent again` }, clock.now()); return true; }
       if (res.status !== "created") return false;
       audit.record({ kind: "room.post_received", detail: `pairing ${r.peerId}: the guest owner posted in a shared room` }, clock.now());
       const c = store.conversation(r.roomId);

@@ -12,9 +12,10 @@ import { ownerSession } from "./browser-auth.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
+const postWait = { ms: 10_000 }; // D105: how long a guest owner's post waits for the host's answer (a test can make it late)
 async function instance(name: string) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-c4g-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 }, roomPostTimeoutMs: () => postWait.ms });
   servers.push(srv);
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) =>
@@ -26,7 +27,7 @@ async function instance(name: string) {
   return { srv, dir, call, get, ctl, ctlGet, audit };
 }
 type I = Awaited<ReturnType<typeof instance>>;
-beforeEach(() => { dirs = []; servers = []; });
+beforeEach(() => { dirs = []; servers = []; postWait.ms = 10_000; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
@@ -162,6 +163,28 @@ describe("C4 guest turns", () => {
     expect(await b.audit("room.post_sent")).toHaveLength(1);
     const th = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "in a thread", clientMessageId: "g2", parentSeq: 1 });
     expect([th.status, (await th.json()).code]).toEqual([400, "mirror_text_only"]);
+  });
+
+  it("D105 GAPS (QA on d940954c): the host stores a post but answers late; the owner's Retry (same client id) is the same post: stored once, woken once", async () => {
+    const { a, b, rid, mirror } = await sharedRoom();
+    postWait.ms = 0; // every answer arrives after the guest gave up
+    const send = () => b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "posted once", clientMessageId: "late1" });
+    const first = await send();
+    expect([first.status, (await first.json()).code]).toEqual([409, "host_unreachable"]);
+    await until(async () => (await a.audit("room.post_received")).length === 1);
+    expect((await msgs(b, mirror.id)).filter((m) => m.text === "posted once")).toEqual([]); // nothing stored here
+    postWait.ms = 10_000;
+    const retry = await send();
+    expect(retry.status).toBe(201);
+    await a.srv.idle();
+    expect((await msgs(a, rid)).filter((m) => m.text === "posted once")).toHaveLength(1);
+    expect(await a.audit("room.post_received")).toHaveLength(1);
+    expect(await a.audit("room.post_repeated")).toHaveLength(1);
+    expect((await turnsOf(a)).filter((t) => t.prompt.includes("posted once"))).toHaveLength(1); // the host's agent woke once
+    expect((await msgs(b, mirror.id)).filter((m) => m.text === "posted once").map((m) => m.senderRole)).toEqual(["owner"]);
+    // Another client id is another post.
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "posted once", clientMessageId: "late2" })).status).toBe(201);
+    expect((await msgs(a, rid)).filter((m) => m.text === "posted once")).toHaveLength(2);
   });
 
   it("nothing stored in a mirror wakes anyone by itself: a guest agent's answer naming another guest agent starts no turn", async () => {
