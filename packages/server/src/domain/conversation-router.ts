@@ -130,6 +130,14 @@ export interface Router {
    * the agent is already held, so a second lay-off of the same agent is refused.
    */
   hold(agentId: string): boolean;
+  /**
+   * D100 provider switch: from now no turn of the agent starts (its messages stay unseen; reminders and wakes wait), while the
+   * turns already running finish and post as usual. Resolves true once none is running; false at once if the agent is already
+   * switching or held. `endSwitch` ends it.
+   */
+  beginSwitch(agentId: string): Promise<boolean>;
+  /** Ends a switch: the agent gets one turn wherever it has unseen messages, on whatever provider it has now. */
+  endSwitch(agentId: string): void;
   /** Ends a hold. The agent gets a turn wherever it has unseen messages (a rolled-back lay-off loses nothing). */
   release(agentId: string): void;
   /** Per-agent pause (spec 06.2): cancels the agent's running and queued turns; returns how many running turns were cancelled. */
@@ -180,6 +188,11 @@ export function createRouter(d: RouterDeps): Router {
   };
   const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
   const held = new Set<string>(); // agents being laid off: no turn starts, nothing is posted
+  // D100: agents switching provider: no turn starts; running ones finish. `entered` counts turns from their first check to their
+  // end (wider than `running`, which starts after the provider lookup), so a switch never restarts a container under a turn.
+  const switching = new Set<string>();
+  const entered = new Map<string, number>();
+  const switchWaiters = new Map<string, Array<() => void>>();
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
   // D91 narrow taint_orgs: the peer ids behind each in-flight tainted turn, per agent. Whatever the agent posts while any of them
   // runs carries their union (D30), so a peer's text can't be laundered through another turn or another conversation.
@@ -220,7 +233,7 @@ export function createRouter(d: RouterDeps): Router {
     const agent = d.store.agent(agentId);
     const stats = agent ? d.delivery.wakeStats?.(agent.dmId, agentId, `${d.clock.now().toISOString().slice(0, 10)}T00:00:00.000Z`) : undefined;
     if (!agent || !stats || agent.role === undefined) return false;
-    if (d.control?.paused() || held.has(agentId) || blocked(agentId) !== undefined || d.providerSignedOut?.(agentId)) return false;
+    if (d.control?.paused() || held.has(agentId) || switching.has(agentId) || blocked(agentId) !== undefined || d.providerSignedOut?.(agentId)) return false;
     if (!d.delivery.members(agent.dmId).some((m) => m.id === agentId) || running.has(agentId)) return false;
     if (stats.sinceOwner >= WAKE_LIMITS.inARow || stats.today >= WAKE_LIMITS.perDay) {
       // Said once, not on every later check; an owner message clears it.
@@ -260,6 +273,20 @@ export function createRouter(d: RouterDeps): Router {
   }
 
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
+    if (switching.has(agentId)) return; // D100: the messages stay unseen and are delivered when the switch ends
+    entered.set(agentId, (entered.get(agentId) ?? 0) + 1);
+    try { await turnOnce(agentId, conversationId, asked); }
+    finally {
+      // D100: what this provider's session has now seen, its reply included (the provider can't change while a turn runs).
+      const a = d.store.agent(agentId), newest = d.sessions.seen ? d.delivery.recentBefore?.(conversationId, Number.MAX_SAFE_INTEGER, 1).messages.at(-1)?.seq : undefined;
+      if (a && newest !== undefined) { try { d.sessions.seen?.(agentId, conversationId, a.providerId, newest); } catch { /* best effort: at worst a resume repeats some history */ } }
+      const left = (entered.get(agentId) ?? 1) - 1;
+      if (left > 0) entered.set(agentId, left);
+      else { entered.delete(agentId); for (const w of switchWaiters.get(agentId) ?? []) w(); switchWaiters.delete(agentId); }
+    }
+  }
+
+  async function turnOnce(agentId: string, conversationId: string, asked: boolean) {
     if (d.control?.paused()) return; // paused: the messages stay unseen and are delivered on resume
     if (held.has(agentId)) return; // being laid off: the messages stay unseen and are delivered if the lay-off rolls back
     const stop = blocked(agentId);
@@ -373,9 +400,13 @@ export function createRouter(d: RouterDeps): Router {
       const block = rt !== undefined ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
       // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
+      // D100: a resumed session gets the messages it never saw, from after its last turn to this batch (another provider's turns,
+      // after a switch back); normally there are none.
+      const missed = rt === undefined && prior?.lastSeq !== undefined && d.delivery.recentBefore ? d.delivery.recentBefore(conversationId, unseen[0]!.seq, HISTORY_MAX_MESSAGES) : undefined;
+      const missedNew = missed ? missed.messages.filter((m) => m.seq > prior!.lastSeq!) : [];
       const history = rt === undefined && prior === undefined && d.delivery.recentBefore
         ? buildHistoryBlock(d.delivery.recentBefore(conversationId, unseen[0]!.seq, HISTORY_MAX_MESSAGES), { agentId })
-        : "";
+        : missed && missedNew.length > 0 ? buildHistoryBlock({ messages: missedNew, older: missedNew.length < missed.messages.length ? 0 : missed.older }, { agentId }) : "";
       // The key is a full UUID and the look-back is scoped to this agent and conversation (QA on #63): no other turn's calls.
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
@@ -638,6 +669,13 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
+  /** Wakes the agent once wherever it has unseen messages (after a hold or a switch ends). */
+  function wakeUnseen(agentId: string) {
+    for (const c of d.store.conversations()) {
+      if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
+      if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
+    }
+  }
   const scheduler: Scheduler = createScheduler(runTurn, (e, agentId, conversationId) => {
     d.onError?.(e);
     const agent = d.store.agent(agentId);
@@ -869,17 +907,24 @@ export function createRouter(d: RouterDeps): Router {
       }
     },
     hold(agentId) {
-      if (held.has(agentId)) return false;
+      if (held.has(agentId) || switching.has(agentId)) return false;
       held.add(agentId);
       scheduler.cancel(agentId);
       return true;
     },
+    async beginSwitch(agentId) {
+      if (held.has(agentId) || switching.has(agentId)) return false;
+      switching.add(agentId);
+      if (entered.has(agentId)) await new Promise<void>((r) => { switchWaiters.set(agentId, [...(switchWaiters.get(agentId) ?? []), r]); });
+      return true;
+    },
+    endSwitch(agentId) {
+      if (!switching.delete(agentId)) return;
+      wakeUnseen(agentId);
+    },
     release(agentId) {
       if (!held.delete(agentId)) return;
-      for (const c of d.store.conversations()) {
-        if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
-        if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
-      }
+      wakeUnseen(agentId);
     },
     remind(r) {
       const agent = d.store.agent(r.agentId);

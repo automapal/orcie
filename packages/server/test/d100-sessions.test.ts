@@ -43,6 +43,20 @@ describe("D100 sessions: one row per provider", () => {
     s.close();
   });
 
+  it("seen records the newest message per provider row; a new session ref starts without one", () => {
+    const s = openSqliteSessions(dir, "w");
+    s.put("ag", "dm", { providerId: "claude", value: "c-1" }, false);
+    expect(s.get("ag", "dm", "claude")?.lastSeq).toBeUndefined();
+    s.seen?.("ag", "dm", "claude", 7);
+    s.put("ag", "dm", { providerId: "claude", value: "c-1" }, true); // marking the same session tainted keeps it
+    expect(s.get("ag", "dm", "claude")?.lastSeq).toBe(7);
+    s.seen?.("ag", "dm", "codex", 9); // no codex row: nothing made
+    expect(s.get("ag", "dm", "codex")).toBeUndefined();
+    s.put("ag", "dm", { providerId: "claude", value: "c-2" }, false); // a new session has seen nothing of the old one's
+    expect(s.get("ag", "dm", "claude")?.lastSeq).toBeUndefined();
+    s.close();
+  });
+
   it("endForProvider ends only that provider's rows", () => {
     const s = openSqliteSessions(dir, "w");
     s.put("ag", "dm", { providerId: "claude", value: "c-1" }, false);

@@ -55,23 +55,31 @@ export function openSqliteSessions(dataDir: string, workspaceId: string): Sessio
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
   }
+  // D100: the newest message in the conversation when the session's last turn ended. On a resume, the messages after it and
+  // before the batch are ones this session never saw (another provider's turns): they come as a history block.
+  if (!(db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).some((c) => c.name === "last_seq")) db.exec("ALTER TABLE sessions ADD COLUMN last_seq INTEGER");
   const orgsOf = (v: string | null): string[] => {
     if (!v) return [];
     try { const l = JSON.parse(v) as unknown; return Array.isArray(l) ? l.filter((x): x is string => typeof x === "string" && x !== "") : ["label:"]; } catch { return ["label:"]; }
   };
   return {
     get(agentId, conversationId, providerId) {
-      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash, taint_orgs FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND provider_id=?")
-        .get(workspaceId, agentId, conversationId, providerId) as { provider_id: string; session_ref: string; taint_fresh: number; profile_hash: string; taint_orgs: string | null } | undefined;
+      const r = db.prepare("SELECT provider_id, session_ref, taint_fresh, profile_hash, taint_orgs, last_seq FROM sessions WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND provider_id=?")
+        .get(workspaceId, agentId, conversationId, providerId) as { provider_id: string; session_ref: string; taint_fresh: number; profile_hash: string; taint_orgs: string | null; last_seq: number | null } | undefined;
       const orgs = r && r.taint_fresh === 1 ? orgsOf(r.taint_orgs) : [];
       // An ended session that had held tainted text keeps its row with no ref: nothing resumes, the taint stays (04.5).
-      return r && { ...(r.session_ref ? { ref: { providerId: r.provider_id, value: r.session_ref } } : {}), taintFresh: r.taint_fresh === 1, profileHash: r.profile_hash, ...(orgs.length > 0 ? { taintOrgs: orgs } : {}) };
+      return r && { ...(r.session_ref ? { ref: { providerId: r.provider_id, value: r.session_ref } } : {}), taintFresh: r.taint_fresh === 1, profileHash: r.profile_hash, ...(orgs.length > 0 ? { taintOrgs: orgs } : {}), ...(r.session_ref && r.last_seq !== null ? { lastSeq: Number(r.last_seq) } : {}) };
     },
     put(agentId, conversationId, ref, taintFresh, profileHash = "", taintOrgs) {
       const orgs = taintFresh && taintOrgs && taintOrgs.length > 0 ? JSON.stringify([...new Set(taintOrgs)].sort()) : null;
-      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh, profile_hash, taint_orgs) VALUES (?,?,?,?,?,?,?,?)
-        ON CONFLICT (workspace_id, agent_id, conversation_id, provider_id) DO UPDATE SET session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh, profile_hash=excluded.profile_hash, taint_orgs=excluded.taint_orgs`)
+      // The same session keeps its last_seq; a new one has none until its turn ends (seen).
+      db.prepare(`INSERT INTO sessions (workspace_id, agent_id, conversation_id, provider_id, session_ref, taint_fresh, profile_hash, taint_orgs, last_seq) VALUES (?,?,?,?,?,?,?,?,NULL)
+        ON CONFLICT (workspace_id, agent_id, conversation_id, provider_id) DO UPDATE SET session_ref=excluded.session_ref, taint_fresh=excluded.taint_fresh, profile_hash=excluded.profile_hash, taint_orgs=excluded.taint_orgs,
+          last_seq=CASE WHEN excluded.session_ref=sessions.session_ref THEN sessions.last_seq ELSE NULL END`)
         .run(workspaceId, agentId, conversationId, ref.providerId, ref.value, taintFresh ? 1 : 0, profileHash, orgs);
+    },
+    seen(agentId, conversationId, providerId, seq) {
+      db.prepare("UPDATE sessions SET last_seq=? WHERE workspace_id=? AND agent_id=? AND conversation_id=? AND provider_id=? AND session_ref<>''").run(seq, workspaceId, agentId, conversationId, providerId);
     },
     // Ending a session never ends its taint (04.5: only the owner does): a tainted row loses its ref but keeps the flag.
     // Ends the conversation's session on every provider (an agent leaving a room leaves it on all of them).

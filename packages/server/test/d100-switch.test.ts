@@ -1,0 +1,135 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { createAgentContainers } from "../src/domain/agent-containers.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { ownerSession } from "./browser-auth.js";
+
+// D100: the owner switches an agent's provider after the hire, keeping its memory and work.
+
+let dir = ""; let srv: RunningServer | undefined;
+afterEach(async () => { skew.ms = 0; claudeP?.release(); openaiP?.release(); await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
+const skew = { ms: 0 };
+let claudeP: FakeProvider | undefined; let openaiP: FakeProvider | undefined;
+
+async function boot() {
+  dir = mkdtempSync(join(tmpdir(), "orcie-d100-"));
+  const providers = createProviderRegistry();
+  const claude = (claudeP = new FakeProvider("claude"));
+  const openai = (openaiP = new FakeProvider("openai"));
+  providers.register(claude); providers.register(openai);
+  const runtime = new FakeRuntime();
+  const credentials = openFileCredentials(dir, "default");
+  for (const p of ["claude", "openai"]) credentials.put("provider", p, "test-login-not-a-secret"); // the containers start only for a signed-in provider
+  const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", images: { openai: "orcie-codex:1" }, dataDir: dir });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude", clock: { now: () => new Date(Date.now() + skew.ms) } });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude", model: "opus" })).json() as { id: string; dmId: string };
+  let n = 0;
+  const say = async (text: string) => { const r = await call("POST", `/api/conversations/${ada.dmId}/messages`, { text, clientMessageId: `m${++n}` }); expect(r.status).toBeLessThan(300); };
+  const sw = (body: unknown) => call("PUT", `/api/agents/${ada.id}/resources`, body);
+  const messages = async () => ((await (await call("GET", `/api/conversations/${ada.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+  return { claude, openai, runtime, call, ada, say, sw, messages };
+}
+const code = async (r: Response) => [r.status, ((await r.json()) as { code?: string }).code];
+
+describe("D100 provider switch over HTTP", () => {
+  it("refuses a model of another provider, a provider not signed in, and extra fields; PATCH points to Resources", async () => {
+    const { openai, call, ada, sw } = await boot();
+    expect(await code(await sw({ providerId: "openai", model: "opus" }))).toEqual([400, "model_not_for_provider"]);
+    expect(await code(await sw({ providerId: "openai" }))).toEqual([400, "bad_resources"]);
+    expect(await code(await sw({ providerId: "openai", model: "gpt-6-luna", cpus: 2 }))).toEqual([400, "bad_resources"]);
+    expect(await code(await sw({ providerId: "nope", model: "x" }))).toEqual([400, "bad_resources"]);
+    openai.login = "missing";
+    expect(await code(await sw({ providerId: "openai", model: "gpt-6-luna" }))).toEqual([400, "provider_not_signed_in"]);
+    expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "openai" }))).toEqual([400, "provider_via_resources"]);
+    // Its own provider is no change: the rest of the body applies as before.
+    expect((await sw({ providerId: "claude", model: "haiku" })).status).toBe(200);
+    const a = ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; providerId: string; model: string }> }).agents.find((x) => x.id === ada.id)!;
+    expect([a.providerId, a.model]).toEqual(["claude", "haiku"]);
+  });
+
+  it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", async () => {
+    const { claude, openai, runtime, call, ada, say, sw, messages } = await boot();
+    claude.script([{ tools: [
+      { name: "remember", args: { text: "the launch codename is Bluefin" } },
+      { name: "promise_add", args: { text: "send the Bluefin summary" } },
+      { name: "remind_me", args: { in: "30m", note: "check the Bluefin build" } },
+    ] }]);
+    await say("note the codename, promise the summary and set a reminder");
+    await srv!.idle();
+    expect(claude.turns.at(-1)!.toolResults.map((t) => [t.name, t.ok])).toEqual([["remember", true], ["promise_add", true], ["remind_me", true]]);
+    const firstClaude = claude.turns.at(-1)!.sessionOut;
+    expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
+
+    const r = await sw({ providerId: "openai", model: "gpt-6-luna" });
+    expect(r.status, await r.clone().text()).toBe(200);
+    expect(((await r.json()) as { agent: { providerId: string; model: string } }).agent).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
+    expect(runtime.specs.get(ada.id)?.image).toBe("orcie-codex:1"); // the new provider's image, same agent and storage
+    const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: Array<{ agentId: string; detail: string }> }).entries;
+    expect(audit).toEqual([expect.objectContaining({ agentId: ada.id, detail: "claude opus -> openai gpt-6-luna" })]);
+    expect((await messages()).filter((m) => m.senderRole === "system" && /now runs on OpenAI \(gpt-6-luna\)/.test(m.text))).toHaveLength(1);
+
+    // The first OpenAI turn: a fresh session, with the memory block (note and promise) and the conversation's earlier messages.
+    await say("what is the codename?");
+    await srv!.idle();
+    const o1 = openai.turns.at(-1)!;
+    expect(o1.sessionRef).toBeUndefined();
+    expect(o1.model).toBe("gpt-6-luna");
+    expect(o1.prompt).toContain("Bluefin");
+    expect(o1.prompt).toContain("send the Bluefin summary");
+    expect(o1.prompt).toContain("note the codename, promise the summary and set a reminder"); // D87 history
+    const claudeTurns = claude.turns.length;
+
+    // The reminder set on Claude fires on OpenAI.
+    skew.ms += 31 * 60_000;
+    await call("POST", "/api/pause", {}); await call("POST", "/api/resume", {}); // resuming fires what fell due
+    await srv!.idle();
+    expect(openai.turns.at(-1)!.prompt).toContain("check the Bluefin build");
+    expect(claude.turns.length).toBe(claudeTurns);
+
+    // Back to Claude: its first session resumes, with what happened on OpenAI since its last turn.
+    expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(200);
+    expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
+    await say("and now?");
+    await srv!.idle();
+    const back = claude.turns.at(-1)!;
+    expect(back.sessionRef).toEqual({ providerId: "claude", value: firstClaude });
+    expect(back.prompt).toContain("<history>");
+    expect(back.prompt).toContain("what is the codename?");
+    expect(back.prompt).toContain("echo: what is the codename?"); // OpenAI's own reply
+    // And the next Claude turn has nothing it missed: no history block.
+    await say("thanks");
+    await srv!.idle();
+    expect(claude.turns.at(-1)!.prompt).not.toContain("<history>");
+  });
+
+  it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {
+    const { claude, openai, ada, say, sw, messages } = await boot();
+    claude.script([{ text: "long work", tools: [{ name: "Bash", args: {}, hold: true }] }]);
+    await say("start the long work");
+    for (let i = 0; i < 100 && claude.turns.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    const switching = sw({ providerId: "openai", model: "gpt-6-luna" });
+    await new Promise((r) => setTimeout(r, 50));
+    await say("queued while switching");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(openai.turns).toHaveLength(0); // nothing starts during the switch
+    expect(claude.turns).toHaveLength(1);
+    claude.release(); // the running turn ends and posts, on Claude
+    expect((await switching).status).toBe(200);
+    await srv!.idle();
+    expect(claude.turns).toHaveLength(1);
+    expect(openai.turns).toHaveLength(1);
+    expect(openai.turns[0]!.prompt).toContain("queued while switching");
+    const texts = (await messages()).map((m) => m.text);
+    expect(texts).toContain("long work");
+    expect(texts.filter((t) => t === "echo: queued while switching")).toHaveLength(1);
+    void ada;
+  });
+});

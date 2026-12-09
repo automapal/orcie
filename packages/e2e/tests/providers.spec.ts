@@ -59,7 +59,7 @@ test("a hire for a provider that isn't signed in gets 400 provider_not_signed_in
   }
 });
 
-test("providerId is fixed after the hire: PATCH and PUT /resources naming it get 400 provider_fixed, even with the same value", async ({ request }) => {
+test("D100: PATCH naming providerId gets 400 provider_via_resources; PUT /resources switches only with a valid provider and model", async ({ request }) => {
   const name = `Pfx${letters()}`;
   const h = await request.post("/api/agents", { data: { name, providerId: "fake" }, headers: { [CSRF]: csrf } });
   expect(h.status(), await h.text()).toBe(201);
@@ -68,15 +68,18 @@ test("providerId is fixed after the hire: PATCH and PUT /resources naming it get
   for (const providerId of ["claude", "fake", ""]) {
     const p = await request.patch(`/api/agents/${a.id}`, { data: { providerId }, headers: { [CSRF]: csrf } });
     expect(p.status(), `PATCH providerId=${providerId}`).toBe(400);
-    expect((await p.json()).code).toBe("provider_fixed");
-    const q = await request.put(`/api/agents/${a.id}/resources`, { data: { providerId }, headers: { [CSRF]: csrf } });
-    expect(q.status(), `PUT providerId=${providerId}`).toBe(400);
-    expect((await q.json()).code).toBe("provider_fixed");
+    expect((await p.json()).code).toBe("provider_via_resources");
   }
+  // A switch without a model, or to a provider nobody ships, is refused; its own provider is no change.
+  for (const data of [{ providerId: "" }, { providerId: "nope", model: "x" }, { providerId: "claude" }]) {
+    const q = await request.put(`/api/agents/${a.id}/resources`, { data, headers: { [CSRF]: csrf } });
+    expect(q.status(), `PUT ${JSON.stringify(data)}`).toBe(400);
+  }
+  expect((await request.put(`/api/agents/${a.id}/resources`, { data: { providerId: "fake", model: a.model }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   // Mixed with a field that would otherwise be accepted: still refused whole, nothing stored.
   const before = (await agents(request)).find((x) => x.id === a.id)!;
   const mixed = await request.patch(`/api/agents/${a.id}`, { data: { providerId: "claude", profile: { role: "Changed" } }, headers: { [CSRF]: csrf } });
-  expect((await mixed.json()).code).toBe("provider_fixed");
+  expect((await mixed.json()).code).toBe("provider_via_resources");
   const after = (await agents(request)).find((x) => x.id === a.id)!;
   expect(after.providerId).toBe("fake");
   expect(after).toEqual(before);

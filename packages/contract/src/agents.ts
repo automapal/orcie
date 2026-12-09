@@ -31,7 +31,7 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
 /**
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:
  * `cpus` a whole number from 1 to the engine's CPUs; `memoryMb` a whole number of GB in MB (a multiple of 1024) from 1024 to
- * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; `providerId` gets 400 provider_fixed). CPU and memory apply to the running container
+ * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; D100: `{providerId, model}` on their own switch the provider, see providers.ts). CPU and memory apply to the running container
  * at once (docker update) and are kept for every later start; if docker update refuses (for example memory below what the
  * agent is using), 503 limits_failed and nothing is stored or audited. A container not yet made gets them at its start. A model change applies from the agent's next turn. A real change is audited once (agent.resources,
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.

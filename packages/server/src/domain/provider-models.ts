@@ -1,4 +1,4 @@
-// P0 (plan row P, owner's rule): the provider is chosen at the hire and fixed after it; the model is one of that provider's.
+// P0 (plan row P): the model is one of the agent's provider's. D100: the owner can switch the provider, with its model, after the hire.
 import { PROVIDERS, type ProviderInfo, type ProviderRefusal } from "@orcie/contract";
 
 export type ModelRefusal = { error: string; code: ProviderRefusal };
@@ -31,7 +31,8 @@ export function listsWith(providerId: string, models: readonly string[]): Readon
   return p ? { ...PROVIDERS, [providerId]: { ...p, models } } : PROVIDERS;
 }
 
-export const PROVIDER_FIXED: ModelRefusal = { error: "an agent's provider is fixed at the hire; hire a new agent to use another provider", code: "provider_fixed" };
+/** D100: the provider changes only with its model, from PUT /api/agents/:id/resources (P0's provider_fixed is gone). */
+export const PROVIDER_VIA_RESOURCES: ModelRefusal = { error: "switch the provider with its model in the agent's Resources (PUT /api/agents/:id/resources)", code: "provider_via_resources" };
 /** Where each provider signs in: OpenAI from the web (Settings → AI providers, P1); Claude only with `orcie setup`. */
 const SIGN_IN_WHERE: Readonly<Record<string, string>> = { openai: "under Settings → AI providers", claude: "under Settings → AI providers or with orcie provider signin claude" };
 export const providerNotSignedIn = (providerId: string): ModelRefusal => ({
@@ -39,7 +40,7 @@ export const providerNotSignedIn = (providerId: string): ModelRefusal => ({
   code: "provider_not_signed_in",
 });
 
-/** A body that names `providerId` at all, after the hire: refused, never ignored. */
+/** A body that names `providerId` at all: PATCH refuses it, PUT /resources treats it as a switch (D100); never ignored. */
 export const touchesProvider = (raw: unknown) => typeof raw === "object" && raw !== null && !Array.isArray(raw) && "providerId" in raw;
 
 /**

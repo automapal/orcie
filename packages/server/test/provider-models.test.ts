@@ -9,7 +9,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { checkModelFor, crossProviderModels } from "../src/domain/provider-models.js";
 import { ownerSession } from "./browser-auth.js";
 
-// P0 (plan row P, owner's rule): the provider is chosen at the hire and fixed after it; the model is one of that provider's.
+// P0 (plan row P): the model is one of the agent's provider's. D100 (test/d100-switch.test.ts): the provider can be switched.
 
 const LISTS = { claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] }, openai: { name: "OpenAI", models: ["gpt-a", "gpt-b"] } };
 
@@ -61,7 +61,7 @@ async function boot() {
 const code = async (r: Response) => [r.status, ((await r.json()) as { code?: string }).code];
 
 describe("P0 over HTTP", () => {
-  it("GET /api/models groups by provider with signedIn; hire and model changes stay within the provider; providerId is fixed", async () => {
+  it("GET /api/models groups by provider with signedIn; hire and model changes stay within the provider; PATCH refuses providerId", async () => {
     const { claude, call } = await boot();
     const m = await (await call("GET", "/api/models")).json() as { providers: Array<Record<string, unknown>>; models: string[] };
     expect(m.providers).toEqual(Object.entries(PROVIDERS).map(([id, p]) => ({ id, name: p.name, signedIn: id === "claude", models: p.models, defaultModel: p.models[0] })));
@@ -80,10 +80,10 @@ describe("P0 over HTTP", () => {
     // Model changes: only the agent's own provider's models.
     expect((await call("PUT", `/api/agents/${ada.id}/resources`, { model: "opus" })).status).toBe(200);
     expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { model: "gpt-5" }))).toEqual([400, "model_not_for_provider"]);
-    // providerId after the hire: refused, never ignored, on both routes; nothing changes.
-    expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "openai" }))).toEqual([400, "provider_fixed"]);
-    expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "claude", web: true }))).toEqual([400, "provider_fixed"]);
-    expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { providerId: "openai", model: "opus" }))).toEqual([400, "provider_fixed"]);
+    // providerId: PATCH refuses it, never ignored (D100: the switch is PUT /resources, with a model of that provider); nothing changes.
+    expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "openai" }))).toEqual([400, "provider_via_resources"]);
+    expect(await code(await call("PATCH", `/api/agents/${ada.id}`, { providerId: "claude", web: true }))).toEqual([400, "provider_via_resources"]);
+    expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { providerId: "openai", model: "opus" }))).toEqual([400, "provider_not_signed_in"]); // OpenAI isn't signed in here
     const after = ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; providerId: string; model: string; web: boolean }> }).agents.find((a) => a.id === ada.id)!;
     expect([after.providerId, after.model, after.web]).toEqual(["claude", "opus", true]); // D62: web on by default, and the refused PATCH changed nothing
   });
