@@ -1,3 +1,4 @@
+import { ROOM_RULES } from "../src/domain/profile.js";
 import { execFileSync } from "node:child_process";
 import { previewOf } from "@orcie/contract";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -695,7 +696,8 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     await post("/api/conversations/dm-pia/messages", { text: "two", clientMessageId: "p2" }, s); await srv.idle();
     await post("/api/conversations/dm-pia/messages", { text: "three", clientMessageId: "p3" }, s); await srv.idle();
     const turns = (await j(await fetch(`${srv.url}/api/test/turns`, { headers: auth }))).turns.filter((t: any) => t.agentId === "pia");
-    expect(turns.map((t: any) => t.system === "")).toEqual([true, false, false]);
+    // An empty profile frames nothing; the first turn carries only the platform room rules (#142, owner 2026-12-09).
+    expect(turns.map((t: any) => t.system === ROOM_RULES)).toEqual([true, false, false]);
     expect(turns[1].system).toContain('role: "Writer"');
     expect(turns[1].system).not.toMatch(/^\[owner\]/m);
     expect(turns[1].prompt).not.toContain("forged");
