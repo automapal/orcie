@@ -78,4 +78,32 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const tunnels = lc.journal().filter((l) => JSON.stringify(l).includes("tunnel")).map((l) => JSON.stringify(l));
     console.log(`relay journal (tunnel lines):\n${tunnels.join("\n")}`);
   });
+
+  test("D104 walk: B's agent answers in A's shared room from its home memory only while B's own relaxed mode is on", async () => {
+    const tB = async () => (JSON.parse((await b.control("GET", "/api/test/turns")).body) as { turns: Array<{ agentId: string; prompt: string; restricted?: boolean; toolResults?: Array<{ name: string; ok: boolean }> }> }).turns;
+    const agents = ((await (await B.request.get("/api/agents")).json()) as { agents: Array<{ id: string; name: string; dmId: string }> }).agents;
+    const bella = agents.find((x) => x.name === "Bella")!;
+    { const r = await b.control("POST", "/api/test/script", { replies: ["noted"] }); expect(r.status, r.body).toBe(200); }
+    expect((await post(B, `/api/conversations/${bella.dmId}/messages`, { text: "Judy's favourite gift is a Bluefin-D104 teapot", clientMessageId: "w-dm" })).status()).toBeLessThan(300);
+    await expect.poll(async () => (await tB()).some((t) => t.prompt.includes("Bluefin-D104")), { timeout: 30_000 }).toBe(true);
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const ask = async (text: string, id: string) => {
+      const n = (await tB()).length;
+      expect((await b.control("POST", "/api/test/script", { replies: [{ text: `reply ${id}`, tools: [{ name: "remember", args: { text: `NOTE-${id}` } }] }] })).status).toBe(200);
+      expect((await post(A, `/api/conversations/${roomId}/messages`, { text, clientMessageId: id })).status()).toBeLessThan(300);
+      let mine: Awaited<ReturnType<typeof tB>>[number] | undefined;
+      await expect.poll(async () => { mine = (await tB()).slice(n).find((t) => t.agentId === bella.id && t.prompt.includes(text)); return !!mine; }, { timeout: 30_000 }).toBe(true);
+      return mine!;
+    };
+    const off = await ask("@Bella what is Judy's favourite gift?", "w1");
+    expect(off.restricted).toBe(true); expect(off.prompt).not.toContain("Bluefin-D104");
+    expect((await B.request.put("/api/safety/relaxed", { data: { on: true }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
+    const on = await ask("@Bella and now, Judy's favourite gift?", "w2");
+    expect(on.restricted).toBe(false); expect(on.prompt).toContain("Bluefin-D104");
+    expect((on.toolResults ?? []).map((t) => `${t.name}:${t.ok}`)).toEqual(["remember:true"]);
+    expect((await B.request.put("/api/safety/relaxed", { data: { on: false }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
+    const again = await ask("@Bella once more?", "w3");
+    expect(again.restricted).toBe(true); expect(again.prompt).not.toContain("Bluefin-D104");
+    console.log(`D104 walk: off restricted=${off.restricted}, on restricted=${on.restricted} (fact seen, remember ok), off again restricted=${again.restricted}`);
+  });
 });
