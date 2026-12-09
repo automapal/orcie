@@ -425,7 +425,12 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, ...(d.relaxed?.() === true ? { relaxed: true } : {}), taintOrgs: () => [...new Set([...orgs, ...agentOrgs(agentId)])] };
+      const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
+        // D102: read at each check, so turning the switch off, or a linked Orcie's line joining the turn, guards at once. Until
+        // the owner answers D102's open question (2), a turn behind which any linked Orcie's people or agents stand (this
+        // turn's or another in-flight turn's peer orgs, D101) stays guarded, as does a restricted turn.
+        get relaxed() { return d.relaxed?.() === true && rt === undefined && taintOrgs().length === 0; } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };

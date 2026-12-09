@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,8 +7,9 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { ownerSession } from "./browser-auth.js";
 
-// D102 relaxed mode (owner, 2026-12-09): off by default; on, the taint gate, the post-vault_get lockdown and the Claude-only
-// vault no longer apply. Each relaxation has its own test here, so removing it fails one.
+// D102 relaxed mode (owner, 2026-12-09): off by default; on, the taint gate and the post-vault_get lockdown no longer apply.
+// Each relaxation has its own test here, so removing it fails one. Until the owner answers D102's open questions, Codex keeps
+// no vault (here) and a turn a linked Orcie stands behind stays guarded (routing.test).
 
 const SECRET = "Relaxed-test-pw-long-enough";
 let dir = ""; let keyDir = ""; let srv: RunningServer | undefined;
@@ -34,15 +35,16 @@ async function boot() {
   const e = (await (await call("POST", "/api/vault", { service: "svc-login", account: "ops@example.com", secret: SECRET, url: "https://login.example/signin" })).json()) as { id: string };
   expect((await call("PUT", `/api/vault/${e.id}/grants`, { agentIds: [ada.id, cody.id] })).status).toBe(200);
   let n = 0;
-  const turn = async (p: FakeProvider, a: { dmId: string }, tools: Array<{ name: string; args: Record<string, unknown> }>) => {
-    p.script([{ text: "ok", tools }]);
+  const turn = async (p: FakeProvider, a: { dmId: string }, tools: Array<{ name: string; args: Record<string, unknown> }>, text = "ok") => {
+    p.script([{ text, tools }]);
     expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "go", clientMessageId: `m${++n}` })).status).toBeLessThan(300);
     await srv!.idle();
     return p.turns.at(-1)!.toolResults.map((t) => [t.name, t.ok]);
   };
   const audit = async (kind: string) => ((await (await call("GET", `/api/audit?kind=${kind}`)).json()) as { entries: Array<{ detail: string }> }).entries.map((x) => x.detail);
   const relax = (on: boolean) => call("PUT", "/api/safety/relaxed", { on });
-  return { claude, openai, call, unenrolled, unenrolledOff, ada, cody, turn, audit, relax };
+  const messages = async (a: { dmId: string }) => JSON.stringify(await (await call("GET", `/api/conversations/${a.dmId}/messages`)).json());
+  return { messages, claude, openai, call, unenrolled, unenrolledOff, ada, cody, turn, audit, relax };
 }
 
 describe("D102 relaxed mode", () => {
@@ -73,19 +75,23 @@ describe("D102 relaxed mode", () => {
     expect(await turn(claude, ada, tainted)).toEqual([["WebFetch", true], ["remember", false], ["vault_get", false]]);
   });
 
-  it("(b) no egress lockdown after vault_get when on", async () => {
-    const { claude, ada, turn, relax } = await boot();
+  it("(b) no egress lockdown after vault_get when on; the password still never shows in a message or the database", async () => {
+    const { claude, ada, turn, relax, messages } = await boot();
     const after = [{ name: "vault_get", args: { service: "svc-login" } }, { name: "WebFetch", args: { url: "https://news.example/" } }];
     expect(await turn(claude, ada, after)).toEqual([["vault_get", true], ["WebFetch", false]]);
     expect((await relax(true)).status).toBe(200);
-    expect(await turn(claude, ada, after)).toEqual([["vault_get", true], ["WebFetch", true]]);
+    expect(await turn(claude, ada, after, `the password is ${SECRET}`)).toEqual([["vault_get", true], ["WebFetch", true]]);
+    const shown = await messages(ada);
+    expect(shown).toContain("the password is");
+    expect(shown).not.toContain(SECRET);
+    for (const f of readdirSync(dir)) if (/\.db(-wal)?$/.test(f)) expect(readFileSync(join(dir, f)).includes(SECRET), f).toBe(false);
   });
 
-  it("(c) a Codex agent's vault is refused when off and allowed when on", async () => {
+  it("a Codex agent's vault stays refused when on (D102 open question 1: the guarded choice holds until the owner answers)", async () => {
     const { openai, cody, turn, relax } = await boot();
     const v = [{ name: "vault_list", args: {} }, { name: "vault_get", args: { service: "svc-login" } }];
     expect(await turn(openai, cody, v)).toEqual([["vault_list", false], ["vault_get", false]]);
     expect((await relax(true)).status).toBe(200);
-    expect(await turn(openai, cody, v)).toEqual([["vault_list", true], ["vault_get", true]]);
+    expect(await turn(openai, cody, v)).toEqual([["vault_list", false], ["vault_get", false]]);
   });
 });

@@ -961,8 +961,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return next;
   };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
-    // D102: in relaxed mode every container agent gets the vault, Codex included (the owner turned the guards off).
-    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); },
+    // D102 open question (1): until the owner answers, relaxed mode does not give Codex (or Gemini) the vault.
+    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
       if (ctx.relaxed === true) return; // D102: no post-get lockdown (no egress hold, no browser hold) in relaxed mode
@@ -2745,9 +2745,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, done.request);
         }
         case "GET /api/pause": return send(res, 200, control.pauseState());
-        // D102 relaxed mode (owner, 2026-12-09; off by default). On: the taint gate, the post-vault_get lockdown and the Claude-only
-        // vault no longer apply. Turning it on needs two-step sign-in enrolled and passed, so a stolen cookie alone can't; turning
-        // it off needs only the owner. Audited both ways.
+        // D102 relaxed mode (owner, 2026-12-09; off by default). On: the taint gate and the post-vault_get lockdown no longer
+        // apply (not for a turn a linked Orcie stands behind; Codex keeps no vault: D102's open questions). Turning it on needs
+        // two-step sign-in set up and passed, so a stolen cookie alone can't; turning it off needs only the owner. Audited both ways.
         case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
         case "PUT /api/safety/relaxed": {
           const body = await readJson(req);
