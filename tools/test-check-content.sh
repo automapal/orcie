@@ -10,7 +10,7 @@ fails=0
 g() { git -C "$t/r" -c user.name=t -c user.email=t@t "$@"; }
 fresh() { rm -rf "$t/r"; git init -q -b main "$t/r"; printf 'start\n' > "$t/r/a.txt"; g add -A; g commit -qm start; base=$(g rev-parse HEAD); }
 case_() { # case_ <0|1> <name> <path> <printf format for the file's content>
-  local want="$1" name="$2" path="$3"; fresh; mkdir -p "$t/r/$(dirname "$path")"; printf "$4" > "$t/r/$path"; g add -A; g commit -qm change -m "Agent: t"
+  local want="$1" name="$2" path="$3"; fresh; mkdir -p "$t/r/$(dirname "$path")"; printf "$4" > "$t/r/$path"; g add -A; g commit -qm "[t] change" -m "Agent: t"
   (cd "$t/r" && "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
   [ "$got" = "$want" ] || { echo "check-content test FAILED: $name (want $want, got $got)"; fails=1; }
 }
@@ -29,8 +29,11 @@ agentcase() { # agentcase <0|1> <name> <author> <commit message>
   (cd "$t/r" && "$chk" "$base" HEAD >/dev/null 2>&1); local got=$?; [ "$got" -ne 0 ] && got=1
   [ "$got" = "$want" ] || { echo "check-content test FAILED: $name (want $want, got $got)"; fails=1; }
 }
-agentcase 1 "a commit naming no agent" "automapal-dev" "change"
-agentcase 0 "a commit with an Agent trailer" "automapal inc" "$(printf 'change\n\nAgent: automapal-lead')"
-agentcase 0 "an orcie agent's commit" "orcie-backend-dev (orcie agent)" "change"
-[ "$fails" = 0 ] && echo "check-content tests passed (12)"
+agentcase 1 "a commit naming no agent" "automapal-dev" "[automapal-dev] change"
+agentcase 0 "a commit with an Agent trailer and its prefix" "automapal inc" "$(printf '[automapal-lead] change\n\nAgent: automapal-lead')"
+agentcase 1 "an Agent trailer without the subject prefix" "automapal inc" "$(printf 'change\n\nAgent: automapal-lead')"
+agentcase 1 "a prefix naming another agent" "automapal inc" "$(printf '[automapal-qa-security] change\n\nAgent: automapal-lead')"
+agentcase 0 "an orcie agent's commit with its prefix" "orcie-backend-dev (orcie agent)" "[orcie-backend-dev] change"
+agentcase 1 "an orcie agent's commit without its prefix" "orcie-backend-dev (orcie agent)" "change"
+[ "$fails" = 0 ] && echo "check-content tests passed (15)"
 exit $fails

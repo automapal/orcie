@@ -5,7 +5,9 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
 1. **Identity and sign-off.** Commit as the company with a sign-off:
    `git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -s`.
    End the message with `Agent: <your name>` (agents) so we can see who wrote it.
-   `tools/check-content.sh` refuses a non-merge commit with no `Agent:` line (an orcie agent's own author name also counts).
+   **Sign every artifact** (owner, 2026-12-09): the commit subject starts with `[<your name>] `, the same name as the
+   trailer; PR, issue and review comments, docs notes and room posts say who they are from (`— <your name>`).
+   `tools/check-content.sh` refuses a non-merge commit with no `Agent:` line (an orcie agent's own author name also counts) or without the matching `[<name>] ` prefix.
 2. **Work on a branch,** then merge `origin/main` into it. Never rebase or force-push a shared branch.
 3. **Pre-push checks before main** (owner, 2026-12-06: full testing per push was too slow). On your own commit run:
    `npm run typecheck`; the unit tests of each package you touched plus every package that imports it (a `contract`

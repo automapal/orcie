@@ -59,7 +59,8 @@ while IFS= read -r -d '' f; do
   fi
 done < "$list"
 # Every commit names its agent (lead, 2026-12-06: commits on main that no agent could be traced to). A non-merge commit in
-# the pushed range needs an "Agent:" trailer, or an author ending in "(orcie agent)". Skipped for the whole-history scan.
+# the pushed range needs an "Agent:" trailer, or an author ending in "(orcie agent)", and a "[<agent>] " subject prefix.
+# Skipped for the whole-history scan.
 if [ "$range" != "$head" ]; then
   # CHECK_CONTENT_SKIP (pre-push hook: origin/main): commits already on that ref were checked when they landed, so a
   # branch that merges main is not refused for main's history.
@@ -68,7 +69,16 @@ if [ "$range" != "$head" ]; then
     author=$(git log -1 --format='%an' "$c")
     if [ -z "$agent" ] && [ "${author% (orcie agent)}" = "$author" ]; then
       printf 'commit %s: names no agent; add an "Agent: <name>" trailer\n' "$(git rev-parse --short "$c")" >&2; fail=1
+      continue
     fi
+    # Owner, 2026-12-09: every artifact is signed. The subject starts with "[<agent>] ", the same name as the trailer
+    # (or the orcie agent's author name).
+    [ -n "$agent" ] || agent="${author% (orcie agent)}"
+    subject=$(git log -1 --format='%s' "$c")
+    case "$subject" in
+      "[$agent] "*) ;;
+      *) printf 'commit %s: subject must start with "[%s] "\n' "$(git rev-parse --short "$c")" "$agent" >&2; fail=1 ;;
+    esac
   done
 fi
 exit $fail
