@@ -14,7 +14,7 @@ import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
-  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
+  type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
@@ -61,6 +61,9 @@ export type InviteView =
 const OUT_STATES = new Set<string>(["waiting", "code", "paired", "not_accepted", "failed", "cancelled"]);
 const IN_STATES = new Set<string>(["code", "confirming", "paired", "failed", "declined"]);
 /** "123456" or "123 456" becomes "123 456"; anything else is dropped. */
+/** GAPS 148: an invite as the Invites page holds it. `grants` only when the server sent the open invite's current choices. */
+export type InviteRow = Omit<Invite, "grants"> & { readonly grants?: { readonly choice: "member" | "viewer"; readonly rooms: readonly string[] } };
+
 export function inviteCode(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
   const m = /^(\d{3}) ?(\d{3})$/.exec(v);
@@ -567,15 +570,28 @@ export class Api {
     if (state !== "approved" && state !== "disabled") throw new Error("invalid state");
     return this.call<PersonView>("PATCH", `/api/people/${Api.id(personId)}`, { state });
   }
-  /** D78: invites (owner, two-step). Rows with a bad id, email, status or time are dropped. */
-  async invites(): Promise<readonly Invite[]> {
+  /** D78: invites (owner, two-step). Rows with a bad id, email, status or time are dropped. GAPS 148: an open invite's current
+   *  grants come along only when the server sends them in a shape we can read; without them the page offers no Edit. */
+  async invites(): Promise<readonly InviteRow[]> {
     const r = await this.call<{ invites?: unknown }>("GET", "/api/invites");
     const statuses = ["open", "used", "expired"];
     return (Array.isArray(r?.invites) ? r.invites : []).filter((i): i is Invite => {
       const v = i as Invite;
       return typeof v === "object" && v !== null && isValidId(v.id) && typeof v.email === "string" && v.email.length > 0 && v.email.length <= 320
         && statuses.includes(v.status) && typeof v.createdAt === "string" && typeof v.expiresAt === "string";
+    }).map((v) => {
+      const { id, email, status, createdAt, expiresAt } = v;
+      const g = (v as { grants?: unknown }).grants as { role?: unknown; rooms?: unknown; canSend?: unknown; agents?: unknown } | undefined;
+      // The edit picker only knows the role and the rooms, and saving replaces the grants whole. So an invite that also grants
+      // agents, or a member who can't post, gets no Edit: saving it would silently widen or wipe those (QA on e2f4989a).
+      const ok = g && typeof g === "object" && (g.role === "member" || g.role === "viewer") && Array.isArray(g.rooms) && g.rooms.every((x) => typeof x === "string" && isValidId(x))
+        && (g.agents === undefined || (Array.isArray(g.agents) && g.agents.length === 0)) && !(g.role === "member" && g.canSend !== undefined && g.canSend !== true);
+      return { id, email, status, createdAt, expiresAt, ...(ok ? { grants: { choice: g.role as "member" | "viewer", rooms: g.rooms as string[] } } : {}) };
     });
+  }
+  /** GAPS 148: replace an open invite's grants as a whole (owner, two-step). 409 `invite_not_open` once it's used or expired. */
+  async editInvite(id: string, body: InviteEdit): Promise<void> {
+    await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, body);
   }
   async createInvite(body: InviteCreate): Promise<Invite> {
     return this.call<Invite>("POST", "/api/invites", body);
