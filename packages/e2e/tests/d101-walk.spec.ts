@@ -178,4 +178,40 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
       console.log(`D105 walk ${w}: host copy ${JSON.stringify({ senderRole: got!["senderRole"], senderName: got!["senderName"], org: got!["senderOrg"] })}`);
     }
   });
+  test("D105 name: B's owner sets 'Your name in shared rooms' in Settings at 390; A shows that name with B's org; Clear goes back to Owner", async ({ page }) => {
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    await page.context().addCookies(B.cookies);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${b.base()}/settings`);
+    const input = page.getByTestId("shared-name-input");
+    await expect(input).toHaveValue("");
+    await input.fill("  Sam Guest  ");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toHaveText("Saved. Your next posts in shared rooms use it.");
+    await expect(input).toHaveValue("Sam Guest");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await page.getByTestId("shared-name").screenshot({ path: test.info().outputPath("d105-name-390.png") });
+    const hostCopy = async (text: string) => {
+      let got: Record<string, unknown> | undefined;
+      await expect.poll(async () => {
+        const ms = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        got = ms.find((m) => m["text"] === text); return !!got;
+      }, { timeout: 30_000 }).toBe(true);
+      return { name: got!["senderName"], org: got!["senderOrg"] };
+    };
+    expect((await post(B, `/api/conversations/${mirror}/messages`, { text: "Named post", clientMessageId: "w-name-1" })).status()).toBe(201);
+    expect(await hostCopy("Named post")).toEqual({ name: "Sam Guest", org: "d101-bravo" });
+    await page.reload();
+    await expect(input).toHaveValue("Sam Guest");
+    await page.getByTestId("shared-name-clear").click();
+    await expect(page.getByTestId("shared-name-note")).toHaveText('Cleared. You show as "Owner" in shared rooms.');
+    await expect(input).toHaveValue("");
+    expect((await post(B, `/api/conversations/${mirror}/messages`, { text: "Unnamed post", clientMessageId: "w-name-2" })).status()).toBe(201);
+    expect(await hostCopy("Unnamed post")).toEqual({ name: "Owner", org: "d101-bravo" });
+    // A refused name stays unsaved with the reason (the server refuses invisible characters).
+    await input.fill("Sam\u200bGuest");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toContainText("Use a plain name");
+  });
 });
