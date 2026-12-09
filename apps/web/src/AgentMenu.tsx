@@ -233,7 +233,8 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
             const s = { ...agent.size!, ...c };
-            setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false });
+            const moved = c.providerId !== undefined ? ` ${agent.name} restarts on the new provider; memory and work carry over.` : "";
+            setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${moved}${r.warning ? ` ${r.warning}` : ""}`, error: false });
           }} />
       ) : null}
       {limits && actions.limits ? (
