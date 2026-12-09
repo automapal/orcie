@@ -74,10 +74,20 @@ describe("Resources: move to another provider (D100)", () => {
     const model = screen.getByTestId("resources-model") as HTMLSelectElement;
     expect([...model.options].map((o) => o.value)).toEqual(["gpt-5.5", "gpt-5.5-mini"]);
     expect(model.value).toBe("gpt-5.5");
-    expect(screen.getByTestId("resources-provider-move")).toHaveTextContent("Saving restarts Ada on OpenAI, once its current reply is done. Memory and work carry over.");
+    expect(screen.getByTestId("resources-provider-move")).toHaveTextContent("Saving restarts Ada on OpenAI, once its current reply is done. Memory and work carry over. CPU and memory stay as they are");
     fireEvent.change(model, { target: { value: "gpt-5.5-mini" } });
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5-mini" }));
+  });
+  it("a switch goes on its own: a size edited first is reset, the size controls lock, and only {providerId, model} is sent", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<ResourcesDialog name="Ada" current={cur} load={loadAll} onSave={onSave} onClose={() => undefined} />);
+    fireEvent.change(await screen.findByTestId("resources-cpus"), { target: { value: "3" } });
+    fireEvent.change(screen.getByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    expect(screen.getByTestId("resources-cpus")).toBeDisabled();
+    expect(screen.getByTestId("resources-cpus")).toHaveValue(1);
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5" }));
   });
   it("going back to its own provider restores its model and changes nothing", async () => {
     render(<ResourcesDialog name="Ada" current={{ ...cur, model: "opus" }} load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
@@ -126,9 +136,7 @@ describe("Resources: move to another provider (D100)", () => {
     render(<ResourcesDialog name="Ada" current={cur} load={loadAll} switching={{ providerId: "openai", stage: "waiting" }} onSave={async () => undefined} onClose={() => undefined} />);
     expect(await screen.findByTestId("resources-provider-switching")).toHaveTextContent("Ada is moving to OpenAI: waiting for its current reply to finish. Memory and work carry over.");
     expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
-    expect(resourcesErrorText(new ApiError(409, "provider_switch_running"))).toMatch(/already moving to another provider/);
-    expect(resourcesErrorText(new ApiError(409, "switch_running"))).toMatch(/already running for this agent/);
-    expect(resourcesErrorText(new ApiError(500, "switch_failed"))).toMatch(/stays on its current one/);
+    expect(resourcesErrorText(new ApiError(409, "provider_switch_running"))).toMatch(/already moving to another provider or being laid off/);
     expect(resourcesErrorText(new ApiError(400, "provider_via_resources"))).toMatch(/from Resources and model only/);
   });
   it("reads providerSwitch from the server, dropping odd values", () => {

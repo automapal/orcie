@@ -73,10 +73,10 @@ describe("Resources: only the agent's own provider's models (P0)", () => {
     expect([...(select as HTMLSelectElement).options].map((o) => o.value)).toEqual(["gpt-5.5"]);
     expect(screen.getByTestId("resources-provider")).toHaveTextContent("AI provider: OpenAI");
   });
-  it("explains the three provider refusals", () => {
+  it("explains the provider refusals", () => {
     expect(resourcesErrorText(new ApiError(400, "model_not_for_provider"))).toMatch(/isn't one of this agent's provider's models/);
-    expect(resourcesErrorText(new ApiError(400, "provider_fixed"))).toMatch(/can't move an agent to another provider yet/);
     expect(resourcesErrorText(new ApiError(400, "provider_not_signed_in"))).toMatch(/isn't signed in on this Orcie.*Nothing was changed/);
+    expect(resourcesErrorText(new ApiError(400, "provider_via_resources"))).toMatch(/from Resources and model only/);
   });
 });
 

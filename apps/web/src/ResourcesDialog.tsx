@@ -24,12 +24,8 @@ export function resourcesErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "limits_failed") return "The container refused that size. It may be using more memory than that right now. Nothing was changed.";
     if (e.code === "model_not_for_provider") return "That model isn't one of this agent's provider's models. Nothing was changed.";
-    if (e.code === "provider_fixed") return "This Orcie can't move an agent to another provider yet. Nothing was changed.";
-    // The sync server branch (d100-provider-switch 349e628a) names these differently; both shapes read the same here.
-    if (e.code === "switch_running") return "A provider switch or lay-off is already running for this agent. Wait for it to finish, then try again.";
-    if (e.code === "switch_failed") return "The agent couldn't start on the new provider, so it stays on its current one. Nothing else was changed.";
     if (e.code === "provider_via_resources") return "The provider changes from Resources and model only. Nothing was changed.";
-    if (e.code === "provider_switch_running") return "This agent is already moving to another provider. Wait for that to finish, then try again.";
+    if (e.code === "provider_switch_running") return "This agent is already moving to another provider or being laid off. Wait for that to finish, then try again.";
     if (e.code === "provider_not_signed_in") return "That provider isn't signed in on this Orcie. Sign in to it in Settings, then try again. Nothing was changed.";
     if (e.code === "disk_too_small") return "The files already on the disk don't fit in that size. Pick a bigger one. Nothing was changed.";
     if (e.code === "disk_shrink_needs_stop") return "The agent is working right now. Try a smaller disk again when it's idle. Nothing was changed.";
@@ -102,15 +98,18 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const moving = canMove && provider !== undefined && provider !== ownProvider;
   const target = providers.find((p) => p.id === provider);
   const shownModels: readonly string[] = moving ? (target?.models ?? []) : models;
-  const change: SizeChange = {
-    ...(cpus !== current.cpus ? { cpus } : {}),
-    ...(gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
-    ...(moving && target?.signedIn && target.models.includes(model) ? { providerId: target.id, model }
-      : !moving && model !== current.model && models.includes(model) ? { model } : {}),
-  };
+  // The server takes a switch as exactly {providerId, model}, on its own; CPU and memory wait for another Save.
+  const change: SizeChange = moving
+    ? (target?.signedIn && target.models.includes(model) ? { providerId: target.id, model } : {})
+    : {
+      ...(cpus !== current.cpus ? { cpus } : {}),
+      ...(gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
+      ...(model !== current.model && models.includes(model) ? { model } : {}),
+    };
   function pickProvider(id: string) {
     setProvider(id); setError(undefined);
     if (id === ownProvider) { setModel(current.model); return; }
+    setCpus(Math.max(1, Math.round(current.cpus))); setGb(Math.max(1, Math.round(current.memoryMb / 1024)));
     const p = providers.find((x) => x.id === id);
     if (p) setModel(p.defaultModel);
   }
@@ -153,7 +152,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                 </select>
               </label>
             ) : null}
-            {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over.</p> : null}
+            {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them after the move.</p> : null}
             <label className="res-row">
               <span className="res-label">Model</span>
               <select ref={canMove ? undefined : first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
@@ -163,7 +162,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             {host.presets.length > 0 ? (
               <div className="res-presets" role="group" aria-label="Sizes">
                 {host.presets.map((p) => (
-                  <button key={p.label} type="button" className="chip" data-testid="resources-preset" aria-pressed={cpus === p.cpus && gb * 1024 === p.memoryMb} disabled={busy}
+                  <button key={p.label} type="button" className="chip" data-testid="resources-preset" aria-pressed={cpus === p.cpus && gb * 1024 === p.memoryMb} disabled={busy || moving}
                     onClick={() => { setCpus(p.cpus); setGb(p.memoryMb / 1024); }}>{p.label}: {p.cpus} CPU, {p.memoryMb / 1024} GB</button>
                 ))}
               </div>
@@ -172,18 +171,18 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               <span className="res-label">CPU <span className="res-range">{host.cpusMin} to {host.cpusMax}</span></span>
               <span className="res-pair">
                 <input type="range" data-testid="resources-cpus-range" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label="CPU"
-                  onChange={(e) => setCpus(Number(e.target.value))} disabled={busy} />
+                  onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
                 <input type="number" className="res-num" data-testid="resources-cpus" min={host.cpusMin} max={host.cpusMax} step={1} value={cpus} aria-label="CPU, number"
-                  onChange={(e) => setCpus(Number(e.target.value))} disabled={busy} />
+                  onChange={(e) => setCpus(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <label className="res-row">
               <span className="res-label">Memory (GB) <span className="res-range">{minGb} to {maxGb}</span></span>
               <span className="res-pair">
                 <input type="range" data-testid="resources-memory-range" min={minGb} max={maxGb} step={1} value={gb} aria-label="Memory in GB"
-                  onChange={(e) => setGb(Number(e.target.value))} disabled={busy} />
+                  onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
                 <input type="number" className="res-num" data-testid="resources-memory" min={minGb} max={maxGb} step={1} value={gb} aria-label="Memory in GB, number"
-                  onChange={(e) => setGb(Number(e.target.value))} disabled={busy} />
+                  onChange={(e) => setGb(Number(e.target.value))} disabled={busy || moving} />
               </span>
             </label>
             <p className="res-note" data-testid="resources-host">Docker has {host.cpus} CPU and {Math.round(host.memoryMb / 102.4) / 10} GB. One agent may use up to {maxGb} GB, so a single agent can't starve the others.</p>
