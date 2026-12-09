@@ -131,12 +131,16 @@ describe("D100 provider switch over HTTP", () => {
   });
 
   it("on OpenAI the agent is told it has no browser (never handed the browser note), and nothing starts a sidecar for it", async () => {
-    const { claude, openai, call, ada, say, sw } = await boot({ browser: true });
+    const { claude, openai, runtime, call, ada, say, sw } = await boot({ browser: true });
+    const removed: string[] = [];
+    (runtime as unknown as { removeBrowser: (id: string) => Promise<void> }).removeBrowser = async (id) => { removed.push(id); };
     await say("hello");
     await srv!.idle();
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
+    removed.length = 0;
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
+    expect(removed).toContain(ada.id); // the sidecar from Claude goes at the switch, not at its idle time
     await say("can you browse?");
     await srv!.idle();
     const sys = openai.turns.at(-1)!.system ?? "";

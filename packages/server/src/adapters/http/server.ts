@@ -896,6 +896,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             return;
           }
         }
+        // A provider without a browser (Codex): the sidecar left from before the switch goes now, not at its idle time, so nothing
+        // (a vault_fill, the live view) can reach a browser the agent no longer has. Its profile folder and logins stay for Claude.
+        if (opts.containers?.hasBrowser?.(a.id) === false) await sidecars.remove(a.id).catch(() => undefined);
         audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
         store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
           text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
@@ -966,7 +969,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
     },
     // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
-    ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000) } : {}),
+    ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000),
+      hasBrowser: (agentId: string) => opts.containers!.hasBrowser?.(agentId) !== false } : {}),
   });
   // Requests for input and approvals (spec 05, G1). Every change is an owner-only `request` event with the open count; audit rows
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read

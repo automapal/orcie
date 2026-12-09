@@ -82,17 +82,26 @@ describe("D67 switch (VAULT_FILL_ENABLED)", () => {
 
 describe("vault_fill on the server", () => {
   const entry = (url: string | undefined) => ({ id: "v1", service: "Google", account: "me@example.com", short: false, ...(url ? { url } : {}) });
-  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean } = {}) {
+  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean; providerBrowser?: boolean } = {}) {
     const audits: AuditEvent[] = []; const sent: unknown[] = [];
     const vault = { grantedEntry: (_a: string, s: string) => (s === "Google" ? entry("url" in o ? o.url : "https://accounts.example.com/signin") : undefined), secretFor: () => "s3cret-pw", grantedTo: () => [] };
     const t = createVaultTools({
       enabled: true, vault: () => vault as never, audit: { record: (e: AuditEvent) => { audits.push(e); }, recent: () => [] } as never, clock: { now: () => new Date() },
       serverDecides: () => false, // a Codex agent: vault_get is refused, vault_fill is not
       ...(o.withBrowser === false ? {} : { fill: async (_id: string, cmd: unknown) => { sent.push(cmd); return "answer" in o ? o.answer : { filled: true, password: true, account: true }; } }),
+      ...(o.providerBrowser !== undefined ? { hasBrowser: () => o.providerBrowser! } : {}),
     });
     return { t, audits, sent };
   }
   const ctx = (tainted: boolean): ToolContext => ({ agentId: "ada", conversationId: "dm-ada", tainted });
+  it("D100: an agent whose provider has no browser (switched to Codex) is refused no_browser, and nothing is sent to a sidecar", async () => {
+    const w = tools({ providerBrowser: false });
+    await expect(w.t.call(ctx(false), "vault_fill", { service: "Google" })).rejects.toThrow(/^no_browser/);
+    expect(w.sent).toEqual([]);
+    expect(w.audits.map((a) => a.detail)).toEqual(["v1 Google https://accounts.example.com no_browser"]);
+    expect(JSON.stringify(w.audits)).not.toContain("s3cret-pw");
+  });
+
   it("works in a tainted turn and for a Codex agent; the secret goes only to the sidecar, never into the answer or the audit", async () => {
     const w = tools();
     const out = await w.t.call(ctx(true), "vault_fill", { service: "Google" });
