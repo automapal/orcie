@@ -89,6 +89,29 @@ describe("Resources: move to another provider (D100)", () => {
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5" }));
   });
+  it("an agent with its browser on is told it has none on a provider other than Claude (owner's 0.1.0 report)", async () => {
+    const { unmount } = render(<ResourcesDialog name="Ada" current={cur} browser load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    expect(screen.getByTestId("resources-provider-browser")).toHaveTextContent("On OpenAI, Ada has no web browser. Switching back to Claude brings it back.");
+    unmount();
+    render(<ResourcesDialog name="Ada" current={cur} load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    expect(screen.queryByTestId("resources-provider-browser")).toBeNull();
+  });
+  it("the Manage menu passes the agent's browser to the dialog", async () => {
+    render(<AgentMenu agent={{ id: "ada", name: "Ada", size: cur, browser: true }} actions={{ onRestart: async () => undefined, onLayoff: async () => ({}), onResources: async () => ({}), loadResources: loadAll }} onLaidOff={() => undefined} />);
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("menu-resources"));
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    expect(screen.getByTestId("resources-provider-browser")).toBeInTheDocument();
+  });
+  it("moving an OpenAI agent with a browser to Claude says nothing about losing it", async () => {
+    const fromOpenai = async () => ({ host, models: ["gpt-5.5"], providerName: "OpenAI", providerId: "openai", providers });
+    render(<ResourcesDialog name="Ada" current={{ ...cur, model: "gpt-5.5" }} browser load={fromOpenai} onSave={async () => undefined} onClose={() => undefined} />);
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "claude" } });
+    expect(screen.getByTestId("resources-provider-move")).toBeInTheDocument();
+    expect(screen.queryByTestId("resources-provider-browser")).toBeNull();
+  });
   it("going back to its own provider restores its model and changes nothing", async () => {
     render(<ResourcesDialog name="Ada" current={{ ...cur, model: "opus" }} load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
     const pick = await screen.findByTestId("resources-provider-pick");
