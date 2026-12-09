@@ -40,7 +40,7 @@ describe("Your name in shared rooms (D105)", () => {
     fireEvent.change(screen.getByTestId("shared-name-input"), { target: { value: "x".repeat(60) } });
     expect(screen.queryByTestId("shared-name-long")).toBeNull();
   });
-  it("puts the server's refusals in words (bad_name, name_too_long, 2fa_setup_required)", async () => {
+  it("puts the server's refusals in words (bad_name, 2fa_setup_required)", async () => {
     for (const [code, text] of [["bad_name", SHARED_NAME_TEXT.bad], ["name_too_long", SHARED_NAME_TEXT.tooLong], ["2fa_setup_required", SHARED_NAME_TEXT.needs2fa]] as const) {
       const { unmount } = render(<SharedNameSection api={fake({ setSharedName: vi.fn().mockRejectedValue(new ApiError(code === "2fa_setup_required" ? 403 : 400, code)) })} onSignedOut={vi.fn()} />);
       fireEvent.change(await screen.findByTestId("shared-name-input"), { target: { value: "sam@example.org" } });
@@ -55,19 +55,20 @@ describe("Your name in shared rooms (D105)", () => {
     await waitFor(() => expect(sharedName).toHaveBeenCalled());
     expect(container.textContent).toBe("");
   });
-  it("api: GET and PUT /api/settings/shared-name with exactly {name}; 404 reads as not served", async () => {
+  it("api: GET and PUT /api/settings/room-name with exactly {name}; null reads as unset; 404 reads as not served", async () => {
     const calls: [string, RequestInit | undefined][] = [];
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
     let first = true;
     const f = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) => { calls.push([String(u), i]); if (String(u) === "/api/session") return json({ csrfToken: "t" });
-      if (i?.method === "PUT") return json({ name: "Sam" }); if (first) { first = false; return json({ error: "nf" }, 404); } return json({ name: "Sam" }); });
+      if (i?.method === "PUT") return json({ name: "Sam" }); if (first) { first = false; return json({ error: "nf" }, 404); } return json({ name: calls.filter(([u]) => u === "/api/settings/room-name").length > 2 ? null : "Sam" }); });
     const api = new Api({ fetch: f as unknown as typeof fetch });
     await api.session();
     expect(await api.sharedName()).toBeUndefined();
     expect(await api.sharedName()).toBe("Sam");
     expect(await api.setSharedName("Sam")).toBe("Sam");
     const put = calls.find(([, i]) => i?.method === "PUT")!;
-    expect(put[0]).toBe("/api/settings/shared-name");
+    expect(put[0]).toBe("/api/settings/room-name");
     expect(JSON.parse(String(put[1]!.body))).toEqual({ name: "Sam" });
+    expect(await api.sharedName()).toBe("");
   });
 });

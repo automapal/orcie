@@ -1039,14 +1039,16 @@ export class Api {
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
   }
-  /** D105 (lead): the owner's name in rooms shared with other Orcies; "" when unset (the host shows "Owner"). `undefined` when not served. */
+  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
+   *  shows "Owner"). `undefined` when not served. */
   async sharedName(): Promise<string | undefined> {
-    try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/shared-name"); return typeof v?.name === "string" ? v.name : ""; }
+    try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/room-name"); return typeof v?.name === "string" ? v.name : ""; }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
-  /** Owner only, body exactly {name}; "" clears it. Answers the name as stored. 400 `name_too_long` (over 60) or `bad_name`. */
+  /** Owner only, body exactly {name}; a blank name clears it. Answers the name as stored. 400 `bad_name` over 60 characters or
+   *  with control or invisible characters. */
   async setSharedName(name: string): Promise<string> {
-    const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/shared-name", { name: String(name) });
+    const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/room-name", { name: String(name) });
     return typeof v?.name === "string" ? v.name : "";
   }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
