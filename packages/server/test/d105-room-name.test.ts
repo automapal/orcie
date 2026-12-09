@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { ownerSession } from "./browser-auth.js";
+import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
+import { revealsEmail } from "../src/domain/display-name.js";
 
 let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); });
@@ -50,5 +52,23 @@ describe("D105 owner's name in shared rooms", () => {
     expect([g.status, p.status]).toEqual([404, 404]);
     expect(await g.text()).not.toContain("Dana");
     expect(await body(await call("GET", "/api/settings/room-name"))).toEqual([200, { name: "Dana Lee" }]);
+  });
+
+  it("refuses an email address, or the owner's own address before the @, so the sign-in address never reaches another Orcie (QA on 845dbb2d)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-d105n-"));
+    const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "owner-sub", "dana.lee+orcie@example.com");
+    const { call } = await boot();
+    const refused = [400, { error: "a name that is not an email address", code: "bad_name" }];
+    for (const name of ["dana.lee@example.com", "someone@else.org", "x@y", "Dana\uFF20example.com", "dana.lee", "Dana Lee", "DANA_LEE", "dana-lee"]) expect([name, await body(await call("PUT", "/api/settings/room-name", { name }))]).toEqual([name, refused]);
+    expect(await body(await call("GET", "/api/settings/room-name"))).toEqual([200, { name: null }]);
+    expect(await body(await call("PUT", "/api/settings/room-name", { name: "Dana" }))).toEqual([200, { name: "Dana" }]);
+  });
+
+  it("revealsEmail: any @, or a local part of one of the given addresses (case, spaces, dots, dashes, underscores and +tags ignored)", () => {
+    expect(revealsEmail("a@b", [])).toBe(true);
+    expect(revealsEmail("Sam Guest", ["sam.guest@example.com"])).toBe(true);
+    expect(revealsEmail("samguest", [undefined, "x@y.z", "Sam_Guest+work@example.com"])).toBe(true);
+    expect(revealsEmail("Sam", ["sam.guest@example.com", undefined])).toBe(false);
+    expect(revealsEmail("Sam Guest", [])).toBe(false);
   });
 });

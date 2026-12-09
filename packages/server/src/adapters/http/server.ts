@@ -35,7 +35,7 @@ import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAct
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
-import { sanitizeDisplayName } from "../../domain/display-name.js";
+import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
@@ -2795,6 +2795,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // Blank clears it. Otherwise exactly a room label: NFC, no invisible or control characters, at most 60 characters.
           const raw = b["name"].trim();
           if (raw !== "" && !isRoomLabel(raw.normalize("NFC"))) return send(res, 400, { error: "a name of up to 60 visible characters", code: "bad_name" });
+          // Not an email address, nor the owner's own address before the "@": the name goes to other organizations.
+          if (raw !== "" && revealsEmail(raw, [session!.person.email, cloudStore.accountEmail()])) return send(res, 400, { error: "a name that is not an email address", code: "bad_name" });
           control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
           audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
           return send(res, 200, { name: control.roomName() ?? null });
