@@ -687,6 +687,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       audit: (event, detail) => audit.record({ kind: event, detail: Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(" ") }, clock.now()),
       // D101: a pairing that reached `paired` is a C2 peer too: the same row a relay pairing makes once both owners confirmed (the owner
       // confirmed here by accepting the code), so a room can be shared over it. The key is the one the cloud-signed statement gave.
+      peerConflict: (peer) => peerStore.peers().some((r) => r.state !== "cut" && r.address === `relay:${peer.name}` && !r.key.equals(Buffer.from(peer.publicKey))),
       onPinned: (peer) => {
         const key = Buffer.from(peer.publicKey), address = `relay:${peer.name}`;
         const have = peerStore.byKey(key) ?? peerStore.byInstance(instanceIdOf(key));

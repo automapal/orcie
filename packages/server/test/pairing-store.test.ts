@@ -25,7 +25,7 @@ function memRecord(): PairingRecord & { rows: Map<string, InviteRow>; pins: Map<
     approved: () => false,
   };
 }
-function node(name: string, c: Cloud, record = memRecord()) {
+function node(name: string, c: Cloud, record = memRecord(), conflict = false) {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const key = (publicKey.export({ format: "der", type: "spki" }) as Buffer).subarray(-32);
   c.names.set(name, { name, publicKey: key, instanceId: "i-" + name });
@@ -44,6 +44,7 @@ function node(name: string, c: Cloud, record = memRecord()) {
   } as unknown as InviteClient;
   const audits: string[] = [], pinned: { name: string; key: Uint8Array }[] = [];
   const store = createPairingStore({
+    peerConflict: () => conflict,
     onPinned: (peer) => { pinned.push({ name: peer.name, key: peer.publicKey }); },
     record, client, myName: () => name, myKey: () => key,
     sign: (m) => sign(null, Buffer.from(m), privateKey),
@@ -188,6 +189,12 @@ describe("D98 PairingStore (two adapters over one mailbox)", () => {
     const v = await a.store.start("beta"); await pump(a, b);
     await b.store.accept(v.id); await pump(a, b);
     expect(only(a).state).toBe("failed"); expect(a.pinned).toEqual([]);
+  });
+  it("D101: another peer already holding the name with a different key fails the pairing, with no pin and no peer", async () => {
+    const c = new Cloud(), a = node("alpha", c, memRecord(), true), b = node("beta", c);
+    const v = await a.store.start("beta"); await pump(a, b);
+    await b.store.accept(v.id); await pump(a, b);
+    expect(only(a).state).toBe("failed"); expect(a.record.pins.has("beta")).toBe(false); expect(a.pinned).toEqual([]);
   });
   it("a pin conflict ends the pairing and keeps the old pin", async () => {
     const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
