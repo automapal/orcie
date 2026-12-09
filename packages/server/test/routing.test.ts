@@ -1776,14 +1776,17 @@ describe("D91 clear rule: per-agent review, narrow taint_orgs (owner 2026-12-07)
     owner(room.id, "Bo, status?"); await router.idle();
     expect(deniedCount()).toBe(plain + 1);                            // Bo: still tainted, Ada's mention isn't his
   });
-  it("D102: relaxed mode lifts the gate for a member-tainted turn, not for one a linked Orcie stands behind (open question 2; mutation: drop the taint_orgs check from ctx.relaxed)", async () => {
+  it("D102: relaxed mode lifts the gate for a member-tainted turn and, by the owner's #103 answer, for one a linked Orcie stands behind (mutation: RELAXED_LINKED_ORCIES false)", async () => {
     const { room } = world();
     relaxedOn = true;
     script = recallFor("ada");
     member(room.id, "Ada, zebra one"); await router.idle();
     expect(deniedCount()).toBe(0);                                    // tainted by a local member: relaxed
     peer(room.id, "@Ada zebra two"); await router.idle();
-    expect(deniedCount()).toBe(1);                                    // a linked Orcie's line: still guarded
+    expect(deniedCount()).toBe(0);                                    // a linked Orcie's line: relaxed too (#103)
+    relaxedOn = false;
+    member(room.id, "Ada, zebra three"); await router.idle();
+    expect(deniedCount()).toBe(1);                                    // the switch off: guarded at once
   });
   it("QA's laundering case: Acme's line, Scout's tainted reply, then the owner's \"thanks all\": Ada stays tainted, and Scout's reply carries Acme in taint_orgs (mutation: treat tainted agent lines as member lines)", async () => {
     const { room } = world();

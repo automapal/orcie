@@ -9,6 +9,7 @@ import { namedWithAt, wakeTargets } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
@@ -427,10 +428,9 @@ export function createRouter(d: RouterDeps): Router {
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
-        // D102: read at each check, so turning the switch off, or a linked Orcie's line joining the turn, guards at once. Until
-        // the owner answers D102's open question (2), a turn behind which any linked Orcie's people or agents stand (this
-        // turn's or another in-flight turn's peer orgs, D101) stays guarded, as does a restricted turn.
-        get relaxed() { return d.relaxed?.() === true && rt === undefined && taintOrgs().length === 0; } };
+        // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
+        // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
+        get relaxed() { return d.relaxed?.() === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };

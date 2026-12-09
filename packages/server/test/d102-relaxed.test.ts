@@ -8,8 +8,8 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { ownerSession } from "./browser-auth.js";
 
 // D102 relaxed mode (owner, 2026-12-09): off by default; on, the taint gate and the post-vault_get lockdown no longer apply.
-// Each relaxation has its own test here, so removing it fails one. Until the owner answers D102's open questions, Codex keeps
-// no vault (here) and a turn a linked Orcie stands behind stays guarded (routing.test).
+// Each relaxation has its own test here, so removing it fails one. The owner's answers: every provider gets the vault (#102,
+// here) and a turn a linked Orcie stands behind is relaxed too (#103, routing.test).
 
 const SECRET = "Relaxed-test-pw-long-enough";
 let dir = ""; let keyDir = ""; let srv: RunningServer | undefined;
@@ -87,11 +87,11 @@ describe("D102 relaxed mode", () => {
     for (const f of readdirSync(dir)) if (/\.db(-wal)?$/.test(f)) expect(readFileSync(join(dir, f)).includes(SECRET), f).toBe(false);
   });
 
-  it("a Codex agent's vault stays refused when on (D102 open question 1: the guarded choice holds until the owner answers)", async () => {
+  it("(c) a Codex agent's vault is refused when off and allowed when on (owner's #102 answer)", async () => {
     const { openai, cody, turn, relax } = await boot();
     const v = [{ name: "vault_list", args: {} }, { name: "vault_get", args: { service: "svc-login" } }];
     expect(await turn(openai, cody, v)).toEqual([["vault_list", false], ["vault_get", false]]);
     expect((await relax(true)).status).toBe(200);
-    expect(await turn(openai, cody, v)).toEqual([["vault_list", false], ["vault_get", false]]);
+    expect(await turn(openai, cody, v)).toEqual([["vault_list", true], ["vault_get", true]]);
   });
 });
