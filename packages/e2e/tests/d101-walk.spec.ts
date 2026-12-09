@@ -130,7 +130,12 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
         const ms = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
         got = ms.find((m) => m["text"] === text); return !!got;
       }, { timeout: 30_000 }).toBe(true);
-      console.log(`D105 walk ${w}: host copy ${JSON.stringify({ senderRole: got!["senderRole"], senderName: got!["senderName"], org: got!["org"] ?? got!["senderOrg"] })}`);
+      expect({ name: got!["senderName"], org: got!["senderOrg"] }).toEqual({ name: "Owner", org: "d101-bravo" });
+      await expect.poll(async () => {
+        const ms = ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        return ms.some((m) => m["senderName"] === "Bella" && String(m["text"]).includes(text));
+      }, { timeout: 30_000 }).toBe(true);
+      console.log(`D105 walk ${w}: host copy ${JSON.stringify({ senderRole: got!["senderRole"], senderName: got!["senderName"], org: got!["senderOrg"] })}`);
     }
   });
 });
