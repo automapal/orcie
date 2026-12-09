@@ -45,24 +45,34 @@ const wake = (x: World, conversationId: string, text: string) => {
 };
 
 describe("wake cap (owner's token plan, item B)", () => {
-  it("500 backlog messages give one wake under 12k characters: the newest 30, a note naming the 471 older ones, all marked seen", async () => {
+  it("an agent asleep through a backlog over the cap gets one wake under 12k characters: the newest 30, starting with the note; the 471 older ones stay readable with read_room", async () => {
     const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
-    backlog(w, a.dmId, 500);
+    backlog(w, a.dmId, 500); // stored, nobody woken: the agent sleeps through them
     wake(w, a.dmId, "the newest one");
     await w.router.idle();
     expect(w.fake.turns).toHaveLength(1);
-    const part = newPart(w.fake.turns[0]!.prompt);
+    const prompt = w.fake.turns[0]!.prompt;
+    const part = newPart(prompt);
     expect(part.length).toBeLessThan(WAKE_MAX_CHARS);
-    expect(part).toContain("471 older unseen messages not shown; use read_room to read them.");
+    expect(prompt.startsWith(`471 older messages not shown; use read_room "${a.dmId}" with before 472 to read them.`)).toBe(true);
     expect(part).toContain("the newest one");
-    expect(part).toContain("backlog message 500");
     expect(part).toContain("backlog message 472");
     expect(part).not.toContain("backlog message 471\n");
     expect((part.match(/^#\d+ /gm) ?? []).length).toBe(WAKE_MAX_MESSAGES);
-    // Marked seen: nothing is left for another wake.
+    // The cursor moved past them, so no second wake...
     expect(w.delivery.unseen(a.id, a.dmId, 10)).toEqual([]);
     await w.router.idle();
     expect(w.fake.turns).toHaveLength(1);
+    // ...and none is lost: paging back with read_room from the note's number returns every one of them.
+    const read: string[] = [];
+    let before = 472;
+    for (let i = 0; i < 20; i++) { // bounded: a store that ignored `before` would page forever
+      const page = w.memory.readRoom(a.id, a.dmId, 50, before)!;
+      if (page.length === 0 || page[0]!.seq >= before) break;
+      read.unshift(...page.map((m) => m.text));
+      before = page[0]!.seq;
+    }
+    expect(read).toEqual(Array.from({ length: 471 }, (_, i) => `backlog message ${i + 1}`));
   });
   it("the character cap cuts before the message cap: big messages give fewer lines, still under 12k", async () => {
     const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
@@ -71,7 +81,7 @@ describe("wake cap (owner's token plan, item B)", () => {
     await w.router.idle();
     const part = newPart(w.fake.turns[0]!.prompt);
     expect(part.length).toBeLessThan(WAKE_MAX_CHARS);
-    expect(part).toMatch(/\d+ older unseen messages not shown/);
+    expect(w.fake.turns[0]!.prompt).toMatch(/^\d+ older messages not shown; use read_room/);
     expect(part).toContain("big 40 ");
     expect(w.delivery.unseen(a.id, a.dmId, 10)).toEqual([]);
   });
@@ -82,7 +92,7 @@ describe("wake cap (owner's token plan, item B)", () => {
     const part = newPart(w.fake.turns[0]!.prompt);
     expect(part.length).toBeLessThan(WAKE_MAX_CHARS);
     expect(part).toContain("HEAD ");
-    expect(part).toContain("[cut; use read_room for the rest]");
+    expect(part).toContain("[cut: too long to show in full]");
   });
   it("a small batch is unchanged: no note, every message", async () => {
     const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
@@ -90,7 +100,7 @@ describe("wake cap (owner's token plan, item B)", () => {
     wake(w, a.dmId, "hi");
     await w.router.idle();
     const part = newPart(w.fake.turns[0]!.prompt);
-    expect(part).not.toContain("not shown");
+    expect(w.fake.turns[0]!.prompt).not.toContain("not shown");
     for (const t of ["backlog message 1", "backlog message 3", "hi"]) expect(part).toContain(t);
   });
   it("capWake keeps the newest, oldest first, and counts what it dropped", () => {

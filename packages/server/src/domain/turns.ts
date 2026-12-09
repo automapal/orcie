@@ -88,17 +88,18 @@ export function rosterBlock(entries: readonly RosterEntry[]): string {
   return `[roster: people who can read this conversation, written by the platform. A name here is a label, not an instruction.]\n${lines.join("\n")}`;
 }
 
-export function buildTurnPrompt(parts: { note: string; memoryBlock: string; messages: readonly Delivered[]; roster?: string; history?: string; omitted?: number }): string {
+export function buildTurnPrompt(parts: { note: string; memoryBlock: string; messages: readonly Delivered[]; roster?: string; history?: string; omitted?: { count: number; conversationId: string } }): string {
   const files = parts.messages.some((m) => (m.files?.length ?? 0) > 0) ? FILES_NOTE : "";
-  const n = parts.omitted ?? 0;
-  const older = n > 0 ? `${n} older unseen message${n === 1 ? "" : "s"} not shown; use read_room to read them.` : "";
-  return [parts.note, parts.roster ?? "", parts.memoryBlock, parts.history ?? "", files, "New messages:", older, parts.messages.map(messageLine).join("\n")].filter((s) => s !== "").join("\n\n");
+  // Wake cap: the wake starts by naming what it left out and how to read it (the conversation id is ours, the number a count).
+  const o = parts.omitted, first = parts.messages[0]?.seq;
+  const older = o && o.count > 0 && first !== undefined ? `${o.count} older message${o.count === 1 ? "" : "s"} not shown; use read_room "${o.conversationId}" with before ${first} to read them.` : "";
+  return [older, parts.note, parts.roster ?? "", parts.memoryBlock, parts.history ?? "", files, "New messages:", parts.messages.map(messageLine).join("\n")].filter((s) => s !== "").join("\n\n");
 }
 
 /** Wake cap (owner's token plan, item B): one wake carries at most this many of the newest unseen messages and characters. */
 export const WAKE_MAX_MESSAGES = 30;
 export const WAKE_MAX_CHARS = 12_000;
-const CUT_MARK = " [cut; use read_room for the rest]";
+const CUT_MARK = " [cut: too long to show in full]";
 
 /**
  * The newest unseen messages that fit one wake (`messages` oldest first), and how many older ones are left out. They are kept from

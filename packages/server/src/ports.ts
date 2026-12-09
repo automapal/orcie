@@ -507,7 +507,8 @@ export interface MemoryStore {
   /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
   recall(agentId: string, query: string, limit: number): { notes: string[]; messages: JournalMessage[] };
   /** Recent messages of one conversation, only when the agent takes part in it. */
-  readRoom(agentId: string, conversationId: string, limit: number): JournalMessage[] | undefined;
+  /** The newest `limit` messages, oldest first; with `before`, only those with a lower seq (paging back, wake cap). */
+  readRoom(agentId: string, conversationId: string, limit: number, before?: number): JournalMessage[] | undefined;
   /** Journal messages of the agent's other conversations, newest first. */
   others(agentId: string, exceptConversationId: string, limit: number): JournalMessage[];
   /** When the agent last took a turn in this conversation (ISO), set by `touch`. */
