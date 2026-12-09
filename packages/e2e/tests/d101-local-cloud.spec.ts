@@ -21,7 +21,8 @@ test.describe("D101: a local cloud two instances share", () => {
 
   test("both link under their own names; the cloud signs a statement for each; both tunnels are up at the relay", async () => {
     await lc.link(a, "d101-alpha");
-    await lc.link(b, "d101-bravo");
+    // A session the spec already holds is reused, so the link moves no clock (backend-dev on the D101 gate).
+    await lc.link(b, "d101-bravo", {}, await b.owner());
     for (const n of ["d101-alpha", "d101-bravo"]) expect((await fetch(`${lc.base}/api/v1/names/${n}/statement`)).status).toBe(200);
     expect((await fetch(`${lc.base}/api/v1/names/d101-nobody/statement`)).status).toBe(404);
     const up = lc.journal().filter((l) => JSON.stringify(l).includes("tunnel")).map((l) => JSON.stringify(l));
