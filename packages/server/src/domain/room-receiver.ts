@@ -18,12 +18,14 @@ export interface RoomReceiverDeps {
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
+    /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. */
+    post?(r: { peerId: string; org: string; roomId: string; text: string; parentSeq?: number }): void | Promise<void>;
   };
 }
 
 export interface RoomReceiver {
   /** One handler per frame type a guest may send. */
-  readonly handlers: Readonly<Record<"room.reply" | "room.leave" | "room.agents" | "room.ack", PeerFrameHandler>>;
+  readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack", PeerFrameHandler>>;
   /** A pairing was cut: its memberships and pending invites go, and its reply count is forgotten. */
   peerCut(peerId: string): void;
 }
@@ -50,6 +52,15 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
     list.push(t); replies.set(peerId, list);
     return true;
   };
+  // D105: the guest owner's posts per peer per minute, a bucket of their own so agent replies can't crowd out the person.
+  const posts = new Map<string, number[]>();
+  const postOk = (peerId: string): boolean => {
+    const t = d.now().getTime(), from = t - 60_000;
+    const list = (posts.get(peerId) ?? []).filter((x) => x > from);
+    if (list.length >= ROOM_LIMITS.postsPerMinute) { posts.set(peerId, list); return false; }
+    list.push(t); posts.set(peerId, list);
+    return true;
+  };
   // Agent changes per peer per hour: a flood of adds and removes cannot fill the room's notices.
   const changes = new Map<string, number[]>();
   const changeOk = (peerId: string, n: number): boolean => {
@@ -70,6 +81,15 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         if (!d.store.member(f.roomId, ctx.peerId, f.agentId)) return refuse(ctx, "room.reply", "not_in_room");
         if (!rateOk(ctx.peerId)) return refuse(ctx, "room.reply", "rate");
         await d.hooks?.reply?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId, text: f.text, inReplyTo: f.inReplyTo, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+      },
+      "room.post": async (ctx) => {
+        const got = take(ctx, "room.post"); if (!got) return;
+        const f = got.frame;
+        // Only from an Orcie the room is shared with (the host's own act) that has not left it.
+        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.post", "left");
+        if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.post", "not_shared");
+        if (!postOk(ctx.peerId)) return refuse(ctx, "room.post", "rate");
+        await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
       },
       "room.agents": (ctx) => {
         const got = take(ctx, "room.agents"); if (!got) return;
@@ -119,6 +139,6 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); changes.delete(peerId); },
+    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); changes.delete(peerId); },
   };
 }

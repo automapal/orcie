@@ -37,7 +37,7 @@ afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: tr
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.reply"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.reply"]);
   });
 
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {

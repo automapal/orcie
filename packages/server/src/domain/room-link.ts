@@ -67,6 +67,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   const send = (peerId: string, type: RoomFrame["t"], body: Record<string, unknown>) => d.peers.sendFrame(peerId, type, body);
 
   d.peers.register("room.reply", receiver.handlers["room.reply"]);
+  d.peers.register("room.post", receiver.handlers["room.post"]);
   d.peers.register("room.agents", receiver.handlers["room.agents"]);
   d.peers.register("room.ack", receiver.handlers["room.ack"]);
   d.peers.register("room.leave", async (ctx) => {

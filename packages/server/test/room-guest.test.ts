@@ -294,3 +294,38 @@ describe("C4 guest: step 33, one more org in the room", () => {
     expect(refusals()).toEqual(["pairing pH: room.orgs refused: no_mirror"]);
   });
 });
+
+describe("D105: the guest owner posts in a mirror", () => {
+  it("the host is told first (room.post), then the line is stored, then the added agents wake; the answer goes back after the last host message", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
+    await g.hooks.msg(msg([], "pH", "room1", "earlier"));
+    await g.hooks.msg(msg([], "pH", "room1", "later"));
+    expect(n).toBe(2);
+    sent = []; turns = [];
+    const order: string[] = [];
+    const r = g.post("conv_1", "hi from home", () => { order.push(`stored after ${sent.length} sent, ${turns.length} woken`); });
+    expect(r).toEqual({ ok: true });
+    expect(order).toEqual(["stored after 1 sent, 0 woken"]);
+    expect(sent).toEqual([{ peerId: "pH", type: "room.post", body: { roomId: "room1", text: "hi from home" } }]);
+    expect(turns).toEqual([expect.objectContaining({ conversationId: "conv_1", agentIds: ["me1"], text: "hi from home", roomSeq: n })]);
+    g.turnStarted("conv_1", "me1");
+    expect(g.agentPosted("conv_1", "me1", "my answer")).toBe(true);
+    expect(sent.at(-1)).toEqual({ peerId: "pH", type: "room.reply", body: { roomId: "room1", agentId: "me1", text: "my answer", inReplyTo: n } });
+  });
+  it("host unreachable: refused, nothing stored, nobody woken; an ended mirror or an unknown one is refused too", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); turns = [];
+    let stored = 0;
+    reachable = false;
+    expect(g.post("conv_1", "x", () => { stored++; })).toEqual({ ok: false, status: 409, code: "peer_unreachable" });
+    reachable = true;
+    expect(g.post("conv_nope", "x", () => { stored++; })).toEqual({ ok: false, status: 404, code: "not_found" });
+    g.leave("conv_1");
+    expect(g.post("conv_1", "x", () => { stored++; })).toEqual({ ok: false, status: 409, code: "mirror_ended" });
+    expect(stored).toBe(0);
+    expect(turns).toEqual([]);
+  });
+});

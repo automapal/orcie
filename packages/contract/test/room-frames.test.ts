@@ -7,6 +7,7 @@ const good: Record<string, Record<string, unknown>> = {
   "room.agents": { t: "room.agents", ...base, roomId: "room_ab12", add: [{ agentId: "agent_x", displayName: "Scout" }], remove: ["agent_y"] },
   "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: ["agent_x"] },
   "room.reply": { t: "room.reply", ...base, roomId: "room_ab12", agentId: "agent_x", text: "ok", inReplyTo: 7 },
+  "room.post": { t: "room.post", ...base, roomId: "room_ab12", text: "from the guest owner" },
   "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
@@ -20,6 +21,9 @@ describe("room frames (C4)", () => {
     for (const [t, f] of Object.entries(good)) expect(parseRoomFrame(f), t).toEqual(f);
     expect(parseRoomFrame({ ...good["room.msg"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
     expect(parseRoomFrame({ ...good["room.reply"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(parseRoomFrame({ ...good["room.post"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(parseRoomFrame({ ...good["room.post"], text: "" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.post"], text: "x\u202e" })).toBeUndefined();
     expect(isRoomFrameType("room.msg")).toBe(true);
     expect(isRoomFrameType("ping")).toBe(false);
   });

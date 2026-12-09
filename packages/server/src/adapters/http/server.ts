@@ -562,6 +562,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
+  const mirrorPostsSent = new Set<string>(); // D105: mirror + client id of the owner's posts already sent as room.post (recent 1000)
   const roomGuest = createRoomGuest({
     store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
@@ -2545,7 +2546,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "POST /api/conversations/:id/messages": {
           const me = session!.person, isOwner = me.role === "owner";
-          if (mirrors.byConversation(id!)) { req.resume(); return isOwner ? send(res, 409, { error: "this room belongs to another Orcie; you can read it here", code: "mirror_read_only" }) : notFound(res); }
+          if (mirrors.byConversation(id!)) {
+            // D105: the owner may speak in a room another Orcie shares with us; members never see a mirror.
+            if (!isOwner) { req.resume(); return notFound(res); }
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const parsed = parsePostBody(body.value);
+            if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
+            // Text only: a thread parent or an attachment here would name things the host doesn't have.
+            if (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds) return send(res, 400, { error: "a post in a shared room is text only", code: "mirror_text_only" });
+            const line = { conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner" as const, text: parsed.value.text, clientMessageId: parsed.value.clientMessageId };
+            // A retry of a post already sent (same client id) is answered from the store and never sent to the host twice.
+            const dupKey = `${id}\u0000${parsed.value.clientMessageId}`;
+            if (mirrorPostsSent.has(dupKey)) {
+              const again = store.append(line);
+              if (again.status === "created" || again.status === "existing") return send(res, again.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), again.message) });
+              return notFound(res);
+            }
+            let stored: ReturnType<typeof store.append> | undefined;
+            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); });
+            if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
+            mirrorPostsSent.add(dupKey);
+            if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
+            const r = stored!;
+            if (r.status !== "created" && r.status !== "existing") return notFound(res);
+            return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message) });
+          }
           // L2.3: a member posts only where granted (else the same 404 as an unknown id), and only with every condition met. Checked before the body is read.
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
@@ -3976,6 +4002,22 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") store.append(base);
       } finally { appendingFromPeer = undefined; }
+    }, post: (r) => {
+      // D105: the guest owner's own post shows here as a person of that org (the org and pairing from the pairing record, never the
+      // frame), stored tainted as peer text. It is never echoed back to that pairing, and it goes on to any other pairing waking nobody
+      // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: "Owner", senderRole: "member" as const,
+        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true };
+      appendingFromPeer = r.peerId;
+      let res: ReturnType<typeof store.append>;
+      try {
+        res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
+        if (res.status === "no-parent") res = store.append(base);
+      } finally { appendingFromPeer = undefined; }
+      if (res.status !== "created") return;
+      audit.record({ kind: "room.post_received", detail: `pairing ${r.peerId}: the guest owner posted in a shared room` }, clock.now());
+      const c = store.conversation(r.roomId);
+      router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [] });
     } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
   });

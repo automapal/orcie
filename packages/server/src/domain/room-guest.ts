@@ -62,6 +62,12 @@ export interface RoomGuest {
   turnEnded(conversationId: string, agentId: string): void;
   /** Every agent the owner added to this mirror while it is active ([] otherwise): the agents a guest turn can run for. */
   activeAgents(conversationId: string): readonly string[];
+  /**
+   * D105: this Orcie's owner posts in a mirror. The host is told first (room.post); if it can't be, nothing happens here either.
+   * Then the owner's own added agents are woken, as the host's message wakes them (the same guest turn), and their answers go back
+   * as room.reply. `storeLine` stores the owner's line here, after the host was told and before anyone is woken.
+   */
+  post(conversationId: string, text: string, storeLine: () => void): GuestResult;
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -79,6 +85,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     turns.set(peerId, list);
     return true;
   };
+  // The latest host room message seen in each mirror: an answer to the owner's own post says it follows that one (room.reply needs one).
+  const lastSeq = new Map<string, number>();
   // The host message that last woke each agent in each mirror (conversation, agent -> its roomSeq), so a reply says what it answers.
   const wokenBy = new Map<string, { roomSeq: number; parentSeq?: number; gen: number }>();
   const startedAt = new Map<string, number>(); // the wake generation each running turn started under
@@ -108,6 +116,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         // Every agent to wake must be one this Orcie's owner added to this mirror; otherwise nothing is shown and nobody runs.
         const added = new Set(d.store.agents(m.conversationId));
         if (f.wake.some((a) => !added.has(a))) return refuse(f.peerId, "room.msg", "not_added");
+        lastSeq.set(m.conversationId, Math.max(lastSeq.get(m.conversationId) ?? 0, f.roomSeq));
         d.show({ conversationId: m.conversationId, peerId: f.peerId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         if (f.wake.length === 0 || !d.turn) return;
         if (!turnOk(f.peerId, f.wake.length)) return refuse(f.peerId, "room.msg", "rate");
@@ -166,6 +175,23 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       const ok = d.send(m.peerId, "room.reply", body);
       d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
       return ok;
+    },
+    post(conversationId, text, storeLine) {
+      const byId = d.store.byConversation(conversationId);
+      if (!byId) return NOT_FOUND;
+      const m = active(conversationId);
+      if (!m) return refusal("mirror_ended");
+      const body = text.slice(0, ROOM_LIMITS.textMax);
+      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, text: body })) return refusal("peer_unreachable");
+      d.audit("room.post_sent", `mirror ${conversationId}: the owner posted`);
+      storeLine();
+      const agents = d.store.agents(conversationId);
+      if (agents.length > 0 && d.turn && turnOk(m.peerId, agents.length)) {
+        const roomSeq = lastSeq.get(conversationId) ?? 1;
+        for (const a of agents) wokenBy.set(wkey(conversationId, a), { roomSeq, gen: ++gen });
+        d.turn({ conversationId, peerId: m.peerId, roomId: m.roomId, agentIds: agents, text: body, hostOrg: m.hostOrg, roomSeq });
+      }
+      return { ok: true };
     },
     view(conversationId) {
       const m = d.store.byConversation(conversationId);
