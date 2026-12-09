@@ -114,7 +114,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
-import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
+import { isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -2568,8 +2568,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             let stored: ReturnType<typeof store.append> | undefined;
             // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
             const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
-            // D105: the owner's display name goes with the post (the host cleans it again and keeps the org label beside it).
-            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, me.displayName);
+            // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
+            // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, control.roomName());
             if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
             mirrorPostsSent.add(dupKey);
             if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
@@ -2785,6 +2786,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // apply, every provider gets the vault, and linked Orcies' turns are relaxed too (owner's #102/#103, domain/relaxed.ts).
         // Turning it on needs two-step sign-in set up and passed, so a stolen cookie alone can't; turning it off needs only the
         // owner. Audited both ways.
+        case "GET /api/settings/room-name": return send(res, 200, { name: control.roomName() ?? null });
+        case "PUT /api/settings/room-name": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "the body must be {name: string}", code: "bad_body" });
+          // Blank clears it. Otherwise exactly a room label: NFC, no invisible or control characters, at most 60 characters.
+          const raw = b["name"].trim();
+          if (raw !== "" && !isRoomLabel(raw.normalize("NFC"))) return send(res, 400, { error: "a name of up to 60 visible characters", code: "bad_name" });
+          control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
+          audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
+          return send(res, 200, { name: control.roomName() ?? null });
+        }
         case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
         case "PUT /api/safety/relaxed": {
           const body = await readJson(req);

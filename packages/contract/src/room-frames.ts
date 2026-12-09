@@ -71,6 +71,8 @@ const label = (v: unknown, max: number): v is string => typeof v === "string" &&
 const text = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.textMax && !TEXT_CONTROL.test(v.replace(/[\n\t]/g, "")) && !TEXT_BAD.test(v);
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 const orgs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= ROOM_LIMITS.orgsMax && v.every((o) => label(o, ROOM_LIMITS.labelMax)) && new Set(v.map(labelKey)).size === v.length;
+/** A display name or org label as the strict parse takes it (D105: also the owner's "Your name in shared rooms"). */
+export const isRoomLabel = (v: unknown): v is string => label(v, ROOM_LIMITS.labelMax);
 const exactly = (o: Record<string, unknown>, keys: readonly string[], optional: readonly string[] = []) =>
   Object.keys(o).every((k) => keys.includes(k) || optional.includes(k)) && keys.every((k) => k in o);
 
