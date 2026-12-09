@@ -36,7 +36,7 @@ export function messageLine(m: Delivered): string {
 const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${Math.max(0, Math.round(n))} bytes`);
 
 /** Room discipline reminder on every room wake (owner, 2026-12-09; the full five rules are in ROOM_RULES). */
-export const ROOM_WAKE_RULE = `Reply as a normal chat message, or exactly ${NO_REPLY} if you have nothing to add: a post needs a commit, a blocking question or a result; never noted, thanks or a restated plan; one post per result, at most 5 lines.`;
+export const ROOM_WAKE_RULE = `Reply as a normal chat message, or exactly ${NO_REPLY} if you have nothing to add: a post needs a result, a link to your work or a blocking question; never noted, thanks or a restated plan; one post per result, at most 5 lines.`;
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
 /** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */

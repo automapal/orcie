@@ -6,7 +6,7 @@ import { addressing, wakeTargets } from "../src/domain/addressing.js";
 import { createScheduler } from "../src/domain/scheduler.js";
 import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
 import { createRouter, LOOP_LIMITS, type Router } from "../src/domain/conversation-router.js";
-import { ROOM_RULES } from "../src/domain/profile.js";
+import { platformRules } from "../src/domain/profile.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
@@ -1216,11 +1216,11 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     expect(deniedCount()).toBe(1);                   // ...that is still tainted
     const s = openSqliteSessions(dir, "w"); handles.push(s);
     s.end(ada.id, room.id);
-    expect(s.get(ada.id, room.id)).toEqual({ taintFresh: true, profileHash: expect.any(String) }); // no session, taint kept
+    expect(s.get(ada.id, room.id, "scripted")).toEqual({ taintFresh: true, profileHash: expect.any(String) }); // no session, taint kept
     cleanAgent(room.id); await router.idle();
     expect(deniedCount()).toBe(2);
     expect(s.endForProvider("scripted")).toBeGreaterThanOrEqual(1);
-    expect(s.get(ada.id, room.id)?.taintFresh).toBe(true);
+    expect(s.get(ada.id, room.id, "scripted")?.taintFresh).toBe(true);
     cleanAgent(room.id); await router.idle();
     expect(deniedCount()).toBe(3);
   });
@@ -1336,7 +1336,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     expect(a.system).toContain('role: "Writer"');
     expect(a.prompt).not.toContain("agent-profile");
     expect(a.prompt).not.toContain("forged line");
-    expect(b.system).toBe(ROOM_RULES); // an empty profile still gets the platform room rules (owner, 2026-12-09)
+    expect(b.system).toBe(platformRules("Bo")); // an empty profile still gets the platform room rules (owner, 2026-12-09)
   });
   it("starts a fresh session after a profile edit, for that agent only; an unchanged profile resumes", async () => {
     const { ada, bo } = world();
@@ -1356,7 +1356,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     store.updateProfile(ada.id, { role: "" });
     owner(ada.dmId, "five"); await router.idle();
     expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
-    expect(turns("ada")[4]!.system).toBe(ROOM_RULES);
+    expect(turns("ada")[4]!.system).toBe(platformRules("Ada"));
   });
 });
 
@@ -2109,5 +2109,25 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     expect(await t("read_room", { conversationId: ada.dmId })).toContain("DM-TOKEN-93a");
     expect(await t("recall", { query: "private" })).toContain("DM-TOKEN-93a");
     rosterFor = () => [];
+  });
+});
+
+describe("room discipline is generic (owner #100: for any owner's agents, not only a software team)", () => {
+  it("names no commits, CI, branches or pushes, in the rules or the wake line", async () => {
+    const { ROOM_RULES } = await import("../src/domain/profile.js");
+    const { ROOM_WAKE_RULE } = await import("../src/domain/turns.js");
+    for (const t of [ROOM_RULES, ROOM_WAKE_RULE]) expect(t).not.toMatch(/\b(commit|CI|branch|push|PR|hash)\b/i);
+    expect(ROOM_RULES).toContain("NO_REPLY");
+    expect(ROOM_RULES).toContain("at most 5 lines");
+  });
+});
+
+describe("signed work, but not in chat (owner, 2026-12-09: the room already shows the sender)", () => {
+  it("asks for a signature outside the chat and tells the agent not to sign chat replies", async () => {
+    const { signRules } = await import("../src/domain/profile.js");
+    const t = signRules("Ada");
+    expect(t).toContain("outside this chat");
+    expect(t).toContain("Chat messages need no signature");
+    expect(t).not.toMatch(/\(messages,/);
   });
 });

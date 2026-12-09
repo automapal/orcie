@@ -47,23 +47,23 @@ describe("session store", () => {
       INSERT INTO sessions VALUES ('w1','ag','room','a','s-old',0);`);
     old.close();
     const s = openSqliteSessions(d, "w1");
-    expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s-old" }, taintFresh: true, profileHash: "" });
+    expect(s.get("ag", "room", "a")).toEqual({ ref: { providerId: "a", value: "s-old" }, taintFresh: true, profileHash: "" });
     s.put("ag", "dm", { providerId: "a", value: "s-new" }, false);
     s.close();
     const again = openSqliteSessions(d, "w1"); // the migration runs once: a clean session saved after it stays clean
-    expect(again.get("ag", "dm")?.taintFresh).toBe(false);
-    expect(again.get("ag", "room")?.taintFresh).toBe(true);
+    expect(again.get("ag", "dm", "a")?.taintFresh).toBe(false);
+    expect(again.get("ag", "room", "a")?.taintFresh).toBe(true);
     again.close();
   });
   it("keeps one session per (agent, conversation), never shared", () => {
     const s = openSqliteSessions(tmp(), "w1");
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "a", value: "s2" }, true);
-    expect(s.get("ag", "dm")?.ref?.value).toBe("s1");
-    expect(s.get("ag", "room")).toEqual({ ref: { providerId: "a", value: "s2" }, taintFresh: true, profileHash: "" });
-    expect(s.get("other", "dm")).toBeUndefined();
+    expect(s.get("ag", "dm", "a")?.ref?.value).toBe("s1");
+    expect(s.get("ag", "room", "a")).toEqual({ ref: { providerId: "a", value: "s2" }, taintFresh: true, profileHash: "" });
+    expect(s.get("other", "dm", "a")).toBeUndefined();
     s.put("ag", "dm", { providerId: "a", value: "s3" }, false);
-    expect(s.get("ag", "dm")?.ref?.value).toBe("s3");
+    expect(s.get("ag", "dm", "a")?.ref?.value).toBe("s3");
     s.close();
   });
   it("survives a restart, ends one session, and ends a removed provider's sessions", () => {
@@ -72,11 +72,11 @@ describe("session store", () => {
     s.put("ag", "dm", { providerId: "a", value: "s1" }, false);
     s.put("ag", "room", { providerId: "b", value: "s2" }, false);
     s.close(); s = openSqliteSessions(d, "w1");
-    expect(s.get("ag", "dm")?.ref?.value).toBe("s1");
+    expect(s.get("ag", "dm", "a")?.ref?.value).toBe("s1");
     s.end("ag", "dm");
-    expect(s.get("ag", "dm")).toBeUndefined();
+    expect(s.get("ag", "dm", "a")).toBeUndefined();
     expect(s.endForProvider("b")).toBe(1);
-    expect(s.get("ag", "room")).toBeUndefined();
+    expect(s.get("ag", "room", "b")).toBeUndefined();
     s.close();
   });
 });
@@ -85,7 +85,7 @@ describe("session store workspaces", () => {
   it("keeps workspaces apart", () => {
     const d = tmp(); const a = openSqliteSessions(d, "w1"); const b = openSqliteSessions(d, "w2");
     a.put("ag", "dm", { providerId: "p", value: "s" }, false);
-    expect(b.get("ag", "dm")).toBeUndefined();
+    expect(b.get("ag", "dm", "p")).toBeUndefined();
     a.close(); b.close();
   });
 });
