@@ -36,7 +36,7 @@ describe("Hire: provider, then model (P0)", () => {
   it("with two signed in, picking a provider lists only its models and resets to its default", async () => {
     const { onDone } = hire([claude, openai]);
     await screen.findByTestId("hire-provider");
-    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can't be changed after the hire");
+    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can both change later");
     expect(screen.queryByTestId("hire-ai-signin")).toBeNull();
     fireEvent.click(screen.getByTestId("hire-ai-openai").querySelector("input")!);
     expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("OpenAI");
@@ -73,9 +73,10 @@ describe("Resources: only the agent's own provider's models (P0)", () => {
     expect([...(select as HTMLSelectElement).options].map((o) => o.value)).toEqual(["gpt-5.5"]);
     expect(screen.getByTestId("resources-provider")).toHaveTextContent("AI provider: OpenAI");
   });
-  it("explains the two provider refusals", () => {
+  it("explains the provider refusals", () => {
     expect(resourcesErrorText(new ApiError(400, "model_not_for_provider"))).toMatch(/isn't one of this agent's provider's models/);
-    expect(resourcesErrorText(new ApiError(400, "provider_fixed"))).toMatch(/hire a new agent/);
+    expect(resourcesErrorText(new ApiError(400, "provider_not_signed_in"))).toMatch(/isn't signed in on this Orcie.*Nothing was changed/);
+    expect(resourcesErrorText(new ApiError(400, "provider_via_resources"))).toMatch(/from Resources and model only/);
   });
 });
 

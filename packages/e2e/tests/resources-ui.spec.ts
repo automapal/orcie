@@ -93,3 +93,41 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     expect(sent).toEqual([{ diskGb: 40 }]);
   });
 }
+
+// D100 (commander's 1280/390 check on dbcb1412): with a second provider signed in, picking it adds the move note and the
+// dialog must still fit, with its title and Save on screen at desktop and phone sizes. The e2e server has no OpenAI sign-in,
+// so the page's own model list is answered with a signed-in OpenAI added; nothing is saved.
+// 844x390 is a phone held sideways: there only the dialog's own scrolling keeps Save reachable.
+for (const [width, height] of [[1280, 800], [390, 844], [844, 390]] as const) {
+  test(`Resources at ${width}x${height}: picking another provider keeps the title and Save reachable`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await signInAsOwner(page.request);
+    const name = `Mover ${width} ${Date.now().toString(36)}`;
+    const seeded = await page.request.post("/api/test/seed-agent", { data: { name, providerId: "claude", model: "sonnet" }, headers: { authorization: `Bearer ${serviceToken()}` } });
+    expect(seeded.status()).toBe(201);
+    const agent = await seeded.json() as { id: string; dmId: string };
+    await page.route("**/api/models", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json() as { providers?: unknown[] };
+      const openai = { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-5.5"], defaultModel: "gpt-5.5" };
+      await route.fulfill({ response: res, json: { ...body, providers: [...(body.providers ?? []).filter((p) => (p as { id?: string }).id !== "openai"), openai] } });
+    });
+    await page.goto(`/c/${agent.dmId}`);
+    await page.getByTestId("agent-menu").click();
+    await page.getByTestId("menu-resources").click();
+    const dlg = page.getByTestId("resources-dialog");
+    await dlg.getByTestId("resources-provider-pick").selectOption("openai");
+    await expect(dlg.getByTestId("resources-provider-move")).toContainText("Memory and work carry over.");
+    await expect(dlg.getByTestId("resources-cpus")).toHaveCount(0);
+    const save = dlg.getByTestId("resources-save");
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport();
+    await expect(save).toBeEnabled();
+    const title = page.locator("#res-title");
+    await title.scrollIntoViewIfNeeded();
+    await expect(title).toBeInViewport();
+    await page.screenshot({ path: test.info().outputPath(`resources-move-${width}x${height}.png`) });
+    await dlg.getByTestId("resources-cancel").click();
+    await expect(dlg).toBeHidden();
+  });
+}
