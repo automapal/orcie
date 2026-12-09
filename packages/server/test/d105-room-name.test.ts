@@ -23,7 +23,7 @@ describe("D105 owner's name in shared rooms", () => {
     expect(await body(await call("PUT", "/api/settings/room-name", { name: "  Dana Lee " }))).toEqual([200, { name: "Dana Lee" }]);
     expect(await body(await call("GET", "/api/settings/room-name"))).toEqual([200, { name: "Dana Lee" }]);
     for (const b of [{}, { name: 1 }, { name: null }, { name: "x", extra: 1 }, ["x"], "x"]) expect((await call("PUT", "/api/settings/room-name", b)).status).toBe(400);
-    for (const name of ["a".repeat(61), "Dana​Lee", "Dana\nLee", "Dana‮Lee"]) expect(await body(await call("PUT", "/api/settings/room-name", { name }))).toEqual([400, { error: "a name of up to 60 visible characters", code: "bad_name" }]);
+    for (const name of ["a".repeat(61), "Dana\u200BLee", "Dana\nLee", "Dana\u202ELee"]) expect(await body(await call("PUT", "/api/settings/room-name", { name }))).toEqual([400, { error: "a name of up to 60 visible characters", code: "bad_name" }]);
     expect((await call("PUT", "/api/settings/room-name", { name: "a".repeat(60) })).status).toBe(200);
     expect((await call("PUT", "/api/settings/room-name", { name: "Dana Lee" })).status).toBe(200);
     await srv!.stop(); await start(); // the session is kept in the data folder
