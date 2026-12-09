@@ -24,6 +24,7 @@ describe("MirrorBar", () => {
   it("adds the picked agent of mine and hides ones already added", async () => {
     const onAdd = vi.fn().mockResolvedValue(undefined);
     render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [{ agentId: "a2", name: "Mina" }] }} myAgents={mine} onAdd={onAdd} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    fireEvent.click(screen.getByTestId("mirror-more"));
     fireEvent.click(screen.getByTestId("mirror-add"));
     expect(screen.queryByLabelText("Mina", { selector: "input" })).toBeNull();
     fireEvent.click(screen.getByLabelText("Scout"));
@@ -45,6 +46,7 @@ describe("MirrorBar", () => {
   it("removes one of my added agents, and keeps the room", async () => {
     const onRemove = vi.fn().mockResolvedValue(undefined); const onLeave = vi.fn();
     render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [{ agentId: "a2", name: "Mina" }] }} myAgents={mine} onAdd={vi.fn()} onRemove={onRemove} onLeave={onLeave} />);
+    fireEvent.click(screen.getByTestId("mirror-more"));
     fireEvent.click(screen.getByLabelText("Remove Mina"));
     await waitFor(() => expect(onRemove).toHaveBeenCalledWith("a2"));
     expect(onLeave).not.toHaveBeenCalled();
@@ -64,5 +66,23 @@ describe("MirrorBar", () => {
     expect(unsentReason("mirror_text_only")).toBe("A shared room takes text only.");
     expect(unsentReason("not_shared")).toBe("The host no longer shares this room with your Orcie.");
     expect(unsentReason("mirror_read_only")).toBe("The host's Orcie doesn't take posts from you yet.");
+  });
+  it("with an agent of mine here, folds to one line with ⋯ (the box stays); ⋯ opens the controls and Done folds them again", () => {
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [{ agentId: "a2", name: "Mina" }, { agentId: "a1", name: "Scout" }] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} composer={<textarea aria-label="Message" />} />);
+    expect(screen.getByTestId("mirror-line").textContent).toBe("Your agents here: Mina, Scout");
+    for (const id of ["mirror-add", "mirror-leave", "mirror-remove", "mirror-added"]) expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.getByRole("textbox")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Shared room controls" }));
+    expect(screen.getAllByTestId("mirror-remove")).toHaveLength(2);
+    expect(screen.getByTestId("mirror-leave")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("mirror-less"));
+    expect(screen.getByTestId("mirror-more")).toBeTruthy();
+    expect(screen.queryByTestId("mirror-leave")).toBeNull();
+  });
+  it("with no agent of mine yet, shows the full bar and no ⋯", () => {
+    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    expect(screen.queryByTestId("mirror-more")).toBeNull();
+    expect(screen.queryByTestId("mirror-less")).toBeNull();
+    expect(screen.getByTestId("mirror-add")).toBeTruthy();
   });
 });

@@ -114,7 +114,8 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
       const text = `Hello from the guest owner at ${w}`;
       await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
       await page.goto(`${b.base()}/c/${mirror}`);
-      await expect(page.getByTestId("mirror-line")).toContainText("marked as from your Orcie");
+      // B has Bella in the room, so the bar is folded to one line (commander's 390 finding) and the box sits under it.
+      await expect(page.getByTestId("mirror-line")).toHaveText("Your agents here: Bella");
       const box = page.getByTestId("mirror-composer-input");
       await expect(box).toBeVisible();
       await expect(page.getByTestId("mirror-composer-attach")).toHaveCount(0);

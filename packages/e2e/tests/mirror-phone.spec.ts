@@ -62,6 +62,12 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await expect.poll(() => added).toEqual({ agentId: mine.id });
   const rm = page.getByTestId("mirror-remove");
   await expect(rm).toHaveCount(1);
+  // With an agent here, Done folds the bar to one line with a tappable ⋯ (commander's 390 finding); ⋯ brings the controls back.
+  await page.getByTestId("mirror-less").click();
+  await expect(page.getByTestId("mirror-line")).toHaveText(`Your agents here: ${mine.name}`);
+  expect((await page.locator(".mirror-fold").boundingBox())!.height).toBeLessThanOrEqual(64);
+  expect((await page.getByTestId("mirror-more").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await page.getByTestId("mirror-more").click();
   expect((await rm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await rm.click();
   await expect.poll(() => removed).toBe(true);
