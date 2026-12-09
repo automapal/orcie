@@ -6,7 +6,7 @@ import { ownServer, type OwnServer } from "./own-server";
 
 // D101 gate (owner #98, o3): Orcie-to-Orcie linking on the local test cloud, end to end through the owner routes of real instances.
 // Order matters (one open invite per pair on the cloud): C first invites while still unlinked (no_name), then links; A invites B
-// and C, B declines, and A's two rows must look the same; A invites B again (already_open); then B invites A, both sides read
+// and C, B declines, and A's two rows must look the same; A invites B again (already_open); A withdraws its invite to C and C invites A, both sides read
 // the same code, and one Accept on A links them with one pairing_approved row. The test fails, never skips, when the instance has no pairing store.
 type Invite = { id: string; direction: "out" | "in"; name: string; state: string; code?: string; expiresAt?: string };
 type Owner = { request: APIRequestContext; csrf: string };
@@ -96,21 +96,24 @@ test.describe("D101 gate: two Orcies link by name on the local test cloud", () =
   });
 
   test("invite by name: both sides show the same code; one Accept links them with one audit row", async () => {
-    // B invites A (a fresh pair: A's own invite to B is still open on the cloud).
-    expect((await post(B, "/api/peers/invites", { name: "d101-alpha" })).status()).toBe(201);
+    // One open invite per pair, either direction: A withdraws its invite to C first (the cloud frees the slot), then C invites A.
+    const toC = (await list(A)).find((i) => i.direction === "out" && i.name === "d101-charlie")!;
+    expect((await A.request.delete(`/api/peers/invites/${toC.id}`, { headers: { "x-csrf-token": A.csrf } })).status()).toBe(204);
+    const sent = await post(C, "/api/peers/invites", { name: "d101-alpha" });
+    expect(sent.status(), await sent.text()).toBe(201);
     const codeOf = async (o: Owner, dir: "in" | "out", name: string) =>
       (await list(o)).find((i) => i.direction === dir && i.name === name && i.state === "code")?.code;
-    await expect.poll(() => codeOf(A, "in", "d101-bravo"), { timeout: 15_000 }).toMatch(/^\d{6}$/);
-    await expect.poll(() => codeOf(B, "out", "d101-alpha"), { timeout: 15_000 }).toMatch(/^\d{6}$/);
-    expect(await codeOf(A, "in", "d101-bravo")).toBe(await codeOf(B, "out", "d101-alpha"));
+    await expect.poll(() => codeOf(A, "in", "d101-charlie"), { timeout: 15_000 }).toMatch(/^\d{6}$/);
+    await expect.poll(() => codeOf(C, "out", "d101-alpha"), { timeout: 15_000 }).toMatch(/^\d{6}$/);
+    expect(await codeOf(A, "in", "d101-charlie")).toBe(await codeOf(C, "out", "d101-alpha"));
 
-    const inv = (await list(A)).find((i) => i.direction === "in" && i.name === "d101-bravo")!;
+    const inv = (await list(A)).find((i) => i.direction === "in" && i.name === "d101-charlie" && i.state === "code")!;
     const [r1, r2] = await Promise.all([post(A, `/api/peers/invites/${inv.id}/accept`), post(A, `/api/peers/invites/${inv.id}/accept`)]);
     expect([r1.status(), r2.status()].sort()).toEqual([200, 200]);
     await expect.poll(async () => (await list(A)).find((i) => i.id === inv.id)?.state, { timeout: 15_000 }).toBe("paired");
-    await expect.poll(async () => (await list(B)).find((i) => i.direction === "out" && i.name === "d101-alpha")?.state, { timeout: 15_000 }).toBe("paired");
+    await expect.poll(async () => (await list(C)).find((i) => i.direction === "out" && i.name === "d101-alpha" && i.state !== "cancelled")?.state, { timeout: 15_000 }).toBe("paired");
     const approved = (await auditKinds(A)).filter((e) => e.kind === "access.sensitive" && e.detail.startsWith("pairing_approved"));
     expect(approved, JSON.stringify(approved)).toHaveLength(1);
-    expect(approved[0]!.detail).toContain("d101-bravo");
+    expect(approved[0]!.detail).toContain("d101-charlie");
   });
 });
