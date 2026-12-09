@@ -141,7 +141,7 @@ describe("D100 provider switch over HTTP", () => {
     expect(openai.turns).toHaveLength(0); // nothing starts during the switch
     expect(claude.turns).toHaveLength(1);
     expect(await agentNow()).toMatchObject({ providerId: "claude", providerSwitch: { providerId: "openai", stage: "waiting" } }); // a reload sees it
-    expect(await code(await sw({ providerId: "openai", model: "gpt-5.6-luna" }))).toEqual([409, "switch_running"]);
+    expect(await code(await sw({ providerId: "openai", model: "gpt-5.6-luna" }))).toEqual([409, "provider_switch_running"]);
     claude.release(); // the running turn ends and posts, on Claude
     await srv!.idle();
     expect(await agentNow()).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });

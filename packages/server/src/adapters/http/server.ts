@@ -861,12 +861,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
     const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
-    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "switch_running" });
-    providerSwitches.set(a.id, { providerId: to, model, stage: "waiting" });
+    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    const startedAt = clock.now().toISOString();
+    providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "waiting" });
     const run = (async () => {
       try {
         await drained;
-        providerSwitches.set(a.id, { providerId: to, model, stage: "restarting" });
+        providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "restarting" });
         publishAgent(a.id);
         const now = store.agent(a.id);
         if (!now) return; // laid off meanwhile: nothing to switch
