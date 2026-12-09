@@ -23,6 +23,8 @@ export interface PairingStoreOptions {
   random(n: number): Uint8Array;
   newId(): string;
   audit(event: string, detail: Record<string, string>): void;
+  /** Called after a pin was taken (a new one, or the same key again), so the paired instance can become a peer. */
+  onPinned?(peer: { name: string; publicKey: Uint8Array }): void;
 }
 
 export const fingerprint = (key: Uint8Array): string => createHash("sha256").update(key).digest("hex");
@@ -50,7 +52,11 @@ export function createPairingStore(o: PairingStoreOptions): PairingStore & { tic
     send: (to, kind, id, payload) => o.client.send(to, kind, id, payload),
     decline: (id) => o.client.decline(id),
     cancel: (id) => o.client.cancel(id),
-    pin: (peer) => o.record.pin(peer.name, fingerprint(peer.publicKey), new Date(o.now())),
+    pin: (peer) => {
+      const ok = o.record.pin(peer.name, fingerprint(peer.publicKey), new Date(o.now()));
+      if (ok) o.onPinned?.(peer);
+      return ok;
+    },
     audit: o.audit,
     changed: sync,
   };

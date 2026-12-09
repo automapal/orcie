@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
-import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -53,7 +53,7 @@ import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
 import { createInviteClient } from "../invite-client.js";
 import { createNameStatement } from "../name-statement.js";
-import { loadPeerIdentity } from "../peer-identity.js";
+import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
@@ -682,6 +682,18 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       random: (n) => randomBytes(n),
       newId: () => randomBytes(12).toString("base64url"),
       audit: (event, detail) => audit.record({ kind: event, detail: Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(" ") }, clock.now()),
+      // D101: a pairing that reached `paired` is a C2 peer too: the same row a relay pairing makes once both owners confirmed (the owner
+      // confirmed here by accepting the code), so a room can be shared over it. The key is the one the cloud-signed statement gave.
+      onPinned: (peer) => {
+        const key = Buffer.from(peer.publicKey), address = `relay:${peer.name}`;
+        const have = peerStore.byKey(key) ?? peerStore.byInstance(instanceIdOf(key));
+        if (have) { if (have.state === "active" && have.address !== address) peerStore.update(have.id, { address }); return; }
+        if (peerStore.peers().filter((r) => r.state !== "cut").length >= PEER_LIMITS.peersMax) { audit.record({ kind: "peer.pairing_peer_refused", detail: "too many pairings" }, clock.now()); return; }
+        peerStore.addPeer({ id: `peer_${randomUUID().replace(/-/g, "").slice(0, 20)}`, instanceId: instanceIdOf(key), name: cleanPeerName(peer.name), key, address, state: "active",
+          confirmedByMe: true, confirmedByPeer: true, createdAt: clock.now().toISOString() });
+        audit.record({ kind: "peer.paired", detail: `pairing by invite with ${cleanPeerName(peer.name)}; active` }, clock.now());
+        void peers?.reconnectNow().catch(() => undefined);
+      },
     });
     void p.sweepOnStart().finally(() => p.run(opts.pairingPollMs ?? 5000));
     return p;
