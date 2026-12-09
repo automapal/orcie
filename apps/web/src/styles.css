@@ -1456,3 +1456,10 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-card .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .invite-code { font-size: 1.8em; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .invite-card button, .invite-form button { min-height: 44px; } }
+
+/* D105: the owner's name in shared rooms (Settings, under Safety). */
+.shared-name { display: grid; gap: 6px; max-width: 560px; }
+.shared-name p { margin: 0; }
+.shared-name .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
+.shared-name button { min-height: 44px; }

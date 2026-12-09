@@ -173,6 +173,9 @@ export interface ControlStore {
   relaxedSince(): string | undefined;
   /** True when it changed. */
   setRelaxed(on: boolean, now: Date): boolean;
+  /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
+  roomName(): string | undefined;
+  setRoomName(name: string | undefined): void;
   /** Usage on one UTC day ("YYYY-MM-DD"). */
   usage(agentId: string, day: string): { tokens: number; actions: number };
   addUsage(agentId: string, day: string, tokens: number, actions: number): void;

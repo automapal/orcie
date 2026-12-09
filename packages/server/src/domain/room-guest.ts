@@ -6,7 +6,7 @@
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
 import { ROOM_LIMITS, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
-import type { GuestHooks } from "./room-link.js";
+import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
 
 export interface RoomGuestDeps {
@@ -72,7 +72,7 @@ export interface RoomGuest {
    * the host's message wakes them (the same guest turn); their answers go back as room.reply. Refused, unreachable or no answer in
    * time: nothing is stored here and nobody wakes.
    */
-  post(conversationId: string, text: string, storeLine: () => void, postId?: string): Promise<GuestResult>;
+  post(conversationId: string, text: string, storeLine: () => void, postId?: string, name?: string): Promise<GuestResult>;
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -188,7 +188,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
       return ok;
     },
-    async post(conversationId, text, storeLine, givenId) {
+    async post(conversationId, text, storeLine, givenId, ownerName) {
       const byId = d.store.byConversation(conversationId);
       if (!byId) return NOT_FOUND;
       const m = active(conversationId);
@@ -203,7 +203,9 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         pending.set(postId, { peerId: m.peerId, roomId: m.roomId, done });
         timer = setTimeout(() => done("timeout"), (typeof d.postTimeoutMs === "function" ? d.postTimeoutMs() : d.postTimeoutMs) ?? 10_000);
       });
-      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, postId, text: body })) { clearTimeout(timer); pending.delete(postId); return refusal("host_unreachable"); }
+      // The owner's display name, cleaned to what the strict parse takes; none (or nothing left) and the host shows "Owner".
+      const name = ownerName !== undefined ? roomLabel(ownerName, "") : "";
+      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, postId, text: body, ...(name ? { name } : {}) })) { clearTimeout(timer); pending.delete(postId); return refusal("host_unreachable"); }
       const result = await answered;
       clearTimeout(timer); pending.delete(postId);
       d.audit(result === "accepted" ? "room.post_sent" : "room.post_refused", `mirror ${conversationId}: the owner's post ${result === "timeout" ? "got no answer" : result}`);

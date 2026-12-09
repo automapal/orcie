@@ -165,6 +165,17 @@ describe("C4 guest turns", () => {
     expect([th.status, (await th.json()).code]).toEqual([400, "mirror_text_only"]);
   });
 
+  it("D105 owner's name in shared rooms: set on the guest, the host shows it beside the org; cleared, it shows Owner again", async () => {
+    const { a, b, rid, mirror } = await sharedRoom();
+    expect((await b.call("PUT", "/api/settings/room-name", { name: "Dana Lee" })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "named line", clientMessageId: "n1" })).status).toBe(201);
+    expect((await msgs(a, rid)).find((m) => m.text === "named line")).toMatchObject({ senderName: "Dana Lee", senderRole: "member", senderOrg: "Beta", tainted: true });
+    expect((await b.call("PUT", "/api/settings/room-name", { name: "" })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "unnamed line", clientMessageId: "n2" })).status).toBe(201);
+    expect((await msgs(a, rid)).find((m) => m.text === "unnamed line")).toMatchObject({ senderName: "Owner", senderOrg: "Beta" });
+    await a.srv.idle(); await b.srv.idle();
+  });
+
   it("D105 GAPS (QA on d940954c): the host stores a post but answers late; the owner's Retry (same client id) is the same post: stored once, woken once", async () => {
     const { a, b, rid, mirror } = await sharedRoom();
     postWait.ms = 0; // every answer arrives after the guest gave up

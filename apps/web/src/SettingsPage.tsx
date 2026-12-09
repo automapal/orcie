@@ -6,6 +6,7 @@ import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
+import { SharedNameSection } from "./SharedNameSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 
 function errorText(e: unknown): string {
@@ -94,6 +95,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
         <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
       <SafetySection api={api} onSignedOut={onSignedOut} />
+      <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
