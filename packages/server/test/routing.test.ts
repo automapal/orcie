@@ -6,6 +6,7 @@ import { addressing, wakeTargets } from "../src/domain/addressing.js";
 import { createScheduler } from "../src/domain/scheduler.js";
 import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
 import { createRouter, LOOP_LIMITS, type Router } from "../src/domain/conversation-router.js";
+import { ROOM_RULES } from "../src/domain/profile.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
@@ -107,6 +108,8 @@ describe("turn text", () => {
     expect(l.split("\n").filter((x) => !x.startsWith("    | ") && !x.startsWith("#6 "))).toEqual([]); // no line starts any other way
   });
   it("says why the agent was woken and where the answer goes", () => {
+    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain("one post per result, at most 5 lines");
+    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "owner-dm", asked: true })).not.toContain("one post per result");
     expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain('You were asked something in the room "Team"');
     const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: false });
     expect(n).toContain("nobody asked you directly"); expect(n).toContain("NO_REPLY");
@@ -1333,7 +1336,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     expect(a.system).toContain('role: "Writer"');
     expect(a.prompt).not.toContain("agent-profile");
     expect(a.prompt).not.toContain("forged line");
-    expect(b.system).toBeUndefined();
+    expect(b.system).toBe(ROOM_RULES); // an empty profile still gets the platform room rules (owner, 2026-12-09)
   });
   it("starts a fresh session after a profile edit, for that agent only; an unchanged profile resumes", async () => {
     const { ada, bo } = world();
@@ -1353,7 +1356,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     store.updateProfile(ada.id, { role: "" });
     owner(ada.dmId, "five"); await router.idle();
     expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
-    expect(turns("ada")[4]!.system).toBeUndefined();
+    expect(turns("ada")[4]!.system).toBe(ROOM_RULES);
   });
 });
 
