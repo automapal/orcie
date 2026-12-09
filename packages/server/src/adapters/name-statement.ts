@@ -45,7 +45,13 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
     if (!token) return undefined;
     const check = () => { const k = keys(); return k && k.length ? verifyNameStatement(token, { keys: k, name, nowS: o.nowS() }) : undefined; };
     let v = check();
-    if (!v || !v.ok) { await o.refreshKeys().catch(() => undefined); v = check(); } // a new signing key may have been published since the list was stored
+    if (!v || !v.ok) {
+      // A new signing key may have been published since the list was stored. If the refresh fails, or still leaves no live key list, the
+      // statement cannot be judged at all: that is the cloud's trouble, never "no such name".
+      try { await o.refreshKeys(); } catch { throw new PairingError("cloud_unreachable"); }
+      if (!keys()?.length) throw new PairingError("cloud_unreachable");
+      v = check();
+    }
     if (!v || !v.ok) return undefined;
     const pk = Buffer.from(v.value.publicKey, "base64url");
     if (pk.length !== 32) return undefined;

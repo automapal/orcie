@@ -30,12 +30,23 @@ describe("D98 name statement check", () => {
   it("a statement for another name is refused", async () => { expect(await setup({ tamperName: "mallory" }).get("beta")).toBeUndefined(); });
   it("an unknown name (404) is undefined", async () => { expect(await setup({ status: 404 }).get("beta")).toBeUndefined(); });
   it("no key list held: refreshes once and then accepts", async () => { const s = setup({ list: "none" }); expect((await s.get("beta"))?.name).toBe("beta"); expect(s.refreshed()).toBe(1); });
+  it("no key list and the refresh fails or leaves none: cloud_unreachable, never an unknown name", async () => {
+    const tc = createTestCloud(() => T);
+    const tok = tc.statement({ name: "beta", instanceId: "inst-b", publicKey: randomBytes(32).toString("base64url") });
+    const f = (async () => new Response(tok, { status: 200 })) as unknown as typeof fetch;
+    const mk = (refresh: () => Promise<void>) => createNameStatement({ base: "http://x", fetch: f, root: tc.rootPublic, keyList: () => undefined, refreshKeys: refresh, nowS: () => T });
+    await expect(mk(async () => { throw new Error("down"); })("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    await expect(mk(async () => undefined)("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    // a list is held but no key in it signed this statement, and the refresh fails: still the cloud's trouble
+    const stale = createNameStatement({ base: "http://x", fetch: f, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1, keys: [{ kid: "old", x: randomBytes(32).toString("base64url"), exp: T + 1000 }] }).token }), refreshKeys: async () => { throw new Error("down"); }, nowS: () => T });
+    await expect(stale("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+  });
   it("a stale list with no key that signed it: refreshes once", async () => { const s = setup({ list: "stale" }); expect((await s.get("beta"))?.name).toBe("beta"); expect(s.refreshed()).toBe(1); });
   it("a list that is not signed by the root is never used", async () => {
     const tc2 = createTestCloud(() => T);
     const s = setup();
     const other = createNameStatement({ base: "http://x", fetch: (async () => new Response("a.b.c")) as unknown as typeof fetch, root: tc2.rootPublic, keyList: () => ({ token: "not-a-list" }), refreshKeys: async () => {}, nowS: () => T });
-    expect(await other("beta")).toBeUndefined(); void s;
+    await expect(other("beta")).rejects.toMatchObject({ code: "cloud_unreachable" }); void s; // no usable list: nothing is accepted, and it is not reported as an unknown name
   });
   it("a name that is not a plain label never reaches the network", async () => {
     const s = setup();
