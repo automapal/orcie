@@ -15,7 +15,7 @@ describe("gemini settings and arguments (D103: everything fixed by the runner, n
     expect(Object.keys(s.mcpServers)).toEqual(["orcie"]);
     expect(s.mcpServers.orcie.trust).toBe(true);
     expect(s.mcpServers.orcie.env).toMatchObject({ ORCIE_LOCAL_EXEC: "1", ORCIE_TOOL_URL: "http://127.0.0.1:7000/tool", ORCIE_TURN_TOKEN: "tooltoken" });
-    expect(s.security.auth.selectedType).toBe("oauth-personal");
+    expect(s.security.auth.selectedType).toBe("gemini-api-key");
     expect(JSON.stringify(s)).not.toContain("turnkey"); // the tunnel key is not in the settings
   });
   it("never passes the prompt or the key on the command line", () => {
@@ -36,10 +36,10 @@ describe("gemini settings and arguments (D103: everything fixed by the runner, n
   });
   it("points the CLI at the tunnel and keeps credentials out of its environment", () => {
     const env = geminiEnv({ PATH: "/usr/bin", HOME: "/data", GEMINI_API_KEY: "real", GOOGLE_API_KEY: "real", ANTHROPIC_API_KEY: "real" }, "/data/.gemini", { port: 7000, token: "hooktok" }, access);
-    expect(env["CODE_ASSIST_ENDPOINT"]).toBe("http://127.0.0.1:7000/model/gemini");
+    expect(env["GOOGLE_GEMINI_BASE_URL"]).toBe("http://127.0.0.1:7000/model/gemini");
+    expect(env["GEMINI_API_KEY"]).toBe("turnkey"); // the turn's tunnel key, not a Google credential
     expect(env["GEMINI_CLI_HOME"]).toBe("/data/.gemini");
     expect(env["NO_BROWSER"]).toBe("true");
-    expect(env["GEMINI_API_KEY"]).toBeUndefined();
     expect(env["GOOGLE_API_KEY"]).toBeUndefined();
     expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
     expect(env["ORCIE_HOOK_TOKEN"]).toBe("hooktok");
@@ -56,21 +56,20 @@ describe("tool rule (D103: no vault tools, no browser, no web, default deny)", (
 });
 
 describe("gemini home", () => {
-  it("replaces what the agent left, removes a planted .env, and writes the profile and the placeholder sign-in", () => {
+  it("replaces what the agent left, removes a planted .env and sign-in files, and writes the profile", () => {
     const home = mkdtempSync(join(tmpdir(), "gemhome-"));
     try {
       mkdirSync(join(home, ".gemini"), { recursive: true });
       writeFileSync(join(home, ".gemini", "settings.json"), '{"tools":{"core":["run_shell_command"]}}');
       writeFileSync(join(home, ".gemini", ".env"), "NODE_OPTIONS=--require /x");
       writeFileSync(join(home, ".env"), "LD_PRELOAD=/x");
+      writeFileSync(join(home, ".gemini", "oauth_creds.json"), "{}");
       writeGeminiHome(home, { ...base, system: "You are Ann." });
       expect(existsSync(join(home, ".env"))).toBe(false);
       expect(existsSync(join(home, ".gemini", ".env"))).toBe(false);
       expect(JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf8")).tools).toEqual({ core: [] });
       expect(readFileSync(join(home, ".gemini", "GEMINI.md"), "utf8")).toBe("You are Ann.");
-      const creds = JSON.parse(readFileSync(join(home, ".gemini", "oauth_creds.json"), "utf8"));
-      expect(creds.access_token).toBe("turnkey");
-      expect(creds.refresh_token).not.toMatch(/^1\/\//); // never a real refresh token
+      expect(existsSync(join(home, ".gemini", "oauth_creds.json"))).toBe(false);
     } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });
@@ -90,4 +89,45 @@ describe("parseGeminiLine (stream-json, CLI 0.73)", () => {
     const { PROVIDERS } = await import("@orcie/contract");
     expect([...GEMINI_MODELS]).toEqual([...PROVIDERS["gemini"]!.models]);
   });
+});
+
+// The real pinned CLI against a mock Gemini API (D103 image check, run when GEMINI_BIN names the CLI's entry script, e.g. from
+// tools/fetch-gemini.sh). Proves the settings and environment the runner writes are what the CLI honours.
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createGeminiRunner } from "../src/gemini.js";
+import type { TurnLine } from "../src/claude.js";
+
+describe.skipIf(!process.env["GEMINI_BIN"])("the real Gemini CLI against a mock API", () => {
+  it("runs a turn through the tunnel URL with the turn's key, offers the model no built-in tools, and reports text and usage", async () => {
+    const seen: { url: string; key: unknown; tools: string[]; text: string }[] = [];
+    const srv = createServer((req, res) => {
+      let b = ""; req.on("data", (d) => { b += d; });
+      req.on("end", () => {
+        let tools: string[] = []; try { tools = (JSON.parse(b).tools ?? []).flatMap((t: any) => (t.functionDeclarations ?? []).map((f: any) => f.name)); } catch { /* not json */ }
+        seen.push({ url: req.url ?? "", key: req.headers["x-goog-api-key"], tools, text: b });
+        if ((req.url ?? "").includes("streamGenerateContent")) {
+          res.setHeader("content-type", "text/event-stream");
+          return res.end("data: " + JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "hello from mock" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 } }) + "\n\n");
+        }
+        res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ totalTokens: 5 }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const home = mkdtempSync(join(tmpdir(), "gemreal-"));
+    const cwd = mkdtempSync(join(tmpdir(), "gemcwd-"));
+    try {
+      const port = (srv.address() as AddressInfo).port;
+      const run = createGeminiRunner({ bin: process.execPath, binArgs: [process.env["GEMINI_BIN"]!], geminiHome: home, cwd, env: { PATH: process.env["PATH"] } });
+      const out: TurnLine[] = [];
+      for await (const l of run({ prompt: "say hi", model: "gemini-2.5-pro", system: "You are Ann.", modelAccess: { root: `http://127.0.0.1:${port}/model`, key: "turnkey" } }, new AbortController().signal)) out.push(l);
+      expect(out.filter((l) => l.type === "error")).toEqual([]);
+      expect(out).toEqual(expect.arrayContaining([{ type: "text", text: "hello from mock" }, { type: "usage", inputTokens: 5, outputTokens: 3 }]));
+      expect(out.some((l) => l.type === "session")).toBe(true);
+      const gen = seen.filter((s) => s.url.includes("streamGenerateContent"));
+      expect(gen.length).toBeGreaterThan(0);
+      for (const s of seen) { expect(s.url.startsWith("/model/gemini/")).toBe(true); expect(s.key).toBe("turnkey"); }
+      for (const s of gen) { expect(s.tools).toEqual([]); expect(s.text).toContain("You are Ann."); } // no built-in tools; the profile reached the model
+    } finally { srv.close(); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); }
+  }, 60_000);
 });

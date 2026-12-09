@@ -21,8 +21,13 @@ export const geminiToolAllowed = (tool: string, _web = false, _browser = false) 
 /** The models the pinned CLI knows (the server narrows this to what the signed-in account offers). */
 export const GEMINI_MODELS: readonly string[] = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"];
 
-/** How the CLI signs in: the owner's Google account, held by the server; the container has only a placeholder token (D46). */
-export const GEMINI_AUTH_TYPE = "oauth-personal";
+/**
+ * How the CLI is configured: its API-key mode, pointed at the model tunnel, with the turn's tunnel key as the "API key" (D46: no
+ * Google credential ever enters the container). The CLI's own "Login with Google" mode can't be used in the container: it calls
+ * Google's token-info and user-info endpoints directly (measured on 0.73), which the container can't reach. The server holds the
+ * owner's Google sign-in and turns the tunnelled call into the account's Code Assist call (server/adapters/gemini-*.ts).
+ */
+export const GEMINI_AUTH_TYPE = "gemini-api-key";
 
 export interface GeminiOpts { reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
 
@@ -55,7 +60,7 @@ export function geminiArgs(input: RunInput): string[] {
     ...(input.sessionId ? ["--resume", input.sessionId] : []), "-p", ""];
 }
 
-/** The CLI's environment: no credential (D46; the turn's key is in the placeholder sign-in file), the hook's port and token, Gemini's home. */
+/** The CLI's environment: no credential (D46), the turn's tunnel key as its API key, the hook's port and token, Gemini's home. */
 export function geminiEnv(src: NodeJS.ProcessEnv, geminiHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
@@ -66,7 +71,7 @@ export function geminiEnv(src: NodeJS.ProcessEnv, geminiHome: string, hook?: Hoo
   env["GEMINI_CLI_NO_RELAUNCH"] = "true";
   env["NO_BROWSER"] = "true";
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
-  if (model) env["CODE_ASSIST_ENDPOINT"] = `${model.root}/gemini`;
+  if (model) { env["GEMINI_API_KEY"] = model.key; env["GOOGLE_GEMINI_BASE_URL"] = `${model.root}/gemini`; }
   return env;
 }
 
@@ -91,7 +96,7 @@ export function parseGeminiLine(line: string): TurnLine[] {
 
 /**
  * Writes this turn's files into Gemini's home: the settings (replacing whatever the agent left there), the profile as the global
- * context file, and a placeholder sign-in the CLI will accept but which is worth nothing: the tunnel adds the real credential.
+ * context file.
  * Removes a planted `.env` first, as the Codex runner does (the CLI loads `.env` files from its home and the working folder).
  */
 export function writeGeminiHome(geminiHome: string, input: RunInput, opts: GeminiOpts = {}): void {
@@ -103,8 +108,7 @@ export function writeGeminiHome(geminiHome: string, input: RunInput, opts: Gemin
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, "settings.json"), JSON.stringify(geminiSettings(input, opts)), { mode: 0o600 });
   writeFileSync(join(dir, "GEMINI.md"), input.system ?? "", { mode: 0o600 });
-  // The "access token" is the turn's tunnel key: the CLI sends it as the bearer, the tunnel checks it and swaps in the account's real token.
-  writeFileSync(join(dir, "oauth_creds.json"), JSON.stringify({ access_token: input.modelAccess?.key ?? "", refresh_token: "orcie-placeholder", token_type: "Bearer", scope: "https://www.googleapis.com/auth/cloud-platform", expiry_date: Date.now() + 3_600_000 }), { mode: 0o600 });
+  for (const f of ["oauth_creds.json", "google_accounts.json", "gemini-credentials.json"]) rmSync(join(dir, f), { force: true });
 }
 
 /** `geminiHome` is Gemini's state directory (sessions and the files written before each turn). */
