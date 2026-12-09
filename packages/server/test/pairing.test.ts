@@ -106,6 +106,25 @@ describe("D98 pairing state machine", () => {
     await expect(a.p.start("beta")).rejects.toMatchObject({ code: "already_open" });
     expect(a.p.list()).toHaveLength(0);
   });
+  it("if B cannot send respond, onFrame fails (the frame is not consumed), no row is left, and the same frame works on a retry", async () => {
+    const { w, a, b } = setup();
+    const v = await a.p.start("beta");
+    const { f } = w.queue.shift()!;
+    w.block = "cloud_unreachable";
+    await expect(b.p.onFrame(f)).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(b.p.list()).toHaveLength(0);
+    w.block = undefined;
+    await b.p.onFrame(f); await w.pump();
+    expect(get(a, v.id).state).toBe("code"); expect(get(b, v.id).state).toBe("code");
+    expect(get(a, v.id).code).toBe(get(b, v.id).code);
+  });
+  it("a decline is final: Accept after Decline is invite_ended and sends no confirm", async () => {
+    const { w, a, b, id } = await toCode();
+    expect(await b.p.decline(id)).toBe(true);
+    await expect(b.p.accept(id)).rejects.toMatchObject({ code: "invite_ended" });
+    expect(b.out.filter((f) => f.kind === "confirm")).toHaveLength(0);
+    expect(get(b, id).state).toBe("declined");
+  });
   it("B's key in respond that differs from its statement fails A, nothing pinned", async () => {
     const { w, a, b } = setup();
     w.tamper = (f) => f.kind === "respond" ? { ...f, payload: { ...f.payload, key: Buffer.alloc(32, 7).toString("base64url") } } : f;

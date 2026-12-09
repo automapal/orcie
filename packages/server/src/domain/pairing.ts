@@ -205,7 +205,7 @@ export function createPairing(p: PairingPorts) {
         const nonceB = p.random(NONCE_LEN);
         const rec: Rec = { id: f.inviteId, dir: "in", peer: st, state: "responded", expiresAt: p.now() + INVITE_TTL_MS, commit, myNonce: nonceB };
         recs.set(rec.id, rec);
-        try { await p.send(f.from, "respond", rec.id, { key: b64(p.myKey()), nonce: b64(nonceB) }); } catch { recs.delete(rec.id); }
+        try { await p.send(f.from, "respond", rec.id, { key: b64(p.myKey()), nonce: b64(nonceB) }); } catch (e) { recs.delete(rec.id); throw e; } // rethrown: the caller keeps the frame and tries again, so the invite is not lost
         return;
       }
       if (!r || r.peer.name !== f.from) return; // unknown invite, or a frame from someone who is not the other party

@@ -66,6 +66,18 @@ describe("D98 PairingStore (two adapters over one mailbox)", () => {
     await expect(a.store.start("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     expect(a.sent).toEqual([]);
   });
+  it("B's respond failing once (cloud busy) keeps the invite in the mailbox, and both sides reach code on the next tick", async () => {
+    const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
+    await a.store.start("beta");
+    c.block = "cloud_unreachable";
+    await b.store.tick();
+    expect(b.store.list()).toHaveLength(0);
+    expect(c.box("beta")).toHaveLength(1); // not acknowledged: the cloud will hand it over again
+    c.block = undefined;
+    await pump(a, b);
+    expect(only(a).state).toBe("code"); expect(only(b).state).toBe("code");
+    expect(only(a).code).toBe(only(b).code);
+  });
   it("an incoming invite whose name check hits a 429 is kept in the mailbox and taken on the next tick (not ended)", async () => {
     const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
     await a.store.start("beta");
