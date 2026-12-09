@@ -144,4 +144,38 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     }
     console.log(`D105 walk: host shows ${shown?.senderRole} of org ${shown?.senderOrg ? "set" : "none"} tainted=${shown?.tainted}; host agent's remember refused; answer reached the guest; guest copy once`);
   });
+
+  test("D105 walk (UI): B's owner types in the mirror's message box at 390 and 1280; A's room shows it from B's Orcie", async ({ page }) => {
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    await page.context().addCookies(B.cookies);
+    for (const w of [390, 1280]) {
+      const text = `Hello from the guest owner at ${w}`;
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
+      await page.goto(`${b.base()}/c/${mirror}`);
+      // B has Bella in the room, so the bar is folded to one line (commander's 390 finding) and the box sits under it.
+      await expect(page.getByTestId("mirror-line")).toHaveText("Your agents here: Bella");
+      const box = page.getByTestId("mirror-composer-input");
+      await expect(box).toBeVisible();
+      await expect(page.getByTestId("mirror-composer-attach")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      const answered = page.waitForResponse((r) => r.url().endsWith(`/api/conversations/${mirror}/messages`) && r.request().method() === "POST");
+      await box.fill(text); await box.press("Enter");
+      expect((await answered).status()).toBe(201);
+      await expect(page.getByTestId("pending-reason")).toHaveCount(0);
+      await expect(page.locator("main")).toContainText(text);
+      await page.screenshot({ path: test.info().outputPath(`d105-b-mirror-${w}.png`) });
+      let got: Record<string, unknown> | undefined;
+      await expect.poll(async () => {
+        const ms = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        got = ms.find((m) => m["text"] === text); return !!got;
+      }, { timeout: 30_000 }).toBe(true);
+      expect({ name: got!["senderName"], org: got!["senderOrg"] }).toEqual({ name: "Owner", org: "d101-bravo" });
+      await expect.poll(async () => {
+        const ms = ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        return ms.some((m) => m["senderName"] === "Bella" && String(m["text"]).includes(text));
+      }, { timeout: 30_000 }).toBe(true);
+      console.log(`D105 walk ${w}: host copy ${JSON.stringify({ senderRole: got!["senderRole"], senderName: got!["senderName"], org: got!["senderOrg"] })}`);
+    }
+  });
 });

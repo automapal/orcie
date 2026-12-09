@@ -1409,6 +1409,9 @@ select:disabled { opacity: .55; cursor: default; }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
 .mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
+.mirror-fold { display: flex; align-items: center; gap: 8px; }
+.mirror-fold .mirror-line { flex: 1; min-width: 0; color: var(--muted, inherit); }
+.mirror-more { min-height: 44px; min-width: 44px; font-size: 1.2em; line-height: 1; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mirror-actions button { min-height: 44px; min-width: 44px; }
 .mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
