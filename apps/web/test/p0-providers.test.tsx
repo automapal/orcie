@@ -36,7 +36,7 @@ describe("Hire: provider, then model (P0)", () => {
   it("with two signed in, picking a provider lists only its models and resets to its default", async () => {
     const { onDone } = hire([claude, openai]);
     await screen.findByTestId("hire-provider");
-    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can't be changed after the hire");
+    expect(screen.getByTestId("hire-provider-note")).toHaveTextContent("can both change later");
     expect(screen.queryByTestId("hire-ai-signin")).toBeNull();
     fireEvent.click(screen.getByTestId("hire-ai-openai").querySelector("input")!);
     expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("OpenAI");

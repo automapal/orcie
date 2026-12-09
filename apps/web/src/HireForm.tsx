@@ -166,7 +166,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
               {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (recommended)" : ""}</option>)}
             </select>
           </label>
-          <p className="hint" data-testid="hire-provider-note">The AI can't be changed after the hire. The model can, later, under Manage → Resources and model.</p>
+          <p className="hint" data-testid="hire-provider-note">The AI and its model can both change later, under Manage → Resources and model.</p>
         </fieldset>
       ) : null}
       <div className="hire-row">
