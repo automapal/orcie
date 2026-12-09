@@ -17,7 +17,7 @@ afterEach(async () => { skew.ms = 0; claudeP?.release(); openaiP?.release(); awa
 const skew = { ms: 0 };
 let claudeP: FakeProvider | undefined; let openaiP: FakeProvider | undefined;
 
-async function boot() {
+async function boot(o: { browser?: boolean } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d100-"));
   const providers = createProviderRegistry();
   const claude = (claudeP = new FakeProvider("claude"));
@@ -26,11 +26,11 @@ async function boot() {
   const runtime = new FakeRuntime();
   const credentials = openFileCredentials(dir, "default");
   for (const p of ["claude", "openai"]) credentials.put("provider", p, "test-login-not-a-secret"); // the containers start only for a signed-in provider
-  const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", images: { openai: "orcie-codex:1" }, dataDir: dir });
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude", clock: { now: () => new Date(Date.now() + skew.ms) } });
+  const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", images: { openai: "orcie-codex:1" }, dataDir: dir, ...(o.browser ? { browser: { image: "orcie-browser:1", seccompProfile: join(dir, "seccomp.json") } } : {}) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude", ...(o.browser ? { browserAvailable: true } : {}), clock: { now: () => new Date(Date.now() + skew.ms) } });
   const { cookie, csrf } = await ownerSession(srv.url, dir, false);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude", model: "opus" })).json() as { id: string; dmId: string };
+  const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude", model: "opus", ...(o.browser ? { browser: true } : {}) })).json() as { id: string; dmId: string };
   let n = 0;
   const say = async (text: string) => { const r = await call("POST", `/api/conversations/${ada.dmId}/messages`, { text, clientMessageId: `m${++n}` }); expect(r.status).toBeLessThan(300); };
   const sw = (body: unknown) => call("PUT", `/api/agents/${ada.id}/resources`, body);
@@ -128,6 +128,28 @@ describe("D100 provider switch over HTTP", () => {
     expect((await messages()).filter((m) => /could not start on OpenAI, so it stays on Claude \(opus\)/.test(m.text))).toHaveLength(1);
     const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: unknown[] }).entries;
     expect(audit).toEqual([]);
+  });
+
+  it("on OpenAI the agent is told it has no browser (never handed the browser note), and nothing starts a sidecar for it", async () => {
+    const { claude, openai, call, ada, say, sw } = await boot({ browser: true });
+    await say("hello");
+    await srv!.idle();
+    expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    await srv!.idle();
+    await say("can you browse?");
+    await srv!.idle();
+    const sys = openai.turns.at(-1)!.system ?? "";
+    expect(sys).not.toContain("You have your own web browser");
+    expect(sys).toContain("You have no web browser while you run on OpenAI");
+    expect(openai.turns.at(-1)!.browser).not.toBe(true);
+    expect(await code(await call("POST", `/api/agents/${ada.id}/browser/restart`, {}))).toEqual([409, "browser_off"]);
+    // Back on Claude, the browser note returns.
+    expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(202);
+    await srv!.idle();
+    await say("and now?");
+    await srv!.idle();
+    expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
   });
 
   it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {
