@@ -30,14 +30,14 @@ beforeEach(() => {
     audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
     isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
     host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
-    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
   });
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.reply"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply"]);
   });
 
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {
@@ -48,6 +48,16 @@ describe("C4 link: registration and roles", () => {
     mirrors.add("pA/r1"); await call("room.invite", "pA", fr("room.invite", { roomId: "r1", roomName: "Again", orgs: [] }));
     expect(guest).toHaveLength(1);
     expect(refusals()).toEqual(["room.refused: pairing pA: room.invite refused: bad_frame", "room.refused: pairing pC: room.invite refused: pairing_not_active", "room.refused: pairing pA: room.invite refused: already_known"]);
+  });
+
+  it("D105: a room.post_result reaches the guest hook only for a mirror of that pairing", async () => {
+    const res = (roomId: string, peerId = "pA") => call("room.post_result", peerId, fr("room.post_result", { roomId, postId: "p1", result: "accepted" }));
+    await res("r1");
+    expect(guest).toEqual([]);
+    mirrors.add("pA/r1");
+    await res("r1");
+    expect(guest).toEqual([["postResult", { peerId: "pA", roomId: "r1", postId: "p1", result: "accepted" }]]);
+    expect(refusals()).toEqual(["room.refused: pairing pA: room.post_result refused: not_a_mirror"]);
   });
 
   it("a room.msg reaches the guest hook only for a mirror of that pairing, and never with this Orcie's own org as the sender (test 15)", async () => {

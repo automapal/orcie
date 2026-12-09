@@ -20,6 +20,8 @@ export const ROOM_LIMITS = {
   roomsPerPeer: 50,
   /** `room.reply` frames per peer per minute; the 21st is refused. */
   repliesPerMinute: 20,
+  /** D105: `room.post` frames (the guest owner's own posts) per peer per minute, a cap of their own; the 21st is refused. */
+  postsPerMinute: 20,
   /** What the host keeps for a peer that has not acked, and for how long. */
   resendMaxBytes: 5 * 1024 * 1024,
   resendMaxMs: 24 * 60 * 60_000,
@@ -36,12 +38,18 @@ export type RoomFrame =
   | (Base & { readonly t: "room.agents"; readonly roomId: string; readonly add?: readonly RoomAgent[]; readonly remove?: readonly string[] })
   | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
+  /** D105: the guest owner's own message in a room the host shares with it (guest -> host); `postId` is the guest's, for the answer. */
+  | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number })
+  /** D105: the host's answer to one `room.post` (host -> guest): stored, or refused with the reason. */
+  | (Base & { readonly t: "room.post_result"; readonly roomId: string; readonly postId: string; readonly result: RoomPostResult })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
   | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string });
 
+export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
+export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.ack", "room.orgs", "room.leave"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.leave"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -109,6 +117,13 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
     case "room.reply":
       if (!exactly(o, [...base, "roomId", "agentId", "text", "inReplyTo"], ["parentSeq"]) || !id(o["roomId"]) || !id(o["agentId"]) || !text(o["text"]) || !nat(o["inReplyTo"])) return undefined;
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.post":
+      if (!exactly(o, [...base, "roomId", "postId", "text"], ["parentSeq"]) || !id(o["roomId"]) || !id(o["postId"]) || !text(o["text"])) return undefined;
+      if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.post_result":
+      if (!exactly(o, [...base, "roomId", "postId", "result"]) || !id(o["roomId"]) || !id(o["postId"]) || !(ROOM_POST_RESULTS as readonly unknown[]).includes(o["result"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.ack":
       if (!exactly(o, [...base, "roomId", "upTo"]) || !id(o["roomId"]) || !nat(o["upTo"])) return undefined;
