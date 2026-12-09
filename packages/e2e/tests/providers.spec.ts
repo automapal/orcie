@@ -70,12 +70,13 @@ test("D100: PATCH naming providerId gets 400 provider_via_resources; PUT /resour
     expect(p.status(), `PATCH providerId=${providerId}`).toBe(400);
     expect((await p.json()).code).toBe("provider_via_resources");
   }
-  // A switch without a model, or to a provider nobody ships, is refused; its own provider is no change.
+  // A switch without a model, or to a provider nobody ships, is refused; its own provider is no change (a provider without a
+  // built-in list takes the default list's models, P0).
   for (const data of [{ providerId: "" }, { providerId: "nope", model: "x" }, { providerId: "claude" }]) {
     const q = await request.put(`/api/agents/${a.id}/resources`, { data, headers: { [CSRF]: csrf } });
     expect(q.status(), `PUT ${JSON.stringify(data)}`).toBe(400);
   }
-  expect((await request.put(`/api/agents/${a.id}/resources`, { data: { providerId: "fake", model: a.model }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+  expect((await request.put(`/api/agents/${a.id}/resources`, { data: { providerId: "fake", model: "sonnet" }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   // Mixed with a field that would otherwise be accepted: still refused whole, nothing stored.
   const before = (await agents(request)).find((x) => x.id === a.id)!;
   const mixed = await request.patch(`/api/agents/${a.id}`, { data: { providerId: "claude", profile: { role: "Changed" } }, headers: { [CSRF]: csrf } });
