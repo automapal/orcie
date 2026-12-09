@@ -865,6 +865,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-head { margin: 0 0 8px; }
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
+/* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
+.provider-state.warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); font-weight: 600; }
 .provider-state.todo { color: var(--muted); }
 .provider-row .admin-sub code { white-space: nowrap; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }

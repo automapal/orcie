@@ -27,6 +27,13 @@ describe("Settings → Safety: relaxed mode (D102)", () => {
     expect(await screen.findByTestId("safety-note")).toHaveTextContent(SAFETY_TEXT.on);
     expect(screen.getByTestId("safety-relaxed")).toBeChecked();
   });
+  it("says shared rooms follow it too (D104), and shows On in the warning tone", async () => {
+    const { api } = fake(true);
+    render(<SafetySection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("safety-shared")).toHaveTextContent("Your agents in rooms shared with other Orcies use their memory and tools too.");
+    expect(screen.getByTestId("safety-state")).toHaveClass("warn");
+    expect(screen.getByTestId("safety-state")).not.toHaveClass("on");
+  });
   it("turning it off doesn't ask", async () => {
     const { api, set } = fake(true);
     render(<SafetySection api={api} onSignedOut={() => undefined} />);
