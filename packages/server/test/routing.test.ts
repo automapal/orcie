@@ -6,7 +6,7 @@ import { addressing, wakeTargets } from "../src/domain/addressing.js";
 import { createScheduler } from "../src/domain/scheduler.js";
 import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
 import { createRouter, LOOP_LIMITS, type Router } from "../src/domain/conversation-router.js";
-import { ROOM_RULES } from "../src/domain/profile.js";
+import { platformRules } from "../src/domain/profile.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
@@ -1336,7 +1336,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     expect(a.system).toContain('role: "Writer"');
     expect(a.prompt).not.toContain("agent-profile");
     expect(a.prompt).not.toContain("forged line");
-    expect(b.system).toBe(ROOM_RULES); // an empty profile still gets the platform room rules (owner, 2026-12-09)
+    expect(b.system).toBe(platformRules("Bo")); // an empty profile still gets the platform room rules (owner, 2026-12-09)
   });
   it("starts a fresh session after a profile edit, for that agent only; an unchanged profile resumes", async () => {
     const { ada, bo } = world();
@@ -1356,7 +1356,7 @@ describe("agent profiles in turns (spec 02.3)", () => {
     store.updateProfile(ada.id, { role: "" });
     owner(ada.dmId, "five"); await router.idle();
     expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
-    expect(turns("ada")[4]!.system).toBe(ROOM_RULES);
+    expect(turns("ada")[4]!.system).toBe(platformRules("Ada"));
   });
 });
 

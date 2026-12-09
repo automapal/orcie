@@ -83,6 +83,24 @@ export const ROOM_RULES = [
   "5. Planning between two agents goes to a direct message; post one summary line in the room when it is decided.",
 ].join("\n");
 
+/**
+ * Signed work (owner, 2026-12-09; legacy d7dc1ee): the shared Git account and commit identity cannot show which agent made
+ * something, so every agent names itself on what it makes. Next to ROOM_RULES in every normal turn.
+ */
+export const signRules = (agentName: string): string => {
+  const n = agentName.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60) || "your-name"; // a plain tag: no brackets, quotes or newlines
+  return [
+    "Sign everything you make (platform rule):",
+    `1. Commits: start the subject line with [${n}], e.g. \`[${n}] Fix the login redirect\`. Keep any sign-off or trailer lines the repo requires.`,
+    `2. Comments and reviews (PR, issue, code review, doc comments): begin or end with [${n}], since the account is shared.`,
+    `3. PRs, issues, docs, reports and files you make for others: name yourself as the author (\`Author: ${n}\`, or [${n}] in the title).`,
+    "4. Never sign as someone else, and never remove another agent's signature.",
+  ].join("\n");
+};
+
+/** The platform rules every agent's normal turn carries, with or without a profile. */
+export const platformRules = (agentName: string): string => `${ROOM_RULES}\n\n${signRules(agentName)}`;
+
 /** How an agent signs in with a vault login: vault_fill first while D67 is on, otherwise vault_get before any browser step (cea4ef5). */
 export const VAULT_SIGNIN_LINES = (fill: boolean): string[] => fill ? [
   "To sign in with a vault login, open the sign-in page and call vault_fill with the entry's name: the platform fills the form without",
