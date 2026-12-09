@@ -255,7 +255,7 @@ describe("D105: room.post, the guest owner's own post", () => {
   it("reaches the hook only from an Orcie the room is shared with, with the org from the pairing record (never the frame); every parsed post is answered", async () => {
     const r = bootP(); share("r1", "pA");
     await r.handlers["room.post"](post("pA", "r1", "hello host", "p1"));
-    expect(posts).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", text: "hello host" }]);
+    expect(posts).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", postId: "p1", text: "hello host" }]);
     await r.handlers["room.post"](post("pB", "r1", "x", "p2"));                 // not shared with B
     await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "p3", text: "x", sender: { org: "Beta Org", displayName: "Boss", kind: "person" } }) });
     stores = false;

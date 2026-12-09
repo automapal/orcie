@@ -21,7 +21,7 @@ export interface RoomReceiverDeps {
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. True: stored. */
-    post?(r: { peerId: string; org: string; roomId: string; text: string; parentSeq?: number }): boolean | Promise<boolean>;
+    post?(r: { peerId: string; org: string; roomId: string; postId: string; text: string; parentSeq?: number }): boolean | Promise<boolean>;
   };
 }
 
@@ -93,7 +93,7 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) { refuse(ctx, "room.post", "left"); return answer("not_shared"); }
         if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) { refuse(ctx, "room.post", "not_shared"); return answer("not_shared"); }
         if (!postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
-        const stored = await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
+        const stored = await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, postId: f.postId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}) });
         answer(stored === true ? "accepted" : "not_shared");
       },
       "room.agents": (ctx) => {

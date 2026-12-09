@@ -35,7 +35,7 @@ export interface RoomGuestDeps {
   /** D105: a new id for one room.post (the id alphabet). */
   newPostId?(): string;
   /** D105: how long the owner's post waits for the host's answer before it counts as host_unreachable (default 10 s). */
-  postTimeoutMs?: number;
+  postTimeoutMs?: number | (() => number);
 }
 
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
@@ -72,7 +72,7 @@ export interface RoomGuest {
    * the host's message wakes them (the same guest turn); their answers go back as room.reply. Refused, unreachable or no answer in
    * time: nothing is stored here and nobody wakes.
    */
-  post(conversationId: string, text: string, storeLine: () => void): Promise<GuestResult>;
+  post(conversationId: string, text: string, storeLine: () => void, postId?: string): Promise<GuestResult>;
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -188,17 +188,20 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
       return ok;
     },
-    async post(conversationId, text, storeLine) {
+    async post(conversationId, text, storeLine, givenId) {
       const byId = d.store.byConversation(conversationId);
       if (!byId) return NOT_FOUND;
       const m = active(conversationId);
       if (!m) return refusal("mirror_ended");
       const body = text.slice(0, ROOM_LIMITS.textMax);
-      const postId = d.newPostId?.() ?? `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      // GAPS (QA on d940954c): the caller derives the id from the owner's client message id, so a retry of a post the host stored but
+      // answered too late is the same post there (the host stores each post id once).
+      const postId = givenId ?? d.newPostId?.() ?? `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      if (pending.has(postId)) return refusal("host_unreachable"); // the same post is already waiting for its answer
       let timer: ReturnType<typeof setTimeout> | undefined;
       const answered = new Promise<RoomPostResult | "timeout">((done) => {
         pending.set(postId, { peerId: m.peerId, roomId: m.roomId, done });
-        timer = setTimeout(() => done("timeout"), d.postTimeoutMs ?? 10_000);
+        timer = setTimeout(() => done("timeout"), (typeof d.postTimeoutMs === "function" ? d.postTimeoutMs() : d.postTimeoutMs) ?? 10_000);
       });
       if (!d.send(m.peerId, "room.post", { roomId: m.roomId, postId, text: body })) { clearTimeout(timer); pending.delete(postId); return refusal("host_unreachable"); }
       const result = await answered;
