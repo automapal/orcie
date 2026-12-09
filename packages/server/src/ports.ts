@@ -620,6 +620,35 @@ export interface PairingStore {
   onChange(f: () => void): () => void;
 }
 
+/**
+ * D98: the sqlite record behind PairingStore (automapal-backend-dev implements it; the state machine and the signed mailbox
+ * client call it and keep no invite state of their own). Rows hold no key, only fingerprints; nothing here ever leaves the Mac.
+ * - `put` inserts or replaces by id; `get`/`open` read; `setState` is a compare-and-set on `from`, so two racing writers
+ *   cannot both move an invite (returns false if the state was not `from`).
+ * - `pin` stores the peer's key fingerprint at first confirmation, in one transaction: it never replaces an existing pin and
+ *   returns false when that peer is already pinned to a different fingerprint (true when stored or when the same fingerprint is
+ *   already there). `pinned` returns the stored one.
+ * - `approved` moves `confirming` to `paired` and pins the peer in one transaction. It writes no audit row: the Accept route
+ *   already records `pairing_approved`, and the state machine records `peer.invite_accepted`. A second call returns false.
+ * - Restart: nothing in progress resumes. At start every unfinished row ends (incoming `failed`, with no decline sent; outgoing
+ *   `failed`, or `not_accepted` once past `expiresAt`); only finished rows and pins survive. Nonces and commits never touch disk.
+ */
+export interface PairingRecord {
+  put(row: InviteRow): void;
+  get(id: string): InviteRow | undefined;
+  list(): InviteRow[];
+  setState(id: string, from: InviteRow["state"], to: InviteRow["state"], at: Date, patch?: Partial<Pick<InviteRow, "code" | "expiresAt">>): boolean;
+  pinned(peerName: string): string | undefined;
+  pin(peerName: string, fingerprint: string, at: Date): boolean;
+  /** Moves `confirming` to `paired` and pins the peer, atomically. False if not `confirming` or the peer is pinned to another fingerprint. */
+  approved(id: string, peerFingerprint: string, at: Date): boolean;
+}
+export interface InviteRow {
+  id: string; direction: "out" | "in"; peerName: string;
+  state: InviteSenderState | InviteReceiverState;
+  code?: string; expiresAt?: string; createdAt: string; updatedAt: string;
+}
+
 export interface TurnLog {
   begin(r: TurnRow): void;
   update(turnKey: string, patch: Partial<Pick<TurnRow, "upto" | "attempt" | "tainted" | "taintOrgs" | "chargedTokens" | "chargedActions">>): void;
