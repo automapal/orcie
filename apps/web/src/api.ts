@@ -62,7 +62,7 @@ const OUT_STATES = new Set<string>(["waiting", "code", "paired", "not_accepted",
 const IN_STATES = new Set<string>(["code", "confirming", "paired", "failed", "declined"]);
 /** "123456" or "123 456" becomes "123 456"; anything else is dropped. */
 /** GAPS 148: an invite as the Invites page holds it. `grants` only when the server sent the open invite's current choices. */
-export type InviteRow = Invite & { readonly grants?: { readonly choice: "member" | "viewer"; readonly rooms: readonly string[] } };
+export type InviteRow = Omit<Invite, "grants"> & { readonly grants?: { readonly choice: "member" | "viewer"; readonly rooms: readonly string[] } };
 
 export function inviteCode(v: unknown): string | undefined {
   if (typeof v !== "string") return undefined;
