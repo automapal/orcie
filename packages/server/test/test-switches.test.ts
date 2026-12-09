@@ -31,3 +31,17 @@ it.each(CASES)("ORCIE_TEST_BLOCK_FIRST_TURN stops start-up $why", async ({ env }
   expect(r.code).not.toBe(null); // it exited by itself, before serving
   expect(r.err).toContain("ORCIE_TEST_BLOCK_FIRST_TURN is a test-only setting");
 }, 20_000);
+
+// D98: ORCIE_TEST_PAIRING_POLL_MS (invite mailbox poll for the gate e2e) is test login only and 50-5000 ms.
+const POLL: Array<{ why: string; env: Record<string, string> }> = [
+  { why: "without test login", env: { ORCIE_TEST_PAIRING_POLL_MS: "200" } },
+  { why: "below 50", env: { ORCIE_TEST_PAIRING_POLL_MS: "49", ORCIE_TEST_LOGIN: "1" } },
+  { why: "above 5000", env: { ORCIE_TEST_PAIRING_POLL_MS: "5001", ORCIE_TEST_LOGIN: "1" } },
+  { why: "when not a whole number", env: { ORCIE_TEST_PAIRING_POLL_MS: "1e3", ORCIE_TEST_LOGIN: "1" } },
+];
+it.each(POLL)("ORCIE_TEST_PAIRING_POLL_MS stops start-up $why", async ({ env }) => {
+  const r = await start(env);
+  expect(r.code).not.toBe(0);
+  expect(r.code).not.toBe(null);
+  expect(r.err).toContain("ORCIE_TEST_PAIRING_POLL_MS");
+}, 20_000);
