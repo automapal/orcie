@@ -1,5 +1,6 @@
 /** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
 export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
+import { RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +24,8 @@ export interface AgentContainers {
   useBrowser(browserFor: (agentId: string) => boolean): void;
   /** D71: whether the agent's container gets sudo (the owner's switch). */
   useSudo?(sudoFor: (agentId: string) => boolean): void;
+  /** D102: whether relaxed mode is on, asked at every start: then a Codex agent can have its browser too (RELAXED_BROWSER_PROVIDERS). */
+  useRelaxed?(relaxed: () => boolean): void;
   /** Told at each start whether the agent's browser had to stay off (D58(d)), so the server can audit it and say so once. */
   useBrowserOff?(fn: (agentId: string, off: BrowserOff | undefined) => void): void;
   /** Stops the agent's browser only (pause): no live Chromium with logged-in sites while paused. The next turn's ensure starts it. */
@@ -116,6 +119,9 @@ export function createAgentContainers(opts: {
   let limitsFor: (agentId: string) => { cpus: number; memoryMb: number } | undefined = () => undefined;
   let browserFor: (agentId: string) => boolean = () => false;
   let sudoFor: (agentId: string) => boolean = () => false;
+  let relaxedOn: () => boolean = () => false;
+  // Claude always; in D102 relaxed mode also the providers whose runner can drive the browser.
+  const providerBrowser = (providerId: string) => providerId === "claude" || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {
@@ -128,11 +134,12 @@ export function createAgentContainers(opts: {
     token,
     useLimits(fn) { limitsFor = fn; },
     useSudo(fn) { sudoFor = fn; },
+    useRelaxed(fn) { relaxedOn = fn; },
     useKnown(fn) { opts.knownAgents?.(fn); },
     useDiskSize(fn) { diskSizeFor = fn; },
     diskInfo(agentId) {
       if (!opts.disks) return undefined;
-      const browserOn = !!opts.browser && (providerFor(agentId) ?? "claude") === "claude" && browserFor(agentId);
+      const browserOn = !!opts.browser && providerBrowser(providerFor(agentId) ?? "claude") && browserFor(agentId);
       return { diskGb: dataGbOf(agentId), ...(browserOn ? { browserDiskGb: opts.disks.browserGb } : {}) };
     },
     async diskUsedGb(agentId) {
@@ -173,7 +180,7 @@ export function createAgentContainers(opts: {
     canRun: (providerId) => providerId === "claude" || !!opts.images?.[providerId],
     async startBrowser(agentId) {
       const providerId = providerFor(agentId) ?? "claude";
-      if (!opts.browser || providerId !== "claude" || !browserFor(agentId)) throw new Error("this agent has no browser");
+      if (!opts.browser || !providerBrowser(providerId) || !browserFor(agentId)) throw new Error("this agent has no browser");
       if (!opts.runtime.startBrowser) throw new Error("this runtime has no browser");
       await requireBuild(opts.browser.image);
       const storageDir = join(opts.dataDir, "browser", agentId);
@@ -181,7 +188,7 @@ export function createAgentContainers(opts: {
       await opts.runtime.startBrowser({ agentId, image: opts.browser.image, seccompProfile: opts.browser.seccompProfile, storageDir, cpus: limitsFor(agentId)?.cpus ?? opts.cpus ?? 1, ...(opts.user ? { user: opts.user } : {}), ...diskOf(opts.disks?.browserGb ?? 0) });
     },
     async removeBrowser(agentId) { await opts.runtime.removeBrowser?.(agentId); },
-    hasBrowser: (agentId) => !!opts.browser && (providerFor(agentId) ?? "claude") === "claude",
+    hasBrowser: (agentId) => !!opts.browser && providerBrowser(providerFor(agentId) ?? "claude"),
     async freeMemoryMb() { try { return await opts.runtime.freeMemoryMb?.(); } catch { return undefined; } },
     async stopBrowser(agentId) { try { await opts.runtime.stopBrowser?.(agentId); } catch (e) { console.error("browser stop failed:", e instanceof Error ? e.message : "unknown error"); } },
     async browserLive(agentId) { return opts.runtime.browserLive?.(agentId); },
@@ -231,8 +238,8 @@ export function createAgentContainers(opts: {
       mkdirSync(storageDir, { recursive: true, mode: 0o700 });
       // The browser's storage is its own folder, outside the agent's: the agent's container never has the path (B2).
       const browserDir = join(opts.dataDir, "browser", agentId);
-      // The browser sidecar is a Claude agent's only (a Codex agent has no browser tools in P1).
-      let browser = opts.browser && providerId === "claude" && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir, ...diskOf(opts.disks?.browserGb ?? 0) }) : undefined;
+      // The browser sidecar is a Claude agent's only, and in D102 relaxed mode a Codex agent's too.
+      let browser = opts.browser && providerBrowser(providerId) && browserFor(agentId) ? (mkdirSync(browserDir, { recursive: true, mode: 0o700 }), { ...opts.browser, storageDir: browserDir, ...diskOf(opts.disks?.browserGb ?? 0) }) : undefined;
       // A browser image from another build is refused, but only the browser: the agent starts and answers without it (its
       // own start refuses the image too, so the owner sees the browser as off) until `orcie setup` rebuilds it. On the owner's
       // 0.0.69 an old browser image stopped every agent from answering.
