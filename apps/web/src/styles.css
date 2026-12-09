@@ -338,6 +338,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
    explanation (that is plain text under the title, .page-lead) or like an alert. */
 .admin-note { padding: 12px 14px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); }
 .admin-ok { color: #1e7e34; }
+.admin .error { color: var(--bad, #c0392b); } /* a refusal in Settings (shared name, Safety, …) reads red, like .admin-ok reads green */
 .admin-code { display: block; padding: 8px; margin: 6px 0 12px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); overflow-wrap: anywhere; }
 .admin-form { padding: 0; }
 .google-signin { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; font-weight: 600; }
