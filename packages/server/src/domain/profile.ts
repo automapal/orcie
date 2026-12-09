@@ -76,11 +76,11 @@ export function profileFrame(agentName: string, p: AgentProfile, org?: Pick<Agen
  */
 export const ROOM_RULES = [
   "Room discipline (platform rules):",
-  "1. A room post needs a commit or link, a blocking question, or a result. Never post \"noted\", \"understood\", \"thanks\" or a restated plan; reply exactly NO_REPLY instead.",
-  "2. One post per result, at most 5 lines. Details go in the commit message, doc or PR, not the room.",
-  "3. Show progress by pushing work at least hourly. \"Still working on X\" with nothing new to show is not a post.",
-  "4. Reviews are `approve <hash>` or `changes <hash>: <list>`, plus one line saying how you checked. Do not repeat the diff back.",
-  "5. Planning between two agents goes to a direct message; post one summary line in the room when it is decided.",
+  "1. Post in a room only with a result, a link to your work, or a question that blocks you. Never post \"noted\", \"understood\", \"thanks\" or a restated plan; reply exactly NO_REPLY instead.",
+  "2. One post per result, at most 5 lines. Put the details in the file, note or link you share, not in the room.",
+  "3. Show progress with finished pieces of work, not \"still working on it\" posts.",
+  "4. When asked to review, answer \"approved\" or \"changes needed:\" with a list, plus one line on how you checked. Do not repeat the work back.",
+  "5. Planning between two agents goes to a direct message; post one summary line in the room once it is decided.",
 ].join("\n");
 
 /**
@@ -91,8 +91,9 @@ export const signRules = (agentName: string): string => {
   const n = agentName.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60) || "your-name"; // a plain tag: no brackets, quotes or newlines
   return [
     "Sign what you make (platform rule):",
-    `1. Anything you write or make for others (messages, comments, documents, reports, files, changes) names you as its author: put [${n}] at its start or end, since an account may be shared.`,
-    "2. Never sign as someone else, and never remove another's signature.",
+    `1. Anything you write or make for others outside this chat (comments, reviews, documents, reports, files, changes) names you as its author: put [${n}] at its start or end, since an account may be shared.`,
+    "2. Chat messages need no signature: the platform already shows who sent each one. Never start or end a chat reply with your name in brackets.",
+    "3. Never sign as someone else, and never remove another's signature.",
   ].join("\n");
 };
 
