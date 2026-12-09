@@ -2,7 +2,7 @@ import { reloadInto, type SwitcherProps } from "./sessions";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Api, ApiError, SignedOutError, type AppVersion } from "./api";
+import { Api, ApiError, SignedOutError, type AppVersion, type ProviderSwitchView } from "./api";
 import type { SessionBody } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
@@ -170,6 +170,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const loadAgentsRef = useRef<() => Promise<void>>(async () => undefined);
   // Ids the sidebar already knows, for the stream handler below (HR hires an agent or creates a room: its first event names an unknown id).
   const knownIds = useRef<{ agents: Set<string>; conversations: Set<string> }>({ agents: new Set(), conversations: new Set() });
+  // D100: agents moving to another provider; their agent events (each stage, the landing, a failure) refetch the list.
+  const switchingIds = useRef<Set<string>>(new Set());
   const listsRefreshing = useRef(false);
   const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
@@ -358,6 +360,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
+      else if (ev.type === "agent" && (switchingIds.current.has(ev.agentId) || (ev as { providerSwitch?: unknown }).providerSwitch !== undefined) && !listsRefreshing.current) {
+        listsRefreshing.current = true;
+        void loadAgentsRef.current().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); }).finally(() => { listsRefreshing.current = false; });
+      }
       // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
       // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
       else if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) {
@@ -506,6 +512,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
   knownIds.current = useMemo(() => ({ agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }), [allAgents, conversations]);
+  switchingIds.current = useMemo(() => new Set(allAgents.filter((a) => (a as { providerSwitch?: unknown }).providerSwitch).map((a) => a.id)), [allAgents]);
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
@@ -883,15 +890,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   async function setAutonomy(agentId: string, level: "off" | "supervised") {
     try { await api.setAutonomy(agentId, level); await loadAgents(); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string } | { diskGb: number }) {
+  async function setResources(agentId: string, change: { cpus?: number; memoryMb?: number; model?: string; providerId?: string } | { diskGb: number }) {
     try { const r = await api.setResources(agentId, change); await loadAgents(); return r.warning ? { warning: r.warning } : {}; }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  // P0: only the agent's own provider's models; an agent with no provider set is Claude.
+  // The agent's own provider's models, plus every provider it could move to (D100); an agent with no provider set is Claude.
   const loadResources = async (providerId: string | undefined) => {
     const [host, providers] = await Promise.all([api.resourceHost(), api.modelsByProvider()]);
-    const p = providers.find((x) => x.id === (providerId ?? "claude"));
-    return { host, models: p ? [...p.models] : [], providerName: p?.name };
+    const own = providerId ?? "claude";
+    const p = providers.find((x) => x.id === own);
+    return { host, models: p ? [...p.models] : [], providerName: p?.name, providerId: own, providers };
   };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);
@@ -1008,7 +1016,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
@@ -1054,7 +1062,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
-              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}

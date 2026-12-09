@@ -175,6 +175,18 @@ function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
 export function profileLength(s: string): number { return [...s].length; }
 
 /** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
+/** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
+export interface ProviderSwitchView { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
+export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  if (typeof r["providerId"] !== "string" || !isValidId(r["providerId"])) return undefined;
+  if (typeof r["model"] !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r["model"])) return undefined;
+  if (r["stage"] !== "waiting" && r["stage"] !== "restarting") return undefined;
+  const at = typeof r["startedAt"] === "string" && !Number.isNaN(Date.parse(r["startedAt"])) ? r["startedAt"] : "";
+  return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };
+}
+
 export function normalizeAgent(a: AgentView): AgentView {
   const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -193,6 +205,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
+    providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
   } as AgentView;
 }
 
@@ -1052,17 +1065,23 @@ export class Api {
     return out;
   }
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
-  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number }): Promise<{ agent: AgentView; warning?: string }> {
+  async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
     // The disk size goes on its own (the server refuses it with anything else), one of the sizes it offers.
     if (r.diskGb !== undefined) {
       if (!(DISK_SIZES_GB as readonly number[]).includes(r.diskGb)) throw new Error("invalid disk size");
-      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined) throw new Error("the disk size goes on its own");
+      if (r.cpus !== undefined || r.memoryMb !== undefined || r.model !== undefined || r.providerId !== undefined) throw new Error("the disk size goes on its own");
       body["diskGb"] = r.diskGb;
     }
     if (r.cpus !== undefined) { if (!Number.isInteger(r.cpus) || r.cpus < 1) throw new Error("invalid cpus"); body["cpus"] = r.cpus; }
     if (r.memoryMb !== undefined) { if (!Number.isInteger(r.memoryMb) || r.memoryMb % 1024 !== 0 || r.memoryMb < 1024) throw new Error("invalid memory"); body["memoryMb"] = r.memoryMb; }
     if (r.model !== undefined) { if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r.model)) throw new Error("invalid model"); body["model"] = r.model; }
+    // D100: another provider goes with one of its models, together.
+    if (r.providerId !== undefined) {
+      if (!isValidId(r.providerId)) throw new Error("invalid provider");
+      if (r.model === undefined) throw new Error("a new provider needs a model");
+      body["providerId"] = r.providerId;
+    }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     const res = await this.call<{ agent?: AgentView; warning?: unknown }>("PUT", `/api/agents/${Api.id(agentId)}/resources`, body);
     if (!res?.agent) throw new Error("bad response");

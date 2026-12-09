@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
 import { AgentMenu } from "../src/AgentMenu";
-import { ApiError } from "../src/api";
+import { Api, ApiError, providerSwitchOf } from "../src/api";
 
 const host = { cpus: 8, memoryMb: 16384, cpusMin: 1, cpusMax: 8, memoryMinMb: 1024, memoryMaxMb: 12288, presets: [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium", cpus: 2, memoryMb: 4096 }] };
 const load = async () => ({ host, models: ["sonnet", "opus", "haiku"] });
@@ -53,5 +53,90 @@ describe("Resources and model (R)", () => {
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onResources).toHaveBeenCalledWith("ada", { memoryMb: 3072 }));
     expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Ada now has 1 CPU, 3 GB and sonnet. Web access is on");
+  });
+});
+
+describe("Resources: move to another provider (D100)", () => {
+  const providers = [
+    { id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus"], defaultModel: "sonnet" },
+    { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-5.5", "gpt-5.5-mini"], defaultModel: "gpt-5.5" },
+    { id: "gemini", name: "Gemini", signedIn: false, models: ["g-pro"], defaultModel: "g-pro" },
+  ];
+  const loadAll = async () => ({ host, models: ["sonnet", "opus"], providerName: "Claude", providerId: "claude", providers });
+  it("picks a signed-in provider, offers its models, and saves provider and model together", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<ResourcesDialog name="Ada" current={cur} load={loadAll} onSave={onSave} onClose={() => undefined} />);
+    const pick = await screen.findByTestId("resources-provider-pick") as HTMLSelectElement;
+    expect(screen.queryByTestId("resources-provider")).toBeNull();
+    expect([...pick.options].map((o) => [o.value, o.disabled, o.textContent])).toEqual([["claude", false, "Claude (now)"], ["openai", false, "OpenAI"], ["gemini", true, "Gemini (not signed in)"]]);
+    expect(screen.queryByTestId("resources-provider-move")).toBeNull();
+    fireEvent.change(pick, { target: { value: "openai" } });
+    const model = screen.getByTestId("resources-model") as HTMLSelectElement;
+    expect([...model.options].map((o) => o.value)).toEqual(["gpt-5.5", "gpt-5.5-mini"]);
+    expect(model.value).toBe("gpt-5.5");
+    expect(screen.getByTestId("resources-provider-move")).toHaveTextContent("Saving restarts Ada on OpenAI, once its current reply is done. Memory and work carry over.");
+    fireEvent.change(model, { target: { value: "gpt-5.5-mini" } });
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5-mini" }));
+  });
+  it("going back to its own provider restores its model and changes nothing", async () => {
+    render(<ResourcesDialog name="Ada" current={{ ...cur, model: "opus" }} load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
+    const pick = await screen.findByTestId("resources-provider-pick");
+    fireEvent.change(pick, { target: { value: "openai" } });
+    expect(screen.getByTestId("resources-save")).toBeEnabled();
+    fireEvent.change(pick, { target: { value: "claude" } });
+    expect((screen.getByTestId("resources-model") as HTMLSelectElement).value).toBe("opus");
+    expect(screen.queryByTestId("resources-provider-move")).toBeNull();
+    expect(screen.getByTestId("resources-save")).toBeDisabled();
+  });
+  it("with no other provider signed in, shows no picker, only the provider's name", async () => {
+    const lone = providers.map((p) => p.id === "claude" ? p : { ...p, signedIn: false });
+    render(<ResourcesDialog name="Ada" current={cur} load={async () => ({ ...(await loadAll()), providers: lone })} onSave={async () => undefined} onClose={() => undefined} />);
+    expect(await screen.findByTestId("resources-provider")).toHaveTextContent("AI provider: Claude.");
+    expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
+  });
+  it("the Manage menu says memory and work carry over after a move", async () => {
+    const onResources = vi.fn(async () => ({}));
+    render(<AgentMenu agent={{ id: "ada", name: "Ada", size: cur }} actions={{ onRestart: async () => undefined, onLayoff: async () => ({}), onResources, loadResources: loadAll }} onLaidOff={() => undefined} />);
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    fireEvent.click(screen.getByTestId("menu-resources"));
+    fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(onResources).toHaveBeenCalledWith("ada", { providerId: "openai", model: "gpt-5.5" }));
+    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Ada now has 1 CPU, 2 GB. It moves to gpt-5.5 once its current reply is done, then restarts; memory and work carry over.");
+  });
+  it("the client sends a new provider only with a model, both in one PUT", async () => {
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+    const f = vi.fn(async (url: string, _init?: RequestInit) => url === "/api/session"
+      ? json({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" })
+      : json({ agent: { id: "a_x", name: "Ada" } }));
+    const api = new Api({ fetch: f as unknown as typeof fetch });
+    await api.session();
+    f.mockClear();
+    await expect(api.setResources("a_x", { providerId: "openai" })).rejects.toThrow("needs a model");
+    await expect(api.setResources("a_x", { providerId: "openai", model: "gpt-5.5", diskGb: 20 })).rejects.toThrow("on its own");
+    expect(f).not.toHaveBeenCalled();
+    await api.setResources("a_x", { providerId: "openai", model: "gpt-5.5" });
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/api\/agents\/a_x\/resources$/);
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(String(init.body))).toEqual({ model: "gpt-5.5", providerId: "openai" });
+  });
+  it("while a move runs, shows its stage and offers no second move", async () => {
+    render(<ResourcesDialog name="Ada" current={cur} load={loadAll} switching={{ providerId: "openai", stage: "waiting" }} onSave={async () => undefined} onClose={() => undefined} />);
+    expect(await screen.findByTestId("resources-provider-switching")).toHaveTextContent("Ada is moving to OpenAI: waiting for its current reply to finish. Memory and work carry over.");
+    expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
+    expect(resourcesErrorText(new ApiError(409, "provider_switch_running"))).toMatch(/already moving to another provider/);
+    expect(resourcesErrorText(new ApiError(409, "switch_running"))).toMatch(/already running for this agent/);
+    expect(resourcesErrorText(new ApiError(500, "switch_failed"))).toMatch(/stays on its current one/);
+    expect(resourcesErrorText(new ApiError(400, "provider_via_resources"))).toMatch(/from Resources and model only/);
+  });
+  it("reads providerSwitch from the server, dropping odd values", () => {
+    const ok = { providerId: "openai", model: "gpt-5.5", startedAt: "2026-12-09T02:00:00Z", stage: "restarting" };
+    expect(providerSwitchOf(ok)).toEqual(ok);
+    expect(providerSwitchOf({ ...ok, stage: "done" })).toBeUndefined();
+    expect(providerSwitchOf({ ...ok, providerId: "../x" })).toBeUndefined();
+    expect(providerSwitchOf({ ...ok, model: "a b" })).toBeUndefined();
+    expect(providerSwitchOf("openai")).toBeUndefined();
   });
 });
