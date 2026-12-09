@@ -43,8 +43,10 @@ const MODEL_WORDS: Record<string, string> = { sonnet: "Sonnet: balanced", opus: 
 /** How a model is named in Hire and Resources alike. */
 export const modelLabel = (m: string): string => MODEL_WORDS[m] ?? m;
 
-export function ResourcesDialog({ name, current, load, onSave, onClose, switching }: {
+export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false }: {
   name: string;
+  /** Its web browser is on. Only Claude agents get one (D62: the browser's vault guard is Claude Code hooks), so a move says it's lost. */
+  browser?: boolean;
   /** D100: a move to another provider is running; no second one until it lands. */
   switching?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   current: AgentSize;
@@ -153,6 +155,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               </label>
             ) : null}
             {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them here after the move.</p> : null}
+            {moving && browser && provider !== "claude" ? <p className="res-note" data-testid="resources-provider-browser">On {target?.name ?? provider}, {name} has no web browser. Switching back to Claude brings it back.</p> : null}
             <label className="res-row">
               <span className="res-label">Model</span>
               <select ref={canMove ? undefined : first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
