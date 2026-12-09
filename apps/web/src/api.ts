@@ -1039,6 +1039,16 @@ export class Api {
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
   }
+  /** D105 (lead): the owner's name in rooms shared with other Orcies; "" when unset (the host shows "Owner"). `undefined` when not served. */
+  async sharedName(): Promise<string | undefined> {
+    try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/shared-name"); return typeof v?.name === "string" ? v.name : ""; }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** Owner only, body exactly {name}; "" clears it. Answers the name as stored. 400 `name_too_long` (over 60) or `bad_name`. */
+  async setSharedName(name: string): Promise<string> {
+    const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/shared-name", { name: String(name) });
+    return typeof v?.name === "string" ? v.name : "";
+  }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
     const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
