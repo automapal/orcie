@@ -2,8 +2,7 @@
 // approval, starting with nothing ticked. Email addresses are the owner's own typing or Google text: shown as plain text only.
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ApiError, SignedOutError, type Api } from "./api";
-import type { Invite } from "./contract";
+import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
@@ -15,19 +14,21 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
     if (e.code === "bad_email") return "That email address isn't one we can invite.";
     if (e.code === "bad_grants") return "Those choices weren't accepted. Check them and try again.";
     if (e.code === "invite_used") return "That invite was already used, so there is nothing to revoke.";
+    if (e.code === "invite_not_open") return "That invite has been used or has expired, so it can't be changed.";
     if (e.status === 404) return "That invite no longer exists.";
   }
   return "That didn't work. Try again.";
 }
 
-const WORD: Readonly<Record<Invite["status"], string>> = { open: "Open", used: "Used", expired: "Expired" };
+const WORD: Readonly<Record<InviteRow["status"], string>> = { open: "Open", used: "Used", expired: "Expired" };
 
 export function Invites({ api, rooms, onSignedOut }: {
   api: Api;
   rooms: readonly { id: string; title: string }[];
   onSignedOut: () => void;
 }) {
-  const [invites, setInvites] = useState<readonly Invite[] | undefined>(undefined);
+  const [invites, setInvites] = useState<readonly InviteRow[] | undefined>(undefined);
+  const [editing, setEditing] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [email, setEmail] = useState("");
   const [creating, setCreating] = useState(false);
@@ -47,7 +48,7 @@ export function Invites({ api, rooms, onSignedOut }: {
   async function run(f: () => Promise<unknown>) {
     setBusy(true); setError(undefined);
     try { await f(); await load(); return true; }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(inviteErrorText(e)); if (e instanceof ApiError && e.code === "invite_used") await load(); } return false; }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(inviteErrorText(e)); if (e instanceof ApiError && (e.code === "invite_used" || e.code === "invite_not_open")) { setEditing(undefined); await load(); } } return false; }
     finally { setBusy(false); }
   }
   async function create(ev: FormEvent) {
@@ -82,8 +83,12 @@ export function Invites({ api, rooms, onSignedOut }: {
                 <span className="admin-name" data-testid="invite-email-text">{i.email}</span>
                 <span className="admin-sub"><span data-testid="invite-status">{WORD[i.status]}</span>{i.status === "open" ? ` · expires ${until(i.expiresAt)}` : ""}</span>
               </div>
-              {i.status === "open" ? (
+              {i.status === "open" && editing === i.id && i.grants ? (
+                <EditInvite invite={i} grants={i.grants} rooms={rooms} busy={busy} onCancel={() => setEditing(undefined)}
+                  onSave={async (body) => { if (await run(() => api.editInvite(i.id, body))) setEditing(undefined); }} />
+              ) : i.status === "open" ? (
                 <div className="admin-actions">
+                  {i.grants && confirming !== i.id ? <button type="button" data-testid="invite-edit" disabled={busy} onClick={() => { setError(undefined); setEditing(i.id); }}>Edit…</button> : null}
                   {confirming === i.id
                     ? <span className="admin-confirm"><span>Revoke the invite for {i.email}?</span>
                         <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => { setConfirming(undefined); void run(() => api.deleteInvite(i.id)); }}>Revoke</button>
@@ -96,5 +101,27 @@ export function Invites({ api, rooms, onSignedOut }: {
         </ul>
       )}
     </section>
+  );
+}
+
+/** GAPS 148: change an open invite's choices. The picker starts from what the invite grants now, since saving replaces them whole. */
+function EditInvite({ invite, grants: from, rooms, busy, onCancel, onSave }: {
+  invite: InviteRow;
+  grants: NonNullable<InviteRow["grants"]>;
+  rooms: readonly { id: string; title: string }[];
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (body: ReturnType<ReturnType<typeof useGrants>["body"]>) => Promise<void>;
+}) {
+  const grants = useGrants(from.choice, { choice: from.choice, rooms: from.rooms.filter((r) => rooms.some((c) => c.id === r)) });
+  return (
+    <form className="access-picker" data-testid="invite-edit-form" onSubmit={(e) => { e.preventDefault(); void onSave(grants.body()); }}>
+      <p className="admin-sub">Change what {invite.email} can do once they sign in.</p>
+      <GrantsPicker name={`edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} />
+      <div className="req-options">
+        <button type="submit" className="primary" data-testid="invite-edit-save" disabled={busy}>Save</button>
+        <button type="button" data-testid="invite-edit-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }
