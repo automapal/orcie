@@ -205,7 +205,7 @@ export function createPairing(p: PairingPorts) {
         const nonceB = p.random(NONCE_LEN);
         const rec: Rec = { id: f.inviteId, dir: "in", peer: st, state: "responded", expiresAt: p.now() + INVITE_TTL_MS, commit, myNonce: nonceB };
         recs.set(rec.id, rec);
-        try { await p.send(f.from, "respond", rec.id, { key: b64(p.myKey()), nonce: b64(nonceB) }); } catch (e) { recs.delete(rec.id); throw e; } // rethrown: the caller keeps the frame and tries again, so the invite is not lost
+        try { await p.send(f.from, "respond", rec.id, { key: b64(p.myKey()), nonce: b64(nonceB) }); } catch (e) { recs.delete(rec.id); if (e instanceof PairingError && (e.code === "cloud_unreachable" || e.code === "rate_limited")) throw e; } // busy or down: rethrown, so the caller keeps the frame and tries again; any other answer means the cloud has this invite or has ended it, so the frame is done
         return;
       }
       if (!r || r.peer.name !== f.from) return; // unknown invite, or a frame from someone who is not the other party

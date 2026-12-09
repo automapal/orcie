@@ -30,7 +30,7 @@ export function refusal(status: number, body: unknown, retryAfter = false): Pair
   const e = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
   if (e === "rate_limited") return new PairingError(retryAfter ? "cloud_unreachable" : "rate_limited");
   if (typeof e === "string" && CODES.has(e)) return new PairingError(e as never);
-  if (e === "gone" || e === "not_found") return new PairingError("invite_ended");
+  if (e === "gone" || e === "not_found" || e === "out_of_order" || e === "invite_exists") return new PairingError("invite_ended"); // the cloud already has or has ended this invite
   return new PairingError("cloud_unreachable");
 }
 

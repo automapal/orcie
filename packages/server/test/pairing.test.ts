@@ -118,6 +118,14 @@ describe("D98 pairing state machine", () => {
     expect(get(a, v.id).state).toBe("code"); expect(get(b, v.id).state).toBe("code");
     expect(get(a, v.id).code).toBe(get(b, v.id).code);
   });
+  it("if the cloud already has or has ended the invite (invite_ended on respond), the frame is done: no error, no row", async () => {
+    const { w, a, b } = setup();
+    await a.p.start("beta");
+    const { f } = w.queue.shift()!;
+    w.block = "invite_ended";
+    await expect(b.p.onFrame(f)).resolves.toBeUndefined();
+    expect(b.p.list()).toHaveLength(0);
+  });
   it("a decline is final: Accept after Decline is invite_ended and sends no confirm", async () => {
     const { w, a, b, id } = await toCode();
     expect(await b.p.decline(id)).toBe(true);

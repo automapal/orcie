@@ -78,6 +78,14 @@ describe("D98 PairingStore (two adapters over one mailbox)", () => {
     expect(only(a).state).toBe("code"); expect(only(b).state).toBe("code");
     expect(only(a).code).toBe(only(b).code);
   });
+  it("if B's respond is answered invite_ended (the cloud has it), the frame is acknowledged and nothing is retried", async () => {
+    const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
+    await a.store.start("beta");
+    c.block = "invite_ended";
+    await b.store.tick();
+    expect(c.box("beta")).toHaveLength(0);
+    expect(b.store.list()).toHaveLength(0);
+  });
   it("an incoming invite whose name check hits a 429 is kept in the mailbox and taken on the next tick (not ended)", async () => {
     const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
     await a.store.start("beta");

@@ -72,6 +72,10 @@ describe("D98 invite mailbox client", () => {
     await expect(p).rejects.toMatchObject({ code: "cloud_unreachable" });
     expect(given).toBe(ac.signal);
   });
+  it("409 out_of_order and invite_exists mean the cloud already has the frame or invite: invite_ended, not a retry", async () => {
+    expect(refusal(409, { error: "out_of_order" }).code).toBe("invite_ended");
+    expect(refusal(409, { error: "invite_exists" }).code).toBe("invite_ended");
+  });
   it("anything unknown, or a dead connection, is cloud_unreachable", async () => {
     expect(refusal(500, { error: "internal" }).code).toBe("cloud_unreachable");
     expect(refusal(401, { error: "auth" }).code).toBe("cloud_unreachable");
