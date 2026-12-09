@@ -8,7 +8,7 @@ import type { InviteReceiverState, InviteRow, InviteSenderState, PairingRecord }
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
-type Row = { id: string; direction: string; peer_name: string; state: string; code: string | null; expires_at: string | null; created_at: string; updated_at: string };
+type Row = { id: string; direction: string; peer_name: string; state: string; expires_at: string | null; created_at: string; updated_at: string };
 
 const OUT_STATES: readonly InviteSenderState[] = ["waiting", "code", "paired", "not_accepted", "failed", "cancelled"];
 const IN_STATES: readonly InviteReceiverState[] = ["code", "confirming", "paired", "failed", "declined"];
@@ -23,13 +23,13 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): SqliteP
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS pairing_invites (workspace_id TEXT NOT NULL, id TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('out','in')),
-      peer_name TEXT NOT NULL, state TEXT NOT NULL, code TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
+      peer_name TEXT NOT NULL, state TEXT NOT NULL, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
     CREATE TABLE IF NOT EXISTS pairing_pins (workspace_id TEXT NOT NULL, peer_name TEXT NOT NULL, fingerprint TEXT NOT NULL, pinned_at TEXT NOT NULL, PRIMARY KEY (workspace_id, peer_name));
   `);
   const q = (sql: string) => db.prepare(sql);
   const view = (r: Row): InviteRow => ({
     id: r.id, direction: r.direction as InviteRow["direction"], peerName: r.peer_name, state: r.state as InviteRow["state"],
-    ...(r.code ? { code: r.code } : {}), ...(r.expires_at ? { expiresAt: r.expires_at } : {}), createdAt: r.created_at, updatedAt: r.updated_at,
+    ...(r.expires_at ? { expiresAt: r.expires_at } : {}), createdAt: r.created_at, updatedAt: r.updated_at,
   });
   const pinnedFp = (peer: string) => (q("SELECT fingerprint FROM pairing_pins WHERE workspace_id=? AND peer_name=?").get(workspaceId, peer) as { fingerprint: string } | undefined)?.fingerprint;
   const insertPin = (peer: string, fp: string, at: Date) =>
@@ -40,9 +40,10 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): SqliteP
   };
   return {
     put(row) {
+      if ("code" in row) throw new Error("pairing: a code is live state only and never reaches disk");
       if (!allowed(row.direction, row.state)) throw new Error(`pairing: no state ${row.state} for direction ${row.direction}`);
-      q(`INSERT OR REPLACE INTO pairing_invites (workspace_id, id, direction, peer_name, state, code, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)`)
-        .run(workspaceId, row.id, row.direction, row.peerName, row.state, row.code ?? null, row.expiresAt ?? null, row.createdAt, row.updatedAt);
+      q(`INSERT OR REPLACE INTO pairing_invites (workspace_id, id, direction, peer_name, state, expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)`)
+        .run(workspaceId, row.id, row.direction, row.peerName, row.state, row.expiresAt ?? null, row.createdAt, row.updatedAt);
     },
     get(id) {
       const r = q("SELECT * FROM pairing_invites WHERE workspace_id=? AND id=?").get(workspaceId, id) as Row | undefined;
@@ -56,7 +57,7 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): SqliteP
       if (dir === undefined) return false;
       if (!allowed(dir, to)) throw new Error(`pairing: no state ${to} for direction ${dir}`);
       const sets = ["state=?", "updated_at=?"]; const args: Array<string | null> = [to, at.toISOString()];
-      if (patch && "code" in patch) { sets.push("code=?"); args.push(patch.code ?? null); }
+      if (patch && "code" in patch) throw new Error("pairing: a code is live state only and never reaches disk");
       if (patch && "expiresAt" in patch) { sets.push("expires_at=?"); args.push(patch.expiresAt ?? null); }
       const r = q(`UPDATE pairing_invites SET ${sets.join(", ")} WHERE workspace_id=? AND id=? AND state=?`).run(...args, workspaceId, id, from);
       return Number(r.changes) === 1;
