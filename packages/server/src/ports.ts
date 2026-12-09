@@ -302,6 +302,8 @@ export interface AiProvider {
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; /** D63: up to 4 images of this turn's messages, base64. */ images?: ReadonlyArray<{ id: string; contentType: string; data: string }>; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean; decide?: DecideTool;
     /** C3/C4: a restricted turn runs with no tools but the one named in `onToolCall`'s allow-list, a fresh session, no web, browser or images. A provider that cannot do this refuses the turn (RESTRICTED_UNSUPPORTED); it never falls back to a normal turn. */
     restricted?: boolean;
+    /** D102: relaxed mode is on for this turn; a container provider tells the agent, whose runner may widen its tool rule by it. */
+    relaxed?: boolean;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */

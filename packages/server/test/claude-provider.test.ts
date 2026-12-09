@@ -173,6 +173,11 @@ describe("claude provider", () => {
     expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false, browser: false, serverDecides: true });
   });
+  it("D102: tells the agent a relaxed turn (its Codex runner widens its rule by it)", async () => {
+    const { provider, calls } = await setup(() => ndjson({ type: "session", id: "s-1" }));
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", relaxed: true }));
+    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ relaxed: true });
+  });
   it("handles lines split across chunks", async () => {
     const enc = new TextEncoder(); const line = JSON.stringify({ type: "text", text: "split" }) + "\n" + JSON.stringify({ type: "session", id: "s-2" }) + "\n";
     const body = new ReadableStream({ start(c) { c.enqueue(enc.encode(line.slice(0, 10))); c.enqueue(enc.encode(line.slice(10))); c.close(); } });
