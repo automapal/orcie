@@ -315,7 +315,8 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       {note ? <p className="admin-ok" role="status" data-testid="pair-note">{note}</p> : null}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
       {/* D98/D101: invite by cloud name first; the code and fingerprint pairing below stays as the option without the cloud. */}
-      {panel.kind === "none" && invites ? <InviteSection api={api} publicAddress={api.publicAddress} changes={invitesChanges} onPaired={reload} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
+      {panel.kind === "none" && invites ? <InviteSection api={api} publicAddress={api.publicAddress} changes={invitesChanges} onPaired={reload}
+        liveRelayNames={peers.map((p) => parseRelayAddress(p.address)).filter((n): n is string => n !== undefined)} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
       {panel.kind === "none" ? (
         <div className="pair-start">
           <label className="pair-label">Label for the code (optional)

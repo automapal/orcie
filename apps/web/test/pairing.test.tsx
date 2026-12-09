@@ -177,6 +177,19 @@ describe("pairing section", () => {
     expect(screen.queryByTestId("pair-create")).toBeNull();
     expect(api.peers).not.toHaveBeenCalled();
   });
+  it("a paired invite reads as linked only while its relay peer is there and not cut (QA on 0b58d6ec)", async () => {
+    for (const [state, shown] of [["active", true], ["cut", false]] as const) {
+      const { api } = await apiWith((u) => u === "/api/peers/invites"
+        ? json({ invites: [{ id: "inv_1", direction: "in", name: "d101-alpha", state: "paired" }] })
+        : json({ peers: [peer({ id: "peer_r", name: "Alpha", state, address: "relay:d101-alpha", via: "tunnel" })], codes: [] }));
+      const { unmount } = render(<PairingSection api={api} onSignedOut={vi.fn()} pollMs={0} invites />);
+      expect(await screen.findByTestId("invite-name")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryAllByTestId(state === "cut" ? "pair-empty" : "pair-list")).toHaveLength(1));
+      if (shown) expect(await screen.findByTestId("invite-linked")).toHaveTextContent("d101-alpha: linked with this Orcie.");
+      else expect(screen.queryByTestId("invite-linked")).toBeNull();
+      unmount();
+    }
+  });
   it("counts 404 (refused on this address) and 501 as unavailable, and 200 as available", async () => {
     for (const [status, ok] of [[404, false], [501, false], [200, true]] as const) {
       const api = new Api({ fetch: vi.fn(async () => new Response("{}", { status })) as unknown as typeof fetch });
