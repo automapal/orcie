@@ -20,6 +20,11 @@ export interface InviteStore {
   /** A used invite is kept: its row records which Google account took it, and deleting it would not take the access away. */
   delete(id: string): "deleted" | "used" | "missing";
   /**
+   * Replaces the grants of an open invite as a whole; email, id and expiry stay. One guarded statement, the same guard as `consume`
+   * (unused and unexpired), so an edit racing a first sign-in either lands before the sign-in takes the invite or is refused.
+   */
+  update(id: string, grants: InviteGrants, now: Date): "updated" | "used" | "expired" | "missing";
+  /**
    * The first sign-in of a verified email: returns the grants once and marks the invite used, bound to `sub`. Undefined when the
    * email has no open invite (none, used, expired or deleted). The email match is case-insensitive.
    */
@@ -57,6 +62,12 @@ export function openSqliteInvites(dataDir: string, workspaceId: string): InviteS
     delete(id) {
       if (Number(q("DELETE FROM invites WHERE workspace_id=? AND id=? AND used_at IS NULL").run(workspaceId, id).changes) > 0) return "deleted";
       return q("SELECT 1 AS x FROM invites WHERE workspace_id=? AND id=?").get(workspaceId, id) ? "used" : "missing";
+    },
+    update(id, grants, now) {
+      const r = q("UPDATE invites SET grants=? WHERE workspace_id=? AND id=? AND used_at IS NULL AND expires_at>?").run(JSON.stringify(grants), workspaceId, id, now.toISOString());
+      if (Number(r.changes) === 1) return "updated";
+      const row = q("SELECT used_at FROM invites WHERE workspace_id=? AND id=?").get(workspaceId, id) as { used_at: string | null } | undefined;
+      return !row ? "missing" : row.used_at ? "used" : "expired";
     },
     consume(verifiedEmail, sub, now) {
       // One statement matches the open invite and marks it used, so two sign-ins racing for it can't both take it. `create` allows

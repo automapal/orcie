@@ -136,7 +136,7 @@ describe("members sign in with Google alone (D83)", () => {
   it("a Google-only member session never reaches an owner route: only the granted conversation routes answer", async () => {
     const { session } = await world();
     const a = await session();
-    for (const [m, p] of [["GET", "/api/vault"], ["GET", "/api/people"], ["GET", "/api/people/requests"], ["GET", "/api/invites"], ["POST", "/api/invites"], ["GET", "/api/agents"], ["GET", "/api/audit"], ["GET", "/api/requests"], ["GET", "/api/sessions"], ["POST", "/api/rooms"]] as const) {
+    for (const [m, p] of [["GET", "/api/vault"], ["GET", "/api/people"], ["GET", "/api/people/requests"], ["GET", "/api/invites"], ["POST", "/api/invites"], ["PUT", "/api/invites/x"], ["GET", "/api/agents"], ["GET", "/api/audit"], ["GET", "/api/requests"], ["GET", "/api/sessions"], ["POST", "/api/rooms"]] as const) {
       const r = await pub(m, p, mutate(a), m === "POST" ? "{}" : undefined);
       expect([m, p, r.status]).toEqual([m, p, 404]);
     }
