@@ -27,6 +27,8 @@ describe("room frames (C4)", () => {
     expect(parseRoomFrame({ ...good["room.post"], text: "x\u202e" })).toBeUndefined();
     for (const result of ["room_post_rate", "not_shared"]) expect(parseRoomFrame({ ...good["room.post_result"], result })).toMatchObject({ result });
     expect(parseRoomFrame({ ...good["room.post_result"], result: "delivered" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.post"], name: "Dana Lee" })).toMatchObject({ name: "Dana Lee" });
+    for (const name of ["", " Dana", "D\u200bana", "x".repeat(61)]) expect(parseRoomFrame({ ...good["room.post"], name }), JSON.stringify(name)).toBeUndefined();
     expect(isRoomFrameType("room.msg")).toBe(true);
     expect(isRoomFrameType("ping")).toBe(false);
   });

@@ -2568,7 +2568,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             let stored: ReturnType<typeof store.append> | undefined;
             // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
             const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
-            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId);
+            // D105: the owner's display name goes with the post (the host cleans it again and keeps the org label beside it).
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, me.displayName);
             if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
             mirrorPostsSent.add(dupKey);
             if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
@@ -4012,7 +4013,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
       // Each post id is stored once per pairing (the store's client-id dedupe): a retry of a post already stored is answered accepted
       // and wakes nobody again (GAPS, QA on d940954c).
-      const base = { conversationId: r.roomId, senderId: "remote", senderName: "Owner", senderRole: "member" as const,
+      // The guest owner's own display name (cleaned again here; "system", "you" and the like are marked "(peer)"); none, or "Owner"
+      // itself, is "Owner". The org label is shown beside it either way.
+      const given = r.name !== undefined ? cleanPeerName(r.name).slice(0, 60).trim() : "";
+      const shownName = !given || given.toLowerCase() === "owner (peer)" ? "Owner" : given;
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: shownName, senderRole: "member" as const,
         senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true, clientMessageId: `room.post:${r.peerId}:${r.postId}` };
       appendingFromPeer = r.peerId;
       let res: ReturnType<typeof store.append>;
