@@ -1449,3 +1449,6 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-card .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .invite-code { font-size: 1.8em; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .invite-card button, .invite-form button { min-height: 44px; } }
+/* GAPS 148: the invite edit form takes the whole row under the name and buttons. */
+.invites .admin-row > .access-picker { flex: 1 1 100%; }
+@media (max-width: 700px) { .invites .admin-actions button { min-height: 44px; } }

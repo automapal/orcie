@@ -69,4 +69,25 @@ describe("Invites (D78)", () => {
     expect(await screen.findByTestId("invite-error")).toHaveTextContent("Invites aren't available here");
     expect(screen.getByTestId("invites")).toBeInTheDocument();
   });
+  it("Edit opens the picker preloaded with the invite's grants and PUTs them whole, keeping agents", async () => {
+    const editInvite = vi.fn(async () => inv("aa11aa11aa11aa11", "open"));
+    const grants = { role: "member", canSend: true, rooms: ["room1", "gone"], agents: ["ag1"] };
+    mount({ invites: vi.fn(async () => [inv("aa11aa11aa11aa11", "open", { grants }), inv("bb22bb22bb22bb22", "used", { grants })]), editInvite });
+    const rows = await screen.findAllByTestId("invite-row");
+    expect(within(rows[1]!).queryByTestId("invite-edit")).toBeNull();
+    fireEvent.click(within(rows[0]!).getByTestId("invite-edit"));
+    expect(screen.getByTestId("access-role-member")).toBeChecked();
+    expect(screen.getByTestId("access-room")).toBeChecked();
+    fireEvent.click(screen.getByTestId("access-role-viewer"));
+    fireEvent.click(screen.getByTestId("invite-edit-save"));
+    await waitFor(() => expect(editInvite).toHaveBeenCalledWith("aa11aa11aa11aa11", { role: "member", rooms: ["room1"], agents: ["ag1"] }));
+    await waitFor(() => expect(screen.queryByTestId("invite-edit-form")).toBeNull());
+  });
+  it("an invite that stopped being open says so and reloads", async () => {
+    const invites = vi.fn(async () => [inv("aa11aa11aa11aa11", "open", { grants: { role: "viewer", canSend: false, rooms: [], agents: [] } })]);
+    mount({ invites, editInvite: vi.fn(async () => { throw apiErr(409, "invite_not_open"); }) });
+    fireEvent.click(await screen.findByTestId("invite-edit"));
+    fireEvent.click(screen.getByTestId("invite-edit-save"));
+    expect(await screen.findByTestId("invite-error")).toHaveTextContent("used or has expired");
+  });
 });
