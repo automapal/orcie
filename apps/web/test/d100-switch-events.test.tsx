@@ -38,4 +38,29 @@ describe("D100 switch events", () => {
     await act(async () => { FakeES.last!.emit({ id: 2, type: "agent", agentId: "a1", status: "stopped" }); });
     await waitFor(() => expect(agents.mock.calls.length).toBe(before + 1));
   });
+  it("an event that comes in while a refresh runs (the final one, right after the DM line) gets one more refresh, not dropped", async () => {
+    let release: () => void = () => undefined;
+    let n = 0;
+    const agents = vi.fn(async () => {
+      n++;
+      if (n === 2) await new Promise<void>((r) => { release = r; }); // the first switch refresh hangs until released
+      return [agent("a1", n < 3 ? moving : {}), agent("a2")];
+    });
+    const a = {
+      session: vi.fn(async () => ({ personId: "o", displayName: "Owner", role: "owner", status: "approved", canSend: true, secondFactorPassed: true, csrfToken: "t" })),
+      conversations: vi.fn(async () => []), messages: vi.fn(async () => []), agents, people: vi.fn(async () => []),
+      authMethods: vi.fn(async () => ({ google: false })), peers: vi.fn(async () => ({ peers: [], codes: [] })), providers: vi.fn(async () => []), version: vi.fn(async () => ({ version: "dev" })),
+      csrfToken: () => "t",
+    } as unknown as Api;
+    FakeES.last = undefined;
+    render(<App api={a} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
+    await waitFor(() => expect(agents).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(FakeES.last).toBeDefined());
+    await act(async () => { FakeES.last!.emit({ id: 1, type: "agent", agentId: "a1", status: "stopped" }); });
+    await waitFor(() => expect(agents).toHaveBeenCalledTimes(2));
+    await act(async () => { FakeES.last!.emit({ id: 2, type: "agent", agentId: "a1", status: "idle" }); });
+    expect(agents).toHaveBeenCalledTimes(2);
+    await act(async () => { release(); });
+    await waitFor(() => expect(agents).toHaveBeenCalledTimes(3));
+  });
 });

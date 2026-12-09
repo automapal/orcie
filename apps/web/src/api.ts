@@ -181,7 +181,7 @@ export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
   if (!v || typeof v !== "object") return undefined;
   const r = v as Record<string, unknown>;
   if (typeof r["providerId"] !== "string" || !isValidId(r["providerId"])) return undefined;
-  if (typeof r["model"] !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r["model"])) return undefined;
+  if (typeof r["model"] !== "string" || !MODEL_NAME.test(r["model"])) return undefined;
   if (r["stage"] !== "waiting" && r["stage"] !== "restarting") return undefined;
   const at = typeof r["startedAt"] === "string" && !Number.isNaN(Date.parse(r["startedAt"])) ? r["startedAt"] : "";
   return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };

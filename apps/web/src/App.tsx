@@ -173,6 +173,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // D100: agents moving to another provider; their agent events (each stage, the landing, a failure) refetch the list.
   const switchingIds = useRef<Set<string>>(new Set());
   const listsRefreshing = useRef(false);
+  // D100: the agent list's own refresh for switch events. An event that comes in while one runs (the final event right after
+  // the DM line, QA on 00f2b0ed) is never dropped: it marks the list stale, and one more refresh runs when this one ends.
+  const switchRefresh = useRef<{ running: boolean; again: boolean }>({ running: false, again: false });
   const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
   const [newMarker, setNewMarker] = useState<{ id: string; unread: number; lastSeq: number } | undefined>(undefined);
@@ -360,9 +363,17 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
-      else if (ev.type === "agent" && (switchingIds.current.has(ev.agentId) || (ev as { providerSwitch?: unknown }).providerSwitch !== undefined) && !listsRefreshing.current) {
-        listsRefreshing.current = true;
-        void loadAgentsRef.current().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); }).finally(() => { listsRefreshing.current = false; });
+      else if (ev.type === "agent" && (switchingIds.current.has(ev.agentId) || (ev as { providerSwitch?: unknown }).providerSwitch !== undefined)) {
+        const r = switchRefresh.current;
+        if (r.running) r.again = true;
+        else {
+          const run = (): void => {
+            r.running = true; r.again = false;
+            void loadAgentsRef.current().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
+              .finally(() => { r.running = false; if (r.again) run(); });
+          };
+          run();
+        }
       }
       // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
       // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
