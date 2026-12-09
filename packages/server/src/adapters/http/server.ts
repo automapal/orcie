@@ -26,7 +26,7 @@ import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
-import { openSqliteInvites } from "../sqlite-invites.js";
+import { openSqliteInvites, type InviteGrants } from "../sqlite-invites.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
@@ -797,6 +797,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
    * D94: the one place every sensitive action reports to. Always an audit row; and a Needs-you notice when the session it comes
    * from was made in the last 24 hours on a device that had never signed in before (lead's rule, never by IP address).
    */
+  // Grants of an invite from a request body (create and edit): role member|viewer (default viewer), canSend, existing rooms, known agents.
+  const inviteGrants = (b: Record<string, unknown>): InviteGrants | undefined => {
+    const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
+    const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
+    if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return undefined;
+    if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return undefined;
+    return { role, canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds };
+  };
   const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean; publicId?: string }, action: SensitiveAction, what: { roomId?: string; person?: string; name?: string } = {}) => {
     const unusual = unusualDevice(s, clock.now().getTime());
     const room = what.roomId !== undefined ? noticeName(roomTitle(what.roomId)) : undefined;
@@ -1523,7 +1531,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           }
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search"))
+          // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
@@ -1990,18 +1999,31 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const email = typeof b["email"] === "string" ? b["email"].trim() : "";
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
-          const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
-          const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
-          if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return send(res, 400, { error: "bad_request", code: "bad_grants" });
-          if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const grants = inviteGrants(b);
+          if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const owner = people.get(OWNER_ID);
           if (owner && owner.email.toLowerCase() === email.toLowerCase()) return send(res, 400, { error: "bad_request", code: "bad_email" });
-          const made = invites.create(email, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds }, clock.now());
+          const made = invites.create(email, grants, clock.now());
           if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
-          audit.record({ kind: "invite.created", detail: `${made.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
+          audit.record({ kind: "invite.created", detail: `${made.id}: role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)` }, clock.now());
           recordSensitive(session!, "invite_created");
           const { grants: _g, ...pub } = made;
           return send(res, 201, pub);
+        }
+        // GAPS 148: replaces the grants of an open invite as a whole. Body: {role?, canSend?, rooms?, agents?} as on create, no email.
+        case "PUT /api/invites/:id": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const grants = inviteGrants(b);
+          if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          const done = invites.update(id!, grants, clock.now());
+          if (done === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (done !== "updated") return send(res, 409, { error: "this invite can no longer be edited", code: "invite_not_open" });
+          audit.record({ kind: "invite.edited", detail: `${id}: role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)` }, clock.now());
+          const mine = invites.list(clock.now()).find((i) => i.id === id);
+          const { grants: _g, ...pub } = mine!;
+          return send(res, 200, pub);
         }
         case "DELETE /api/invites/:id": {
           req.resume();

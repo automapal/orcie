@@ -21,6 +21,12 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     CREATE TABLE IF NOT EXISTS agent_notes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS agent_cursors (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, looked_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
+  // Counts how many of the (lowercase) keywords a text contains, as a plain substring test: `%` and `_` in a keyword are
+  // literal and need no escaping, and Unicode case folds the way JS does (SQLite's own lower() and LIKE fold ASCII only).
+  db.function("orcie_hits", { deterministic: true }, (text, wordsJson) => {
+    const l = String(text).toLowerCase();
+    return (JSON.parse(String(wordsJson)) as string[]).reduce((n, w) => n + (l.includes(w) ? 1 : 0), 0);
+  });
   const q = (sql: string) => db.prepare(sql);
   const msg = (r: Row): JournalMessage => ({ conversationId: r.conversation_id, conversationTitle: r.title, seq: r.seq, senderName: r.sender_name, text: r.text, createdAt: r.created_at, ...(r.mine === 1 ? { mine: true } : {}) });
   const agentExists = (id: string) => q("SELECT 1 AS x FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, id) !== undefined;
@@ -56,8 +62,11 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       if (words.length === 0 || ids.length === 0) return { notes: [], messages: [] };
       const hits = (s: string) => { const l = s.toLowerCase(); return words.filter((w) => l.includes(w)).length; };
       const notes = this.notes(agentId).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
-      const rows = q(`${SELECT} WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}) ORDER BY m.created_at DESC LIMIT 2000`).all(workspaceId, ...ids) as Row[];
-      const messages = rows.map((r) => ({ r, n: hits(r.text) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || (a.r.created_at < b.r.created_at ? 1 : -1)).slice(0, limit).map((x) => msg(x.r));
+      // The whole history, matched and ranked in SQL: most keywords first, then newest. Ties on time fall back to the newest row.
+      const rows = q(`SELECT * FROM (${SELECT.replace("m.created_at FROM", "m.created_at, orcie_hits(m.text, ?) AS hits FROM")}
+        WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}))
+        WHERE hits > 0 ORDER BY hits DESC, created_at DESC, conversation_id, seq DESC LIMIT ?`).all(JSON.stringify(words), workspaceId, ...ids, Math.max(0, Math.floor(limit))) as Row[];
+      const messages = rows.map(msg);
       return { notes, messages };
     },
     readRoom(agentId, conversationId, limit) {

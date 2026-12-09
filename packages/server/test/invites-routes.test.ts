@@ -2,12 +2,14 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerSession } from "./browser-auth.js";
 import { openSqliteInvites } from "../src/adapters/sqlite-invites.js";
 import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 let dir = "", keyDir = "", srv: RunningServer | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-invr-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-invrk-")); });
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
@@ -102,5 +104,67 @@ describe("invite routes (D78 part (c))", () => {
     expect(entries).toHaveLength(1);
     expect(JSON.stringify(entries)).not.toContain("secret.person");
     expect(((await (await call("GET", "/api/audit?kind=invite.deleted")).json()) as any).entries).toHaveLength(1);
+  });
+  it("PUT replaces an open invite's grants whole; consume applies them; email, id and expiry stay", async () => {
+    const { call } = await owner();
+    const room = (await (await call("POST", "/api/rooms", { title: "R" })).json()) as any;
+    const inv = (await (await call("POST", "/api/invites", { email: "ed@x.org", role: "member", canSend: true, rooms: room.id ? [room.id] : [] })).json()) as any;
+    const r = await call("PUT", `/api/invites/${inv.id}`, { role: "viewer" });
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as any;
+    expect(body).toMatchObject({ id: inv.id, email: "ed@x.org", status: "open", expiresAt: inv.expiresAt });
+    expect(Object.keys(body).sort()).toEqual(["createdAt", "email", "expiresAt", "id", "status"]);
+    const st = openSqliteInvites(dir, "default");
+    expect(st.consume("ed@x.org", "sub-1", new Date())).toEqual({ role: "viewer", canSend: false, rooms: [], agents: [] }); // replaced, not merged
+    st.close();
+  });
+  it("PUT on a used invite is 409 invite_not_open, an unknown id 404, and the grants stay", async () => {
+    const { call } = await owner();
+    const inv = (await (await call("POST", "/api/invites", { email: "u@x.org" })).json()) as any;
+    const st = openSqliteInvites(dir, "default");
+    expect(st.consume("u@x.org", "sub-1", new Date())).toBeDefined();
+    st.close();
+    const r = await call("PUT", `/api/invites/${inv.id}`, { role: "member", canSend: true });
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as any).code).toBe("invite_not_open");
+    expect((await call("PUT", "/api/invites/no-such-id", { role: "viewer" })).status).toBe(404);
+    const list = ((await (await call("GET", "/api/invites")).json()) as any).invites;
+    expect(list[0].status).toBe("used");
+  });
+  it("PUT on a revoked invite is 404 (the row is gone) and on an expired one 409", async () => {
+    const { call } = await owner();
+    const gone = (await (await call("POST", "/api/invites", { email: "g@x.org" })).json()) as any;
+    await call("DELETE", `/api/invites/${gone.id}`);
+    expect((await call("PUT", `/api/invites/${gone.id}`, { role: "viewer" })).status).toBe(404);
+    const old = (await (await call("POST", "/api/invites", { email: "o@x.org" })).json()) as any;
+    const db = new DatabaseSync(join(dir, "orcie.db")); // the session would lapse before 14 days do, so the expiry is set in the row
+    db.prepare("UPDATE invites SET expires_at=? WHERE id=?").run(new Date(Date.now() - 1000).toISOString(), old.id);
+    db.close();
+    const r = await call("PUT", `/api/invites/${old.id}`, { role: "viewer" });
+    expect([r.status, ((await r.json()) as any).code]).toEqual([409, "invite_not_open"]);
+  });
+  it("PUT checks the grants like create: bad role, unknown keys (email included), missing rooms and agents, bad canSend", async () => {
+    const { call } = await owner();
+    const inv = (await (await call("POST", "/api/invites", { email: "b@x.org" })).json()) as any;
+    for (const bad of [{ role: "owner" }, { email: "c@x.org" }, { extra: 1 }, { rooms: ["no-such-room"] }, { agents: ["no-such-agent"] }, { canSend: "yes" }, [], "x"]) {
+      const r = await call("PUT", `/api/invites/${inv.id}`, bad);
+      expect([JSON.stringify(bad), r.status, ((await r.json()) as any).code]).toEqual([JSON.stringify(bad), 400, "bad_grants"]);
+    }
+  });
+  it("PUT needs the CSRF token and a session", async () => {
+    const { call } = await owner();
+    const inv = (await (await call("POST", "/api/invites", { email: "c@x.org" })).json()) as any;
+    expect((await call("PUT", `/api/invites/${inv.id}`, { role: "member" }, false)).status).toBe(403);
+    const anon = await fetch(`${srv!.url}/api/invites/${inv.id}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "member" }) });
+    expect([401, 403]).toContain(anon.status);
+  });
+  it("audits an edit with the invite id and no email or grants' contents", async () => {
+    const { call } = await owner();
+    const inv = (await (await call("POST", "/api/invites", { email: "secret.person@x.org" })).json()) as any;
+    await call("PUT", `/api/invites/${inv.id}`, { role: "member" });
+    const entries = ((await (await call("GET", "/api/audit?kind=invite.edited")).json()) as any).entries as Array<{ detail: string }>;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]!.detail).toContain(inv.id);
+    expect(JSON.stringify(entries)).not.toContain("secret.person");
   });
 });
