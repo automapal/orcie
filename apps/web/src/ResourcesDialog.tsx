@@ -99,6 +99,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const canMove = !switching && providers.some((p) => p.id !== ownProvider && p.signedIn);
   const moving = canMove && provider !== undefined && provider !== ownProvider;
   const target = providers.find((p) => p.id === provider);
+  // Only Claude agents get a browser (D62); its disk stays off Claude, so the line says what it's kept for (commander on 8b6fa028).
+  const offClaude = ownProvider !== undefined && (moving ? provider : ownProvider) !== "claude";
   const shownModels: readonly string[] = moving ? (target?.models ?? []) : models;
   // The server takes a switch as exactly {providerId, model}, on its own; CPU and memory wait for another Save.
   const change: SizeChange = moving
@@ -214,7 +216,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                   onClick={() => { setDisk(gb); setDiskError(undefined); }}>{gb} GB{gb === current.diskGb ? " (now)" : ""}</button>
               ))}
             </div>
-            {current.browserDiskGb !== undefined ? <p className="res-note" data-testid="resources-browser-disk">Its browser keeps its own {current.browserDiskGb} GB disk.</p> : null}
+            {current.browserDiskGb !== undefined ? <p className="res-note" data-testid="resources-browser-disk">Its browser keeps its own {current.browserDiskGb} GB disk{offClaude ? ", ready for when it's back on Claude" : ""}.</p> : null}
             {shrinking ? <p className="res-note" data-testid="resources-disk-shrink">A smaller disk restarts {name}'s container, which takes 10 to 30 seconds. {name} must be idle; its files stay.</p> : null}
             {diskError ? <p className="error" role="alert" data-testid="resources-disk-error">{diskError}</p> : null}
             <button type="button" data-testid="resources-disk-save" disabled={anyBusy || disk === current.diskGb} onClick={() => void saveDisk()}>
