@@ -31,7 +31,7 @@ beforeEach(() => {
     audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
     isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
     host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
-    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
   });
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });

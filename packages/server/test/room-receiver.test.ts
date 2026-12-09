@@ -247,3 +247,50 @@ describe("C4 receiver: a cut pairing", () => {
     expect(replies).toEqual([]);
   });
 });
+
+describe("D105: room.post, the guest owner's own post", () => {
+  const post = (peerId: string, roomId: string, text = "from Beta's owner", postId = "p1") => ({ peerId, frame: frame("room.post", { roomId, postId, text }) });
+  let posts: any[] = []; let answers: any[] = []; let stores = true;
+  const bootP = () => { posts = []; answers = []; stores = true; return boot({ answer: (peerId, r) => { answers.push({ peerId, ...r }); }, hooks: { reply: (r) => { replies.push(r); }, post: (p) => { posts.push(p); return stores; } } }); };
+  it("reaches the hook only from an Orcie the room is shared with, with the org from the pairing record (never the frame); every parsed post is answered", async () => {
+    const r = bootP(); share("r1", "pA");
+    await r.handlers["room.post"](post("pA", "r1", "hello host", "p1"));
+    expect(posts).toEqual([{ peerId: "pA", org: "Alpha Org", roomId: "r1", text: "hello host" }]);
+    await r.handlers["room.post"](post("pB", "r1", "x", "p2"));                 // not shared with B
+    await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "p3", text: "x", sender: { org: "Beta Org", displayName: "Boss", kind: "person" } }) });
+    stores = false;
+    await r.handlers["room.post"](post("pA", "r1", "x", "p4"));                 // the hook couldn't store it
+    peers["pA"] = { state: "cut", name: "Alpha Org" };
+    await r.handlers["room.post"](post("pA", "r1", "x", "p5"));
+    expect(posts).toHaveLength(2);
+    expect(refusals()).toEqual(["pairing pB: room.post refused: not_shared", "pairing pA: room.post refused: bad_frame", "pairing pA: room.post refused: pairing_not_active"]);
+    // A bad frame or a pairing not active gets no answer (the guest times out); everything else does, on the pairing it came on.
+    expect(answers).toEqual([
+      { peerId: "pA", roomId: "r1", postId: "p1", result: "accepted" },
+      { peerId: "pB", roomId: "r1", postId: "p2", result: "not_shared" },
+      { peerId: "pA", roomId: "r1", postId: "p4", result: "not_shared" },
+    ]);
+  });
+  it("20 a minute per peer, a bucket of its own: replies don't use it up; the 21st is refused and answered room_post_rate; the minute starts fresh", async () => {
+    const r = bootP(); share("r1", "pA"); join_("r1", "pA", "ag1");
+    for (let i = 0; i < 20; i++) await r.handlers["room.reply"](reply("pA", "r1", "ag1"));
+    for (let i = 0; i < 20; i++) await r.handlers["room.post"](post("pA", "r1"));
+    expect(posts).toHaveLength(20);
+    expect(refusals()).toEqual([]);
+    await r.handlers["room.post"](post("pA", "r1", "x", "p21"));
+    expect(posts).toHaveLength(20);
+    expect(refusals()).toEqual(["pairing pA: room.post refused: rate"]);
+    expect(answers.at(-1)).toEqual({ peerId: "pA", roomId: "r1", postId: "p21", result: "room_post_rate" });
+    t0 += 61_000;
+    await r.handlers["room.post"](post("pA", "r1"));
+    expect(posts).toHaveLength(21);
+  });
+  it("refused once the Orcie left the room, answered not_shared", async () => {
+    const r = bootP(); share("r1", "pA"); join_("r1", "pA", "ag1");
+    await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1" }) });
+    await r.handlers["room.post"](post("pA", "r1"));
+    expect(posts).toEqual([]);
+    expect(refusals()).toEqual(["pairing pA: room.post refused: left"]);
+    expect(answers).toEqual([{ peerId: "pA", roomId: "r1", postId: "p1", result: "not_shared" }]);
+  });
+});
