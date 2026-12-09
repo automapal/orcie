@@ -2111,3 +2111,23 @@ describe("D93: full context everywhere; taint, not hiding, protects (owner 2026-
     rosterFor = () => [];
   });
 });
+
+describe("room discipline is generic (owner #100: for any owner's agents, not only a software team)", () => {
+  it("names no commits, CI, branches or pushes, in the rules or the wake line", async () => {
+    const { ROOM_RULES } = await import("../src/domain/profile.js");
+    const { ROOM_WAKE_RULE } = await import("../src/domain/turns.js");
+    for (const t of [ROOM_RULES, ROOM_WAKE_RULE]) expect(t).not.toMatch(/\b(commit|CI|branch|push|PR|hash)\b/i);
+    expect(ROOM_RULES).toContain("NO_REPLY");
+    expect(ROOM_RULES).toContain("at most 5 lines");
+  });
+});
+
+describe("signed work, but not in chat (owner, 2026-12-09: the room already shows the sender)", () => {
+  it("asks for a signature outside the chat and tells the agent not to sign chat replies", async () => {
+    const { signRules } = await import("../src/domain/profile.js");
+    const t = signRules("Ada");
+    expect(t).toContain("outside this chat");
+    expect(t).toContain("Chat messages need no signature");
+    expect(t).not.toMatch(/\(messages,/);
+  });
+});
