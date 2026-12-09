@@ -180,12 +180,15 @@ describe("D80: two Orcies pair and talk through the relay", () => {
     await pair(a, b); const ac = await pair(a, c);
     // Charlie's own session from the pairing is dropped first, so "connected" can only come from this stream.
     await c.srv.peersForTest!.dropSessions();
+    await a.srv.peersForTest!.dropSessions(); // and Alpha's own end of it, so Alpha does not wait on a close it may see late
     await until(async () => !((await (await api(a, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers.find((p) => p.id === ac.onInviter)?.connected);
     await streamAs("alpha", keyHeader(b, a), c); // Bravo's header, Charlie's certificate and hello
     const onA = ((await (await api(a, "GET", "/api/peers")).json()) as { peers: { id: string; connected: boolean }[] }).peers;
     expect(onA.find((p) => p.id === ac.onInviter)?.connected ?? false).toBe(false);
-    const a2 = openSqliteAudit(a.dir, "default"); const r = a2.recent(300); a2.close();
-    expect(r.some((e) => e.kind === "peer.refused" && /certificate is not the key that signed/.test(e.detail ?? ""))).toBe(true);
+    // The refusal is audited as the stream is read, which can be a moment after the stream closes: wait for the row.
+    const refused = () => { const a2 = openSqliteAudit(a.dir, "default"); const r = a2.recent(300); a2.close(); return r.some((e) => e.kind === "peer.refused" && /certificate is not the key that signed/.test(e.detail ?? "")); };
+    await until(refused);
+    expect(refused()).toBe(true);
   }, 40_000);
 
   it("a name that changes hands: dialling relay:<name> reaches another Orcie, which refuses the header (it names Alpha), and no session starts", async () => {

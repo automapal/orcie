@@ -58,8 +58,12 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
     advance,
     async setup() {
       s.dir = fs.mkdtempSync(path.join(os.tmpdir(), `orcie-${workspace}-`)); s.home = fs.mkdtempSync(path.join(os.tmpdir(), `orcie-${workspace}-home-`));
-      s.port = await freePort();
-      const external = await freePort(), peer = await freePort();
+      // Three different ports: each probe closes before the next, so the OS can hand the same one out twice (the server then
+      // refuses to start: "its port must differ from the UI's").
+      const ports = new Set<number>();
+      while (ports.size < 3) ports.add(await freePort());
+      const [ui, external, peer] = [...ports] as [number, number, number];
+      s.port = ui;
       const child = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
         cwd: ROOT, stdio: ["ignore", "ignore", "pipe"],
         env: { PATH: process.env.PATH, HOME: s.home, XDG_CONFIG_HOME: path.join(s.home, ".config"), ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: s.dir, ORCIE_PORT: String(s.port),
