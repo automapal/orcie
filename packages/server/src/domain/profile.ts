@@ -70,6 +70,19 @@ export function profileFrame(agentName: string, p: AgentProfile, org?: Pick<Agen
  * Platform guidance for an agent with its own browser (agent-browser B2), appended to its system instructions. Adapted from
  * the legacy harness's browser note (harness/entrypoint.sh), under D38.
  */
+/**
+ * Room discipline (owner, 2026-12-09; legacy harness/entrypoint.sh e1c7f35): in the system instructions of every agent's
+ * normal turn, with or without a profile, so agents of any owner follow it with no config.
+ */
+export const ROOM_RULES = [
+  "Room discipline (platform rules):",
+  "1. A room post needs a commit or link, a blocking question, or a result. Never post \"noted\", \"understood\", \"thanks\" or a restated plan; reply exactly NO_REPLY instead.",
+  "2. One post per result, at most 5 lines. Details go in the commit message, doc or PR, not the room.",
+  "3. Show progress by pushing work at least hourly. \"Still working on X\" with nothing new to show is not a post.",
+  "4. Reviews are `approve <hash>` or `changes <hash>: <list>`, plus one line saying how you checked. Do not repeat the diff back.",
+  "5. Planning between two agents goes to a direct message; post one summary line in the room when it is decided.",
+].join("\n");
+
 /** How an agent signs in with a vault login: vault_fill first while D67 is on, otherwise vault_get before any browser step (cea4ef5). */
 export const VAULT_SIGNIN_LINES = (fill: boolean): string[] => fill ? [
   "To sign in with a vault login, open the sign-in page and call vault_fill with the entry's name: the platform fills the form without",
