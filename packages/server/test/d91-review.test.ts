@@ -106,9 +106,9 @@ describe("storage: taint_orgs on sessions and turns survive a reopen; older data
   it("sessions keep the orgs with the taint, and drop them with it", () => {
     const s = openSqliteSessions(dir, "w");
     s.put("a", "c", { providerId: "p", value: "v" }, true, "", ["peer-acme"]);
-    expect(openSqliteSessions(dir, "w").get("a", "c")?.taintOrgs).toEqual(["peer-acme"]);
+    expect(openSqliteSessions(dir, "w").get("a", "c", "p")?.taintOrgs).toEqual(["peer-acme"]);
     s.put("a", "c", { providerId: "p", value: "v" }, false, "", ["peer-acme"]);
-    expect(s.get("a", "c")?.taintOrgs).toBeUndefined();
+    expect(s.get("a", "c", "p")?.taintOrgs).toBeUndefined();
     s.close();
   });
   it("a retried turn keeps its orgs, and they only grow (QA: retries)", () => {

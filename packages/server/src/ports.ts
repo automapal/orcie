@@ -98,6 +98,8 @@ export interface Store {
   d62Told(agentIds: readonly string[]): void;
   /** Sets CPU and memory (checked by the caller). Undefined for an unknown or retired agent. */
   setResources(agentId: string, r: { cpus: number; memoryMb: number; model: string }): AgentRow | undefined;
+  /** D100: the owner's provider switch, provider and model together (checked by the caller). Undefined for an unknown or retired agent. */
+  setProvider(agentId: string, providerId: string, model: string): AgentRow | undefined;
   /** The disk limit: the owner's size for /data. Undefined for an unknown or retired agent. */
   setDiskGb(agentId: string, gb: number): AgentRow | undefined;
   /** Lay-off (spec 02.4): the agent is a member of nothing and is woken nowhere; its rows and history stay. False if unknown or already retired. */
@@ -318,9 +320,15 @@ export interface SessionStore {
    * `taintFresh`: the session has held tainted text (04.5); stays set until the owner ends it, across restarts and ended sessions.
    * `ref` is absent for an ended session kept only for its taint.
    */
-  get(agentId: string, conversationId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string; taintOrgs?: readonly string[] } | undefined;
-  /** `taintOrgs` (D91): the peer ids whose text the tainted session holds; kept with the taint until the owner's @mention clears it. */
+  get(agentId: string, conversationId: string, providerId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string; taintOrgs?: readonly string[]; lastSeq?: number } | undefined;
+  /** `taintOrgs` (D91): the peer ids whose text the tainted session holds; kept with the taint until the owner's @mention clears it.
+   *  D100: one row per provider (`ref.providerId`); `get` reads the given provider's row only. */
   put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean, profileHash?: string, taintOrgs?: readonly string[]): void;
+  /**
+   * D100: a turn on the provider ended; `seq` is the newest message in the conversation then (its own reply included). On a resume,
+   * later messages before the batch (another provider's turns, after a switch back) are shown as history. `lastSeq` in `get`.
+   */
+  seen?(agentId: string, conversationId: string, providerId: string, seq: number): void;
   /** Ends one conversation's session (for example when an agent leaves a room). */
   end(agentId: string, conversationId: string): void;
   /** Ends every session of an agent that ran on the provider. */

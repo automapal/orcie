@@ -1,17 +1,25 @@
 // The AI providers an agent can run on, and their models (plan row P, P0: owner's rule, 2026-12-04).
 //
-// Hiring picks a provider, then one of its models. After the hire the provider is fixed: the model can change only to another
-// of the same provider's models, and switching provider means hiring a new agent.
+// Hiring picks a provider, then one of its models. After the hire the model can change to another of the same provider's, and
+// the owner can switch the provider (D100) with PUT /api/agents/:id/resources {providerId, model}, on their own: running turns
+// finish first and new ones wait, the container restarts on the new provider's image with the same disk, and memory, notes,
+// promises, reminders, tasks, vault grants, rooms and history carry over. Checked at once, then 202 {agent} with
+// `providerSwitch` ({providerId, model, stage: "waiting" | "restarting"}, on AgentView until it ends; an agent event at each
+// stage and at the end). Done: audited agent.provider_changed ("<from> <model> -> <to> <model>"), one line in the agent's DM.
+// If the container won't start on the new image, the agent stays on its provider, nothing is audited and its DM says so.
+// 409 switch_running while a switch or lay-off of the agent runs. Each provider keeps its own session per conversation:
+// switching back resumes it, with the messages it missed as history.
 //
 // GET /api/models (owner only) -> ModelsView: every shipped provider, signed in or not, with its built-in models; a signed-in
 // provider's list is narrowed to the models its account offers, when that is known (D68).
 //
 // Refusals (400, `code`):
 //   model_not_for_provider  POST /api/agents, HR's hire_agent or PUT /api/agents/:id/resources with a model that is not one of
-//                           the provider's (the agent's own provider for a change).
-//   provider_fixed          any body that sets or changes `providerId` after the hire: PATCH /api/agents/:id and
-//                           PUT /api/agents/:id/resources. Never silently ignored.
-//   provider_not_signed_in  a hire (POST /api/agents or HR's hire_agent) for a provider that isn't signed in.
+//                           the provider's (the agent's own provider for a model change, the new one for a switch).
+//   provider_via_resources  PATCH /api/agents/:id naming `providerId` (D100: the switch is PUT /resources). Never silently ignored.
+//   provider_not_signed_in  a hire (POST /api/agents or HR's hire_agent), or a switch, to a provider that isn't signed in.
+// A switch that isn't exactly {providerId, model}, or names a provider nobody ships, gets 400 bad_resources; naming the agent's
+// own provider is no change (the rest of the body applies as usual).
 // HR's hire_agent gets the same refusals as tool errors, with the code at the start of the message.
 //
 // Existing agents: a model the owner chose and the provider accepted stays valid. The agent moves to its provider's default
@@ -52,7 +60,7 @@ export interface ProviderModelsView {
   readonly defaultModel: string;
 }
 
-export type ProviderRefusal = "model_not_for_provider" | "provider_fixed" | "provider_not_signed_in";
+export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources" | "provider_not_signed_in";
 
 /**
  * Signing in to a provider from the web (P1, Settings → AI providers), D49. OpenAI signs in only with the owner's ChatGPT
