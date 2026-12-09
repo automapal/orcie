@@ -4,10 +4,10 @@
 // the owner can switch the provider (D100) with PUT /api/agents/:id/resources {providerId, model}, on their own: running turns
 // finish first and new ones wait, the container restarts on the new provider's image with the same disk, and memory, notes,
 // promises, reminders, tasks, vault grants, rooms and history carry over. Checked at once, then 202 {agent} with
-// `providerSwitch` ({providerId, model, stage: "waiting" | "restarting"}, on AgentView until it ends; an agent event at each
+// `providerSwitch` ({providerId, model, startedAt, stage: "waiting" | "restarting"}, on AgentView until it ends; an agent event at each
 // stage and at the end). Done: audited agent.provider_changed ("<from> <model> -> <to> <model>"), one line in the agent's DM.
 // If the container won't start on the new image, the agent stays on its provider, nothing is audited and its DM says so.
-// 409 switch_running while a switch or lay-off of the agent runs. Each provider keeps its own session per conversation:
+// 409 provider_switch_running while a switch or lay-off of the agent runs. Each provider keeps its own session per conversation:
 // switching back resumes it, with the messages it missed as history.
 //
 // GET /api/models (owner only) -> ModelsView: every shipped provider, signed in or not, with its built-in models; a signed-in
