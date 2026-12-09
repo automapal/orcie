@@ -112,6 +112,14 @@ describe("Resources: move to another provider (D100)", () => {
     expect(screen.getByTestId("resources-provider-move")).toBeInTheDocument();
     expect(screen.queryByTestId("resources-provider-browser")).toBeNull();
   });
+  it("the browser's disk line says it's kept for Claude during a move off Claude", async () => {
+    render(<ResourcesDialog name="Ada" current={{ ...cur, diskGb: 20, browserDiskGb: 2 }} browser load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
+    expect(await screen.findByTestId("resources-browser-disk")).toHaveTextContent("Its browser keeps its own 2 GB disk.");
+    fireEvent.change(screen.getByTestId("resources-provider-pick"), { target: { value: "openai" } });
+    expect(screen.getByTestId("resources-browser-disk")).toHaveTextContent("Its browser keeps its own 2 GB disk, ready for when it's back on Claude.");
+    fireEvent.change(screen.getByTestId("resources-provider-pick"), { target: { value: "claude" } });
+    expect(screen.getByTestId("resources-browser-disk")).not.toHaveTextContent("back on Claude");
+  });
   it("going back to its own provider restores its model and changes nothing", async () => {
     render(<ResourcesDialog name="Ada" current={{ ...cur, model: "opus" }} load={loadAll} onSave={async () => undefined} onClose={() => undefined} />);
     const pick = await screen.findByTestId("resources-provider-pick");
