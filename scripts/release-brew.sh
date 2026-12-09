@@ -134,6 +134,18 @@ if [ "$(printf '%s' "$defs" | sed 's/[[:space:]]*$//')" != "export const VAULT_E
 fi
 
 IFS=. read -r ma mi pa <<<"${last_ver:-0.0.0}"; ver="$ma.$mi.$((pa + 1))"
+# ORCIE_RELEASE_VERSION (owner, 2026-12-09: "release 0.1.0"): a milestone version instead of the next patch. It must be
+# x.y.z and newer than the last tag, so a typo can never release an older or duplicate version.
+if [ -n "${ORCIE_RELEASE_VERSION:-}" ]; then
+  if ! printf '%s' "$ORCIE_RELEASE_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+    echo "Refusing: ORCIE_RELEASE_VERSION must be x.y.z, got '$ORCIE_RELEASE_VERSION'." >&2; exit 1
+  fi
+  newest="$(printf '%s\n%s\n' "${last_ver:-0.0.0}" "$ORCIE_RELEASE_VERSION" | sort -V | tail -1)"
+  if [ "$ORCIE_RELEASE_VERSION" = "${last_ver:-0.0.0}" ] || [ "$newest" != "$ORCIE_RELEASE_VERSION" ]; then
+    echo "Refusing: ORCIE_RELEASE_VERSION $ORCIE_RELEASE_VERSION is not newer than the last release ${last_ver:-0.0.0}." >&2; exit 1
+  fi
+  ver="$ORCIE_RELEASE_VERSION"
+fi
 
 git worktree add -q --detach "$work/src" "$sha"
 ( cd "$work/src" && scripts/package-release.sh "$ver" "$work/pkg" >/dev/null )
