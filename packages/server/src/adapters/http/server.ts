@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
-import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -48,8 +48,13 @@ import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
+import { openSqlitePairing } from "../sqlite-pairing.js";
+import { cloudClockMs } from "../cloud-time.js";
+import { createPairingStore } from "../pairing-store.js";
+import { createInviteClient } from "../invite-client.js";
+import { createNameStatement } from "../name-statement.js";
 import { loadPeerIdentity } from "../peer-identity.js";
-import { createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
+import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
@@ -209,6 +214,8 @@ export interface ServerOptions {
   readonly peer?: { readonly host: string; readonly port: number };
   /** D98: the Orcie-to-Orcie invite record (orcie-backend-dev). Absent: GET answers 501 and the other invite routes 503, both `invites_unavailable`. */
   readonly pairing?: PairingStore;
+  /** Tests only (ORCIE_TEST_PAIRING_POLL_MS, test login): how often the mailbox is polled, in ms. Default 5000. */
+  readonly pairingPollMs?: number;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -642,15 +649,43 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const peerId = loadPeerIdentity(opts.dataDir);
+  // Time for everything that goes to a real cloud: with the local test cloud (a real cloud checking real time, 30 s skew) it is the real clock,
+  // not the test clock that the owner() helper moves; everywhere else it is the app's clock (the same thing in production).
+  const cloudMs = cloudClockMs(!!localCloud, () => clock.now().getTime());
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
     const id = peerId;
     return createCloudSignIn({
       store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : localCloud ? localCloud.root : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
-      nowS: () => Math.floor(clock.now().getTime() / 1000), nowMs: () => clock.now().getTime(), ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : {}),
+      nowS: () => Math.floor(cloudMs() / 1000), nowMs: cloudMs, ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : {}),
       onKeyListRefused: (why) => audit.record({ kind: "cloud.keys_refused", detail: why }, clock.now()),
     });
   })();
   const viaCloud = () => cloud?.available() === true;
+  // D98: the pairing store (invites by cloud name). Built here from the cloud client's own pieces, so it uses the same base, fetch and root as
+  // the rest of the cloud code (the local test cloud's when set). Not built with an injected cloud client or the in-process test cloud:
+  // neither has the invite mailbox, and `opts.pairing` is the injection point for tests of the routes.
+  const pairingRecord = !opts.pairing && (wiring.root === "pinned" || wiring.root === "local") ? openSqlitePairing(opts.dataDir, workspaceId) : undefined;
+  const pairingStore: PairingStore | undefined = opts.pairing ?? (pairingRecord ? (() => {
+    const base = localCloud ? localCloud.base : CLOUD_URL;
+    const root = localCloud ? localCloud.root : pinnedCloudRoot();
+    const key = createPrivateKey(peerId.keyPem);
+    const nowS = () => Math.floor(cloudMs() / 1000);
+    const p = createPairingStore({
+      record: pairingRecord,
+      client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url") }),
+      myName: () => cloudStore.nameState().active,
+      myKey: () => peerId.publicKey,
+      sign: (m) => edSign(null, m, key),
+      verify: (k, m, sg) => { try { return edVerify(null, m, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(k).toString("base64url") }, format: "jwk" }), sg); } catch { return false; } },
+      statement: createNameStatement({ base, fetch, root, keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS }),
+      now: () => clock.now().getTime(),
+      random: (n) => randomBytes(n),
+      newId: () => randomBytes(12).toString("base64url"),
+      audit: (event, detail) => audit.record({ kind: event, detail: Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(" ") }, clock.now()),
+    });
+    void p.sweepOnStart().finally(() => p.run(opts.pairingPollMs ?? 5000));
+    return p;
+  })() : undefined);
   /** C1: the relay the tunnel connects to (RELAY_URL on an install, see cloudWiring). */
   const relay = wiring.relay;
   const peerKeyPrefix = peerId.publicKey.toString("base64url").slice(0, 8);
@@ -2308,7 +2343,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!opts.pairing }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
@@ -2805,7 +2840,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/peers/invites/:id/accept":
         case "POST /api/peers/invites/:id/decline":
         case "DELETE /api/peers/invites/:id": {
-          const pairing = opts.pairing;
+          const pairing = pairingStore;
           // No record wired: GET answers 501 so the page hides the section (frontend-dev); the writes answer 503.
           if (!pairing) { req.resume(); return send(res, key === "GET /api/peers/invites" ? 501 : 503, { error: "invites_unavailable", code: "invites_unavailable" }); }
           const refuse = (e: unknown) => { const r = inviteRefusal(e); return send(res, r.status, { error: r.code, code: r.code }); };
@@ -3831,7 +3866,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
-  const offInvites = opts.pairing?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(opts.pairing!.list()) })) ?? (() => undefined);
+  const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
     // A message in a room shared with other Orcies goes to each of them. System notices stay here; a message sent from a tainted turn goes as it is
     // (the other side treats every host text as untrusted).
@@ -3872,6 +3907,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     async stop() {
       for (const d of deviceSignIns.values()) d.close();
       c1Stop();
+      (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();

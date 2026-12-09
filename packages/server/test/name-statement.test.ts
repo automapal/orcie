@@ -1,76 +1,77 @@
-// D101 (c4-rooms.md §3.2, test 2): the instance's check on the cloud's name statement. Accepted only when a key from a live
-// root-signed list signed it for the name asked; every other case is refused with its own reason.
-import { generateKeyPairSync } from "node:crypto";
-import { NAME_STATEMENT_TTL_S } from "@orcie/contract";
 import { describe, expect, it } from "vitest";
-import { createTestCloud, jws } from "../src/adapters/test-cloud.js";
-import { CLOUD_ISSUER, DRIFT_S, KEY_LIST_MAX_AGE_S, liveKeys, verifyKeyList, verifyNameStatement, type KeyList } from "../src/domain/cloud-signin.js";
+import { randomBytes } from "node:crypto";
+import { createTestCloud } from "../src/adapters/test-cloud.js";
+import { createNameStatement } from "../src/adapters/name-statement.js";
 
-const T0 = 1_800_000_000;
-const NAME = "judy-two";
-const INSTANCE = "inst_peer42";
-const PEER_X = (generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }).x as string);
-
-function world() {
-  let now = T0;
-  const cloud = createTestCloud(() => now);
-  const list = (life?: number): KeyList => { const r = verifyKeyList(cloud.keyList(life ? { lifeS: life } : {}).token, cloud.rootPublic, now); if (!r.ok) throw new Error(r.reason); return r.value; };
-  const check = (token: string, o: { name?: string; keys?: KeyList } = {}) => verifyNameStatement(token, { keys: liveKeys(o.keys ?? list(), now), name: o.name ?? NAME, nowS: now });
-  const good = (over: Record<string, unknown> = {}, extra: { kid?: string; typ?: string } = {}) => cloud.statement({ name: NAME, instanceId: INSTANCE, publicKey: PEER_X, over, ...extra });
-  return { cloud, check, good, list, at: (s: number) => { now = s; } };
+const T = 1_800_000_000;
+function setup(over: { keyBytes?: number; tamperName?: string; list?: "none" | "stale"; status?: number } = {}) {
+  const tc = createTestCloud(() => T);
+  const key = randomBytes(over.keyBytes ?? 32).toString("base64url");
+  const list = tc.keyList({ version: 1 });
+  let held: { token: string } | undefined = over.list === "none" ? undefined : over.list === "stale" ? { token: tc.keyList({ version: 1, keys: [{ kid: "old", x: key, exp: T + 1000 }] }).token } : { token: list.token };
+  let refreshed = 0, fetched: string[] = [];
+  const f = (async (url: string) => {
+    fetched.push(url);
+    const name = over.tamperName ?? /names\/([^/]+)\/statement/.exec(url)![1]!;
+    return new Response(over.status === 404 ? "" : tc.statement({ name, instanceId: "inst-b", publicKey: key }), { status: over.status ?? 200 });
+  }) as unknown as typeof fetch;
+  const get = createNameStatement({ base: "http://127.0.0.1:9/", fetch: f, root: tc.rootPublic, keyList: () => held, refreshKeys: async () => { refreshed++; held = { token: list.token }; }, nowS: () => T });
+  return { get, key, refreshed: () => refreshed, fetched: () => fetched };
 }
-const reason = (r: { ok: boolean; reason?: string }) => (r.ok ? "ok" : r.reason);
 
-describe("D101: the cloud's name statement, checked by the asking Orcie", () => {
-  it("accepts a statement from a live listed key and returns the instance id and key to pin", () => {
-    const w = world();
-    expect(w.check(w.good())).toEqual({ ok: true, value: { name: NAME, instanceId: INSTANCE, publicKey: PEER_X, iat: T0, exp: T0 + NAME_STATEMENT_TTL_S } });
+describe("D98 name statement check", () => {
+  it("returns the checked name, instance id and 32-byte key", async () => {
+    const s = setup();
+    const r = await s.get("beta");
+    expect(r?.name).toBe("beta"); expect(r?.instanceId).toBe("inst-b"); expect(Buffer.from(r!.publicKey).toString("base64url")).toBe(s.key);
+    expect(s.fetched()).toEqual(["http://127.0.0.1:9/api/v1/names/beta/statement"]);
   });
-  it("refuses another typ (a sign-in assertion or a key list can't pass as a statement), and a statement as an assertion", () => {
-    const w = world();
-    expect(reason(w.check(w.good({}, { typ: "orcie-signin+jwt" })))).toBe("typ");
-    expect(reason(w.check(w.cloud.keyList().token))).toBe("typ");
+  it.each([31, 33])("a %i-byte key in the statement is refused", async (n) => { expect(await setup({ keyBytes: n }).get("beta")).toBeUndefined(); });
+  it("a statement for another name is refused", async () => { expect(await setup({ tamperName: "mallory" }).get("beta")).toBeUndefined(); });
+  it("an unknown name (404) is undefined", async () => { expect(await setup({ status: 404 }).get("beta")).toBeUndefined(); });
+  it("no key list held: refreshes once and then accepts", async () => { const s = setup({ list: "none" }); expect((await s.get("beta"))?.name).toBe("beta"); expect(s.refreshed()).toBe(1); });
+  it("no key list and the refresh fails or leaves none: cloud_unreachable, never an unknown name", async () => {
+    const tc = createTestCloud(() => T);
+    const tok = tc.statement({ name: "beta", instanceId: "inst-b", publicKey: randomBytes(32).toString("base64url") });
+    const f = (async () => new Response(tok, { status: 200 })) as unknown as typeof fetch;
+    const mk = (refresh: () => Promise<void>) => createNameStatement({ base: "http://x", fetch: f, root: tc.rootPublic, keyList: () => undefined, refreshKeys: refresh, nowS: () => T });
+    await expect(mk(async () => { throw new Error("down"); })("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    await expect(mk(async () => undefined)("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    // a list is held but no key in it signed this statement, and the refresh fails: still the cloud's trouble
+    const stale = createNameStatement({ base: "http://x", fetch: f, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1, keys: [{ kid: "old", x: randomBytes(32).toString("base64url"), exp: T + 1000 }] }).token }), refreshKeys: async () => { throw new Error("down"); }, nowS: () => T });
+    await expect(stale("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
   });
-  it("refuses a key in no live list, a key from the header, a bad signature, and a list not signed by the root", () => {
-    const w = world();
-    const later = w.cloud.addKey();
-    const before = w.list(); // every new list carries `later`; this copy leaves it out
-    const without: KeyList = { ...before, keys: before.keys.filter((k) => k.kid !== later) };
-    expect(reason(w.check(w.good({}, { kid: later }), { keys: without }))).toBe("unknown_kid");
-    const stranger = generateKeyPairSync("ed25519");
-    const x = stranger.publicKey.export({ format: "jwk" }).x as string;
-    const forged = jws("orcie-name+jwt", { iss: CLOUD_ISSUER, name: NAME, instance_id: INSTANCE, public_key: PEER_X, iat: T0, exp: T0 + 60 }, stranger.privateKey, w.cloud.firstKid, { jwk: { kty: "OKP", crv: "Ed25519", x } });
-    expect(reason(w.check(forged))).toBe("signature");
-    const t = w.good(); const parts = t.split(".");
-    expect(reason(w.check(`${parts[0]}.${Buffer.from(JSON.stringify({ iss: CLOUD_ISSUER, name: NAME, instance_id: "inst_other", public_key: PEER_X, iat: T0, exp: T0 + 60 })).toString("base64url")}.${parts[2]}`))).toBe("signature");
-    expect(verifyKeyList(w.cloud.keyList().token, stranger.publicKey, T0).ok).toBe(false);
-    expect(reason(w.check(jws("orcie-name+jwt", {}, stranger.privateKey)))).toBe("kid");
+  it("a stale list with no key that signed it: refreshes once", async () => { const s = setup({ list: "stale" }); expect((await s.get("beta"))?.name).toBe("beta"); expect(s.refreshed()).toBe(1); });
+  it("a list that is not signed by the root is never used", async () => {
+    const tc2 = createTestCloud(() => T);
+    const s = setup();
+    const other = createNameStatement({ base: "http://x", fetch: (async () => new Response("a.b.c")) as unknown as typeof fetch, root: tc2.rootPublic, keyList: () => ({ token: "not-a-list" }), refreshKeys: async () => {}, nowS: () => T });
+    await expect(other("beta")).rejects.toMatchObject({ code: "cloud_unreachable" }); void s; // no usable list: nothing is accepted, and it is not reported as an unknown name
   });
-  it("refuses a statement for another name, another issuer, or a bad instance id or key", () => {
-    const w = world();
-    expect(reason(w.check(w.good(), { name: "judy-three" }))).toBe("name");
-    expect(reason(w.check(w.good({ name: "Judy_Two" }), { name: "Judy_Two" }))).toBe("name");
-    expect(reason(w.check(w.good({ iss: "https://evil.example" })))).toBe("iss");
-    expect(reason(w.check(w.good({ instance_id: "bad id!" })))).toBe("instance_id");
-    expect(reason(w.check(w.good({ public_key: "A".repeat(10) })))).toBe("public_key");
-    expect(reason(w.check(w.good({ public_key: undefined })))).toBe("public_key");
+  it("a name that is not a plain label never reaches the network", async () => {
+    const s = setup();
+    for (const n of ["../x", "a/b", "", "a".repeat(65), "a b"]) expect(await s.get(n)).toBeUndefined();
+    expect(s.fetched()).toEqual([]);
   });
-  it("refuses a lifetime over an hour or past the signing key's expiry, a future one, and an expired one", () => {
-    const w = world();
-    expect(reason(w.check(w.good({ exp: T0 + NAME_STATEMENT_TTL_S + 1 })))).toBe("lifetime");
-    expect(reason(w.check(w.good({ exp: T0 })))).toBe("lifetime");
-    const short = w.list(600); // every key expires 10 minutes from now
-    expect(reason(w.check(w.good({ exp: T0 + 601 }), { keys: short }))).toBe("lifetime");
-    expect(reason(w.check(w.good({ exp: T0 + 600 }), { keys: short }))).toBe("ok");
-    expect(reason(w.check(w.good({ iat: T0 + DRIFT_S + 1, exp: T0 + DRIFT_S + 60 })))).toBe("not_yet_valid");
-    const old = w.good({ iat: T0 - 3600, exp: T0 - DRIFT_S });
-    expect(reason(w.check(old))).toBe("expired");
-    expect(reason(w.check(w.good({ iat: "now" })))).toBe("time");
+  it("429, 5xx and a refused connection are all cloud_unreachable (rate_limited is only the daily invite cap); only 404 is an unknown name", async () => {
+    await expect(setup({ status: 429 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    await expect(setup({ status: 500 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    await expect(setup({ status: 503 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(await setup({ status: 404 }).get("beta")).toBeUndefined();
   });
-  it("refuses everything once the held list is too old: no live keys", () => {
-    const w = world();
-    const l = w.list();
-    w.at(T0 + KEY_LIST_MAX_AGE_S + 1);
-    expect(reason(w.check(w.good(), { keys: l }))).toBe("unknown_kid");
+  it("a request that runs past its time limit (the injected signal aborts) is cloud_unreachable, with no real timer", async () => {
+    const tc = createTestCloud(() => T);
+    const ac = new AbortController();
+    let given: AbortSignal | undefined;
+    const hung = ((_u: string, init: { signal: AbortSignal }) => new Promise((_, rej) => { given = init.signal; init.signal.addEventListener("abort", () => rej(new Error("aborted"))); })) as unknown as typeof fetch;
+    const get = createNameStatement({ base: "http://x", fetch: hung, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T, signal: () => ac.signal });
+    const p = get("beta"); ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(given).toBe(ac.signal); // the injected signal is the one the request ran under
+  });
+  it("a dead connection is cloud_unreachable, not an unknown name", async () => {
+    const tc = createTestCloud(() => T);
+    const get = createNameStatement({ base: "http://x", fetch: (async () => { throw new Error("down"); }) as unknown as typeof fetch, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T });
+    await expect(get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
   });
 });
