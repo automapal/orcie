@@ -14,6 +14,8 @@ export interface NameStatementOptions {
   /** Asks the cloud client for a fresh key list; used once when none is held or no live key checks the statement. */
   refreshKeys(): Promise<void>;
   nowS(): number;
+  /** The abort signal for each statement request; defaults to 10 s. Injected so tests need no real timer. */
+  signal?(): AbortSignal;
 }
 
 const MAX = 8 * 1024;
@@ -31,7 +33,7 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) return undefined;
     let r: Response;
     try {
-      r = await o.fetch(`${o.base.replace(/\/+$/, "")}/api/v1/names/${name}/statement`, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { accept: "application/jose" } });
+      r = await o.fetch(`${o.base.replace(/\/+$/, "")}/api/v1/names/${name}/statement`, { method: "GET", redirect: "manual", signal: (o.signal ?? (() => AbortSignal.timeout(10_000)))(), headers: { accept: "application/jose" } });
     } catch { throw new PairingError("cloud_unreachable"); }
     if (r.status !== 200) {
       await r.body?.cancel().catch(() => undefined);

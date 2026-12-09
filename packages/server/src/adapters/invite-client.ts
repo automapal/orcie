@@ -15,6 +15,8 @@ export interface InviteClientOptions {
   sign(msg: Uint8Array): Uint8Array;
   nowS(): number;
   nonce(): string;
+  /** The abort signal for each request; defaults to 15 s, so a hung connection ends the poll tick instead of holding it for ever. */
+  signal?(): AbortSignal;
 }
 
 const CODES = new Set(["name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended", "rate_limited"]);
@@ -43,6 +45,7 @@ export function createInviteClient(o: InviteClientOptions) {
     try {
       res = await o.fetch(o.base.replace(/\/+$/, "") + path, {
         method,
+        signal: (o.signal ?? (() => AbortSignal.timeout(15_000)))(),
         headers: { ...inviteRequestHeaders(id, parts, sig), ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: Buffer.from(raw) }),
       });

@@ -63,6 +63,15 @@ describe("D98 invite mailbox client", () => {
     expect(await send({ status: 429, body: { error: "mailbox_full" }, retryAfter: "30" })).toBe("cloud_unreachable");
     expect(await send({ status: 429 })).toBe("cloud_unreachable");                                                      // no body at all
   });
+  it("a hung request ends when its signal aborts: cloud_unreachable, and the next call can go", async () => {
+    const ac = new AbortController();
+    let given: AbortSignal | undefined;
+    const hung = ((_u: string, init: { signal: AbortSignal }) => new Promise((_, rej) => { given = init.signal; init.signal.addEventListener("abort", () => rej(new Error("aborted"))); })) as unknown as typeof fetch;
+    const c = createInviteClient({ base: "http://x", fetch: hung, instanceId: () => "i", sign: () => new Uint8Array(64), nowS: () => 1, nonce: () => "n".repeat(16), signal: () => ac.signal });
+    const p = c.poll(); ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(given).toBe(ac.signal);
+  });
   it("anything unknown, or a dead connection, is cloud_unreachable", async () => {
     expect(refusal(500, { error: "internal" }).code).toBe("cloud_unreachable");
     expect(refusal(401, { error: "auth" }).code).toBe("cloud_unreachable");

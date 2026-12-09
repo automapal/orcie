@@ -59,6 +59,16 @@ describe("D98 name statement check", () => {
     await expect(setup({ status: 503 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     expect(await setup({ status: 404 }).get("beta")).toBeUndefined();
   });
+  it("a request that runs past its time limit (the injected signal aborts) is cloud_unreachable, with no real timer", async () => {
+    const tc = createTestCloud(() => T);
+    const ac = new AbortController();
+    let given: AbortSignal | undefined;
+    const hung = ((_u: string, init: { signal: AbortSignal }) => new Promise((_, rej) => { given = init.signal; init.signal.addEventListener("abort", () => rej(new Error("aborted"))); })) as unknown as typeof fetch;
+    const get = createNameStatement({ base: "http://x", fetch: hung, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T, signal: () => ac.signal });
+    const p = get("beta"); ac.abort();
+    await expect(p).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(given).toBe(ac.signal); // the injected signal is the one the request ran under
+  });
   it("a dead connection is cloud_unreachable, not an unknown name", async () => {
     const tc = createTestCloud(() => T);
     const get = createNameStatement({ base: "http://x", fetch: (async () => { throw new Error("down"); }) as unknown as typeof fetch, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T });
