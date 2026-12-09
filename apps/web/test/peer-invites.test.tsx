@@ -86,7 +86,7 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
       { id: "inv_b", direction: "out", name: "bob", state: "failed" },
       { id: "inv_c", direction: "out", name: "cy", state: "paired" },
     ]);
-    render(<InviteSection api={api} publicAddress={false} pollMs={0} onPaired={onPaired} onSignedOut={() => undefined} />);
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onPaired={onPaired} onSignedOut={() => undefined} liveRelayNames={["cy"]} />);
     expect(await screen.findByTestId("invite-not-accepted")).toHaveTextContent("ann: Not accepted");
     expect(screen.getByTestId("invite-out-failed")).toHaveTextContent(`bob: ${INVITE_TEXT.failedSender}`);
     expect(screen.getByTestId("invite-out-failed")).toHaveTextContent("bob: this pairing didn't work. Invite them again if you still want to connect.");
@@ -102,9 +102,15 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
       { id: "inv_e", direction: "out", name: "d101-alpha", state: "paired" },
       { id: "inv_f", direction: "in", name: "zed", state: "paired" },
     ]);
-    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} liveRelayNames={["d101-alpha", "zed"]} />);
     expect((await screen.findAllByTestId("invite-linked")).map((e) => e.textContent)).toEqual(["d101-alpha: linked with this Orcie. It's in the list of Other Orcies below.", "zed: linked with this Orcie. It's in the list of Other Orcies below."]);
     expect(screen.getByTestId("invite-name")).toHaveValue("");
+  });
+  it("a paired invite whose peer is cut or gone says nothing about being linked (QA on 0b58d6ec)", async () => {
+    const { api } = fake([{ id: "inv_d", direction: "in", name: "d101-alpha", state: "paired" }]);
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} liveRelayNames={["other-orcie"]} />);
+    expect(await screen.findByTestId("invite-name")).toBeInTheDocument();
+    expect(screen.queryByTestId("invite-linked")).toBeNull();
   });
   it("refusals use D98's words; a bad name is caught before sending", async () => {
     expect(inviteErrorText(new ApiError(409, "invite_blocked"))).toBe("You can't invite this name right now.");

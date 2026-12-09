@@ -145,7 +145,11 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
 }
 
 /** Settings → Other Orcies: the invite field, this Orcie's sent invites, and any invite waiting for this owner. */
-export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, onPaired, onSignedOut }: { api: Api; publicAddress: boolean; changes?: number; pollMs?: number; onPaired?: () => void; onSignedOut: () => void }) {
+export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, onPaired, onSignedOut, liveRelayNames = [] }: {
+  api: Api; publicAddress: boolean; changes?: number; pollMs?: number; onPaired?: () => void; onSignedOut: () => void;
+  /** The names of the peers at `relay:<name>` (api.peers() already drops cut ones): a paired invite is "linked" only while its peer is (QA on 0b58d6ec). */
+  liveRelayNames?: readonly string[];
+}) {
   const { invites, load } = useInvites(api, onSignedOut, pollMs, changes);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -170,12 +174,12 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
   const incoming = invites.filter(showIncoming).filter(actionable);
   // Commander's D101 walk: after Accept, the section showed only the empty name box. Each Orcie this one paired with by invite
   // gets one line here, pointing at the list of Other Orcies below, where it can be checked or cut.
-  const linked = [...new Set(invites.filter((i) => i.state === "paired").map((i) => i.name))];
+  const linked = [...new Set(invites.filter((i) => i.state === "paired" && liveRelayNames.includes(i.name)).map((i) => i.name))];
   return (
     <div className="invite-section" data-testid="invite-section">
-      {linked.length > 0 ? <ul className="invite-list">{linked.map((n) => <li key={n} className="admin-ok" data-testid="invite-linked"><b>{n}</b>: {INVITE_TEXT.linked}</li>)}</ul> : null}
       <form className="invite-form" onSubmit={(e) => void submit(e)}>
         <label htmlFor="invite-name">{INVITE_TEXT.label}</label>
+        {linked.length > 0 ? <ul className="invite-list">{linked.map((n) => <li key={n} className="admin-ok" data-testid="invite-linked"><b>{n}</b>: {INVITE_TEXT.linked}</li>)}</ul> : null}
         <div className="row">
           <input id="invite-name" data-testid="invite-name" value={name} maxLength={NAME_MAX} placeholder={INVITE_TEXT.placeholder} autoComplete="off" autoCapitalize="none" spellCheck={false}
             onChange={(e) => { setName(e.target.value.toLowerCase()); setError(undefined); }} />
