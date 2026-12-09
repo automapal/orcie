@@ -5,7 +5,7 @@ import { HireForm } from "../src/HireForm";
 import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
 import { ChatHeader } from "../src/ChatHeader";
 import { ProvidersSection } from "../src/Providers";
-import { Api, ApiError, type ProviderModels } from "../src/api";
+import { Api, ApiError, normalizeAgent, providerSwitchOf, type ProviderModels } from "../src/api";
 
 const claude: ProviderModels = { id: "claude", name: "Claude", signedIn: true, models: ["sonnet", "opus", "haiku"], defaultModel: "sonnet" };
 const openai: ProviderModels = { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-5.5"], defaultModel: "gpt-5.5" };
@@ -121,16 +121,24 @@ describe("Resources: switching the provider (D100)", () => {
     expect(screen.queryByTestId("resources-switch-note")).toBeNull();
     expect(screen.getByTestId("resources-save")).toBeDisabled();
   });
-  it("keeps the dialog open while it waits, and shows the refusal when the switch fails", async () => {
+  it("while a switch runs, nothing can change and it says so", async () => {
+    render(<ResourcesDialog name="Ada" current={{ cpus: 2, memoryMb: 4096, model: "opus", switchingTo: "openai" }} onSave={async () => undefined} onClose={() => undefined}
+      load={async () => ({ host, models: [...claude.models], providerName: "Claude", providerId: "claude", providers: [claude, luna] })} />);
+    expect(await screen.findByTestId("resources-switch-running")).toHaveTextContent("Ada is switching to OpenAI");
+    expect(screen.getByTestId("resources-provider-pick")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("resources-model"), { target: { value: "haiku" } });
+    expect(screen.getByTestId("resources-save")).toBeDisabled();
+  });
+  it("keeps the dialog open until the server takes it, and shows the refusal", async () => {
     let fail!: (e: unknown) => void;
     const onSave = vi.fn(() => new Promise<void>((_, bad) => { fail = bad; }));
     const { onClose } = open([claude, luna], onSave);
     fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
     fireEvent.click(screen.getByTestId("resources-save"));
-    await waitFor(() => expect(screen.getByTestId("resources-save")).toHaveTextContent("waits for current work"));
+    await waitFor(() => expect(screen.getByTestId("resources-save")).toHaveTextContent("Starting the switch"));
     expect(screen.getByTestId("resources-cancel")).toBeDisabled();
-    fail(new ApiError(503, "switch_failed"));
-    expect(await screen.findByTestId("resources-error")).toHaveTextContent("stays on its current one");
+    fail(new ApiError(409, "switch_running"));
+    expect(await screen.findByTestId("resources-error")).toHaveTextContent("already running");
     expect(onClose).not.toHaveBeenCalled();
   });
   it("the client sends a switch as exactly {providerId, model}, never with a size", async () => {
@@ -151,6 +159,24 @@ describe("Resources: switching the provider (D100)", () => {
     await screen.findByTestId("resources-model");
     expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
     expect(screen.getByTestId("resources-provider")).toHaveTextContent("AI provider: Claude");
+  });
+});
+
+describe("a provider switch in the header (D100)", () => {
+  const conv = { id: "dm1", kind: "dm", title: "Ada" } as never;
+  const at = "2026-12-09T10:00:00.000Z";
+  it("says where it is moving and at which stage, without the old model", () => {
+    const { rerender } = render(<ChatHeader conversation={conv} agent={{ name: "Ada", status: "idle", model: "opus", providerSwitch: { providerId: "openai", model: "gpt-6-luna", startedAt: at, stage: "waiting" } } as never} working={false} />);
+    expect(screen.getByTestId("provider-switching")).toHaveTextContent("Switching to OpenAI… finishing current work");
+    expect(screen.queryByTestId("agent-model")).toBeNull();
+    rerender(<ChatHeader conversation={conv} agent={{ name: "Ada", status: "idle", model: "opus", providerSwitch: { providerId: "openai", model: "gpt-6-luna", startedAt: at, stage: "restarting" } } as never} working={true} />);
+    expect(screen.getByTestId("provider-switching")).toHaveTextContent("Switching to OpenAI… restarting");
+  });
+  it("trusts only a well-formed switch", () => {
+    const ok = { providerId: "openai", model: "gpt-6-luna", startedAt: at, stage: "waiting" };
+    expect(providerSwitchOf(ok)).toEqual(ok);
+    for (const bad of [null, "x", { ...ok, stage: "done" }, { ...ok, providerId: "../x" }, { ...ok, model: "a b" }, { ...ok, startedAt: "soon" }]) expect(providerSwitchOf(bad), JSON.stringify(bad)).toBeUndefined();
+    expect((normalizeAgent({ id: "ada", name: "Ada", providerSwitch: { ...ok, stage: "nope" } } as never) as { providerSwitch?: unknown }).providerSwitch).toBeUndefined();
   });
 });
 

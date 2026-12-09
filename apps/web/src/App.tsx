@@ -170,6 +170,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const loadAgentsRef = useRef<() => Promise<void>>(async () => undefined);
   // Ids the sidebar already knows, for the stream handler below (HR hires an agent or creates a room: its first event names an unknown id).
   const knownIds = useRef<{ agents: Set<string>; conversations: Set<string> }>({ agents: new Set(), conversations: new Set() });
+  /** D100: agents with a provider switch running, so their next `agent` event refetches the list. */
+  const knownSwitching = useRef<Set<string>>(new Set());
   const listsRefreshing = useRef(false);
   const triedIds = useRef(new Set<string>()); // one refetch per unknown id, so an id the list never shows (not granted) can't loop
   const [stopping, setStopping] = useState(false);
@@ -358,6 +360,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })
           .finally(() => { listsRefreshing.current = false; });
       }
+      // D100: a provider switch moved on, landed or failed: refetch, so the header and Resources follow without a reload.
+      else if (ev.type === "agent" && !listsRefreshing.current && ("providerSwitch" in ev || "providerSwitchFailed" in ev || knownSwitching.current.has(ev.agentId))) {
+        listsRefreshing.current = true;
+        void loadAgentsRef.current().catch((e) => { if (e instanceof SignedOutError) goSignedOut(); }).finally(() => { listsRefreshing.current = false; });
+      }
       // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
       // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
       else if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) {
@@ -506,6 +513,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // Set during render, not in an effect: an event that arrives after the lists are on screen but before effects have run
   // must already see them, or a just-hired agent's event is taken as known-empty and never refetched (QA, flaky "HR just hired").
   knownIds.current = useMemo(() => ({ agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }), [allAgents, conversations]);
+  knownSwitching.current = useMemo(() => new Set(allAgents.filter((a) => (a as { providerSwitch?: unknown }).providerSwitch).map((a) => a.id)), [allAgents]);
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
@@ -895,7 +903,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);
-    return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
+    return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb, switchingTo: (a as { providerSwitch?: { providerId: string } }).providerSwitch?.providerId } : undefined;
   };
   const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
     external: {

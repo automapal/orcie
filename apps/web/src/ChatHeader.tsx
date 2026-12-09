@@ -7,6 +7,7 @@ import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import type { AgentStatus, ConversationView } from "./contract";
+import { providerName, providerSwitchOf } from "./api";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
@@ -50,6 +51,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const isRoom = conversation.kind === "room";
   const browserStatus = (agent as { browserStatus?: AgentBrowserStatus } | undefined)?.browserStatus;
   const browserNote = isOwner ? browserProblem(browserStatus) : undefined;
+  const sw = !isRoom && agent ? providerSwitchOf((agent as { providerSwitch?: unknown }).providerSwitch) : undefined;
+  let switchLine = false;
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
@@ -68,6 +71,10 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     // (a member's roster has no dot: they are told who answers them, not how each one is doing)
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.
     if (isRoom && n === 0 && !working) noDot = true;
+  } else if (sw) {
+    // D100: moving to another provider; its current work finishes first, then the container restarts.
+    line = `Switching to ${providerName(sw.providerId)}… ${sw.stage === "waiting" ? "finishing current work" : "restarting"}`;
+    dot = "working"; switchLine = true;
   } else if (dot === "browsing") {
     line = "Browsing…"; // D62: working, out on the web in its browser
   } else if (working) {
@@ -83,7 +90,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else if (dot === "unhealthy") line = "Unavailable";
   else line = "Idle";
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
-  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
+  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working && !sw ? agent.model.replace(/^claude-/, "") : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
   return (
@@ -101,7 +108,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
           {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
-          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
+          {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : switchLine ? "provider-switching" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? `Sign in to ${providerOff} in Settings` : "Sign in again in Settings"}</button></> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}

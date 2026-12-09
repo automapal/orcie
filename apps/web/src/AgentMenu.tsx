@@ -232,7 +232,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           onSave={async (c, providerName) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
-            if ("providerId" in c) { setNote({ text: `${agent.name} now runs on ${providerName ?? c.providerId} with ${c.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false }); return; }
+            if ("providerId" in c) { setNote({ text: `${agent.name} is switching to ${providerName ?? c.providerId} (${c.model}). Its current work finishes first, then it restarts; this can take a few minutes.${r.warning ? ` ${r.warning}` : ""}`, error: false }); return; }
             const s = { ...agent.size!, ...c };
             setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${r.warning ? ` ${r.warning}` : ""}`, error: false });
           }} />

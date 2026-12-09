@@ -9,6 +9,8 @@ export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
   /** The disk limit (GAPS); absent when it is off. */
   readonly diskGb?: number | undefined; readonly diskUsedGb?: number | undefined; readonly browserDiskGb?: number | undefined;
+  /** D100: the provider a switch in progress is moving to; nothing can change until it lands. */
+  readonly switchingTo?: string | undefined;
 }
 /** CPU, memory and model go together; the disk size always goes on its own, and so does a switch of provider (D100). */
 export type SizeChange = { cpus?: number; memoryMb?: number; model?: string } | { diskGb: number } | { providerId: string; model: string };
@@ -140,13 +142,16 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
             {providers.length >= 2 ? (
               <label className="res-row">
                 <span className="res-label">AI provider</span>
-                <select ref={first} data-testid="resources-provider-pick" value={nextProvider} onChange={(e) => pickProvider(e.target.value)} disabled={busy}>
+                <select ref={first} data-testid="resources-provider-pick" value={nextProvider} onChange={(e) => pickProvider(e.target.value)} disabled={busy || !!current.switchingTo}>
                   {providers.map((p) => <option key={p.id} value={p.id} disabled={!p.signedIn && p.id !== providerId}>{p.name}{p.id === providerId ? " (now)" : p.signedIn ? "" : " (not signed in)"}</option>)}
                 </select>
               </label>
             ) : null}
             {switching ? (
-              <p className="res-note" data-testid="resources-switch-note">Switching to {target.name} lets {name}'s current work finish first, then restarts its container on {target.name}; new messages wait meanwhile. Its memory, notes, files, rooms and history stay. CPU and memory can change after the switch.</p>
+              <p className="res-note" data-testid="resources-switch-note">Switching to {target.name} lets {name}'s current work finish first, then restarts its container on {target.name}; new messages wait meanwhile. This can take a few minutes, and you can close this window. Its memory, notes, files, rooms and history stay. CPU and memory can change after the switch.</p>
+            ) : null}
+            {current.switchingTo ? (
+              <p className="res-note" data-testid="resources-switch-running">{name} is switching to {providers.find((p) => p.id === current.switchingTo)?.name ?? current.switchingTo}. Changes can be made once it has switched.</p>
             ) : null}
             <label className="res-row">
               <span className="res-label">Model</span>
@@ -212,7 +217,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
         {error ? <p className="error" role="alert" data-testid="resources-error">{error}</p> : null}
         <div className="modal-actions">
           <button type="button" data-testid="resources-cancel" onClick={onClose} disabled={anyBusy}>Cancel</button>
-          <button type="submit" className="primary" data-testid="resources-save" disabled={!valid || !changed || anyBusy}>{busy ? (switching ? `Switching to ${target.name}… waits for current work` : "Saving…") : switching ? `Switch to ${target.name}` : "Save"}</button>
+          <button type="submit" className="primary" data-testid="resources-save" disabled={!valid || !changed || anyBusy || !!current.switchingTo}>{busy ? (switching ? "Starting the switch…" : "Saving…") : switching ? `Switch to ${target.name}` : "Save"}</button>
         </div>
       </form>
     </div>

@@ -4,7 +4,7 @@
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
-import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
+import { isClaudeToken, normalizeClaudeToken, parseRelayAddress, PROVIDERS } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
@@ -193,8 +193,22 @@ export function normalizeAgent(a: AgentView): AgentView {
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
+    providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
   } as AgentView;
 }
+
+/** D100: a provider switch in progress, as the page may trust it. */
+export interface ProviderSwitch { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
+export function providerSwitchOf(v: unknown): ProviderSwitch | undefined {
+  const o = v as Record<string, unknown> | null | undefined;
+  if (!o || typeof o !== "object") return undefined;
+  const { providerId, model, startedAt, stage } = o;
+  return typeof providerId === "string" && isValidId(providerId) && typeof model === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(model)
+    && typeof startedAt === "string" && !Number.isNaN(Date.parse(startedAt)) && (stage === "waiting" || stage === "restarting")
+    ? { providerId, model, startedAt, stage } : undefined;
+}
+/** How the page names a provider: the contract's name, else its id. */
+export const providerName = (id: string): string => (PROVIDERS as Record<string, { name: string } | undefined>)[id]?.name ?? id;
 
 /** Per-agent limits (spec 06.2) as the page may trust them; undefined when the answer is unusable. */
 export function normalizeLimits(v: unknown): AgentLimitsView | undefined {
@@ -1054,7 +1068,8 @@ export class Api {
   /** Owner only (R): changes CPU, memory or model; CPU and memory apply to the container at once. */
   async setResources(agentId: string, r: { cpus?: number; memoryMb?: number; model?: string; diskGb?: number; providerId?: string }): Promise<{ agent: AgentView; warning?: string }> {
     const body: Record<string, unknown> = {};
-    // D100: a provider switch is exactly {providerId, model}. The server waits for running turns, so this request can take minutes.
+    // D100: a provider switch is exactly {providerId, model}. The server answers 202 at once; AgentView.providerSwitch and the
+    // `agent` event follow it until it lands.
     if (r.providerId !== undefined) {
       if (!isValidId(r.providerId)) throw new Error("invalid provider");
       if (r.model === undefined || r.cpus !== undefined || r.memoryMb !== undefined || r.diskGb !== undefined) throw new Error("a provider switch is the provider and model only");
