@@ -75,6 +75,8 @@ export const WEB_MEMORY_MB = 4096;
 export interface ProviderSwitchView {
   readonly providerId: string;
   readonly model: string;
+  /** When the owner started it (ISO). */
+  readonly startedAt: string;
   readonly stage: "waiting" | "restarting";
 }
 
