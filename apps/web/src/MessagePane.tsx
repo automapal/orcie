@@ -135,6 +135,7 @@ export function unsentReason(error?: string): string {
     case "room_post_rate": return "Too many messages to this shared room. Wait a minute, then retry.";
     case "host_unreachable": case "peer_unreachable": return "The host's Orcie couldn't be reached. Retry when it's back.";
     case "mirror_text_only": return "A shared room takes text only.";
+    case "not_shared": return "The host no longer shares this room with your Orcie.";
     case "archived": case "http_409": return "This room is archived.";
     case "http_403": return "You can't post here.";
     default: return "";

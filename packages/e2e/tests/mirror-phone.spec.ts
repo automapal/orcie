@@ -34,7 +34,7 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await page.route(`**/api/conversations/${room.id}/messages`, async (r) => {
     if (r.request().method() !== "POST") return r.fallback();
     posted = r.request().postDataJSON() as Record<string, unknown>;
-    await r.fulfill({ status: 429, json: { error: "x", code: "room_post_rate" } });
+    await r.fulfill({ status: 409, json: { error: "x", code: "room_post_rate" } });
   });
   await page.route(`**/api/conversations/${room.id}/mirror/leave`, async (r) => { left = true; m = { ...m, state: "ended", ended: "left" }; await r.fulfill({ json: {} }); });
   await page.goto(`/c/${room.id}`);

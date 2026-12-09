@@ -62,6 +62,7 @@ describe("MirrorBar", () => {
     expect(unsentReason("host_unreachable")).toBe("The host's Orcie couldn't be reached. Retry when it's back.");
     expect(unsentReason("peer_unreachable")).toBe("The host's Orcie couldn't be reached. Retry when it's back.");
     expect(unsentReason("mirror_text_only")).toBe("A shared room takes text only.");
+    expect(unsentReason("not_shared")).toBe("The host no longer shares this room with your Orcie.");
     expect(unsentReason("mirror_read_only")).toBe("The host's Orcie doesn't take posts from you yet.");
   });
 });
