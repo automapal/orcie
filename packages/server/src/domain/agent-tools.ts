@@ -89,7 +89,7 @@ export function agentPairResolver(store: Pick<Store, "agents" | "ensurePair">, e
 export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number) => void, taskTools?: TaskTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
-    if (ctx.tainted && GATED.has(name)) throw new Error("not available while handling untrusted input");
+    if (ctx.tainted && ctx.relaxed !== true && GATED.has(name)) throw new Error("not available while handling untrusted input");
     switch (name) {
       case "request_browser_help": {
         const a = obj(args, ["reason"]);

@@ -961,9 +961,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return next;
   };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
-    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
+    // D102: in relaxed mode every container agent gets the vault, Codex included (the owner turned the guards off).
+    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); },
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
+      if (ctx.relaxed === true) return; // D102: no post-get lockdown (no egress hold, no browser hold) in relaxed mode
       if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
       // A sidecar not running now gets the hold at its next lease (a start in progress too: its lease syncs after the start).
       if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
@@ -1153,7 +1155,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: () => control.relaxedSince() !== undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -2743,6 +2745,23 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, done.request);
         }
         case "GET /api/pause": return send(res, 200, control.pauseState());
+        // D102 relaxed mode (owner, 2026-12-09; off by default). On: the taint gate, the post-vault_get lockdown and the Claude-only
+        // vault no longer apply. Turning it on needs two-step sign-in enrolled and passed, so a stolen cookie alone can't; turning
+        // it off needs only the owner. Audited both ways.
+        case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
+        case "PUT /api/safety/relaxed": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
+          if (b["on"] && (!twofa.enrolled() || !session!.passed)) {
+            audit.record({ kind: "safety.relaxed_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
+            return send(res, 403, { error: "turning relaxed mode on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
+          if (control.setRelaxed(b["on"], clock.now())) audit.record({ kind: b["on"] ? "safety.relaxed_on" : "safety.relaxed_off", detail: `by ${session!.person.role}` }, clock.now());
+          const since = control.relaxedSince();
+          return send(res, 200, since ? { relaxed: true, since } : { relaxed: false });
+        }
         case "POST /api/pause":
         case "POST /api/resume": {
           const body = await readJson(req);
