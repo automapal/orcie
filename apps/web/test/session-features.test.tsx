@@ -1,17 +1,21 @@
 // GET /api/session `features` (finding 1 on #23): the page calls an optional route group only when the server says it serves it,
 // so a route that would answer 501 is never called and never logs a console error.
 import { render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { Api } from "../src/api";
 
 class FakeES {
-  static last: FakeES;
+  static last: FakeES | undefined;
   onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
   constructor(public url: string) { FakeES.last = this; }
   close() { /* */ }
   emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
 }
+// A stream left from the test before must never take this test's events (release CI on 8606517: under load the DM header
+// rendered before this App opened its stream, so the event went to the old one and the panel never opened).
+afterEach(() => { FakeES.last = undefined; });
+const liveStream = async (): Promise<FakeES> => { await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 12_000 }); return FakeES.last!; };
 const base = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" };
 
 function fakeApi(features: unknown) {
@@ -79,7 +83,7 @@ describe("session features", () => {
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
     await screen.findByTestId("chat-title");
     await new Promise((r) => setTimeout(r, 20));
-    FakeES.last.emit({ id: 1, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 } });
+    (await liveStream()).emit({ id: 1, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session: 1 } });
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("browser-open")).toBeNull();
     expect(screen.queryByTestId("browser-panel")).toBeNull();
@@ -95,7 +99,8 @@ describe("session features", () => {
     const btn = await screen.findByTestId("browser-open", {}, long);
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByTestId("browser-panel")).toBeNull();
-    const ev = (id: number, session: number) => FakeES.last.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session } });
+    const stream = await liveStream();
+    const ev = (id: number, session: number) => stream.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: "2026-12-05T10:00:00.000Z", helpPending: false, session } });
     ev(1, 1);
     expect(await screen.findByTestId("browser-panel", {}, long)).toBeTruthy();
     expect(screen.getByTestId("browser-open")).toHaveAttribute("aria-pressed", "true");
