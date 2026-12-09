@@ -11,7 +11,9 @@ import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./Ex
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
-  readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined }
+  readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
+  /** Its web browser is on (D100: lost on a provider other than Claude). */
+  readonly browser?: boolean | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
@@ -230,7 +232,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
-        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} onClose={() => setResources(false)}
+        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
