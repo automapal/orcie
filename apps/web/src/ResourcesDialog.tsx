@@ -152,13 +152,15 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                 </select>
               </label>
             ) : null}
-            {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them after the move.</p> : null}
+            {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them here after the move.</p> : null}
             <label className="res-row">
               <span className="res-label">Model</span>
               <select ref={canMove ? undefined : first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
                 {modelChoices.map((m) => <option key={m} value={m} disabled={!shownModels.includes(m)}>{modelLabel(m)}{m === current.model && !moving ? " (now)" : ""}</option>)}
               </select>
             </label>
+            {!moving ? (
+              <>
             {host.presets.length > 0 ? (
               <div className="res-presets" role="group" aria-label="Sizes">
                 {host.presets.map((p) => (
@@ -186,6 +188,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               </span>
             </label>
             <p className="res-note" data-testid="resources-host">Docker has {host.cpus} CPU and {Math.round(host.memoryMb / 102.4) / 10} GB. One agent may use up to {maxGb} GB, so a single agent can't starve the others.</p>
+              </>
+            ) : null}
             {!valid ? <p className="error" data-testid="resources-invalid">Use whole numbers inside the ranges shown.</p> : null}
           </>
         ) : null}

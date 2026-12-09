@@ -79,13 +79,13 @@ describe("Resources: move to another provider (D100)", () => {
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5-mini" }));
   });
-  it("a switch goes on its own: a size edited first is reset, the size controls lock, and only {providerId, model} is sent", async () => {
+  it("a switch goes on its own: a size edited first is reset, the size controls hide, and only {providerId, model} is sent", async () => {
     const onSave = vi.fn(async () => undefined);
     render(<ResourcesDialog name="Ada" current={cur} load={loadAll} onSave={onSave} onClose={() => undefined} />);
     fireEvent.change(await screen.findByTestId("resources-cpus"), { target: { value: "3" } });
     fireEvent.change(screen.getByTestId("resources-provider-pick"), { target: { value: "openai" } });
-    expect(screen.getByTestId("resources-cpus")).toBeDisabled();
-    expect(screen.getByTestId("resources-cpus")).toHaveValue(1);
+    expect(screen.queryByTestId("resources-cpus")).toBeNull(); // hidden during a move (commander's 1280/390 check)
+    expect(screen.queryByTestId("resources-preset")).toBeNull();
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ providerId: "openai", model: "gpt-5.5" }));
   });
