@@ -132,9 +132,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
       await expect(box).toBeVisible();
       await box.fill(`typed at ${w}`); await box.press("Enter");
       await expect(page.getByText(`typed at ${w}`).first()).toBeVisible({ timeout: 15_000 });
-      await page.waitForTimeout(1500);
-      const ov = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-      console.log(`D105 ui ${w}: overflowX=${ov} placeholder="${await box.getAttribute("placeholder")}" notSent=${await page.getByText(/not sent/i).count()}`);
+      await expect(box).toHaveValue("");
+      await expect.poll(async () => ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: M[] }).messages.some((m) => m.text === `typed at ${w}`)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+      await expect(page.getByText(/not sent/i)).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath(`b-mirror-${w}.png`) });
       await page.context().clearCookies(); await page.context().addCookies(A.cookies);
       await page.goto(`${a.base()}/c/${roomId}`);
