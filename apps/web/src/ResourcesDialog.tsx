@@ -25,6 +25,7 @@ export function resourcesErrorText(e: unknown): string {
     if (e.code === "limits_failed") return "The container refused that size. It may be using more memory than that right now. Nothing was changed.";
     if (e.code === "model_not_for_provider") return "That model isn't one of this agent's provider's models. Nothing was changed.";
     if (e.code === "provider_fixed") return "This Orcie can't move an agent to another provider yet. Nothing was changed.";
+    if (e.code === "provider_switch_running") return "This agent is already moving to another provider. Wait for that to finish, then try again.";
     if (e.code === "provider_not_signed_in") return "That provider isn't signed in on this Orcie. Sign in to it in Settings, then try again. Nothing was changed.";
     if (e.code === "disk_too_small") return "The files already on the disk don't fit in that size. Pick a bigger one. Nothing was changed.";
     if (e.code === "disk_shrink_needs_stop") return "The agent is working right now. Try a smaller disk again when it's idle. Nothing was changed.";
@@ -42,8 +43,10 @@ const MODEL_WORDS: Record<string, string> = { sonnet: "Sonnet: balanced", opus: 
 /** How a model is named in Hire and Resources alike. */
 export const modelLabel = (m: string): string => MODEL_WORDS[m] ?? m;
 
-export function ResourcesDialog({ name, current, load, onSave, onClose }: {
+export function ResourcesDialog({ name, current, load, onSave, onClose, switching }: {
   name: string;
+  /** D100: a move to another provider is running; no second one until it lands. */
+  switching?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   current: AgentSize;
   load: () => Promise<ResourcesLoad>;
   onSave: (change: SizeChange) => Promise<void>;
@@ -91,7 +94,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
   const minGb = host ? host.memoryMinMb / 1024 : 1, maxGb = host ? host.memoryMaxMb / 1024 : 1;
   const valid = !!host && Number.isInteger(cpus) && Number.isInteger(gb) && cpus >= host.cpusMin && cpus <= host.cpusMax && gb >= minGb && gb <= maxGb;
   // D100: another provider goes with one of its own models, together; the agent's memory and work carry over.
-  const canMove = providers.some((p) => p.id !== ownProvider && p.signedIn);
+  const canMove = !switching && providers.some((p) => p.id !== ownProvider && p.signedIn);
   const moving = canMove && provider !== undefined && provider !== ownProvider;
   const target = providers.find((p) => p.id === provider);
   const shownModels: readonly string[] = moving ? (target?.models ?? []) : models;
@@ -131,6 +134,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose }: {
       <form className="modal res-modal" role="dialog" aria-modal="true" aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
         <h2 id="res-title">Resources and model: {name}</h2>
         <p>CPU and memory change {name}'s container at once; its files and memory stay. A new model is used from its next reply.</p>
+        {switching ? <p className="res-note" data-testid="resources-provider-switching">{name} is moving to {providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId}: {switching.stage === "waiting" ? "waiting for its current reply to finish" : "restarting"}. Memory and work carry over.</p> : null}
         {providerName && !canMove ? <p className="res-note" data-testid="resources-provider">AI provider: {providerName}.</p> : null}
         {loadError ? <p className="error" role="alert" data-testid="resources-load-error">The limits could not be read. Check that Docker is running, then try again.</p> : null}
         {!host && !loadError ? <p className="admin-note">Reading the limits…</p> : null}

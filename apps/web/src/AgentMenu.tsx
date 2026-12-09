@@ -9,7 +9,9 @@ import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined; readonly providerId?: string | undefined }
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined; readonly providerId?: string | undefined;
+  /** D100: set while a move to another provider runs. */
+  readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
@@ -228,13 +230,14 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
-        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} onClose={() => setResources(false)}
+        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
             const s = { ...agent.size!, ...c };
-            const moved = c.providerId !== undefined ? ` ${agent.name} restarts on the new provider; memory and work carry over.` : "";
-            setNote({ text: `${agent.name} now has ${s.cpus} CPU, ${s.memoryMb / 1024} GB and ${s.model}.${moved}${r.warning ? ` ${r.warning}` : ""}`, error: false });
+            const moved = c.providerId !== undefined ? ` It moves to ${s.model} once its current reply is done, then restarts; memory and work carry over.` : "";
+            const size = `${s.cpus} CPU, ${s.memoryMb / 1024} GB`;
+            setNote({ text: `${agent.name} now has ${moved ? size : `${size} and ${s.model}`}.${moved}${r.warning ? ` ${r.warning}` : ""}`, error: false });
           }} />
       ) : null}
       {limits && actions.limits ? (

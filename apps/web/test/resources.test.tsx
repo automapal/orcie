@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
 import { AgentMenu } from "../src/AgentMenu";
-import { Api, ApiError } from "../src/api";
+import { Api, ApiError, providerSwitchOf } from "../src/api";
 
 const host = { cpus: 8, memoryMb: 16384, cpusMin: 1, cpusMax: 8, memoryMinMb: 1024, memoryMaxMb: 12288, presets: [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium", cpus: 2, memoryMb: 4096 }] };
 const load = async () => ({ host, models: ["sonnet", "opus", "haiku"] });
@@ -103,7 +103,7 @@ describe("Resources: move to another provider (D100)", () => {
     fireEvent.change(await screen.findByTestId("resources-provider-pick"), { target: { value: "openai" } });
     fireEvent.click(screen.getByTestId("resources-save"));
     await waitFor(() => expect(onResources).toHaveBeenCalledWith("ada", { providerId: "openai", model: "gpt-5.5" }));
-    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Ada now has 1 CPU, 2 GB and gpt-5.5. Ada restarts on the new provider; memory and work carry over.");
+    expect(await screen.findByTestId("agent-menu-note")).toHaveTextContent("Ada now has 1 CPU, 2 GB. It moves to gpt-5.5 once its current reply is done, then restarts; memory and work carry over.");
   });
   it("the client sends a new provider only with a model, both in one PUT", async () => {
     const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
@@ -121,5 +121,19 @@ describe("Resources: move to another provider (D100)", () => {
     expect(url).toMatch(/\/api\/agents\/a_x\/resources$/);
     expect(init.method).toBe("PUT");
     expect(JSON.parse(String(init.body))).toEqual({ model: "gpt-5.5", providerId: "openai" });
+  });
+  it("while a move runs, shows its stage and offers no second move", async () => {
+    render(<ResourcesDialog name="Ada" current={cur} load={loadAll} switching={{ providerId: "openai", stage: "waiting" }} onSave={async () => undefined} onClose={() => undefined} />);
+    expect(await screen.findByTestId("resources-provider-switching")).toHaveTextContent("Ada is moving to OpenAI: waiting for its current reply to finish. Memory and work carry over.");
+    expect(screen.queryByTestId("resources-provider-pick")).toBeNull();
+    expect(resourcesErrorText(new ApiError(409, "provider_switch_running"))).toMatch(/already moving to another provider/);
+  });
+  it("reads providerSwitch from the server, dropping odd values", () => {
+    const ok = { providerId: "openai", model: "gpt-5.5", startedAt: "2026-12-09T02:00:00Z", stage: "restarting" };
+    expect(providerSwitchOf(ok)).toEqual(ok);
+    expect(providerSwitchOf({ ...ok, stage: "done" })).toBeUndefined();
+    expect(providerSwitchOf({ ...ok, providerId: "../x" })).toBeUndefined();
+    expect(providerSwitchOf({ ...ok, model: "a b" })).toBeUndefined();
+    expect(providerSwitchOf("openai")).toBeUndefined();
   });
 });

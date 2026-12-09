@@ -175,6 +175,18 @@ function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
 export function profileLength(s: string): number { return [...s].length; }
 
 /** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
+/** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
+export interface ProviderSwitchView { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
+export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const r = v as Record<string, unknown>;
+  if (typeof r["providerId"] !== "string" || !isValidId(r["providerId"])) return undefined;
+  if (typeof r["model"] !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(r["model"])) return undefined;
+  if (r["stage"] !== "waiting" && r["stage"] !== "restarting") return undefined;
+  const at = typeof r["startedAt"] === "string" && !Number.isNaN(Date.parse(r["startedAt"])) ? r["startedAt"] : "";
+  return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };
+}
+
 export function normalizeAgent(a: AgentView): AgentView {
   const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -193,6 +205,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
+    providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
   } as AgentView;
 }
 
