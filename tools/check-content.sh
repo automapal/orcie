@@ -65,20 +65,19 @@ if [ "$range" != "$head" ]; then
   # CHECK_CONTENT_SKIP (pre-push hook: origin/main): commits already on that ref were checked when they landed, so a
   # branch that merges main is not refused for main's history.
   for c in $(git rev-list --no-merges "$range" ${CHECK_CONTENT_SKIP:+--not "$CHECK_CONTENT_SKIP"}); do
-    agent=$(git log -1 --format='%(trailers:key=Agent,valueonly)' "$c" | tr -d '[:space:]')
+    # One name per line: a squash of several agents' work carries one "Agent:" trailer each (QA on f79bcce6).
+    agents=$(git log -1 --format='%(trailers:key=Agent,valueonly)' "$c" | tr -d ' \t\r' | grep -v '^$' || true)
     author=$(git log -1 --format='%an' "$c")
-    if [ -z "$agent" ] && [ "${author% (orcie agent)}" = "$author" ]; then
+    if [ -z "$agents" ] && [ "${author% (orcie agent)}" = "$author" ]; then
       printf 'commit %s: names no agent; add an "Agent: <name>" trailer\n' "$(git rev-parse --short "$c")" >&2; fail=1
       continue
     fi
-    # Owner, 2026-12-09: every artifact is signed. The subject starts with "[<agent>] ", the same name as the trailer
-    # (or the orcie agent's author name).
-    [ -n "$agent" ] || agent="${author% (orcie agent)}"
-    subject=$(git log -1 --format='%s' "$c")
-    case "$subject" in
-      "[$agent] "*) ;;
-      *) printf 'commit %s: subject must start with "[%s] "\n' "$(git rev-parse --short "$c")" "$agent" >&2; fail=1 ;;
-    esac
+    # Owner, 2026-12-09: every artifact is signed. The subject starts with "[<agent>] ", where <agent> is any one of the
+    # trailers' names (or the orcie agent's author name).
+    [ -n "$agents" ] || agents="${author% (orcie agent)}"
+    subject=$(git log -1 --format='%s' "$c"); ok=0
+    while IFS= read -r a; do case "$subject" in "[$a] "*) ok=1 ;; esac; done <<< "$agents"
+    [ "$ok" = 1 ] || { printf 'commit %s: subject must start with "[<agent>] " for one of: %s\n' "$(git rev-parse --short "$c")" "$(echo $agents)" >&2; fail=1; }
   done
 fi
 exit $fail

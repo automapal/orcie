@@ -35,5 +35,8 @@ agentcase 1 "an Agent trailer without the subject prefix" "automapal inc" "$(pri
 agentcase 1 "a prefix naming another agent" "automapal inc" "$(printf '[automapal-qa-security] change\n\nAgent: automapal-lead')"
 agentcase 0 "an orcie agent's commit with its prefix" "orcie-backend-dev (orcie agent)" "[orcie-backend-dev] change"
 agentcase 1 "an orcie agent's commit without its prefix" "orcie-backend-dev (orcie agent)" "change"
-[ "$fails" = 0 ] && echo "check-content tests passed (15)"
+agentcase 0 "a squash with two Agent trailers, prefixed with the first" "automapal inc" "$(printf '[automapal-frontend-dev] change\n\nAgent: automapal-frontend-dev\nAgent: orcie-backend-dev-2')"
+agentcase 0 "a squash with two Agent trailers, prefixed with the second" "automapal inc" "$(printf '[orcie-backend-dev-2] change\n\nAgent: automapal-frontend-dev\nAgent: orcie-backend-dev-2')"
+agentcase 1 "a squash with two Agent trailers, prefixed with neither" "automapal inc" "$(printf '[automapal-lead] change\n\nAgent: automapal-frontend-dev\nAgent: orcie-backend-dev-2')"
+[ "$fails" = 0 ] && echo "check-content tests passed (18)"
 exit $fails
