@@ -49,6 +49,7 @@ import { checkResourceChange, hostView, type HostResources } from "../../domain/
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
 import { openSqlitePairing } from "../sqlite-pairing.js";
+import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
 import { createInviteClient } from "../invite-client.js";
 import { createNameStatement } from "../name-statement.js";
@@ -650,7 +651,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const peerId = loadPeerIdentity(opts.dataDir);
   // Time for everything that goes to a real cloud: with the local test cloud (a real cloud checking real time, 30 s skew) it is the real clock,
   // not the test clock that the owner() helper moves; everywhere else it is the app's clock (the same thing in production).
-  const cloudMs = () => (localCloud ? Date.now() : clock.now().getTime());
+  const cloudMs = cloudClockMs(!!localCloud, () => clock.now().getTime());
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
     const id = peerId;
     return createCloudSignIn({
