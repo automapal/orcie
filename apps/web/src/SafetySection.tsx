@@ -1,4 +1,4 @@
-// D102 (owner: "lets be useful before being safe"): relaxed mode, one switch per install, off by default. With it on, the
+// D102 (ARCHITECTURE row, owner: "lets be useful before being safe"): relaxed mode, one switch per install, off by default. With it on, the
 // guards on memory, reminders, passwords, file sharing and approvals stay off in turns that read outside content, the
 // lock-down after a password is fetched is off, and OpenAI agents get a browser. Turning it on asks once, with the risk in one line.
 import { useCallback, useEffect, useState } from "react";
@@ -6,7 +6,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 
 export const SAFETY_TEXT = {
   label: "Relaxed mode (fewer guards)",
-  risk: "Web pages and files your agents read could make them use your passwords or memory.",
+  risk: "Web pages and files your agents read could make them use your passwords or memory. Passwords your agents fetch can be sent to any site.",
   on: "Relaxed mode is on. Your agents work with fewer guards.",
   off: "Relaxed mode is off. All guards are back.",
   unavailable: "Relaxed mode isn't available on this Orcie's server yet.",

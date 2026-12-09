@@ -16,7 +16,7 @@ describe("Settings → Safety: relaxed mode (D102)", () => {
     expect(sw).not.toBeChecked();
     expect(screen.getByTestId("safety-state")).toHaveTextContent("Off");
     fireEvent.click(sw);
-    expect(screen.getByTestId("safety-confirm")).toHaveTextContent(SAFETY_TEXT.risk);
+    expect(screen.getByTestId("safety-confirm")).toHaveTextContent("Web pages and files your agents read could make them use your passwords or memory. Passwords your agents fetch can be sent to any site.");
     expect(set).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("safety-confirm-no"));
     expect(screen.queryByTestId("safety-confirm")).toBeNull();
