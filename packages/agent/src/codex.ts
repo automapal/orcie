@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -23,14 +23,20 @@ export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_
 /**
  * What the PreToolUse hook may allow for a Codex agent (row P, ruling (c)): the platform's MCP tools, as for Claude, plus our
  * one-shot `exec`, which only the Codex runner's MCP server offers. Not Claude's built-ins: Codex reports its own shell to the
- * hook as `Bash`, so leaving those out refuses that shell even if a feature ever brought it back. No web or browser tools
- * (hosted web search is off in P1), and no `apply_patch` until its entry tests pass. Default deny for everything else.
+ * hook as `Bash`, so leaving those out refuses that shell even if a feature ever brought it back. No web tools (hosted web
+ * search is off in P1), no browser tools outside D102 relaxed mode, and no `apply_patch` until its entry tests pass. Default
+ * deny for everything else.
  */
 export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
-// No vault tools for Codex: its exec is decided in the container only, so the server's egress rules after a vault get (D37)
-// could not hold. The server refuses them for this provider as well.
+// No vault tools for Codex outside relaxed mode: its exec is decided in the container only, so the server's egress rules after
+// a vault get (D37) could not hold. The server refuses them for this provider as well. D102: in relaxed mode the owner lifts that.
 export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
-export const codexToolAllowed = (tool: string, _web = false, _browser = false) => CODEX_ALLOWED_TOOLS.includes(tool);
+/**
+ * D102 relaxed mode (owner's #102 and the row's (c)): the vault tools, and with web and browser on the browser tools (the same
+ * named list as Claude's, never a prefix) and request_browser_help. The server still decides every call (/decide).
+ */
+export const codexToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => CODEX_ALLOWED_TOOLS.includes(tool)
+  || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))));
 /** The models a ChatGPT login offers (measured on the owner's account). Both are code-mode only; reviewed in D65 (openai-rules.ts). */
 export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
 
@@ -68,6 +74,8 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     ...c('model_provider="orcie"'),
     ...c(`model_providers.orcie={name="orcie",base_url=${tomlString(`${input.modelAccess.root}/openai/v1`)},wire_api="responses",env_key="ORCIE_MODEL_KEY"}`),
     ...c(`mcp_servers.orcie={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
+    // D102 (c): the browser, as Claude's (the pipe to the sidecar's socket), only in relaxed mode with web and browser on.
+    ...(input.relaxed === true && input.web === true && input.browser === true ? c(`mcp_servers.browser={command=${tomlString(NODE_BIN)},args=[${tomlString(BROWSER_PIPE_PATH)}]}`) : []),
     ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
     "-m", input.model,
     // D63: the turn's images, given to the model as image input (view_image stays off).

@@ -544,6 +544,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const tasks = openSqliteTasks(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
+  opts.containers?.useRelaxed?.(() => control.relaxedSince() !== undefined); // D102 (c): a Codex agent's browser while relaxed
   const external = openSqliteExternal(opts.dataDir, workspaceId);
   if (opts.external && !allowedExternalHost(opts.external.host)) throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
   if (opts.external && opts.external.port !== 0 && opts.external.port === opts.port) throw new Error("external agents' listener: its port must differ from the UI's");
@@ -2760,7 +2761,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             audit.record({ kind: "safety.relaxed_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
             return send(res, 403, { error: "turning relaxed mode on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
           }
-          if (control.setRelaxed(b["on"], clock.now())) audit.record({ kind: b["on"] ? "safety.relaxed_on" : "safety.relaxed_off", detail: `by ${session!.person.role}` }, clock.now());
+          if (control.setRelaxed(b["on"], clock.now())) {
+            audit.record({ kind: b["on"] ? "safety.relaxed_on" : "safety.relaxed_off", detail: `by ${session!.person.role}` }, clock.now());
+            // Off: a sidecar a Codex agent had only because of relaxed mode goes now, as at a switch off Claude (D100), so nothing
+            // reaches a browser the agent no longer has. Its next start recreates its container without the browser socket.
+            if (!b["on"]) for (const id of sidecars.running()) if (opts.containers?.hasBrowser?.(id) === false) await sidecars.remove(id).catch(() => undefined);
+          }
           const since = control.relaxedSince();
           return send(res, 200, since ? { relaxed: true, since } : { relaxed: false });
         }

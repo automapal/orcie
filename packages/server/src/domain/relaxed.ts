@@ -5,3 +5,5 @@
  */
 export const RELAXED_VAULT_ALL_PROVIDERS = true;
 export const RELAXED_LINKED_ORCIES = true;
+/** The row's (c): in relaxed mode these providers' agents get the browser too (their runner drives it: codex.ts). Not Gemini yet. */
+export const RELAXED_BROWSER_PROVIDERS: readonly string[] = ["openai"];
