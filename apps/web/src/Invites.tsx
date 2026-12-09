@@ -3,7 +3,7 @@
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
-import type { Invite } from "./contract";
+import type { Invite, InviteEdit } from "./contract";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
@@ -14,10 +14,27 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
     if (e.code === "invite_exists") return "There's already an open invite for that email.";
     if (e.code === "bad_email") return "That email address isn't one we can invite.";
     if (e.code === "bad_grants") return "Those choices weren't accepted. Check them and try again.";
+    if (e.code === "invite_not_open") return "That invite was used or has expired, so it can't be edited.";
     if (e.code === "invite_used") return "That invite was already used, so there is nothing to revoke.";
     if (e.status === 404) return "That invite no longer exists.";
   }
   return "That didn't work. Try again.";
+}
+
+/** Edit form for one open invite, preloaded with its current grants. The picker has no agent list, so the invite's agents are sent back unchanged: an edit never drops them. */
+function EditInvite({ invite, rooms, busy, onSave, onCancel }: { invite: Invite; rooms: readonly { id: string; title: string }[]; busy: boolean; onSave: (b: InviteEdit) => void; onCancel: () => void }) {
+  const g = invite.grants;
+  const known = new Set(rooms.map((r) => r.id));
+  const grants = useGrants("viewer", { choice: g?.role === "member" && g.canSend ? "member" : "viewer", rooms: (g?.rooms ?? []).filter((r) => known.has(r)) });
+  return (
+    <div className="access-picker" data-testid="invite-edit-form">
+      <GrantsPicker name={`invite-edit-${invite.id}`} rooms={rooms} state={grants.state} onChange={grants.set} />
+      <div className="req-options">
+        <button type="button" className="primary" data-testid="invite-edit-save" disabled={busy} onClick={() => onSave({ ...grants.body(), role: g?.role === "member" || grants.state.choice === "member" ? "member" : "viewer", agents: g?.agents ?? [] })}>Save</button>
+        <button type="button" data-testid="invite-edit-cancel" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
 }
 
 const WORD: Readonly<Record<Invite["status"], string>> = { open: "Open", used: "Used", expired: "Expired" };
@@ -32,6 +49,7 @@ export function Invites({ api, rooms, onSignedOut }: {
   const [email, setEmail] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
+  const [editing, setEditing] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const grants = useGrants("member");
 
@@ -88,8 +106,13 @@ export function Invites({ api, rooms, onSignedOut }: {
                     ? <span className="admin-confirm"><span>Revoke the invite for {i.email}?</span>
                         <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => { setConfirming(undefined); void run(() => api.deleteInvite(i.id)); }}>Revoke</button>
                         <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
-                    : <button type="button" data-testid="invite-revoke" disabled={busy} onClick={() => setConfirming(i.id)}>Revoke…</button>}
+                    : <>{i.grants ? <button type="button" data-testid="invite-edit" disabled={busy} onClick={() => { setEditing(editing === i.id ? undefined : i.id); setConfirming(undefined); }}>Edit</button> : null}
+                      <button type="button" data-testid="invite-revoke" disabled={busy} onClick={() => { setConfirming(i.id); setEditing(undefined); }}>Revoke…</button></>}
                 </div>
+              ) : null}
+              {i.status === "open" && editing === i.id ? (
+                <EditInvite invite={i} rooms={rooms} busy={busy} onCancel={() => setEditing(undefined)}
+                  onSave={(b) => void run(() => api.editInvite(i.id, b)).then((ok) => { if (ok) setEditing(undefined); })} />
               ) : null}
             </li>
           ))}
