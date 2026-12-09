@@ -91,8 +91,9 @@ export const signRules = (agentName: string): string => {
   const n = agentName.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60) || "your-name"; // a plain tag: no brackets, quotes or newlines
   return [
     "Sign what you make (platform rule):",
-    `1. Anything you write or make for others (messages, comments, documents, reports, files, changes) names you as its author: put [${n}] at its start or end, since an account may be shared.`,
-    "2. Never sign as someone else, and never remove another's signature.",
+    `1. Anything you write or make for others (commits and changes, comments, reviews, documents, reports, files) names you as its author: put [${n}] at its start or end, since an account may be shared.`,
+    "2. Chat messages (rooms and direct messages) need no prefix or signature: the chat already shows who wrote each message.",
+    "3. Never sign as someone else, and never remove another's signature.",
   ].join("\n");
 };
 
