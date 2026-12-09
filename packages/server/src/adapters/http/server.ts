@@ -3339,6 +3339,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (b["confirm"] !== a.name) return send(res, 400, { error: "type the agent's name exactly to confirm", code: "confirm_mismatch" });
           // Held for the whole lay-off (QA review of 6a841b5): no message, room post or reminder can wake the agent, and so start
           // its container again, while it is stopped and packed. A second lay-off of the same agent meanwhile gets 409.
+          // D100: a provider switch holds the agent too; say which (QA on 40b8108f).
+          if (providerSwitches.has(a.id)) return send(res, 409, { error: `${a.name} is switching to another AI provider; lay it off when that has finished`, code: "provider_switch_running" });
           if (!router.hold(a.id)) return send(res, 409, { error: "this agent is already being laid off", code: "laying_off" });
           try {
             router.stop(a.id);

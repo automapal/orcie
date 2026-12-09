@@ -131,17 +131,24 @@ describe("D100 provider switch over HTTP", () => {
   });
 
   it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {
-    const { claude, openai, ada, say, sw, messages, agentNow } = await boot();
+    const { claude, openai, call, ada, say, sw, messages, agentNow } = await boot();
     claude.script([{ text: "long work", tools: [{ name: "Bash", args: {}, hold: true }] }]);
     await say("start the long work");
     for (let i = 0; i < 100 && claude.turns.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
-    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    const before = Date.now();
+    const accepted = await sw({ providerId: "openai", model: "gpt-6-luna" });
+    expect(accepted.status).toBe(202);
+    const startedAt = ((await accepted.json()) as { agent: { providerSwitch: { startedAt: string } } }).agent.providerSwitch.startedAt;
+    expect(Date.parse(startedAt)).toBeGreaterThanOrEqual(before - 1000); // the server's clock, when the owner started it
+    expect(Date.parse(startedAt)).toBeLessThanOrEqual(Date.now() + 1000);
+    expect(new Date(Date.parse(startedAt)).toISOString()).toBe(startedAt);
     await say("queued while switching");
     await new Promise((r) => setTimeout(r, 50));
     expect(openai.turns).toHaveLength(0); // nothing starts during the switch
     expect(claude.turns).toHaveLength(1);
-    expect(await agentNow()).toMatchObject({ providerId: "claude", providerSwitch: { providerId: "openai", stage: "waiting" } }); // a reload sees it
+    expect(await agentNow()).toMatchObject({ providerId: "claude", providerSwitch: { providerId: "openai", stage: "waiting", startedAt } }); // a reload sees it, same start
     expect(await code(await sw({ providerId: "openai", model: "gpt-5.6-luna" }))).toEqual([409, "provider_switch_running"]);
+    expect(await code(await call("POST", `/api/agents/${ada.id}/layoff`, { confirm: "Ada" }))).toEqual([409, "provider_switch_running"]); // not "already being laid off"
     claude.release(); // the running turn ends and posts, on Claude
     await srv!.idle();
     expect(await agentNow()).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
