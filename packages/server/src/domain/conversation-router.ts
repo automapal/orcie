@@ -291,7 +291,7 @@ export function createRouter(d: RouterDeps): Router {
     // lines and agent lines with taint_orgs); a reviewed line delivered now doesn't taint, an unreviewed one seen earlier still does.
     const rv = review?.tainting(conversationId, agentId);
     const batchTainted = rv ? rv.tainted : unseen.some((m) => m.tainted);
-    const session = d.sessions.get(agentId, conversationId);
+    const session = d.sessions.get(agentId, conversationId, agent.providerId);
     const sessionTainted = session?.taintFresh === true;
     const sessionOrgs = session?.taintOrgs ?? [];
     // The owner's post ends a tainted session; one holding a peer's text ends only with a post that @mentions this agent.
@@ -304,7 +304,7 @@ export function createRouter(d: RouterDeps): Router {
     const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true;
     const orgs = new Set<string>(tainted ? [...(rv?.orgs ?? []), ...(sessionTainted && !ownerClears ? sessionOrgs : []), ...(retry?.taintOrgs ?? [])] : []);
     if (retry?.tainted) {
-      const saved = d.sessions.get(agentId, conversationId);
+      const saved = d.sessions.get(agentId, conversationId, agent.providerId);
       if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...orgs]);
     }
     const token = {};
@@ -364,7 +364,7 @@ export function createRouter(d: RouterDeps): Router {
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
       const system = rt !== undefined ? (profileFrame(agent.name, { ...agent.profile, startingMemory: "" }) || restrictedFrame(agent.name, agent.profile)) : [profileFrame(agent.name, agent.profile, agent.org), browserOn ? BROWSER_NOTE : ""].filter(Boolean).join("\n\n");
       const hash = system ? frameHash(system) : "";
-      const saved = d.sessions.get(agentId, conversationId);
+      const saved = d.sessions.get(agentId, conversationId, agent.providerId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
       const prior = rt === undefined && saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
       // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
@@ -813,7 +813,7 @@ export function createRouter(d: RouterDeps): Router {
           // resumed, so that session is marked first (backend on #63), as a stopped tainted turn's is: the next owner turn starts
           // fresh instead of resuming it with memory and the gated tools. Past its batch only, so later messages still wake the
           // agent; the row goes after the position moved, so a kill in between finds the row again and moves the position to the same place.
-          if (r.tainted) { const saved = d.sessions.get(r.agentId, r.conversationId); if (saved?.ref && !saved.taintFresh) d.sessions.put(r.agentId, r.conversationId, saved.ref, true, saved.profileHash); }
+          if (r.tainted) { const saved = d.sessions.get(r.agentId, r.conversationId, agent.providerId); if (saved?.ref && !saved.taintFresh) d.sessions.put(r.agentId, r.conversationId, saved.ref, true, saved.profileHash); }
           d.delivery.advance(r.agentId, r.conversationId, r.upto);
           d.turns.end(r.turnKey);
           d.audit.record({ kind: "turn.abandoned", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: ${r.attempt} attempts` }, d.clock.now());

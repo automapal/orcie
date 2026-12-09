@@ -1213,11 +1213,11 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     expect(deniedCount()).toBe(1);                   // ...that is still tainted
     const s = openSqliteSessions(dir, "w"); handles.push(s);
     s.end(ada.id, room.id);
-    expect(s.get(ada.id, room.id)).toEqual({ taintFresh: true, profileHash: expect.any(String) }); // no session, taint kept
+    expect(s.get(ada.id, room.id, "scripted")).toEqual({ taintFresh: true, profileHash: expect.any(String) }); // no session, taint kept
     cleanAgent(room.id); await router.idle();
     expect(deniedCount()).toBe(2);
     expect(s.endForProvider("scripted")).toBeGreaterThanOrEqual(1);
-    expect(s.get(ada.id, room.id)?.taintFresh).toBe(true);
+    expect(s.get(ada.id, room.id, "scripted")?.taintFresh).toBe(true);
     cleanAgent(room.id); await router.idle();
     expect(deniedCount()).toBe(3);
   });

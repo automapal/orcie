@@ -318,8 +318,9 @@ export interface SessionStore {
    * `taintFresh`: the session has held tainted text (04.5); stays set until the owner ends it, across restarts and ended sessions.
    * `ref` is absent for an ended session kept only for its taint.
    */
-  get(agentId: string, conversationId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string; taintOrgs?: readonly string[] } | undefined;
-  /** `taintOrgs` (D91): the peer ids whose text the tainted session holds; kept with the taint until the owner's @mention clears it. */
+  get(agentId: string, conversationId: string, providerId: string): { ref?: SessionRef; taintFresh: boolean; profileHash: string; taintOrgs?: readonly string[] } | undefined;
+  /** `taintOrgs` (D91): the peer ids whose text the tainted session holds; kept with the taint until the owner's @mention clears it.
+   *  D100: one row per provider (`ref.providerId`); `get` reads the given provider's row only. */
   put(agentId: string, conversationId: string, ref: SessionRef, taintFresh: boolean, profileHash?: string, taintOrgs?: readonly string[]): void;
   /** Ends one conversation's session (for example when an agent leaves a room). */
   end(agentId: string, conversationId: string): void;
