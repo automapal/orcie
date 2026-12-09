@@ -1,5 +1,5 @@
-// D98: the sqlite record behind pairing (invites, pinned key fingerprints, the `pairing_approved` audit entry).
-// Rows hold fingerprints only, never a key. Everything is in orcie.db next to the audit table it writes to.
+// D98: the sqlite record behind pairing (invites and pinned key fingerprints). Rows hold fingerprints only, never a key.
+// It writes no audit row: the Accept route records `pairing_approved`. The start-up sweep of unfinished rows is the PairingStore's.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +18,6 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): Pairing
     CREATE TABLE IF NOT EXISTS pairing_invites (workspace_id TEXT NOT NULL, id TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('out','in')),
       peer_name TEXT NOT NULL, state TEXT NOT NULL, code TEXT, expires_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (workspace_id, id));
     CREATE TABLE IF NOT EXISTS pairing_pins (workspace_id TEXT NOT NULL, peer_name TEXT NOT NULL, fingerprint TEXT NOT NULL, pinned_at TEXT NOT NULL, PRIMARY KEY (workspace_id, peer_name));
-    CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, agent_id TEXT, conversation_id TEXT, detail TEXT NOT NULL);
   `);
   const q = (sql: string) => db.prepare(sql);
   const view = (r: Row): InviteRow => ({
@@ -28,6 +27,13 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): Pairing
   const pinnedFp = (peer: string) => (q("SELECT fingerprint FROM pairing_pins WHERE workspace_id=? AND peer_name=?").get(workspaceId, peer) as { fingerprint: string } | undefined)?.fingerprint;
   const insertPin = (peer: string, fp: string, at: Date) =>
     q("INSERT OR IGNORE INTO pairing_pins (workspace_id, peer_name, fingerprint, pinned_at) VALUES (?,?,?,?)").run(workspaceId, peer, fp, at.toISOString());
+  // Never replaces a pin: true when stored or when the same fingerprint is already there, false for a different one.
+  const pinOnce = (peer: string, fp: string, at: Date): boolean => {
+    const existing = pinnedFp(peer);
+    if (existing !== undefined) return existing === fp;
+    insertPin(peer, fp, at);
+    return true;
+  };
   const tx = <T>(f: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
     try { const r = f(); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -52,8 +58,7 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): Pairing
       return Number(r.changes) === 1;
     },
     pinned: pinnedFp,
-    // First pin wins: a later, different fingerprint never replaces it (the caller sees the mismatch through `pinned`).
-    pin(peerName, fingerprint, at) { insertPin(peerName, fingerprint, at); },
+    pin: (peerName, fingerprint, at) => tx(() => pinOnce(peerName, fingerprint, at)),
     approved(id, peerFingerprint, at) {
       return tx(() => {
         const row = q("SELECT peer_name FROM pairing_invites WHERE workspace_id=? AND id=? AND state='confirming'").get(workspaceId, id) as { peer_name: string } | undefined;
@@ -62,7 +67,6 @@ export function openSqlitePairing(dataDir: string, workspaceId: string): Pairing
         if (existing !== undefined && existing !== peerFingerprint) return false; // pinned to another key: refuse, leave `confirming`
         q("UPDATE pairing_invites SET state='paired', updated_at=? WHERE workspace_id=? AND id=?").run(at.toISOString(), workspaceId, id);
         insertPin(row.peer_name, peerFingerprint, at);
-        q("INSERT INTO audit (workspace_id, at, kind, detail) VALUES (?,?,?,?)").run(workspaceId, at.toISOString(), "pairing_approved", `invite ${id}`.slice(0, 300));
         return true;
       });
     },

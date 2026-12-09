@@ -1,10 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { openSqlitePairing } from "../src/adapters/sqlite-pairing.js";
 import type { InviteRow } from "../src/ports.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-pair-")); });
@@ -35,41 +37,51 @@ it("setState is a compare-and-set: the second writer loses", () => {
   expect(p.setState("missing", "code", "failed", t(8))).toBe(false);
 });
 
-it("the first pin wins; a different fingerprint never replaces it", () => {
+it("pin never replaces: true for a new or identical fingerprint, false for a different one", () => {
   const p = openSqlitePairing(dir, "w");
   expect(p.pinned("alpha")).toBeUndefined();
-  p.pin("alpha", "fp-1", t(0)); p.pin("alpha", "fp-2", t(1));
+  expect(p.pin("alpha", "fp-1", t(0))).toBe(true);
+  expect(p.pin("alpha", "fp-1", t(1))).toBe(true);
+  expect(p.pin("alpha", "fp-2", t(2))).toBe(false);
   expect(p.pinned("alpha")).toBe("fp-1");
 });
 
-it("approved moves confirming to paired, pins, and writes pairing_approved together", () => {
-  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
+it("approved moves confirming to paired and pins, once; a second call returns false", () => {
+  const p = openSqlitePairing(dir, "w");
   p.put(row({ state: "confirming" }));
   expect(p.approved("i1", "fp-1", t(9))).toBe(true);
-  expect(p.get("i1")?.state).toBe("paired");
+  expect(p.get("i1")).toMatchObject({ state: "paired", updatedAt: t(9).toISOString() });
   expect(p.pinned("alpha")).toBe("fp-1");
-  expect(audit.page({ limit: 10, kind: "pairing_approved" })).toHaveLength(1);
-  expect(p.approved("i1", "fp-1", t(10))).toBe(false); // already paired: no second entry
-  expect(audit.page({ limit: 10, kind: "pairing_approved" })).toHaveLength(1);
+  expect(p.approved("i1", "fp-1", t(10))).toBe(false);
+  expect(p.get("i1")?.updatedAt).toBe(t(9).toISOString());
 });
 
-it("approved refuses a state other than confirming and records nothing", () => {
-  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
+it("approved writes no audit row", () => {
+  const p = openSqlitePairing(dir, "w");
+  p.put(row({ state: "confirming" }));
+  p.approved("i1", "fp-1", t(1));
+  const db = new DatabaseSync(join(dir, "orcie.db"));
+  const has = db.prepare("SELECT name FROM sqlite_master WHERE name='audit'").get();
+  const n = has ? (db.prepare("SELECT COUNT(*) AS n FROM audit").get() as { n: number }).n : 0;
+  db.close();
+  expect(n).toBe(0);
+});
+
+it("approved refuses a state other than confirming and changes nothing", () => {
+  const p = openSqlitePairing(dir, "w");
   p.put(row({ state: "code" }));
   expect(p.approved("i1", "fp-1", t(1))).toBe(false);
   expect(p.approved("missing", "fp-1", t(1))).toBe(false);
   expect(p.get("i1")?.state).toBe("code");
   expect(p.pinned("alpha")).toBeUndefined();
-  expect(audit.page({ limit: 10 })).toHaveLength(0);
 });
 
-it("approved with a fingerprint that differs from the pin leaves the invite confirming and writes nothing", () => {
-  const p = openSqlitePairing(dir, "w"); const audit = openSqliteAudit(dir, "w");
+it("approved with a fingerprint that differs from the pin leaves the invite confirming and the pin unchanged", () => {
+  const p = openSqlitePairing(dir, "w");
   p.pin("alpha", "fp-1", t(0)); p.put(row({ state: "confirming" }));
   expect(p.approved("i1", "fp-2", t(1))).toBe(false);
   expect(p.get("i1")?.state).toBe("confirming");
   expect(p.pinned("alpha")).toBe("fp-1");
-  expect(audit.page({ limit: 10 })).toHaveLength(0);
 });
 
 it("survives a reopen and keeps workspaces apart", () => {
