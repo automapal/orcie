@@ -6,13 +6,15 @@ import { App, composerPlaceholder } from "../src/App";
 import type { Api } from "../src/api";
 
 class FakeES {
-  static last: FakeES;
+  static last: FakeES | undefined;
   onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
   constructor(public url: string) { FakeES.last = this; }
   close() { /* */ }
   emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
 }
-afterEach(() => { window.history.replaceState({}, "", "/"); });
+// A stream left over from the test before must never take this test's events (flake under load: the header could render
+// before this App opened its stream, so the emit went to the unmounted App's stream and the refetch never ran).
+afterEach(() => { window.history.replaceState({}, "", "/"); FakeES.last = undefined; });
 
 const base = { id: "room1", kind: "room", title: "General", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: [] as string[], lastPreview: "" };
 function api(room: Record<string, unknown>, later?: Record<string, unknown>) {
@@ -51,8 +53,9 @@ describe("C4 on the room page", () => {
     mount({ ...shared, remoteMembers: [{ peerId: "p1", agentId: "x", name: "Scout", org: "Acme" }] }, { ...shared, remoteMembers: [] });
     // Explicit waits (release CI on 2272562e): under a loaded machine the mount and the refetch each took over a second.
     expect(await screen.findByTestId("conversation-status", {}, { timeout: 10_000 })).toHaveTextContent("1 member");
+    await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
     await act(async () => {
-      FakeES.last.emit({ id: 1, type: "message", message: { conversationId: "room1", seq: 1, senderId: "system", senderName: "Orcie", senderRole: "system", text: "Scout (Acme) left the room.", createdAt: "2026-12-07T10:00:00Z", attachments: [], lastReplyAt: null } });
+      FakeES.last!.emit({ id: 1, type: "message", message: { conversationId: "room1", seq: 1, senderId: "system", senderName: "Orcie", senderRole: "system", text: "Scout (Acme) left the room.", createdAt: "2026-12-07T10:00:00Z", attachments: [], lastReplyAt: null } });
     });
     expect(await screen.findByText("No agents yet", { exact: false, selector: "[data-testid='conversation-status'] *, [data-testid='conversation-status']" }, { timeout: 10_000 })).toBeInTheDocument();
   }, 30_000);
