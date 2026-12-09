@@ -115,7 +115,8 @@ export interface Store {
   /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
-  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean }): ConversationView | undefined;
+  /** `not-member`: ownerFacing names an agent that isn't a current agent member of the room (nothing is changed). */
+  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
@@ -529,6 +530,11 @@ export interface DeliveryStore {
   setTrusted(conversationId: string, on: boolean, at: Date): boolean;
   /** "sequential" only for a room set so (U2); everything else answers in parallel. */
   replyMode(conversationId: string): ReplyMode;
+  /**
+   * D106: the agent a room post naming nobody wakes, chosen now and never stored: the room's set agent if it is still a member, else
+   * the earliest-joined agent member; undefined for a room with no agent member (and for anything that isn't a room).
+   */
+  ownerFacing?(conversationId: string): string | undefined;
   /** Last message number the agent has seen in the conversation (0 if none). */
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */

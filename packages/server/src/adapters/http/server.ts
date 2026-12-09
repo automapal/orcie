@@ -595,7 +595,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror };
     const h = roomHost.view(c.id);
-    const t = delivery.trusted(c.id) ? { trusted: true as const } : {};
+    const of = delivery.ownerFacing?.(c.id);
+    const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
     return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
@@ -3508,8 +3509,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
+          if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
-          return send(res, 200, room);
+          if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          return send(res, 200, withC4(room));
         }
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
