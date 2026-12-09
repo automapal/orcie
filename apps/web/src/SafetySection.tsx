@@ -10,22 +10,25 @@ export const SAFETY_TEXT = {
   on: "Relaxed mode is on. Your agents work with fewer guards.",
   off: "Relaxed mode is off. All guards are back.",
   unavailable: "Relaxed mode isn't available on this Orcie's server yet.",
+  needs2fa: "Turning relaxed mode on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
 } as const;
 
 export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   const [relaxed, setRelaxed] = useState<boolean | undefined | null>(null); // null: loading; undefined: not served
+  const [since, setSince] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const fail = useCallback((e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
+    if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: SAFETY_TEXT.needs2fa }); return; }
     setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? "You are not allowed to do that." : "That didn't work. Try again." });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;
     // A setting that can't be read counts as off and offers no switch (backend's terms); only a signed-out session is acted on.
-    Promise.resolve().then(() => api.safety()).then((v) => { if (live) setRelaxed(v === undefined ? undefined : v.relaxed); },
+    Promise.resolve().then(() => api.safety()).then((v) => { if (live) { setRelaxed(v === undefined ? undefined : v.relaxed); setSince(v?.since); } },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setRelaxed(undefined); });
     return () => { live = false; };
   }, [api, onSignedOut]);
@@ -34,7 +37,7 @@ export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () 
     setBusy(true); setNote(undefined);
     try {
       const v = await api.setSafety(on);
-      setRelaxed(v.relaxed); setConfirming(false);
+      setRelaxed(v.relaxed); setSince(v.since); setConfirming(false);
       setNote({ ok: true, text: v.relaxed ? SAFETY_TEXT.on : SAFETY_TEXT.off });
     } catch (e) { fail(e); }
     finally { setBusy(false); }
@@ -48,7 +51,7 @@ export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () 
           <label className="sudo-label">
             <span className="sudo-text">
               <strong>{SAFETY_TEXT.label}</strong>
-              <span className={relaxed ? "provider-state on" : "provider-state todo"} data-testid="safety-state">{relaxed ? "On" : "Off"}</span>
+              <span className={relaxed ? "provider-state on" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? `On since ${new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "On") : "Off"}</span>
             </span>
             <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy}
               onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
