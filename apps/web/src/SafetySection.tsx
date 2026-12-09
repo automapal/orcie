@@ -10,6 +10,7 @@ export const SAFETY_TEXT = {
   on: "Relaxed mode is on. Your agents work with fewer guards.",
   off: "Relaxed mode is off. All guards are back.",
   unavailable: "Relaxed mode isn't available on this Orcie's server yet.",
+  shared: "When on, your agents in rooms shared with other Orcies also use their memory and tools.",
   needs2fa: "Turning relaxed mode on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
 } as const;
 
@@ -51,15 +52,18 @@ export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () 
           <label className="sudo-label">
             <span className="sudo-text">
               <strong>{SAFETY_TEXT.label}</strong>
-              <span className={relaxed ? "provider-state on" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? `On since ${new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "On") : "Off"}</span>
+              <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? `On since ${new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "On") : "Off"}</span>
             </span>
             <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy}
               onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
           </label>
           <p className="admin-sub">Off by default. Sign-in, two-step codes, agent containers and accepting other Orcies keep their checks either way.</p>
+          {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
+          <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
           {confirming ? (
             <div className="confirm-card" role="alert" data-testid="safety-confirm">
               <p>{SAFETY_TEXT.risk}</p>
+              <p data-testid="safety-confirm-shared">{SAFETY_TEXT.shared}</p>
               <div className="row">
                 <button type="button" className="danger" data-testid="safety-confirm-yes" disabled={busy} onClick={() => void set(true)}>Turn on relaxed mode</button>
                 <button type="button" data-testid="safety-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
