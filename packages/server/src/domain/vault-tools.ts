@@ -39,6 +39,11 @@ export function createVaultTools(o: {
   onGet?: (ctx: ToolContext, held: Held) => void | Promise<void>;
   /** D67: the agent's browser sidecar puts a login into its open page (`fill` control command); undefined: no browser. */
   fill?: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => Promise<Record<string, unknown> | undefined>;
+  /**
+   * D100: whether the agent's provider can have a browser (only Claude). False: vault_fill is refused no_browser before the
+   * secret is read, even if a sidecar from before a provider switch is still running. Absent: true.
+   */
+  hasBrowser?: (agentId: string) => boolean;
 }): VaultTools {
   const record = (ctx: ToolContext, kind: string, detail: string) =>
     o.audit.record({ kind, agentId: ctx.agentId, conversationId: ctx.conversationId, detail }, o.clock.now());
@@ -47,10 +52,13 @@ export function createVaultTools(o: {
     return v as Record<string, unknown>;
   };
   /**
-   * D67: the secret goes from here to the agent's browser sidecar and never into the turn, so this works in a tainted turn and
-   * for any provider. The sidecar fills only a page whose origin is the entry's own, into a form that submits there too.
+   * D67: the secret goes from here to the agent's browser sidecar and never into the turn, so this works in a tainted turn. Only
+   * for Claude agents (serverDecides), like the other vault tools. The sidecar fills only a page whose origin is the entry's own, into a form that submits there too.
    */
   const fillCall = async (ctx: ToolContext, args: unknown): Promise<string> => {
+    // Lead's ruling on QA's report: no vault tool for an agent off Claude, whatever its tool list says (its turn token is
+    // readable inside its container, so the server is the guard). Before the vault is opened or the entry looked up.
+    if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", "vault_fill: provider"); throw new Error("the vault is not available to agents on this AI provider yet"); }
     const v = o.vault();
     if (!v) { record(ctx, "vault.off", "vault_fill: vault closed"); throw new Error(VAULT_OFF); }
     const a = args0(args, ["service"]);
@@ -60,7 +68,7 @@ export function createVaultTools(o: {
     try { const u = new URL(e.url ?? ""); if (u.protocol === "https:" || u.protocol === "http:") origin = u.origin; } catch { /* none */ }
     const done = (result: string) => record(ctx, "vault.fill", `${e.id} ${e.service} ${origin || "-"} ${result}`); // never the value
     if (!origin) { done("no_site"); throw new Error("no_site: this entry has no sign-in site saved; ask the owner to add it"); }
-    if (!o.fill) { done("no_browser"); throw new Error("no_browser: you have no browser"); }
+    if (!o.fill || o.hasBrowser?.(ctx.agentId) === false) { done("no_browser"); throw new Error("no_browser: you have no browser"); }
     const r = await o.fill(ctx.agentId, { cmd: "fill", origin, account: e.account, secret: v.secretFor(e.id) }).catch(() => undefined);
     if (r && r["filled"] === true) {
       done("filled");
