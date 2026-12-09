@@ -1461,5 +1461,5 @@ select:disabled { opacity: .55; cursor: default; }
 .shared-name { display: grid; gap: 6px; max-width: 560px; }
 .shared-name p { margin: 0; }
 .shared-name .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; }
+.shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
 .shared-name button { min-height: 44px; }
