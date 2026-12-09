@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
-import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -48,12 +48,13 @@ import { cpus, totalmem } from "node:os";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
+import { pairedPeerRefusal, addPairedPeer } from "../paired-peer.js";
 import { openSqlitePairing } from "../sqlite-pairing.js";
 import { cloudClockMs } from "../cloud-time.js";
 import { createPairingStore } from "../pairing-store.js";
 import { createInviteClient } from "../invite-client.js";
 import { createNameStatement } from "../name-statement.js";
-import { loadPeerIdentity } from "../peer-identity.js";
+import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { openTunnel } from "@orcie/relay";
 import { openSqliteCloud } from "../sqlite-cloud.js";
@@ -575,7 +576,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     },
     // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
     notice: (conversationId, text) => roomLine(conversationId, text, true),
-    selfOrg: () => roomLabel(opts.instanceName ?? "Orcie", "Orcie"),
+    selfOrg: () => selfOrgLabel(),
     notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
@@ -644,6 +645,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // C0 (D40): with the cloud available (registered, holding a live root-checked key), Google goes through the cloud and the
   // assertion comes back server to server; otherwise the owner's own client as before. Test login: the cloud in process.
   const cloudStore = openSqliteCloud(opts.dataDir);
+  // The name other Orcies see on this one's room lines: the owner's instance name, else the active cloud name (two linked Orcies would otherwise
+  // both read "Orcie" and refuse each other's lines as own_org), else "Orcie".
+  const selfOrgLabel = () => roomLabel(opts.instanceName ?? cloudStore.nameState().active ?? "Orcie", "Orcie");
   const wiring = cloudWiring(opts);
   const localCloud = wiring.root === "local" ? opts.localCloud : undefined;
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
@@ -682,6 +686,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       random: (n) => randomBytes(n),
       newId: () => randomBytes(12).toString("base64url"),
       audit: (event, detail) => audit.record({ kind: event, detail: Object.entries(detail).map(([k, v]) => `${k}=${v}`).join(" ") }, clock.now()),
+      // D101: a pairing that reached `paired` is a C2 peer too: the same row a relay pairing makes once both owners confirmed (the owner
+      // confirmed here by accepting the code), so a room can be shared over it. The key is the one the cloud-signed statement gave.
+      peerConflict: (peer) => pairedPeerRefusal(peerStore, peer) !== undefined,
+      onPinned: (peer) => {
+        if (!addPairedPeer(peerStore, peer, clock.now())) return;
+        audit.record({ kind: "peer.paired", detail: `pairing by invite with ${cleanPeerName(peer.name)}; active` }, clock.now());
+        void peers?.reconnectNow().catch(() => undefined);
+      },
     });
     void p.sweepOnStart().finally(() => p.run(opts.pairingPollMs ?? 5000));
     return p;
@@ -3828,16 +3840,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
-    ...(opts.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(opts.relay!, name, auth) } } : {}),
+    ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth) } } : {}),
     onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
-  const selfOrg = roomLabel((opts.instanceName ?? "Orcie"), "Orcie");
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
   const guestTap = { isMirror: roomGuest.isMirror, ...roomGuest.hooks };
   roomLink = createRoomLink({
     peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
-    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrg,
+    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
@@ -3883,7 +3894,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
       if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
       const wake = fromPeer !== undefined ? [] : netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrg, displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }
