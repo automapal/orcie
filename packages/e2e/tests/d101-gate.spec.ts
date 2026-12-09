@@ -97,6 +97,9 @@ test.describe("D101 gate: two Orcies link by name on the local test cloud", () =
 
   test("invite by name: both sides show the same code; one Accept links them with one audit row", async () => {
     // One open invite per pair, either direction: A withdraws its invite to C first (the cloud frees the slot), then C invites A.
+    const early = await post(C, "/api/peers/invites", { name: "d101-alpha" }); // the pair is taken while A's invite to C is open
+    expect(early.status(), await early.text()).toBe(409);
+    expect(((await early.json()) as { error: string }).error).toBe("already_open");
     const toC = (await list(A)).find((i) => i.direction === "out" && i.name === "d101-charlie")!;
     expect((await A.request.delete(`/api/peers/invites/${toC.id}`, { headers: { "x-csrf-token": A.csrf } })).status()).toBe(204);
     const sent = await post(C, "/api/peers/invites", { name: "d101-alpha" });
