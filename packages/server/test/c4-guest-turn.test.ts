@@ -95,6 +95,43 @@ describe("C4 guest turns", () => {
     expect((await msgs(b, mirror.id)).filter((m) => m.senderId === "remote" && m.text === "Beta's answer")).toEqual([]);
   });
 
+  it("D104: the guest agent's mirror turn follows its own Orcie's relaxed mode (memory, session, tools), never the host's (mutation: GUEST_TURNS_FOLLOW_RELAXED false)", async () => {
+    const { a, b, rid, bAgent } = await sharedRoom();
+    // A fact the guest agent saw at home, in its DM with Beta's owner.
+    await b.ctl("/api/test/script", { replies: [{ text: "noted" }] });
+    expect((await b.call("POST", `/api/conversations/${bAgent.dmId}/messages`, { text: "the launch codename is Bluefin-D104", clientMessageId: "d1" })).status).toBeLessThan(300);
+    await b.srv.idle();
+    const mirrorTurn = async (text: string, id: string) => {
+      const n = (await turnsOf(b)).length;
+      await b.ctl("/api/test/script", { replies: [{ text: `answer to ${id}`, tools: [{ name: "remember", args: { text: `NOTE-${id}` } }] }] });
+      expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text, clientMessageId: id })).status).toBeLessThan(300);
+      // The first new turn answering this line (the host's own agent may answer too, and that line wakes the guest again).
+      const mine = async () => (await turnsOf(b)).slice(n).find((t: { prompt: string }) => t.prompt.includes(text));
+      await until(async () => !!(await mine()));
+      await b.srv.idle();
+      return (await mine())!;
+    };
+    // The host turning its own relaxed mode on changes nothing on the guest: still chat-only, no memory.
+    expect((await a.call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    const off = await mirrorTurn("what's the codename?", "h1");
+    expect(off.restricted).toBe(true);
+    expect(off.sessionIn).toBeNull();
+    expect(off.prompt).not.toContain("Bluefin-D104");
+    expect(off.toolResults).toEqual([{ name: "remember", ok: false, out: "not available in this conversation" }]);
+    // The guest's owner turns relaxed on (the host turns its own off): a home-like turn, with its memory and its tools.
+    expect((await a.call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    expect((await b.call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    const on = await mirrorTurn("and now, the codename?", "h2");
+    expect(on.restricted).toBe(false);
+    expect(on.prompt).toContain("Bluefin-D104");
+    expect(on.toolResults.map((t: { name: string; ok: boolean }) => [t.name, t.ok])).toEqual([["remember", true]]);
+    // Off again: back to today's chat-only turn.
+    expect((await b.call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    const again = await mirrorTurn("once more?", "h3");
+    expect(again.restricted).toBe(true);
+    expect(again.prompt).not.toContain("Bluefin-D104");
+  });
+
   it("nothing stored in a mirror wakes anyone by itself: a guest agent's answer naming another guest agent starts no turn", async () => {
     const { a, b, rid, mirror, bAgent } = await sharedRoom();
     const second = b.srv.store.createAgent({ name: "Second", providerId: "fake", model: "fake" });
