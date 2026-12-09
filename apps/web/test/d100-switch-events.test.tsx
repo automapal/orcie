@@ -6,7 +6,7 @@ import { App } from "../src/App";
 import type { Api } from "../src/api";
 
 class FakeES {
-  static last: FakeES;
+  static last: FakeES | undefined;
   onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
   constructor(public url: string) { FakeES.last = this; }
   close() { /* */ }
@@ -33,9 +33,9 @@ describe("D100 switch events", () => {
     await waitFor(() => expect(agents).toHaveBeenCalled());
     await waitFor(() => expect(FakeES.last).toBeDefined());
     const before = agents.mock.calls.length;
-    await act(async () => { FakeES.last.emit({ id: 1, type: "agent", agentId: "a2", status: "working" }); });
+    await act(async () => { FakeES.last!.emit({ id: 1, type: "agent", agentId: "a2", status: "working" }); });
     expect(agents.mock.calls.length).toBe(before);
-    await act(async () => { FakeES.last.emit({ id: 2, type: "agent", agentId: "a1", status: "stopped" }); });
+    await act(async () => { FakeES.last!.emit({ id: 2, type: "agent", agentId: "a1", status: "stopped" }); });
     await waitFor(() => expect(agents.mock.calls.length).toBe(before + 1));
   });
 });
