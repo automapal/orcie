@@ -82,18 +82,25 @@ describe("D67 switch (VAULT_FILL_ENABLED)", () => {
 
 describe("vault_fill on the server", () => {
   const entry = (url: string | undefined) => ({ id: "v1", service: "Google", account: "me@example.com", short: false, ...(url ? { url } : {}) });
-  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean; providerBrowser?: boolean } = {}) {
+  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean; providerBrowser?: boolean; claude?: boolean } = {}) {
     const audits: AuditEvent[] = []; const sent: unknown[] = [];
     const vault = { grantedEntry: (_a: string, s: string) => (s === "Google" ? entry("url" in o ? o.url : "https://accounts.example.com/signin") : undefined), secretFor: () => "s3cret-pw", grantedTo: () => [] };
     const t = createVaultTools({
       enabled: true, vault: () => vault as never, audit: { record: (e: AuditEvent) => { audits.push(e); }, recent: () => [] } as never, clock: { now: () => new Date() },
-      serverDecides: () => false, // a Codex agent: vault_get is refused, vault_fill is not
+      serverDecides: () => o.claude !== false, // a Claude agent unless said otherwise
       ...(o.withBrowser === false ? {} : { fill: async (_id: string, cmd: unknown) => { sent.push(cmd); return "answer" in o ? o.answer : { filled: true, password: true, account: true }; } }),
       ...(o.providerBrowser !== undefined ? { hasBrowser: () => o.providerBrowser! } : {}),
     });
     return { t, audits, sent };
   }
   const ctx = (tainted: boolean): ToolContext => ({ agentId: "ada", conversationId: "dm-ada", tainted });
+  it("an agent off Claude (Codex) is refused before the vault is read, with an audit row, whatever its tool list says", async () => {
+    const w = tools({ claude: false });
+    await expect(w.t.call(ctx(false), "vault_fill", { service: "Google" })).rejects.toThrow(/not available to agents on this AI provider/);
+    expect(w.sent).toEqual([]);
+    expect(w.audits).toEqual([expect.objectContaining({ kind: "vault.off", agentId: "ada", detail: "vault_fill: provider" })]);
+  });
+
   it("D100: an agent whose provider has no browser (switched to Codex) is refused no_browser, and nothing is sent to a sidecar", async () => {
     const w = tools({ providerBrowser: false });
     await expect(w.t.call(ctx(false), "vault_fill", { service: "Google" })).rejects.toThrow(/^no_browser/);
@@ -102,14 +109,13 @@ describe("vault_fill on the server", () => {
     expect(JSON.stringify(w.audits)).not.toContain("s3cret-pw");
   });
 
-  it("works in a tainted turn and for a Codex agent; the secret goes only to the sidecar, never into the answer or the audit", async () => {
+  it("works in a tainted turn; the secret goes only to the sidecar, never into the answer or the audit", async () => {
     const w = tools();
     const out = await w.t.call(ctx(true), "vault_fill", { service: "Google" });
     expect(out).toBe(JSON.stringify({ filled: true, password: true, account: true }));
     expect(w.sent).toEqual([{ cmd: "fill", origin: "https://accounts.example.com", account: "me@example.com", secret: "s3cret-pw" }]);
     expect(w.audits.map((a) => [a.kind, a.detail])).toEqual([["vault.fill", "v1 Google https://accounts.example.com filled"]]);
     expect(JSON.stringify(w.audits)).not.toContain("s3cret");
-    await expect(async () => w.t.call(ctx(false), "vault_get", { service: "Google" })).rejects.toThrow(/not available to agents on this AI provider/);
   });
   it("refuses: not granted, no site saved, no browser; the sidecar's code comes back as is", async () => {
     await expect(tools().t.call(ctx(false), "vault_fill", { service: "Bank" })).rejects.toThrow(/no vault entry/);
