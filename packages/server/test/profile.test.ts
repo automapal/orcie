@@ -98,3 +98,14 @@ describe("skills and starting memory in the profile frame (GAPS Profile)", () =>
     expect(parseProfile({ startingMemory: 3 }).ok).toBe(false);
   });
 });
+
+describe("platform rules: chat needs no signature (owner, 2026-12-09)", () => {
+  it("ROOM_RULES plus signRules never ask for a signature on chat messages", async () => {
+    const { platformRules } = await import("../src/domain/profile.js");
+    const text = platformRules("Answerer");
+    expect(text).toContain("Chat messages need no signature");
+    for (const line of text.split("\n")) {
+      if (/\[Answerer\]/.test(line)) expect(line).not.toMatch(/\bmessages?\b|\bchat\b|\breply\b|\bposts?\b/i);
+    }
+  });
+});
