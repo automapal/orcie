@@ -1005,6 +1005,15 @@ export class Api {
   async setAgentSudo(agentId: string, on: boolean, confirm = false): Promise<AgentView> {
     return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
   }
+  /** D102: relaxed mode, per install, off by default. `undefined` when this server doesn't serve the route (404, 501). */
+  async safety(): Promise<{ relaxed: boolean } | undefined> {
+    try { return { relaxed: (await this.call<{ relaxed?: unknown }>("GET", "/api/settings/safety"))?.relaxed === true }; }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** D102: owner only, two-step; the server audits who turned it on or off. */
+  async setSafety(relaxed: boolean): Promise<{ relaxed: boolean }> {
+    return { relaxed: (await this.call<{ relaxed?: unknown }>("PUT", "/api/settings/safety", { relaxed }))?.relaxed === true };
+  }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
     const v = normalizeLimits(await this.call("GET", `/api/agents/${Api.id(agentId)}/limits`));
