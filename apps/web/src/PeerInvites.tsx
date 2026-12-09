@@ -9,6 +9,7 @@ export const INVITE_TEXT = {
   label: "Link with another Orcie",
   placeholder: "Its name, like ann",
   button: "Invite",
+  linked: "linked with this Orcie. It's in the list of Other Orcies below.",
   waiting: (name: string) => `Invite sent to ${name}. When they open it, a code will show here for you both to compare.`,
   readIt: "Read this code to them, or send it, so they can check it.",
   wants: (name: string) => `${name} wants to connect with your Orcie.`,
@@ -167,8 +168,12 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
   }
   const out = invites.filter((i): i is Extract<InviteView, { direction: "out" }> => i.direction === "out" && i.state !== "paired" && i.state !== "cancelled");
   const incoming = invites.filter(showIncoming).filter(actionable);
+  // Commander's D101 walk: after Accept, the section showed only the empty name box. Each Orcie this one paired with by invite
+  // gets one line here, pointing at the list of Other Orcies below, where it can be checked or cut.
+  const linked = [...new Set(invites.filter((i) => i.state === "paired").map((i) => i.name))];
   return (
     <div className="invite-section" data-testid="invite-section">
+      {linked.length > 0 ? <ul className="invite-list">{linked.map((n) => <li key={n} className="admin-ok" data-testid="invite-linked"><b>{n}</b>: {INVITE_TEXT.linked}</li>)}</ul> : null}
       <form className="invite-form" onSubmit={(e) => void submit(e)}>
         <label htmlFor="invite-name">{INVITE_TEXT.label}</label>
         <div className="row">

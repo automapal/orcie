@@ -93,6 +93,18 @@ describe("D98 invites: the sender (Settings → Other Orcies)", () => {
     expect(screen.getAllByTestId("invite-out")).toHaveLength(2);
     expect(screen.queryByTestId("invite-cancel")).toBeNull();
     await waitFor(() => expect(onPaired).toHaveBeenCalled());
+    // Commander's D101 walk: a paired invite leaves one "linked" line, not an empty section.
+    expect(screen.getAllByTestId("invite-linked").map((e) => e.textContent)).toEqual(["cy: linked with this Orcie. It's in the list of Other Orcies below."]);
+  });
+  it("on the accepting side, a paired invite shows one linked line, once per name (commander's D101 walk)", async () => {
+    const { api } = fake([
+      { id: "inv_d", direction: "in", name: "d101-alpha", state: "paired" },
+      { id: "inv_e", direction: "out", name: "d101-alpha", state: "paired" },
+      { id: "inv_f", direction: "in", name: "zed", state: "paired" },
+    ]);
+    render(<InviteSection api={api} publicAddress={false} pollMs={0} onSignedOut={() => undefined} />);
+    expect((await screen.findAllByTestId("invite-linked")).map((e) => e.textContent)).toEqual(["d101-alpha: linked with this Orcie. It's in the list of Other Orcies below.", "zed: linked with this Orcie. It's in the list of Other Orcies below."]);
+    expect(screen.getByTestId("invite-name")).toHaveValue("");
   });
   it("refusals use D98's words; a bad name is caught before sending", async () => {
     expect(inviteErrorText(new ApiError(409, "invite_blocked"))).toBe("You can't invite this name right now.");
