@@ -166,6 +166,13 @@ export interface ControlStore {
   /** The owner's own daily limits; null means the default. */
   agentLimits(agentId: string): { dailyTokens: number | null; dailyActions: number | null };
   setAgentLimits(agentId: string, l: { dailyTokens: number | null; dailyActions: number | null }): void;
+  /**
+   * D102 relaxed mode (owner, 2026-12-09, off by default): when it was turned on, or undefined. Stored, so it survives a restart.
+   * On: the taint gate's refusals, the post-vault_get lockdown and the Claude-only limits on the browser and the vault are off.
+   */
+  relaxedSince(): string | undefined;
+  /** True when it changed. */
+  setRelaxed(on: boolean, now: Date): boolean;
   /** Usage on one UTC day ("YYYY-MM-DD"). */
   usage(agentId: string, day: string): { tokens: number; actions: number };
   addUsage(agentId: string, day: string, tokens: number, actions: number): void;
@@ -259,6 +266,11 @@ export interface ToolContext {
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
   ownerOnly?: boolean;
+  /**
+   * D102 relaxed mode, read when the turn starts (set by the router): the taint gate (GATED) lets these tools run in a tainted
+   * turn. `tainted` itself is unchanged, so what the turn posts is still labelled.
+   */
+  readonly relaxed?: boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */

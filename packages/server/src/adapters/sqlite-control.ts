@@ -18,13 +18,23 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     CREATE TABLE IF NOT EXISTS agent_autonomy (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, level TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS agent_pause (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS agent_budget (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, daily_tokens INTEGER, daily_actions INTEGER, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS relaxed_mode (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_usage (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, day));
   `);
   const q = (sql: string) => db.prepare(sql);
   // Read once and kept in memory: every wake checks it.
   let since = (q("SELECT since FROM pause_state WHERE workspace_id=?").get(workspaceId) as { since: string } | undefined)?.since;
   const state = (): PauseState => (since ? { paused: true, since } : { paused: false });
+  // D102: read once and kept in memory, like the pause flag: every tool call asks.
+  let relaxedSince = (q("SELECT since FROM relaxed_mode WHERE workspace_id=?").get(workspaceId) as { since: string } | undefined)?.since;
   return {
+    relaxedSince: () => relaxedSince,
+    setRelaxed(on, now) {
+      if (on === (relaxedSince !== undefined)) return false;
+      if (on) { relaxedSince = now.toISOString(); q("INSERT OR REPLACE INTO relaxed_mode (workspace_id, since) VALUES (?,?)").run(workspaceId, relaxedSince); }
+      else { relaxedSince = undefined; q("DELETE FROM relaxed_mode WHERE workspace_id=?").run(workspaceId); }
+      return true;
+    },
     pauseState: state,
     paused: () => since !== undefined,
     setPaused(on, now) {

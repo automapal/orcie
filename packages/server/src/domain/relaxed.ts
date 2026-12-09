@@ -1,0 +1,7 @@
+/**
+ * D102 relaxed mode: the owner's answers to the row's two questions, one check each, so a changed answer is one line.
+ * #102 (o2): in relaxed mode every container agent gets the vault tools, whatever its provider (Codex, Gemini included).
+ * #103 (o2): turns a linked Orcie's people or agents stand behind (D101) are relaxed too.
+ */
+export const RELAXED_VAULT_ALL_PROVIDERS = true;
+export const RELAXED_LINKED_ORCIES = true;

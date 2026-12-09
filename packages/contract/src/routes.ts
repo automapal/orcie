@@ -168,6 +168,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/agents/:id/pause", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/resume", access: "owner" },
   { method: "GET", pattern: "/api/pause", access: "owner" },
+  /** D102 relaxed mode: GET the state; PUT {on}. Turning it on needs two-step sign-in enrolled and passed (403 2fa_setup_required). Answers {relaxed: false} or {relaxed: true, since}. */
+  { method: "GET", pattern: "/api/safety/relaxed", access: "owner" },
+  { method: "PUT", pattern: "/api/safety/relaxed", access: "owner" },
   { method: "POST", pattern: "/api/pause", access: "owner" },
   { method: "POST", pattern: "/api/resume", access: "owner" },
   /** The owner's audit log (U11), newest first. */

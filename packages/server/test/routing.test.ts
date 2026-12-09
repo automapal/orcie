@@ -135,12 +135,14 @@ let dir: string; let store: Store; let router: Router; let script: Script; let c
 let toolOut: string[] = [];
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
 let buildRouter: () => void;
+let relaxedOn = false; // D102 relaxed mode, as the router reads it
 /** D63: stored image bytes by file id, as the server's file disk would give them. */
 const imageBytes = new Map<string, Buffer>();
 const imageData = async (id: string, max: number) => { const b = imageBytes.get(id); return b && b.length <= max ? b.toString("base64") : undefined; };
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 
 beforeEach(() => {
+  relaxedOn = false;
   dir = mkdtempSync(join(tmpdir(), "orcie-")); n = 0; calls = []; toolOut = []; script = () => "NO_REPLY"; providerLogin = "ok";
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
@@ -175,10 +177,10 @@ beforeEach(() => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-  router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+  router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
 });
 afterEach(() => { promisesFor = () => []; for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -1773,6 +1775,18 @@ describe("D91 clear rule: per-agent review, narrow taint_orgs (owner 2026-12-07)
     expect(deniedCount()).toBe(plain);                                // Ada: cleared by her @mention
     owner(room.id, "Bo, status?"); await router.idle();
     expect(deniedCount()).toBe(plain + 1);                            // Bo: still tainted, Ada's mention isn't his
+  });
+  it("D102: relaxed mode lifts the gate for a member-tainted turn and, by the owner's #103 answer, for one a linked Orcie stands behind (mutation: RELAXED_LINKED_ORCIES false)", async () => {
+    const { room } = world();
+    relaxedOn = true;
+    script = recallFor("ada");
+    member(room.id, "Ada, zebra one"); await router.idle();
+    expect(deniedCount()).toBe(0);                                    // tainted by a local member: relaxed
+    peer(room.id, "@Ada zebra two"); await router.idle();
+    expect(deniedCount()).toBe(0);                                    // a linked Orcie's line: relaxed too (#103)
+    relaxedOn = false;
+    member(room.id, "Ada, zebra three"); await router.idle();
+    expect(deniedCount()).toBe(1);                                    // the switch off: guarded at once
   });
   it("QA's laundering case: Acme's line, Scout's tainted reply, then the owner's \"thanks all\": Ada stays tainted, and Scout's reply carries Acme in taint_orgs (mutation: treat tainted agent lines as member lines)", async () => {
     const { room } = world();
