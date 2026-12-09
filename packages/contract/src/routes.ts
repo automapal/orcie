@@ -68,6 +68,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** D78 part (c): invites (owner, two-step, CSRF). Never on the public listener. */
   { method: "GET", pattern: "/api/invites", access: "owner" },
   { method: "POST", pattern: "/api/invites", access: "owner" },
+  { method: "PUT", pattern: "/api/invites/:id", access: "owner" },
   { method: "DELETE", pattern: "/api/invites/:id", access: "owner" },
   { method: "GET", pattern: "/api/sessions", access: "owner" },
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },

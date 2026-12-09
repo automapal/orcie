@@ -68,4 +68,32 @@ describe("invites store (D78 part (c))", () => {
     expect(other.consume("a@x.org", "s", t0)).toBeUndefined();
     other.close();
   });
+  it("update replaces the grants as a whole and keeps id, email and expiry; consume then applies them", () => {
+    const i = s.create("a@x.org", { role: "member", canSend: true, rooms: ["r1", "r2"], agents: ["ag1"] }, t0)!;
+    expect(s.update(i.id, { role: "viewer", canSend: false, rooms: ["r3"], agents: [] }, at(1000))).toBe("updated");
+    const row = s.list(at(1000))[0]!;
+    expect(row).toMatchObject({ id: i.id, email: "a@x.org", expiresAt: i.expiresAt, status: "open", grants: { role: "viewer", canSend: false, rooms: ["r3"], agents: [] } });
+    expect(s.consume("a@x.org", "sub", at(2000))).toEqual({ role: "viewer", canSend: false, rooms: ["r3"], agents: [] });
+  });
+  it("update refuses a used, expired or unknown invite and changes nothing", () => {
+    const used = s.create("u@x.org", g, t0)!; s.consume("u@x.org", "s", t0);
+    const old = s.create("o@x.org", g, t0)!;
+    const other = { role: "member" as const, canSend: true, rooms: ["r9"], agents: [] as string[] };
+    expect(s.update(used.id, other, t0)).toBe("used");
+    expect(s.update(old.id, other, at(INVITE_TTL_MS))).toBe("expired");
+    expect(s.update("nope", other, t0)).toBe("missing");
+    expect(s.list(t0).map((x) => x.grants)).toEqual([g, g]);
+  });
+  it("an edit racing a first sign-in: whichever statement runs first wins whole, never a mix", () => {
+    const next = { role: "member" as const, canSend: true, rooms: ["r2"], agents: [] as string[] };
+    const a = s.create("a@x.org", g, t0)!;
+    expect(s.update(a.id, next, t0)).toBe("updated"); expect(s.consume("a@x.org", "s", t0)).toEqual(next); // edit first: the new grants apply
+    const b = s.create("b@x.org", g, t0)!;
+    expect(s.consume("b@x.org", "s", t0)).toEqual(g); expect(s.update(b.id, next, t0)).toBe("used");     // sign-in first: the old grants apply, the edit is refused
+    // a second connection (the server's own handle) sees the same single-statement guard
+    const s2 = openSqliteInvites(dir, "w");
+    const c = s.create("c@x.org", g, t0)!;
+    expect(s2.consume("c@x.org", "s", t0)).toEqual(g); expect(s.update(c.id, next, t0)).toBe("used");
+    s2.close();
+  });
 });

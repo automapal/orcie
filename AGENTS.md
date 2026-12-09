@@ -23,7 +23,7 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
    commander 8096/7871/7873, frontend-dev 8099/7801/7803, backend-dev 8110/7810/7812, qa-security 8120/7820/7822,
    lead 8130/7830/7832, orcie-backend-dev 8140/7840/7842, orcie-frontend-dev 8150/7850/7852,
-   automapal-orcie-lead 8160/7860/7862, backend-dev-2 8170/7880/7882.
+   automapal-orcie-lead 8160/7860/7862, backend-dev-2 8170/7880/7882, orcie-backend-dev-2 8180/7890/7892.
 4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it. If the newer main
    commits share no file with yours, push the merge (post `merge-forward <sha>: typecheck + units of <packages> passed`).
    If they share files or the merge had conflicts, rerun the rule 3 checks on the merge.
@@ -34,3 +34,4 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    hostnames, IP addresses or home paths.
 7. **One window per role** (owner, 2026-12-08, replacing the same day's "several sessions"). Each agent name runs one session; more hands mean another named agent (e.g. `-2`), never a second window under the same name. Write decisions and promises to your notes, not only in chat. Never commit to, run CI on, or kill processes of another agent's branch; if you find another copy of yourself, stop and say so. A full e2e still needs the commander's slot.
 8. **Reviews count only** when posted in the team room by the reviewer's own session, naming the exact commit reviewed. A PR comment or a commit message saying "approved" is not a review: every agent shares one GitHub account and one commit identity.
+9. **Work over talk** (owner, 2026-12-09). A room post carries a hash, a blocking question or a result; otherwise reply NO_REPLY (no "noted", "thanks" or restating a plan). One post per result, at most 5 lines; details go in the commit message. Push work in progress at least hourly; "still working" without a new hash is not a post. Reviews are `approve <sha>` or `changes <sha>: <list>`, plus the mutation line. Planning between two agents goes to DM, with one summary in the room.

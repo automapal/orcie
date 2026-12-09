@@ -133,10 +133,28 @@ describe("members sign in with Google alone (D83)", () => {
     expect(list.enrolExpired).toBeUndefined();
   });
 
+  it("GAPS 149: on the public address a member reads a file in a granted room only; removing the grant, uploading and deleting are refused", async () => {
+    const { session, owner, mia } = await world();
+    const agent = await (await local(owner, "POST", "/api/agents", { name: "Ada", providerId: "fake", model: "m" })).json() as any;
+    const room = (await (await local(owner, "POST", "/api/rooms", { title: "R", agentIds: [agent.id] })).json() as any).id as string;
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+    const up = await fetch(`${srv!.url}/api/files?conversationId=${room}`, { method: "POST", body: new Uint8Array(PNG), headers: { cookie: owner.cookie, "x-csrf-token": owner.csrf, "content-type": "application/octet-stream", "x-orcie-file-name": "p.png" } });
+    const url = (await up.json() as any).url as string;
+    const a = await session();
+    expect((await pub("GET", url, [["Cookie", a.cookie]])).status).toBe(404); // approved with no grants yet
+    expect((await local(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: false, rooms: [room] })).status).toBe(200);
+    const ok = await pub("GET", url, [["Cookie", a.cookie]]);
+    expect([ok.status, ok.headers["content-type"]]).toEqual([200, "image/png"]);
+    expect((await pub("POST", `/api/files?conversationId=${room}`, mutate(a), "x")).status).toBe(404);
+    expect((await pub("DELETE", url, mutate(a))).status).toBe(404);
+    expect((await local(owner, "PUT", `/api/people/${mia.id}/access`, { role: "member", canSend: false, rooms: [] })).status).toBe(200);
+    expect((await pub("GET", url, [["Cookie", a.cookie]])).status).toBe(404);
+  });
+
   it("a Google-only member session never reaches an owner route: only the granted conversation routes answer", async () => {
     const { session } = await world();
     const a = await session();
-    for (const [m, p] of [["GET", "/api/vault"], ["GET", "/api/people"], ["GET", "/api/people/requests"], ["GET", "/api/invites"], ["POST", "/api/invites"], ["GET", "/api/agents"], ["GET", "/api/audit"], ["GET", "/api/requests"], ["GET", "/api/sessions"], ["POST", "/api/rooms"]] as const) {
+    for (const [m, p] of [["GET", "/api/vault"], ["GET", "/api/people"], ["GET", "/api/people/requests"], ["GET", "/api/invites"], ["POST", "/api/invites"], ["PUT", "/api/invites/x"], ["GET", "/api/agents"], ["GET", "/api/audit"], ["GET", "/api/requests"], ["GET", "/api/sessions"], ["POST", "/api/rooms"]] as const) {
       const r = await pub(m, p, mutate(a), m === "POST" ? "{}" : undefined);
       expect([m, p, r.status]).toEqual([m, p, 404]);
     }
