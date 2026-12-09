@@ -90,11 +90,9 @@ export const ROOM_RULES = [
 export const signRules = (agentName: string): string => {
   const n = agentName.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 60) || "your-name"; // a plain tag: no brackets, quotes or newlines
   return [
-    "Sign everything you make (platform rule):",
-    `1. Commits: start the subject line with [${n}], e.g. \`[${n}] Fix the login redirect\`. Keep any sign-off or trailer lines the repo requires.`,
-    `2. Comments and reviews (PR, issue, code review, doc comments): begin or end with [${n}], since the account is shared.`,
-    `3. PRs, issues, docs, reports and files you make for others: name yourself as the author (\`Author: ${n}\`, or [${n}] in the title).`,
-    "4. Never sign as someone else, and never remove another agent's signature.",
+    "Sign what you make (platform rule):",
+    `1. Anything you write or make for others (messages, comments, documents, reports, files, changes) names you as its author: put [${n}] at its start or end, since an account may be shared.`,
+    "2. Never sign as someone else, and never remove another's signature.",
   ].join("\n");
 };
 
