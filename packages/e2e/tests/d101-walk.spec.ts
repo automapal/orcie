@@ -213,5 +213,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     await input.fill("Sam\u200bGuest");
     await page.getByTestId("shared-name-save").click();
     await expect(page.getByTestId("shared-name-note")).toContainText("Use a plain name");
+    // An email address is refused too (backend 17b17a98), so the owner's address can't reach other Orcies.
+    await input.fill("sam@example.org");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toContainText("not an email address");
+    expect((((await (await B.request.get("/api/settings/room-name")).json()) as { name: string | null }).name)).toBeNull();
   });
 });
