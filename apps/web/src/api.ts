@@ -190,6 +190,14 @@ export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
   return { providerId: r["providerId"], model: r["model"], startedAt: at, stage: r["stage"] };
 }
 
+/** D102: only a literal true is on; `since` only with a date that parses. Anything else reads as off (fails closed). */
+export interface RelaxedView { readonly relaxed: boolean; readonly since?: string | undefined }
+export function relaxedOf(v: unknown): RelaxedView {
+  const o = v as { relaxed?: unknown; since?: unknown } | null | undefined;
+  if (!o || o.relaxed !== true) return { relaxed: false };
+  return typeof o.since === "string" && !Number.isNaN(Date.parse(o.since)) ? { relaxed: true, since: o.since } : { relaxed: true };
+}
+
 export function normalizeAgent(a: AgentView): AgentView {
   const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -1020,6 +1028,16 @@ export class Api {
    */
   async setAgentSudo(agentId: string, on: boolean, confirm = false): Promise<AgentView> {
     return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
+  }
+  /** D102: relaxed mode, per install, off by default. `undefined` when this server doesn't serve the route (404, 501). */
+  async safety(): Promise<RelaxedView | undefined> {
+    try { return relaxedOf(await this.call<unknown>("GET", "/api/safety/relaxed")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** D102: owner only, body exactly {on}. Turning it on needs two-step sign-in set up and passed (403 2fa_setup_required);
+   *  turning it off never does. Sending the current state is a no-op. */
+  async setSafety(on: boolean): Promise<RelaxedView> {
+    return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
   }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
