@@ -77,7 +77,13 @@ export function createPairingStore(o: PairingStoreOptions): PairingStore & { tic
       try {
         const box = await o.client.poll();
         const done: number[] = [];
-        for (const f of box.frames) { await core.onFrame(f); done.push(f.id); }
+        // A frame the machine could not judge (the cloud was busy or down when it checked a name) is not acknowledged, so the cloud
+        // hands it over again next tick; the rest of that invite's frames wait behind it, other invites go on.
+        const held = new Set<string>();
+        for (const f of box.frames) {
+          if (held.has(f.inviteId)) continue;
+          try { await core.onFrame(f); done.push(f.id); } catch { held.add(f.inviteId); }
+        }
         core.ended(box.ended);
         await o.client.received(done);
       } catch { /* cloud unreachable or not linked: try again next tick */ } finally { ticking = false; }

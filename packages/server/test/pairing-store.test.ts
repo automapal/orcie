@@ -47,18 +47,35 @@ function node(name: string, c: Cloud, record = memRecord()) {
     record, client, myName: () => name, myKey: () => key,
     sign: (m) => sign(null, Buffer.from(m), privateKey),
     verify: (k, m, s) => { try { return verify(null, Buffer.from(m), spki(k), Buffer.from(s)); } catch { return false; } },
-    statement: async (n) => c.names.get(n), now: () => c.t, random: (n) => randomBytes(n), newId: () => "inv" + ++c.ids, audit: (e) => { audits.push(e); },
+    statement: async (n) => { if (c.busy > 0) { c.busy--; throw new PairingError("rate_limited"); } return c.names.get(n); }, now: () => c.t, random: (n) => randomBytes(n), newId: () => "inv" + ++c.ids, audit: (e) => { audits.push(e); },
   });
   return { name, store, record, sent, audits, key };
 }
 (Cloud.prototype as unknown as { block?: string }).block = undefined;
 declare module "./pairing-store.test.js" {}
-interface Cloud { block?: ConstructorParameters<typeof PairingError>[0] }
+interface Cloud { block?: ConstructorParameters<typeof PairingError>[0]; busy: number }
+(Cloud.prototype as unknown as { busy: number }).busy = 0;
 
 const pump = async (...n: ReturnType<typeof node>[]) => { for (let i = 0; i < 4; i++) for (const x of n) await x.store.tick(); };
 const only = (n: ReturnType<typeof node>) => n.store.list()[0]!;
 
 describe("D98 PairingStore (two adapters over one mailbox)", () => {
+  it("a busy cloud (429) at start reads rate_limited, never name_unknown, and sends nothing", async () => {
+    const c = new Cloud(), a = node("alpha", c); node("beta", c);
+    c.busy = 1;
+    await expect(a.store.start("beta")).rejects.toMatchObject({ code: "rate_limited" });
+    expect(a.sent).toEqual([]);
+  });
+  it("an incoming invite whose name check hits a 429 is kept in the mailbox and taken on the next tick (not ended)", async () => {
+    const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
+    await a.store.start("beta");
+    c.busy = 1;
+    await b.store.tick();
+    expect(b.store.list()).toHaveLength(0);
+    expect(c.box("beta")).toHaveLength(1); // not acknowledged
+    await pump(a, b);
+    expect(only(b).state).toBe("code"); expect(only(a).state).toBe("code");
+  });
   it("pairs end to end: same code on both sides, one confirm, pins stored as fingerprints, rows copied to the record", async () => {
     const c = new Cloud(), a = node("alpha", c), b = node("beta", c);
     const v = await a.store.start("beta");

@@ -42,9 +42,15 @@ describe("D98 name statement check", () => {
     for (const n of ["../x", "a/b", "", "a".repeat(65), "a b"]) expect(await s.get(n)).toBeUndefined();
     expect(s.fetched()).toEqual([]);
   });
-  it("a dead connection is undefined, not a throw", async () => {
+  it("429 is rate_limited, 5xx and a refused connection are cloud_unreachable; only 404 is an unknown name", async () => {
+    await expect(setup({ status: 429 }).get("beta")).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(setup({ status: 500 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    await expect(setup({ status: 503 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
+    expect(await setup({ status: 404 }).get("beta")).toBeUndefined();
+  });
+  it("a dead connection is cloud_unreachable, not an unknown name", async () => {
     const tc = createTestCloud(() => T);
     const get = createNameStatement({ base: "http://x", fetch: (async () => { throw new Error("down"); }) as unknown as typeof fetch, root: tc.rootPublic, keyList: () => ({ token: tc.keyList({ version: 1 }).token }), refreshKeys: async () => {}, nowS: () => T });
-    expect(await get("beta")).toBeUndefined();
+    await expect(get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
   });
 });
