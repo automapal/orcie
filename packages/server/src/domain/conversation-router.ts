@@ -13,7 +13,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
@@ -307,7 +307,12 @@ export function createRouter(d: RouterDeps): Router {
     if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return; // left the room since the wake
     // D87: the position this turn starts from; at the end the turn claims its batch from exactly here, so one message gets one reply.
     const startPos = d.delivery.position(agentId, conversationId);
-    const unseen = d.delivery.unseen(agentId, conversationId, BATCH);
+    // Wake cap (owner's token plan, item B): one wake carries only the newest unseen messages that fit WAKE_MAX_*. The older ones
+    // are named in a note (the agent can read them with read_room) and marked seen by this turn's claim, which runs to the newest.
+    const tail = d.delivery.unseenTail ? d.delivery.unseenTail(agentId, conversationId, WAKE_MAX_MESSAGES) : { messages: d.delivery.unseen(agentId, conversationId, BATCH), older: 0 };
+    const cappedWake = capWake(tail.messages);
+    const unseen = cappedWake.kept;
+    const omitted = tail.older + cappedWake.dropped;
     if (unseen.length === 0) {
       // Nothing left to handle: an interrupted turn whose batch another turn already answered needs no retry.
       for (const r of pending.get(pkey(agentId, conversationId)) ?? []) d.turns?.end(r.turnKey);
@@ -351,7 +356,7 @@ export function createRouter(d: RouterDeps): Router {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
       const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
-      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly); }
+      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted); }
       finally { d.turnEnded?.(agentId, conversationId); }
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
@@ -360,7 +365,7 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -422,7 +427,7 @@ export function createRouter(d: RouterDeps): Router {
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
       const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
-      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
+      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);

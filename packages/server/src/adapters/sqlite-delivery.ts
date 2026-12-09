@@ -97,6 +97,14 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?")
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
+    unseenTail(a, c, limit) {
+      const pos = this.position(a, c);
+      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake'))";
+      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages ${where} ORDER BY seq DESC LIMIT ?`)
+        .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view).reverse();
+      const total = (q(`SELECT COUNT(*) AS n FROM messages ${where}`).get(workspaceId, c, pos, a) as { n: number }).n;
+      return { messages: rows, older: Math.max(0, total - rows.length) };
+    },
     threadSenders(c, root) {
       const r = q("SELECT sender_id, sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, c, root) as { sender_id: string; sender_role: string; text: string } | undefined;
       const reps = q("SELECT DISTINCT sender_id FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? AND sender_role<>'system'").all(workspaceId, c, root) as Array<{ sender_id: string }>;

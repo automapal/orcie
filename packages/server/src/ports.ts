@@ -540,6 +540,8 @@ export interface DeliveryStore {
   claim?(agentId: string, conversationId: string, from: number, to: number): boolean;
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
+  /** The newest `limit` unseen messages (as `unseen` picks them), oldest first, and how many unseen ones come before them (wake cap). */
+  unseenTail?(agentId: string, conversationId: string, limit: number): { messages: DeliveredMessage[]; older: number };
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */
   threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }; repliers: string[] };
   /** System notices posted after the last message that isn't one (newest first), at most 50. */
