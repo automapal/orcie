@@ -55,7 +55,7 @@ export interface LocalCloud {
 
 /**
  * `ratePerMinute`: the cloud's per-address limit. Every instance here shares 127.0.0.1, so the production 60 a minute would be
- * spent by a few instances polling; the default is 600. A spec that tests the limit itself passes its own.
+ * spent by a few instances polling; the default, 100000, is never reached here. A spec that tests the limit itself passes its own.
  */
 export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promise<LocalCloud> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d101-cloud-"));
@@ -77,7 +77,7 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
   const invites = new Invites({ dbPath: db, registry, names });
   const secret = randomBytes(16).toString("hex");
   const g = makeFakeGoogle({ clientId: GOOGLE_CLIENT_ID, secret, nowS });
-  const { server: cloudServer } = createCloudServer({ store, registry, names, invites, google: createGoogleClient({ clientId: GOOGLE_CLIENT_ID, clientSecret: () => secret, doFetch: g.doFetch }), subSecret: randomBytes(32), publicOrigin: base, nameDomain: NAME_DOMAIN, ratePerMinute: o.ratePerMinute ?? 600 });
+  const { server: cloudServer } = createCloudServer({ store, registry, names, invites, google: createGoogleClient({ clientId: GOOGLE_CLIENT_ID, clientSecret: () => secret, doFetch: g.doFetch }), subSecret: randomBytes(32), publicOrigin: base, nameDomain: NAME_DOMAIN, ratePerMinute: o.ratePerMinute ?? 100_000 });
   const cloudHttp = cloudServer as Server;
   await new Promise<void>((r) => cloudHttp.listen(cloudPort, "127.0.0.1", r));
 
