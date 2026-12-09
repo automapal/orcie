@@ -277,6 +277,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const res = q("UPDATE agents SET sudo_on=? WHERE workspace_id=? AND id=? AND retired=0").run(on ? 1 : 0, workspaceId, agentId);
       return res.changes ? this.agent(agentId) : undefined;
     },
+    setProvider(agentId, providerId, model) {
+      const res = q("UPDATE agents SET provider_id=?, model=? WHERE workspace_id=? AND id=? AND retired=0").run(providerId, model, workspaceId, agentId);
+      return Number(res.changes) > 0 ? this.agent(agentId) : undefined;
+    },
     setDiskGb(agentId, gb) {
       const res = q("UPDATE agents SET disk_gb=? WHERE workspace_id=? AND id=? AND retired=0").run(gb, workspaceId, agentId);
       return res.changes ? this.agent(agentId) : undefined;

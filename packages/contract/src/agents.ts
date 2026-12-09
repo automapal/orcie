@@ -31,7 +31,7 @@ export const AGENT_MODELS = ["sonnet", "opus", "haiku"] as const;
 /**
  * PUT /api/agents/:id/resources, owner only, CSRF, 2FA-passed session (R; D33, D36 rule 4). Closed body with at least one of:
  * `cpus` a whole number from 1 to the engine's CPUs; `memoryMb` a whole number of GB in MB (a multiple of 1024) from 1024 to
- * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; `providerId` gets 400 provider_fixed). CPU and memory apply to the running container
+ * three quarters of the engine's memory; `model` one of the agent's own provider's models exactly (P0: 400 model_not_for_provider; D100: `{providerId, model}` on their own switch the provider, see providers.ts). CPU and memory apply to the running container
  * at once (docker update) and are kept for every later start; if docker update refuses (for example memory below what the
  * agent is using), 503 limits_failed and nothing is stored or audited. A container not yet made gets them at its start. A model change applies from the agent's next turn. A real change is audited once (agent.resources,
  * from -> to); a repeat is not. 400 bad_resources with the reason, 404 for an unknown or laid-off agent.
@@ -68,6 +68,18 @@ export interface ModelsView { readonly providers: readonly import("./providers.j
 /** Web access wants this much memory; below it a change gets a warning. */
 export const WEB_MEMORY_MB = 4096;
 
+/**
+ * D100: a running provider switch. `waiting`: its running turns are finishing (new ones wait); `restarting`: its container is
+ * restarting on the new provider's image. An agent event is published at each stage and at the end.
+ */
+export interface ProviderSwitchView {
+  readonly providerId: string;
+  readonly model: string;
+  /** When the owner started it (ISO). */
+  readonly startedAt: string;
+  readonly stage: "waiting" | "restarting";
+}
+
 export interface AgentView {
   readonly id: string;
   readonly name: string;
@@ -77,6 +89,8 @@ export interface AgentView {
   readonly status: AgentStatus;
   /** Conversations where a turn of this agent is running now, sorted; [] when not working. Live state, never replayed. */
   readonly workingIn: readonly string[];
+  /** D100: a provider switch the owner started and that hasn't ended; absent otherwise. Live state, lost on a restart. */
+  readonly providerSwitch?: ProviderSwitchView;
   /** When the agent last posted a message; absent if never (missing means null, D28 wire rule). */
   readonly lastReplyAt?: string;
   readonly role: AgentRole;

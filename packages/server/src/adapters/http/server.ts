@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { extname, join, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -77,7 +77,7 @@ const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
   name_invalid: "3 to 32 characters: a-z, 0-9 and inner -", name_reserved: "that name is reserved",
   cloud_unreachable: "the cloud can't be reached; try again", not_registered: "connect to the cloud first",
 };
-import { PROVIDER_FIXED, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
+import { PROVIDER_VIA_RESOURCES, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -851,6 +851,66 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   // fallback to another provider's image (lead, before OpenAI joined PROVIDERS).
   const providerSignedIn = async (providerId: string) => providerId === EXTERNAL_PROVIDER
     || ((opts.containers?.canRun?.(providerId) ?? true) && (await providers.resolve(providerId).catch(() => ({ ok: false as const }))).ok);
+  /**
+   * D100: the owner switches an agent's provider, with its model, from PUT /api/agents/:id/resources. Checked at once, then 202
+   * {agent} with `providerSwitch` while it runs in the background (a request through the tunnel can't wait minutes): running turns
+   * finish first and new ones wait (router.beginSwitch, stage "waiting"); then the provider is stored and the container restarted
+   * on that provider's image with the same disk ("restarting"). Each stage and the end publish an agent event. Memory, notes,
+   * promises, reminders, tasks, vault grants, rooms and history are server-side and stay; each provider keeps its own sessions,
+   * so switching back resumes them. If the container won't start on the new image, the old provider is put back, nothing is
+   * audited, and the agent's DM says so.
+   */
+  const providerSwitches = new Map<string, ProviderSwitchView>();
+  const publishAgent = (agentId: string) => store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId) });
+  const providerName = (pid: string) => PROVIDERS[pid]?.name ?? pid;
+  const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
+    const to = body["providerId"], model = body["model"];
+    if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
+      return send(res, 400, { error: "a provider switch is {providerId, model}, on its own", code: "bad_resources" });
+    }
+    if (to === EXTERNAL_PROVIDER || !hireableProviderIds().includes(to)) return send(res, 400, { error: "unknown provider", code: "bad_resources" });
+    if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
+    const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
+    if (wrong) return send(res, 400, wrong);
+    const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
+    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    const startedAt = clock.now().toISOString();
+    providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "waiting" });
+    const run = (async () => {
+      try {
+        await drained;
+        providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "restarting" });
+        publishAgent(a.id);
+        const now = store.agent(a.id);
+        if (!now) return; // laid off meanwhile: nothing to switch
+        const from = { providerId: now.providerId, model: now.model };
+        const moved = store.setProvider(a.id, to, model);
+        if (!moved) return;
+        if (opts.containers) {
+          try { await opts.containers.recreate(a.id); } catch (e) {
+            console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
+            store.setProvider(a.id, from.providerId, from.model);
+            try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
+            store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+              text: `${moved.name} could not start on ${providerName(to)}, so it stays on ${providerName(from.providerId)} (${from.model}).` });
+            return;
+          }
+        }
+        audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
+        store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+          text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
+      } catch (e) {
+        console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
+      } finally {
+        providerSwitches.delete(a.id);
+        router.endSwitch(a.id);
+        publishAgent(a.id);
+      }
+    })().finally(() => pending.delete(run));
+    pending.add(run);
+    publishAgent(a.id);
+    return send(res, 202, { agent: agentView(a) });
+  };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
   const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
   const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
@@ -1018,7 +1078,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
-    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}),
+    const sw = providerSwitches.get(a.id);
+    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
@@ -2983,7 +3044,12 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
-          if (touchesProvider(body.value)) return send(res, 400, PROVIDER_FIXED);
+          if (touchesProvider(body.value)) {
+            // D100: another provider is a switch; the agent's own is no change (dropped, the rest is checked as usual).
+            const { providerId, ...rest } = body.value as Record<string, unknown>;
+            if (providerId !== a.providerId) return switchProvider(res, a, body.value as Record<string, unknown>);
+            body.value = rest;
+          }
           // P0: the model must be one of the agent's own provider's (a test provider without a built-in list keeps Claude's).
           const bodyModel = typeof body.value === "object" && body.value !== null ? (body.value as Record<string, unknown>)["model"] : undefined;
           // A model the agent already has stays allowed even if its account no longer offers it (nothing resets from a fetched list).
@@ -3086,7 +3152,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "PATCH /api/agents/:id": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          if (touchesProvider(body.value)) return send(res, 400, PROVIDER_FIXED); // P0: fixed at the hire, never ignored
+          if (touchesProvider(body.value)) return send(res, 400, PROVIDER_VIA_RESOURCES); // D100: switched only with its model, never ignored
           const parsed = parseUpdateAgent(body.value);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
           const org = parsed.value.org;
