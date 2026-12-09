@@ -59,7 +59,9 @@ describe("MirrorBar", () => {
   it("says why a post to a shared room wasn't sent (D105 codes)", () => {
     expect(unsentReason("mirror_ended")).toBe("This shared room has ended.");
     expect(unsentReason("room_post_rate")).toBe("Too many messages to this shared room. Wait a minute, then retry.");
-    expect(unsentReason("host_unreachable")).toBe("The host's Orcie couldn't be reached.");
+    expect(unsentReason("host_unreachable")).toBe("The host's Orcie couldn't be reached. Retry when it's back.");
+    expect(unsentReason("peer_unreachable")).toBe("The host's Orcie couldn't be reached. Retry when it's back.");
+    expect(unsentReason("mirror_text_only")).toBe("A shared room takes text only.");
     expect(unsentReason("mirror_read_only")).toBe("The host's Orcie doesn't take posts from you yet.");
   });
 });
