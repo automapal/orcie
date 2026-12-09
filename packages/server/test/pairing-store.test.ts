@@ -47,7 +47,7 @@ function node(name: string, c: Cloud, record = memRecord()) {
     record, client, myName: () => name, myKey: () => key,
     sign: (m) => sign(null, Buffer.from(m), privateKey),
     verify: (k, m, s) => { try { return verify(null, Buffer.from(m), spki(k), Buffer.from(s)); } catch { return false; } },
-    statement: async (n) => { if (c.busy > 0) { c.busy--; throw new PairingError("rate_limited"); } return c.names.get(n); }, now: () => c.t, random: (n) => randomBytes(n), newId: () => "inv" + ++c.ids, audit: (e) => { audits.push(e); },
+    statement: async (n) => { if (c.busy > 0) { c.busy--; throw new PairingError("cloud_unreachable"); } return c.names.get(n); }, now: () => c.t, random: (n) => randomBytes(n), newId: () => "inv" + ++c.ids, audit: (e) => { audits.push(e); },
   });
   return { name, store, record, sent, audits, key };
 }
@@ -60,10 +60,10 @@ const pump = async (...n: ReturnType<typeof node>[]) => { for (let i = 0; i < 4;
 const only = (n: ReturnType<typeof node>) => n.store.list()[0]!;
 
 describe("D98 PairingStore (two adapters over one mailbox)", () => {
-  it("a busy cloud (429) at start reads rate_limited, never name_unknown, and sends nothing", async () => {
+  it("a busy cloud (429) at start reads cloud_unreachable, never name_unknown or rate_limited, and sends nothing", async () => {
     const c = new Cloud(), a = node("alpha", c); node("beta", c);
     c.busy = 1;
-    await expect(a.store.start("beta")).rejects.toMatchObject({ code: "rate_limited" });
+    await expect(a.store.start("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     expect(a.sent).toEqual([]);
   });
   it("an incoming invite whose name check hits a 429 is kept in the mailbox and taken on the next tick (not ended)", async () => {

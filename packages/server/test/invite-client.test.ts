@@ -6,14 +6,14 @@ import { createInviteClient, refusal } from "../src/adapters/invite-client.js";
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 type Seen = { url: string; method: string; headers: Record<string, string>; body: string };
 
-function setup(answer: (s: Seen) => { status: number; body?: unknown } = () => ({ status: 200, body: { ok: true } }), id: string | null = "inst-1") {
+function setup(answer: (s: Seen) => { status: number; body?: unknown; retryAfter?: string } = () => ({ status: 200, body: { ok: true } }), id: string | null = "inst-1") {
   const seen: Seen[] = [];
   let n = 0;
   const f = (async (url: string, init: { method: string; headers: Record<string, string>; body?: Buffer }) => {
     const s = { url, method: init.method, headers: init.headers, body: init.body ? init.body.toString() : "" };
     seen.push(s);
     const a = answer(s);
-    return { status: a.status, json: async () => { if (a.body === undefined) throw new Error("empty"); return a.body; } };
+    return { status: a.status, headers: { get: (k: string) => (k === "retry-after" ? a.retryAfter ?? null : null) }, json: async () => { if (a.body === undefined) throw new Error("empty"); return a.body; } };
   }) as unknown as typeof fetch;
   const c = createInviteClient({ base: "http://127.0.0.1:9/", fetch: f, instanceId: () => id ?? undefined, sign: (m) => sign(null, Buffer.from(m), privateKey), nowS: () => 1_700_000_000, nonce: () => "n".repeat(16) + ++n });
   return { c, seen };
@@ -51,12 +51,19 @@ describe("D98 invite mailbox client", () => {
     await expect(c.poll()).rejects.toMatchObject({ code: "no_name" });
     expect(seen).toHaveLength(0);
   });
-  it.each([["name_unknown", 404], ["self_invite", 400], ["already_open", 409], ["invite_blocked", 403], ["invite_ended", 409], ["rate_limited", 429]] as const)("maps %s", async (code, status) => {
+  it.each([["name_unknown", 404], ["self_invite", 400], ["already_open", 409], ["invite_blocked", 403], ["invite_ended", 409]] as const)("maps %s", async (code, status) => {
     const { c } = setup(() => ({ status, body: { error: code } }));
     await expect(c.send("beta", "invite", "i", {})).rejects.toMatchObject({ code });
   });
-  it("a full mailbox is rate_limited; anything unknown, or a dead connection, is cloud_unreachable", async () => {
-    expect(refusal(429, { error: "mailbox_full" }).code).toBe("rate_limited");
+  it("a 429 is rate_limited (the daily cap) only with the body rate_limited and no retry-after; the per-address limit and a full mailbox are cloud_unreachable", async () => {
+    const send = async (answer: { status: number; body?: unknown; retryAfter?: string }) => { const { c } = setup(() => answer); return c.send("beta", "invite", "i", {}).then(() => "ok", (e: { code: string }) => e.code); };
+    expect(await send({ status: 429, body: { error: "rate_limited" } })).toBe("rate_limited");                          // the daily cap
+    expect(await send({ status: 429, body: { error: "rate_limited" }, retryAfter: "30" })).toBe("cloud_unreachable");  // the per-address limit
+    expect(await send({ status: 429, body: { error: "mailbox_full" } })).toBe("cloud_unreachable");                    // a full mailbox
+    expect(await send({ status: 429, body: { error: "mailbox_full" }, retryAfter: "30" })).toBe("cloud_unreachable");
+    expect(await send({ status: 429 })).toBe("cloud_unreachable");                                                      // no body at all
+  });
+  it("anything unknown, or a dead connection, is cloud_unreachable", async () => {
     expect(refusal(500, { error: "internal" }).code).toBe("cloud_unreachable");
     expect(refusal(401, { error: "auth" }).code).toBe("cloud_unreachable");
     expect(refusal(502, undefined).code).toBe("cloud_unreachable");

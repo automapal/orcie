@@ -53,8 +53,8 @@ describe("D98 name statement check", () => {
     for (const n of ["../x", "a/b", "", "a".repeat(65), "a b"]) expect(await s.get(n)).toBeUndefined();
     expect(s.fetched()).toEqual([]);
   });
-  it("429 is rate_limited, 5xx and a refused connection are cloud_unreachable; only 404 is an unknown name", async () => {
-    await expect(setup({ status: 429 }).get("beta")).rejects.toMatchObject({ code: "rate_limited" });
+  it("429, 5xx and a refused connection are all cloud_unreachable (rate_limited is only the daily invite cap); only 404 is an unknown name", async () => {
+    await expect(setup({ status: 429 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     await expect(setup({ status: 500 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     await expect(setup({ status: 503 }).get("beta")).rejects.toMatchObject({ code: "cloud_unreachable" });
     expect(await setup({ status: 404 }).get("beta")).toBeUndefined();
