@@ -17,7 +17,6 @@ export const PASSWORD_TEXT: Readonly<Record<string, string>> = {
   bad_credentials: "That email and password don't match.",
   bad_current: "Your current password isn't right.",
   disabled: "This account has been turned off by the owner of this Orcie.",
-  second_factor_unavailable: "Signing in with a password works only on the owner's computer for now. Elsewhere it needs a second check that isn't ready yet.",
   no_password: "This person signs in with Google, so there's no password to reset.",
 };
 const FALLBACK = "That didn't work. Try again.";
@@ -44,7 +43,6 @@ export function PasswordJoinForm({ api, token, kind, onSignedIn }: { api: Pick<A
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [made, setMade] = useState(false);
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     if (busy) return;
@@ -55,20 +53,14 @@ export function PasswordJoinForm({ api, token, kind, onSignedIn }: { api: Pick<A
     setBusy(true); setError("");
     api.joinWithPassword(token, e, password).then((r) => {
       setPassword("");
-      // Signed in (on the Mac, or queued with a pending session): Root reads the session and shows the app or the waiting page.
-      if (r.signedIn) onSignedIn(); else setMade(true);
+      // D109 option B: always signed in (a queued joiner with a pending session). Root reads the session and shows the app or the waiting page.
+      void r; onSignedIn();
     }, (err: unknown) => {
       // A refused password or email keeps the email so it can be fixed; anything else starts again.
       if (!(err instanceof ApiError && (err.code === "bad_email" || err.code?.startsWith("password_") || err.code === "email_taken" || err.code === "email_mismatch"))) setPassword("");
       setError(passwordErrorText(err, "join"));
     }).finally(() => setBusy(false));
   };
-  if (made) return (
-    <div className="so-card" data-testid="join-password-made" role="status">
-      <h2>Your account is ready</h2>
-      <p>{PASSWORD_TEXT["second_factor_unavailable"]} Sign in on the owner's computer with your email and password, or ask the owner.</p>
-    </div>
-  );
   return (
     <form className="so-card password-form" data-testid="join-password-form" onSubmit={submit} noValidate>
       <h2>Or use an email and password</h2>

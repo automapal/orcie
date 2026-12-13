@@ -21,9 +21,9 @@ describe("Api password routes", () => {
     expect(init.headers["X-CSRF-Token"]).toBeUndefined();
     expect(JSON.parse(init.body)).toEqual({ email: "a@b.co", password: GOOD });
   });
-  it("public address: 201 without a session", async () => {
-    const api = new Api({ fetch: fake(201, { state: "approved", signedIn: false, reason: "second_factor_unavailable" }) });
-    expect(await api.joinWithPassword(TOKEN, "a@b.co", GOOD)).toEqual({ state: "approved", signedIn: false });
+  it("201: approved and signed in (option B, every address)", async () => {
+    const api = new Api({ fetch: fake(201, { state: "approved", signedIn: true }) });
+    expect(await api.joinWithPassword(TOKEN, "a@b.co", GOOD)).toEqual({ state: "approved", signedIn: true });
   });
   it("a 401 bad_credentials is a refusal, not a signed-out session", async () => {
     const onSignedOut = vi.fn();
@@ -71,14 +71,6 @@ describe("PasswordJoinForm", () => {
     fireEvent.click(screen.getByTestId("join-password-submit"));
     await waitFor(() => expect(onSignedIn).toHaveBeenCalled());
   });
-  it("made on the public address without a session: says why, no sign-in", async () => {
-    const onSignedIn = vi.fn();
-    render(<PasswordJoinForm api={{ joinWithPassword: vi.fn().mockResolvedValue({ state: "approved", signedIn: false }) }} token={TOKEN} onSignedIn={onSignedIn} />);
-    type("join-password-email", "a@b.co"); type("join-password-password", GOOD);
-    fireEvent.click(screen.getByTestId("join-password-submit"));
-    expect((await screen.findByTestId("join-password-made")).textContent).toContain("owner's computer");
-    expect(onSignedIn).not.toHaveBeenCalled();
-  });
   it("email taken: keeps the email, says so", async () => {
     render(<PasswordJoinForm api={{ joinWithPassword: vi.fn().mockRejectedValue(new ApiError(409, "email_taken")) }} token={TOKEN} onSignedIn={vi.fn()} />);
     type("join-password-email", "a@b.co"); type("join-password-password", GOOD);
@@ -100,8 +92,7 @@ describe("PasswordSignIn", () => {
     expect((await screen.findByTestId("password-signin-error")).textContent).toBe("That email and password don't match.");
     expect((screen.getByTestId("password-signin-password") as HTMLInputElement).value).toBe("");
   });
-  it("off the Mac: second_factor_unavailable is explained", () => {
-    expect(passwordErrorText(new ApiError(403, "second_factor_unavailable"), "signin")).toContain("owner's computer");
+  it("too many tries", () => {
     expect(passwordErrorText(new ApiError(429), "signin")).toContain("Too many tries");
   });
   it("success hands over to Root", async () => {
