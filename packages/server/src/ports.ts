@@ -513,7 +513,8 @@ export interface MemoryStore {
   /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
   recall(agentId: string, query: string, limit: number): { notes: string[]; messages: JournalMessage[] };
   /** Recent messages of one conversation, only when the agent takes part in it. */
-  readRoom(agentId: string, conversationId: string, limit: number): JournalMessage[] | undefined;
+  /** The newest `limit` messages, oldest first; with `before`, only those with a lower seq (paging back, wake cap). */
+  readRoom(agentId: string, conversationId: string, limit: number, before?: number): JournalMessage[] | undefined;
   /** Journal messages of the agent's other conversations, newest first. */
   others(agentId: string, exceptConversationId: string, limit: number): JournalMessage[];
   /** When the agent last took a turn in this conversation (ISO), set by `touch`. */
@@ -551,6 +552,12 @@ export interface DeliveryStore {
   claim?(agentId: string, conversationId: string, from: number, to: number): boolean;
   /** Messages after the agent's position from others (not its own, not system notices except a due reminder), oldest first. */
   unseen(agentId: string, conversationId: string, limit: number): DeliveredMessage[];
+  /** The newest `limit` unseen messages (as `unseen` picks them), oldest first, and how many unseen ones come before them (wake cap). */
+  /**
+   * The newest `limit` unseen messages, and about the older unseen ones not returned: how many, whether any is tainted, and
+   * whether all of them are the owner's own untainted posts (QA on 654927d2: a wake's taint and owner-only checks cover them too).
+   */
+  unseenTail?(agentId: string, conversationId: string, limit: number): { messages: DeliveredMessage[]; older: number; olderTainted: boolean; olderAllOwner: boolean };
   /** A thread's root (its text, whoever wrote it, a system notice too) and who replied (ids only, no system notices): room thread routing. */
   threadSenders?(conversationId: string, rootSeq: number): { root?: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string }; repliers: string[] };
   /** System notices posted after the last message that isn't one (newest first), at most 50. */

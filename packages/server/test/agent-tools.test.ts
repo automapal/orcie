@@ -53,6 +53,16 @@ describe("agent tools", () => {
     await expect(asBo("read_room", { conversationId: room.id })).rejects.toThrow("not a conversation you are part of");
     expect(ada.id).toBeTruthy();
   });
+  it("read_room pages back with before (wake cap): only messages with a lower number; a bad before is refused", async () => {
+    const { room, asAda } = setup();
+    for (const t of ["first one", "second one", "third one"]) say(room.id, t);
+    const third = (await asAda("read_room", { conversationId: room.id })).split("\n").find((l) => l.includes("third one"))!;
+    const seq = Number(/^#(\d+) /.exec(third)![1]);
+    const back = await asAda("read_room", { conversationId: room.id, before: seq });
+    expect(back).toContain("second one");
+    expect(back).not.toContain("third one");
+    for (const bad of [0, -1, 1.5, "3"]) await expect(asAda("read_room", { conversationId: room.id, before: bad })).rejects.toThrow("before must be a message number");
+  });
   it("cannot be pointed at another agent: the caller comes from the turn, extra arguments are refused", async () => {
     const { asAda } = setup();
     await expect(asAda("remember", { text: "x", agentId: "bo" })).rejects.toThrow(/unexpected argument/);

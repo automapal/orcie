@@ -110,13 +110,17 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
       }
       case "read_room": {
-        const a = obj(args, ["conversationId", "limit"]);
+        const a = obj(args, ["conversationId", "limit", "before"]);
         const id = a["conversationId"];
+        // Wake cap: `before` pages back from a message number, so what a capped wake left out stays readable.
+        const before = a["before"];
+        if (before !== undefined && !(typeof before === "number" && Number.isSafeInteger(before) && before >= 1)) throw new Error("before must be a message number");
         // D93: read_room reads any conversation the agent is part of, in any room. A conversation that isn't its own gets one answer.
-        const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50)) : undefined;
+        const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50), before as number | undefined) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
         ctx.pulledIn?.(msgs.map((m) => ({ conversationId: m.conversationId, seq: m.seq })));
-        return msgs.length ? `${QUOTED_DATA_HEADER}\n${msgs.map(line).join("\n")}` : "no messages";
+        // Each line starts with its message number, so the agent can page further back with `before`.
+        return msgs.length ? `${QUOTED_DATA_HEADER}\n${msgs.map((m) => `#${m.seq} ${line(m)}`).join("\n")}` : "no messages";
       }
       case "send_message": {
         // Async, fire and forget: to the agent's own owner DM, a room it is in, or (with `to`) its own chat with another agent.
