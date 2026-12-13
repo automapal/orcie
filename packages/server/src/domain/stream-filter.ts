@@ -5,9 +5,10 @@ import { noticeVisibleToMembers, OWNER_ONLY_EVENT_TYPES, type NoticeCode } from 
  * they share one with (spec 01, web-ui design §8 and §9). Members arrive with L2; the filter is in place before them.
  */
 export type Viewer =
-  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean }
+  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string }
   | {
       readonly role: "member";
+      named?(m: { senderId: string; senderRole: string; senderName: string }): string;
       canSeeConversation(conversationId: string): boolean;
       /** True when the agent is in a conversation this member can see. */
       sharesAgent(agentId: string): boolean;
@@ -20,6 +21,8 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
  * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers), and a notice's agent id is dropped.
  */
 export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
+  const nm = viewer.named && typeof (m as any).senderRole === "string" ? viewer.named(m as any) : undefined;
+  if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
   if (viewer.role === "owner") return m;
   const { tainted: _drop, noticeAgentId: _agent, ...rest } = m;
   return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;

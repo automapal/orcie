@@ -1559,12 +1559,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
+  /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
+  const ownerNamed = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner") return m.senderName;
+    const o = people.get(m.senderId);
+    return o && o.role === "owner" ? ownerName(o) : m.senderName;
+  };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
-    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid) };
+    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
     if (p.state !== "approved") return NOBODY;
     return {
-      role: "member", canSeeConversation: (cid) => canSee(p, cid),
+      role: "member", canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
