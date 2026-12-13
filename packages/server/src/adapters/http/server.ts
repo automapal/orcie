@@ -122,7 +122,9 @@ export interface ProviderKeys {
   deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void): DeviceSignIns;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
-  kind(): "chatgpt" | undefined;
+  kind(): "chatgpt" | "google" | undefined;
+  /** D103: the paste-a-code sign-in (Gemini). */
+  codeSignIns?(): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
   /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
@@ -538,6 +540,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
   const deviceSignIns = new Map<string, DeviceSignIns>();
+  const codeSignIns = new Map<string, NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>>();
+  for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) { const c = keys.codeSignIns?.(); if (c) codeSignIns.set(pid, c); }
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
     const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
     if (d) deviceSignIns.set(pid, d);
@@ -2655,9 +2659,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/providers/:id/signin":
         case "DELETE /api/providers/:id/signin":
         case "GET /api/providers/:id/signin/:flow":
-        case "DELETE /api/providers/:id/signin/:flow": {
+        case "DELETE /api/providers/:id/signin/:flow":
+        case "PUT /api/providers/:id/signin": {
           const pid = hit.params["id"] ?? "";
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          // D103: Gemini signs in with Google by pasting a code: POST gives the link, PUT {code} finishes, DELETE cancels.
+          const byCode = codeSignIns.get(pid);
+          if (byCode || req.method === "PUT") {
+            if (!byCode) return send(res, 400, { error: "this provider signs in another way", code: "sign_in_not_here" });
+            const sk = hash(cookieToken(req) ?? "");
+            if (req.method === "POST") { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
+            if (req.method === "DELETE") { if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+            if (req.method === "PUT") {
+              const body = await readCapped(req, 4096);
+              let v: unknown; try { v = body.ok ? JSON.parse(body.text) : undefined; } catch { v = undefined; }
+              if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "code" || typeof (v as { code: unknown }).code !== "string") return send(res, 400, { error: "send exactly {\"code\": \"...\"}", code: "bad_request" });
+              const r = await byCode.complete(sk, (v as { code: string }).code);
+              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
+              audit.record({ kind: "provider.signed_in", detail: `${pid} google` }, clock.now());
+              try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
+              res.writeHead(204).end(); return;
+            }
+            return send(res, 405, { error: "method_not_allowed" });
+          }
           const signIns = deviceSignIns.get(pid);
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           const sk = hash(cookieToken(req) ?? "");

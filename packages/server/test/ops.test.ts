@@ -298,11 +298,39 @@ describe("provider command", () => {
     expect(w.deps.credentials.list("provider")).toEqual(["claude"]);
     w.deps = { ...w.deps, confirm: async () => true };
     await providerCommand(w.deps, ["remove", "claude"]); expect(w.deps.credentials.list("provider")).toEqual([]);
-    expect(await providerCommand(w.deps, ["signin", "gemini"])).toBe(1);
+    expect(await providerCommand(w.deps, ["signin", "nope"])).toBe(1);
     expect(w.pasted).toBeUndefined();
     expect(await providerCommand(w.deps, ["signin", "claude", "--paste"])).toBe(0);
     expect(w.pasted).toBe(true);
     expect(await providerCommand(w.deps, ["--paste", "signin", "claude"])).toBe(0);
+  });
+});
+
+describe("setup and Gemini (D103)", () => {
+  it("builds the Gemini image, records it and starts the server with ORCIE_GEMINI_IMAGE; a failed build leaves Gemini unoffered and setup done", async () => {
+    const w = world({ confirm: async () => false });
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .");
+    expect(readSettings(w.deps)).toMatchObject({ geminiImage: "orcie-agent-gemini:1" });
+    expect(w.spawned[0]!["ORCIE_GEMINI_IMAGE"]).toBe("orcie-agent-gemini:1");
+    expect(w.logs.join("\n")).toMatch(/provider signin gemini/);
+    const bad = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.gemini") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
+    expect(await setup(bad.deps)).toBe(0);
+    expect(bad.logs.join("\n")).toMatch(/Gemini agent image failed/);
+    expect(readSettings(bad.deps)?.geminiImage).toBeUndefined();
+    expect(bad.spawned[0]!["ORCIE_GEMINI_IMAGE"]).toBeUndefined();
+  });
+  it("`provider signin gemini` runs the Google sign-in and reports it; a refused sign-in says so and stores nothing; `remove` signs out after a yes", async () => {
+    const w = world({ signInGemini: async () => { w.deps.credentials.put("provider", "gemini", "x"); } });
+    expect(await providerCommand(w.deps, ["signin", "gemini"])).toBe(0);
+    expect(w.logs.at(-1)).toMatch(/Gemini is signed in with your Google account/);
+    w.deps = { ...w.deps, confirm: async () => true };
+    expect(await providerCommand(w.deps, ["remove", "gemini"])).toBe(0);
+    expect(w.deps.credentials.get("provider", "gemini")).toBeUndefined();
+    const bad = world({ signInGemini: async () => { throw new Error("Google did not accept the code; nothing was saved"); } });
+    expect(await providerCommand(bad.deps, ["signin", "gemini"])).toBe(1);
+    expect(bad.logs.at(-1)).toMatch(/Sign-in failed: Google did not accept the code/);
+    expect(bad.deps.credentials.get("provider", "gemini")).toBeUndefined();
   });
 });
 
@@ -411,17 +439,17 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   it("setup labels every image it builds with this build, and up passes ORCIE_BUILD and ORCIE_VERSION", async () => {
     const { w } = labelled({});
     expect(await setup(w.deps)).toBe(0);
-    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex "])
+    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
       expect(w.ran.find((c) => c.includes(`-f ${f}`))).toContain(`--label com.automapal.orcie.version=${BUILD}`);
     expect(w.spawned.at(-1)).toMatchObject({ ORCIE_BUILD: BUILD, ORCIE_VERSION: "0.0.38" });
   });
   it("images from this build: up builds nothing", async () => {
-    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
     expect(builds).toEqual([]);
   });
   it("an older image: up rebuilds the images, says why, and starts on them", async () => {
-    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD });
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     expect(await up(w.deps)).toBe(0);
     expect(w.logs.join("\n")).toMatch(/not from this Orcie \(0\.0\.38\+abc1234\): orcie-agent:0\.0\.38-abc1234\. Rebuilding/);
     expect(builds).toContain("packages/agent/Dockerfile");
@@ -478,7 +506,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     for (const [what, body] of [["dev", { version: "0.0.0", build: "dev" }], ["none", { version: "0.0.37" }], ["failed", undefined]] as const) {
       const { w } = labelled({});
       expect(await setup(w.deps)).toBe(0);
-      const again = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+      const again = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
       for (const p of w.alive) again.w.alive.add(p); again.w.healthy.value = true;
       const healthy = again.w.healthy;
       again.w.deps = { ...again.w.deps, get: async (u) => (u.endsWith("/api/health") ? (healthy.value ? { status: 200, body: {} } : undefined) : body ? { status: 200, body } : undefined) };
@@ -502,7 +530,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
 describe("D48: two installs on one machine never touch each other", () => {
   it("image tags are by build: + becomes -, the full id stays in the label; no build id keeps :1", () => {
     expect(imageTag("0.0.40+a2c0442e5f")).toBe("0.0.40-a2c0442e5f");
-    expect(imagesFor("dev+" + "a".repeat(40))).toEqual({ agent: `orcie-agent:dev-${"a".repeat(40)}`, browser: `orcie-browser:dev-${"a".repeat(40)}`, codex: `orcie-agent-codex:dev-${"a".repeat(40)}` });
+    expect(imagesFor("dev+" + "a".repeat(40))).toEqual({ agent: `orcie-agent:dev-${"a".repeat(40)}`, browser: `orcie-browser:dev-${"a".repeat(40)}`, codex: `orcie-agent-codex:dev-${"a".repeat(40)}`, gemini: `orcie-agent-gemini:dev-${"a".repeat(40)}` });
     expect(imagesFor(undefined).agent).toBe("orcie-agent:1");
     expect(imageTag("0.0.40+x".repeat(40)).length).toBeLessThanOrEqual(128);
   });

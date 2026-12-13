@@ -1,0 +1,159 @@
+// The Gemini runner (D103): `gemini -p -o stream-json`, headless, behind the same turn stream, hooks, sweep and model tunnel as
+// the Claude and Codex runners. What Gemini may do is decided by the settings this runner writes before every start and by the
+// image's system settings, never by anything the model can influence: the prompt goes through stdin, the profile is the
+// owner's text, and every built-in tool is off (tools.core = []), so the only tools are our MCP server's.
+// Written against the pinned CLI (tools/versions.env GEMINI_CLI_VERSION), measured against a mock API.
+import { spawn } from "node:child_process";
+import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { CODEX_EXEC_TOOL } from "./codex.js";
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/**
+ * What the PreToolUse rule may allow for a Gemini agent (D103, as Codex): the platform's MCP tools and our one-shot `exec`,
+ * not the vault tools (the server refuses them for this provider as well), no browser, no web. Default deny.
+ */
+export const GEMINI_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
+export const geminiToolAllowed = (tool: string, _web = false, _browser = false) => GEMINI_ALLOWED_TOOLS.includes(tool);
+/** The models the pinned CLI knows (the server narrows this to what the signed-in account offers). */
+export const GEMINI_MODELS: readonly string[] = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"];
+
+/**
+ * How the CLI is configured: its API-key mode, pointed at the model tunnel, with the turn's tunnel key as the "API key" (D46: no
+ * Google credential ever enters the container). The CLI's own "Login with Google" mode can't be used in the container: it calls
+ * Google's token-info and user-info endpoints directly (measured on 0.73), which the container can't reach. The server holds the
+ * owner's Google sign-in and turns the tunnelled call into the account's Code Assist call (server/adapters/gemini-*.ts).
+ */
+export const GEMINI_AUTH_TYPE = "gemini-api-key";
+
+/** The names the CLI gives our MCP tools (mcp_<server>_<tool>): the only tools it is told about (tools.core is an allowlist). */
+export const GEMINI_CORE_TOOLS: readonly string[] = GEMINI_ALLOWED_TOOLS.map((t) => t.replace(/^mcp__orcie__/, "mcp_orcie_"));
+/**
+ * The BeforeTool hook, as in the Claude and Codex images: every call is asked of the agent service. Any non-zero exit is a block
+ * (the CLI treats exit 1 as "don't block"), the timeout is well above the hook's own 10 s (the CLI fails open on a timeout), and
+ * node runs without the variables a planted file could have set.
+ */
+export const GEMINI_HOOK_COMMAND = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/gemini-hook.js || exit 2";
+export const geminiHooks = (command = GEMINI_HOOK_COMMAND) => ({ BeforeTool: [{ matcher: ".*", hooks: [{ type: "command", command, timeout: 30_000 }] }] });
+export const GEMINI_HOOKS = geminiHooks();
+
+export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
+
+/** The settings file for one turn. Throws on anything malformed, and without the model tunnel (no credential ever enters the container). */
+export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<string, unknown> {
+  if ((input as { restricted?: boolean }).restricted === true) throw new Error("restricted turns are not supported by this runner");
+  if (!validModel(input.model) || !GEMINI_MODELS.includes(input.model)) throw new Error("model not approved for the Gemini runner");
+  if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
+  if (input.system !== undefined && !validSystem(input.system)) throw new Error("invalid system text");
+  if (!input.modelAccess) throw new Error("the Gemini runner needs the model tunnel");
+  const env: Record<string, string> = { ORCIE_LOCAL_EXEC: "1", ...(opts.reaper ? { ORCIE_EXEC_REAPER: opts.reaper } : {}), ...(opts.execCwd ? { ORCIE_EXEC_CWD: opts.execCwd } : {}),
+    ...(input.tools ? { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } : {}),
+    // exec asks /decide itself before it runs (fails closed without these).
+    ...(input.hook ? { AGENT_PORT: String(input.hook.port), ORCIE_HOOK_TOKEN: input.hook.token } : {}) };
+  return {
+    // An allowlist: only our MCP tools (the platform's, and exec), so no shell, no file tools, no web, no memory, no sub-agents,
+    // and the model is not even told about the vault or the browser (measured: with core set, the model is offered exactly these).
+    tools: { core: GEMINI_CORE_TOOLS },
+    hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
+    mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true } },
+    privacy: { usageStatisticsEnabled: false },
+    telemetry: { enabled: false },
+  };
+}
+
+// No system-settings layer: the CLI's GEMINI_CLI_SYSTEM_SETTINGS_PATH file had no effect in 0.73 (measured: neither tools.core
+// nor hooks from it applied), so nothing relies on one. The per-turn settings below are rewritten before every start, replacing
+// whatever the agent left in the home; the hook and the server's refusals are the gates.
+
+/** Arguments for one turn. The prompt comes from stdin; the profile is in the context file (see writeGeminiHome). */
+export function geminiArgs(input: RunInput): string[] {
+  if (!validModel(input.model) || !GEMINI_MODELS.includes(input.model)) throw new Error("model not approved for the Gemini runner");
+  if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
+  return ["-m", input.model, "-o", "stream-json", "--skip-trust", "--approval-mode", "default", "--allowed-mcp-server-names", "orcie",
+    ...(input.sessionId ? ["--resume", input.sessionId] : []), "-p", ""];
+}
+
+/** The CLI's environment: no credential (D46), the turn's tunnel key as its API key, the hook's port and token, Gemini's home. */
+export function geminiEnv(src: NodeJS.ProcessEnv, geminiHome: string, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const k of ["PATH", "HOME", "LANG", "TERM"]) if (src[k] !== undefined) env[k] = src[k];
+  if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
+  Object.assign(env, installEnv(src));
+  env["GEMINI_CLI_HOME"] = geminiHome;
+  env["GEMINI_FORCE_FILE_STORAGE"] = "true";
+  env["GEMINI_CLI_NO_RELAUNCH"] = "true";
+  env["NO_BROWSER"] = "true";
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (model) { env["GEMINI_API_KEY"] = model.key; env["GOOGLE_GEMINI_BASE_URL"] = `${model.root}/gemini`; }
+  return env;
+}
+
+/** Maps one line of `gemini -o stream-json` (0.73) to turn lines. Unknown shapes give nothing. */
+export function parseGeminiLine(line: string): TurnLine[] {
+  let j: unknown;
+  try { j = JSON.parse(line); } catch { return []; }
+  if (!isObj(j)) return [];
+  const t = j["type"];
+  if (t === "init") return validSession(j["session_id"]) ? [{ type: "session", id: j["session_id"] }] : [];
+  if (t === "message") return j["role"] === "assistant" && typeof j["content"] === "string" && j["content"] !== "" ? [{ type: "text", text: j["content"] }] : [];
+  if (t === "tool_use" && typeof j["tool_name"] === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(j["tool_name"])) return [{ type: "tool", name: j["tool_name"].replace(/^mcp_orcie_/, "mcp__orcie__"), summary: "" }];
+  if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
+  if (t === "result") {
+    const out: TurnLine[] = [];
+    if (j["status"] === "error") out.push({ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" });
+    if (isObj(j["stats"])) out.push({ type: "usage", inputTokens: num(j["stats"]["input_tokens"]), outputTokens: num(j["stats"]["output_tokens"]) });
+    return out;
+  }
+  return [];
+}
+
+/**
+ * Writes this turn's files into Gemini's home: the settings (replacing whatever the agent left there), the profile as the global
+ * context file.
+ * Removes a planted `.env` first, as the Codex runner does (the CLI loads `.env` files from its home and the working folder).
+ */
+export function writeGeminiHome(geminiHome: string, input: RunInput, opts: GeminiOpts = {}): void {
+  const dir = join(geminiHome, ".gemini");
+  for (const p of [join(geminiHome, ".env"), join(dir, ".env")]) {
+    try { rmSync(p, { recursive: true, force: true }); } catch { /* checked below */ }
+    try { lstatSync(p); throw new Error("refused: Gemini's .env could not be removed"); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "settings.json"), JSON.stringify(geminiSettings(input, opts)), { mode: 0o600 });
+  writeFileSync(join(dir, "GEMINI.md"), input.system ?? "", { mode: 0o600 });
+  for (const f of ["oauth_creds.json", "google_accounts.json", "gemini-credentials.json"]) rmSync(join(dir, f), { force: true });
+}
+
+/** `geminiHome` is Gemini's state directory (sessions and the files written before each turn). */
+export function createGeminiRunner(opts: GeminiOpts & { bin?: string; cwd?: string; geminiHome: string; env?: NodeJS.ProcessEnv; binArgs?: string[] }): Runner {
+  return withDecide(async function* (input, signal) {
+    try { writeGeminiHome(opts.geminiHome, input, opts); } catch (e) { yield { type: "error", message: e instanceof Error ? e.message : "refused" }; return; }
+    const child = spawn(opts.bin ?? "gemini", [...(opts.binArgs ?? []), ...geminiArgs(input)], { cwd: opts.cwd, env: geminiEnv(opts.env ?? process.env, opts.geminiHome, input.hook, input.modelAccess) });
+    if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
+    const kill = () => child.kill("SIGTERM");
+    signal.addEventListener("abort", kill, { once: true });
+    child.stdin.end(input.prompt);
+    let stderr = "";
+    child.stderr.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-2000); });
+    const exited = new Promise<number>((res) => child.on("close", (c) => res(c ?? 1)));
+    let buf = "";
+    let failed = false;
+    const lines = function* (line: string) { for (const l of parseGeminiLine(line)) { if (l.type === "error") failed = true; yield l; } };
+    try {
+      for await (const chunk of child.stdout) {
+        buf += (chunk as Buffer).toString();
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl); buf = buf.slice(nl + 1); yield* lines(line); }
+      }
+      if (buf.trim()) yield* lines(buf);
+      const code = await exited;
+      if (code !== 0 && !failed && !signal.aborted) yield { type: "error", message: `gemini exited with code ${code}${stderr ? `: ${stderr.trim().split("\n").pop()}` : ""}` };
+    } finally {
+      signal.removeEventListener("abort", kill);
+      kill();
+    }
+  }, geminiToolAllowed);
+}
