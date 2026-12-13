@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
+import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
@@ -72,8 +73,10 @@ if (image) {
   // P1: OpenAI agents run the Codex image. Without ORCIE_CODEX_IMAGE (set by setup once it has built that image) the OpenAI
   // provider is not registered at all, so it is never offered.
   const codexImage = env["ORCIE_CODEX_IMAGE"];
+  // D103: the same for Gemini: without ORCIE_GEMINI_IMAGE (set by setup once it has built the Gemini image) it is not registered.
+  const geminiImage = env["ORCIE_GEMINI_IMAGE"];
   const containers = createAgentContainers({
-    runtime, credentials, image, dataDir, ...(codexImage ? { images: { openai: codexImage } } : {}),
+    runtime, credentials, image, dataDir, ...(codexImage || geminiImage ? { images: { ...(codexImage ? { openai: codexImage } : {}), ...(geminiImage ? { gemini: geminiImage } : {}) } } : {}),
     // The browser sidecar (agent-browser B2): its image is built by setup next to the agent's; the seccomp profile ships here.
     browser: { image: env["ORCIE_BROWSER_IMAGE"] ?? "orcie-browser:1", seccompProfile: fileURLToPath(new URL("../../browser/seccomp/chromium.json", import.meta.url)) },
     ...(uid !== undefined && gid !== undefined ? { user: `${uid}:${gid}` } : {}),
@@ -95,6 +98,11 @@ if (image) {
     // ChatGPT sign-in only, no API key (owner, request #7).
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line), ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));
     providerKeys["openai"] = openaiProviderKeys(credentials, issuerOpt);
+  }
+  if (geminiImage) {
+    // Google account sign-in only, no API key (owner, D103).
+    providers.register(createGeminiProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+    providerKeys["gemini"] = geminiProviderKeys(credentials);
   }
   real = { providers, containers, providerKeys };
 }
