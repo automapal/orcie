@@ -29,7 +29,18 @@ export const GEMINI_MODELS: readonly string[] = ["gemini-2.5-pro", "gemini-2.5-f
  */
 export const GEMINI_AUTH_TYPE = "gemini-api-key";
 
-export interface GeminiOpts { reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
+/** The names the CLI gives our MCP tools (mcp_<server>_<tool>): the only tools it is told about (tools.core is an allowlist). */
+export const GEMINI_CORE_TOOLS: readonly string[] = GEMINI_ALLOWED_TOOLS.map((t) => t.replace(/^mcp__orcie__/, "mcp_orcie_"));
+/**
+ * The BeforeTool hook, as in the Claude and Codex images: every call is asked of the agent service. Any non-zero exit is a block
+ * (the CLI treats exit 1 as "don't block"), the timeout is well above the hook's own 10 s (the CLI fails open on a timeout), and
+ * node runs without the variables a planted file could have set.
+ */
+export const GEMINI_HOOK_COMMAND = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/gemini-hook.js || exit 2";
+export const geminiHooks = (command = GEMINI_HOOK_COMMAND) => ({ BeforeTool: [{ matcher: ".*", hooks: [{ type: "command", command, timeout: 30_000 }] }] });
+export const GEMINI_HOOKS = geminiHooks();
+
+export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
 
 /** The settings file for one turn. Throws on anything malformed, and without the model tunnel (no credential ever enters the container). */
 export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<string, unknown> {
@@ -43,14 +54,19 @@ export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<s
     // exec asks /decide itself before it runs (fails closed without these).
     ...(input.hook ? { AGENT_PORT: String(input.hook.port), ORCIE_HOOK_TOKEN: input.hook.token } : {}) };
   return {
-    security: { auth: { selectedType: GEMINI_AUTH_TYPE } },
-    // An allowlist of built-in tools that is empty: no shell, no file tools, no web, no memory, no sub-agents.
-    tools: { core: [] },
+    // An allowlist: only our MCP tools (the platform's, and exec), so no shell, no file tools, no web, no memory, no sub-agents,
+    // and the model is not even told about the vault or the browser (measured: with core set, the model is offered exactly these).
+    tools: { core: GEMINI_CORE_TOOLS },
+    hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
     mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true } },
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
   };
 }
+
+// No system-settings layer: the CLI's GEMINI_CLI_SYSTEM_SETTINGS_PATH file had no effect in 0.73 (measured: neither tools.core
+// nor hooks from it applied), so nothing relies on one. The per-turn settings below are rewritten before every start, replacing
+// whatever the agent left in the home; the hook and the server's refusals are the gates.
 
 /** Arguments for one turn. The prompt comes from stdin; the profile is in the context file (see writeGeminiHome). */
 export function geminiArgs(input: RunInput): string[] {
@@ -83,7 +99,7 @@ export function parseGeminiLine(line: string): TurnLine[] {
   const t = j["type"];
   if (t === "init") return validSession(j["session_id"]) ? [{ type: "session", id: j["session_id"] }] : [];
   if (t === "message") return j["role"] === "assistant" && typeof j["content"] === "string" && j["content"] !== "" ? [{ type: "text", text: j["content"] }] : [];
-  if (t === "tool_use" && typeof j["tool_name"] === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(j["tool_name"])) return [{ type: "tool", name: j["tool_name"], summary: "" }];
+  if (t === "tool_use" && typeof j["tool_name"] === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(j["tool_name"])) return [{ type: "tool", name: j["tool_name"].replace(/^mcp_orcie_/, "mcp__orcie__"), summary: "" }];
   if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
   if (t === "result") {
     const out: TurnLine[] = [];
