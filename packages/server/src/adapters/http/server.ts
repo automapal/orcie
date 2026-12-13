@@ -1284,7 +1284,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // turn in a mirror room runs like a home turn (memory block, session, normal tools). Only the local flag is read, at each
   // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
   // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
-  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: [] as string[], tainted: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
+  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),

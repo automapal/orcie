@@ -19,6 +19,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS agent_notes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS member_notes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, person_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (workspace_id, agent_id, person_id));
     CREATE TABLE IF NOT EXISTS agent_cursors (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, looked_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
   // Counts how many of the (lowercase) keywords a text contains, as a plain substring test: `%` and `_` in a keyword are
@@ -35,11 +36,20 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     if (turn !== undefined && q("SELECT 1 AS x FROM conversations WHERE workspace_id=? AND id=? AND kind='owner-dm' AND dm_agent=?").get(workspaceId, turn, agentId) !== undefined) return turn;
     return (q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined)?.dm_id;
   };
+  /** D116: the member whose own DM with this agent the turn is in, if it is one. */
+  const memberOf = (agentId: string, turn?: string): string | undefined => turn === undefined ? undefined
+    : (q("SELECT member_person FROM conversations WHERE workspace_id=? AND id=? AND kind='member-dm' AND dm_agent=?").get(workspaceId, turn, agentId) as { member_person: string } | undefined)?.member_person;
+  const memberNotes = (agentId: string, person: string) => (q("SELECT notes, updated_at FROM member_notes WHERE workspace_id=? AND agent_id=? AND person_id=?").get(workspaceId, agentId, person) as { notes: string; updated_at: string | null } | undefined);
   const tableExists = (name: string) => q("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
   const conversationIds = (agentId: string, turn?: string): string[] => {
     const dm = dmOf(agentId, turn);
     if (!dm) return [];
     const rooms = q("SELECT room_id FROM room_members WHERE workspace_id=? AND agent_id=?").all(workspaceId, agentId) as Array<{ room_id: string }>;
+    // D116: a turn in a member's own DM reads that DM and the rooms, and (option B, the owner's decision) the first owner's DM, but while a co-owner exists no owner's DM. Never another member's DM.
+    if (memberOf(agentId, turn) !== undefined) {
+      const co = tableExists("people") && q("SELECT 1 AS x FROM people WHERE workspace_id=? AND role='owner' AND id<>'owner' LIMIT 1").get(workspaceId) !== undefined;
+      return [turn!, ...(co ? [] : [dm]), ...rooms.map((r) => r.room_id)];
+    }
     // D115: with a co-owner in the house, a turn that is not in an owner's own DM (a room, an agent pair) reaches no owner's DM,
     // or either owner could ask the agent in a room what the other said. Without co-owners D93's rule stands unchanged.
     const inOwnerDm = turn === undefined || turn === dm;
@@ -55,15 +65,27 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
   return {
     conversationIds,
     dmOf,
-    notes: (agentId) => (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "",
-    notesUpdatedAt: (agentId) => (q("SELECT updated_at FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { updated_at: string | null } | undefined)?.updated_at ?? undefined,
-    remember(agentId, text, at) {
+    notes(agentId, turn) {
+      const home = (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "";
+      const who = memberOf(agentId, turn);
+      const mine = who !== undefined ? memberNotes(agentId, who)?.notes ?? "" : "";
+      return mine ? `${home}${home ? "\n" : ""}${mine}` : home;
+    },
+    notesUpdatedAt(agentId, turn) {
+      const home = (q("SELECT updated_at FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { updated_at: string | null } | undefined)?.updated_at ?? undefined;
+      const who = memberOf(agentId, turn);
+      const mine = who !== undefined ? memberNotes(agentId, who)?.updated_at ?? undefined : undefined;
+      return mine !== undefined && mine > (home ?? "") ? mine : home;
+    },
+    remember(agentId, text, at, turn) {
       const t = text.trim().replace(/\s+/g, " ");
       if (!t || !agentExists(agentId)) return false;
-      const current = this.notes(agentId);
+      const who = memberOf(agentId, turn); // D116: a member's DM turn writes that member's own notes and never the home notes
+      const current = who !== undefined ? memberNotes(agentId, who)?.notes ?? "" : (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "";
       let next = `${current}${current ? "\n" : ""}- (${at.toISOString().slice(0, 10)}) ${t.slice(0, 2000)}`;
       if (next.length > MAX_NOTES) next = next.slice(next.indexOf("\n", next.length - MAX_NOTES) + 1);
-      q("INSERT INTO agent_notes (workspace_id, agent_id, notes, updated_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET notes=excluded.notes, updated_at=excluded.updated_at").run(workspaceId, agentId, next, at.toISOString());
+      if (who !== undefined) q("INSERT INTO member_notes (workspace_id, agent_id, person_id, notes, updated_at) VALUES (?,?,?,?,?) ON CONFLICT (workspace_id, agent_id, person_id) DO UPDATE SET notes=excluded.notes, updated_at=excluded.updated_at").run(workspaceId, agentId, who, next, at.toISOString());
+      else q("INSERT INTO agent_notes (workspace_id, agent_id, notes, updated_at) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET notes=excluded.notes, updated_at=excluded.updated_at").run(workspaceId, agentId, next, at.toISOString());
       return true;
     },
     recall(agentId, query, limit, turn) {
@@ -71,7 +93,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const ids = conversationIds(agentId, turn);
       if (words.length === 0 || ids.length === 0) return { notes: [], messages: [] };
       const hits = (s: string) => { const l = s.toLowerCase(); return words.filter((w) => l.includes(w)).length; };
-      const notes = this.notes(agentId).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
+      const notes = this.notes(agentId, turn).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
       // The whole history, matched and ranked in SQL: most keywords first, then newest. Ties on time fall back to the newest row.
       const rows = q(`SELECT * FROM (
         SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, orcie_hits(m.text, ?) AS hits FROM messages m
