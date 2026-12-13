@@ -1618,6 +1618,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
     const base = { ...c, unread: 0 };
+    if (c.kind === "member-dm") return { ...base, owners: people.list().filter((p) => p.role === "owner").length }; // D116: how many owners can read it (the line says "owners" once there is more than one)
     if (c.kind !== "room") return base;
     const answers = canPost(me);
     const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
@@ -2415,7 +2416,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
-            ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
+            ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
           }));
           return send(res, 200, { people: list });
         }
