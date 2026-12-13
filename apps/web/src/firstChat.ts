@@ -14,10 +14,10 @@ export function firstChatStage(messages: readonly Msg[]): FirstChatStage {
 }
 
 const READ_LIMIT = 100;
-/** The stage from the latest `limit` messages: a full page with no owner line means the chat is long past its first answer. */
+/** The stage from the latest `limit` messages: a full page means older ones exist, so the chat is long past its first answer
+ *  (QA on 2f2da538: also when the owner has just written at the end of it). */
 export function stageOfLatest(messages: readonly Msg[], limit: number): FirstChatStage {
-  const st = firstChatStage(messages);
-  return st === "none" && messages.length >= limit ? "answered" : st;
+  return messages.length >= limit ? "answered" : firstChatStage(messages);
 }
 
 /** Reads the DM's top-level messages whenever its last message changes, until it's answered; then stops asking. */
