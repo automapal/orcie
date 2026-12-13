@@ -360,8 +360,7 @@ const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/p
 /** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
 const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
-  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT")
-  || (pattern === "/api/safety/host-agents" && method === "PUT"); // D114: the host-agent switch is the first owner's
+  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT"); // D114 host agents: every owner (owner, 2026-12-13)
 /** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
 export const HOST_TUNNEL_PREFIX = "/host-model";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
@@ -1249,12 +1248,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (bs) store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId), browserStatus: bs });
   };
   /**
-   * D114 "Run on this Mac": the first owner's own hire only (HR's tool never sends `host`), while the switch is on. The folder is
+   * D114 "Run on this Mac": an owner's own hire only (any owner, owner 2026-12-13; HR's tool never sends `host`), while the switch is on. The folder is
    * expanded (~/), resolved and checked by the row's rule; the agent is stored with the host provider and its folder, and has no
    * container. Its session starts on its first turn.
    */
-  const hireHostAgent = async (res: ServerResponse, by: Person, v: import("@orcie/contract").CreateAgentBody & { host: { folder: string } }) => {
-    if (isCoOwner(by)) return send(res, 403, { error: "only the first owner may hire a host agent", code: "first_owner_only" }); // also checked before parsing
+  const hireHostAgent = async (res: ServerResponse, v: import("@orcie/contract").CreateAgentBody & { host: { folder: string } }) => {
     if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
     const home = opts.hostHome ?? homedir();
     const folder = expandHome(v.host.folder, home);
@@ -3288,7 +3286,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const b = body.value as Record<string, unknown> | null;
           if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
           if (!control.setHostAgents) return send(res, 404, { error: "not_found" });
-          if (b["on"] && (!twofa.enrolled() || !session!.passed)) {
+          if (b["on"] && (!(isCoOwner(session!.person) ? memberTwofa(session!.person.id, session!.person.email ?? session!.person.id) : twofa).enrolled() || !session!.passed)) { // a co-owner: their own authenticator
             audit.record({ kind: "safety.host_agents_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
             return send(res, 403, { error: "turning host agents on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
           }
@@ -3708,11 +3706,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          // D114: a host agent is the first owner's alone; said before the body is judged, so a co-owner learns nothing else.
-          if (isCoOwner(session!.person) && typeof body.value === "object" && body.value !== null && "host" in body.value) return send(res, 403, { error: "only the first owner may hire a host agent", code: "first_owner_only" });
           const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize, { allowHost: true });
           if (!parsed.ok) return send(res, 400, refusal(parsed));
-          if (parsed.value.host) return hireHostAgent(res, session!.person, { ...parsed.value, host: parsed.value.host });
+          if (parsed.value.host) return hireHostAgent(res, { ...parsed.value, host: parsed.value.host });
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           // P0: a model of the chosen provider's, and a provider the owner has signed in to.
           const offered = await providers.models(parsed.value.providerId);

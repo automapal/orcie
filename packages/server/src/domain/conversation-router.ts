@@ -17,8 +17,6 @@ import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, RESTRICTE
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
-/** D115 names: the first owner's person id (OWNER_ID); a co-owner's posts carry their own id, so first-owner gates check the id, not the role. */
-const FIRST_OWNER_ID = "owner";
 export const EXTERNAL_PROVIDER = "external";
 
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
@@ -805,8 +803,8 @@ export function createRouter(d: RouterDeps): Router {
     const scope: OrgScope = { self: d.selfOrgs?.() ?? [], ...(m.qualifiedOnly ? { qualifiedOnly: m.qualifiedOnly } : {}) };
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members, { scope });
     let woken = [...t.woken], asked = new Set(t.asked);
-    // D114: a post not from the first owner (a member, a guest, an agent or a co-owner) never asks a host agent, so it isn't counted for the reply-to-asker rule below either.
-    const hostOnly = (m.senderRole !== "owner" || m.senderId !== FIRST_OWNER_ID) && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
+    // D114: a post not from an owner (any owner, owner 2026-12-13: a member, a guest or an agent) never asks a host agent, so it isn't counted for the reply-to-asker rule below either.
+    const hostOnly = m.senderRole !== "owner" && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
     const tAsked: ReadonlySet<string> = hostOnly ? new Set([...t.asked].filter((id) => !hostOnly(id))) : t.asked;
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
