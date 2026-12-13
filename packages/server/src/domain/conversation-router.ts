@@ -5,7 +5,7 @@ import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js"
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
-import { namedWithAt, wakeTargets } from "./addressing.js";
+import { namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
@@ -56,6 +56,8 @@ export interface RouterDeps {
    * stored there, including our own agents' replies, wakes nobody here, so two guest agents can't start a local chain.
    */
   wakesFromPeerOnly?: ((conversationId: string) => boolean) | undefined;
+  /** D111: the names this Orcie goes by (org label, cloud name), so `@name@<one of them>` is a local agent. */
+  selfOrgs?: (() => readonly string[]) | undefined;
   /** C4 guest mirror: a turn there starts and ends (the room link lets one host wake allow only the answers of the turn it started). */
   turnStarted?: ((agentId: string, conversationId: string) => void) | undefined;
   turnEnded?: ((agentId: string, conversationId: string) => void) | undefined;
@@ -103,7 +105,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
@@ -344,7 +346,7 @@ export function createRouter(d: RouterDeps): Router {
     const ownerPosts = unseen.filter((m) => m.senderRole === "owner" && !m.tainted);
     const name = agent.name;
     const ownerClears = sessionTainted && !batchTainted && ownerPosts.length > 0
-      && (sessionOrgs.length === 0 || ownerPosts.some((m) => namedWithAt(m.text, [{ id: agentId, name }]).length > 0));
+      && (sessionOrgs.length === 0 || ownerPosts.some((m) => namedWithAt(m.text, [{ id: agentId, name }], { self: d.selfOrgs?.() ?? [] }).length > 0));
     // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
     // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
     const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true;
@@ -759,7 +761,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string> }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
@@ -782,7 +784,8 @@ export function createRouter(d: RouterDeps): Router {
       for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
-    const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
+    const scope: OrgScope = { self: d.selfOrgs?.() ?? [], ...(m.qualifiedOnly ? { qualifiedOnly: m.qualifiedOnly } : {}) };
+    const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members, { scope });
     let woken = [...t.woken], asked = new Set(t.asked);
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
@@ -799,7 +802,7 @@ export function createRouter(d: RouterDeps): Router {
       for (const id of th.repliers) involved.add(id);
       if (th.root) involved.add(th.root.senderId);
       // "The root addressed" means agents @named in the root. A broadcast root (no @, @all, everyone) adds nobody, or every reply would wake the room. A system-notice root names nobody.
-      if (th.root && th.root.senderRole !== "system") for (const id of namedWithAt(th.root.text, members.filter((x) => x.id !== th.root!.senderId))) involved.add(id);
+      if (th.root && th.root.senderRole !== "system") for (const id of namedWithAt(th.root.text, members.filter((x) => x.id !== th.root!.senderId), { self: scope.self ?? [] })) involved.add(id);
       woken = members.map((x) => x.id).filter((id) => id !== m.senderId && involved.has(id));
     }
     if (kind === "room" && m.senderRole === "agent") {
