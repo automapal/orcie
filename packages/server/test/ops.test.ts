@@ -499,6 +499,14 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(w.deps)).toBe(0);
     expect(builds).toEqual([GEM]); // recorded: not built again
   });
+  it("a stale rebuild that builds an image settings never recorded records it, so it isn't built a second time", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD });
+    withoutGemini();
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.filter((b) => b === GEM)).toHaveLength(1);
+    expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+  });
   it("a Gemini build that fails is tried once per build: up starts without it, does not retry, and setup tries again", async () => {
     const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD }, [GEM]);
     withoutGemini();
