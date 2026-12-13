@@ -152,6 +152,10 @@ describe("providers", () => {
     const { f } = fake([{ status: 404 }]);
     await expect(new Api({ fetch: f }).providers()).rejects.toMatchObject({ status: 404 });
   });
+  it("a provider with setup missing is not set up and never signed in, whatever else it says", async () => {
+    const { f } = fake([{ body: { providers: [{ id: "gemini", signedIn: true, kind: "google", setup: "missing" }] } }]);
+    expect(await new Api({ fetch: f }).providers()).toEqual([{ id: "gemini", label: "gemini", signedIn: false, notSetUp: true }]);
+  });
   it("drops entries whose id is not a valid id", async () => {
     const { f } = fake([{ body: { providers: [{ id: "ok", signedIn: true }, { id: "bad/id" }, { id: 5 }] } }]);
     expect((await new Api({ fetch: f }).providers()).map((p) => p.id)).toEqual(["ok"]);
