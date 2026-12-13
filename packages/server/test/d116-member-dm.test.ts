@@ -157,6 +157,25 @@ describe("D116 members DM the agents the owner shares", () => {
     expect(search).toHaveLength(0);
   });
 
+  it("owners see whose chat a member DM is, by cleaned name and nothing else; a member's own view has no member field", async () => {
+    const w = await world();
+    const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
+    expect(await dmsOf(a.who)).toHaveLength(1); // the DM is made when the member first lists their chats
+    const seen = (((await (await local(w.owner, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.kind === "member-dm");
+    expect(seen.member).toEqual({ name: "kim" });
+    expect(JSON.stringify(seen)).not.toContain("example.com");
+    expect((await dmsOf(a.who))[0].member).toBeUndefined();
+  });
+
+  it("a member who cannot send reads their granted DM but cannot post in it", async () => {
+    const w = await world();
+    const a = await memberVia(w, "kim@example.com", { agents: ["echo"], canSend: false });
+    const dm = (await dmsOf(a.who))[0].id;
+    expect((await local(a.who, "GET", `/api/conversations/${dm}/messages`)).status).toBe(200);
+    const post = await local(a.who, "POST", `/api/conversations/${dm}/messages`, { text: "hello", clientMessageId: "c1" });
+    expect(post.status).toBe(403);
+  });
+
   it("revoking the grant hides the DM at once, keeps its history for the owner and writes audit rows", async () => {
     const w = await world();
     const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
