@@ -124,6 +124,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** Per-agent CPU and memory after hire (D33). */
   { method: "PUT", pattern: "/api/agents/:id/resources", access: "owner" },
   { method: "GET", pattern: "/api/resources", access: "owner" },
+  /** The install checks the running server can see (doctor.ts); owner only, no paths or addresses in the answer. */
+  { method: "GET", pattern: "/api/doctor", access: "owner" },
   { method: "GET", pattern: "/api/models", access: "owner" },
   /** Direct peer pairing (C2, D44). */
   { method: "POST", pattern: "/api/peers/codes", access: "owner" },
