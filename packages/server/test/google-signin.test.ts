@@ -121,6 +121,38 @@ describe("Google sign-in (spec 04 section 1, L2.2) through the fake issuer", () 
     expect(audits()).toEqual(expect.arrayContaining(["google.link_refused", "google.linked"]));
   });
 
+  it("D110: the owner's link takes over their own pending request with that account (its session ends); a member's account is refused with why", async () => {
+    await boot();
+    const o = await ownerLogin();
+    // The owner signed in on the public address first, as a stranger: a pending request with their Google account.
+    const a = await start();
+    const visitor = cookieFrom(await get(await authorize(a.state, "g-owner", "me@example.com"), a.pre), "sid");
+    const me = await (await get("/api/session", visitor)).json() as any;
+    expect(me.personId).not.toBe("owner");
+    const link = async (sub: string, email: string) => {
+      const l = await get("/api/auth/google/link", o.cookie);
+      const state = new URL(l.headers.get("location")!, srv!.url).searchParams.get("state")!;
+      await get(await authorize(state, sub, email));
+      return fetch(`${srv!.url}/api/auth/google/link/complete`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf } });
+    };
+    expect((await link("g-owner", "me@example.com")).status).toBe(204);
+    const people = ((await (await get("/api/people", o.cookie)).json()) as any).people as Array<{ id: string; googleLinked: boolean }>;
+    expect(people.map((p) => p.id)).toEqual(["owner"]);
+    expect(people[0]!.googleLinked).toBe(true);
+    expect((await get("/api/session", visitor)).status).toBe(401); // the request is gone, so its session signs nobody in
+    expect(audits()).toEqual(expect.arrayContaining(["owner.took_over_request", "google.linked"]));
+    // An approved member's account is not the owner's earlier visit: refused, with the reason, and the member stays.
+    const b = await start();
+    const mia = await (await get("/api/session", cookieFrom(await get(await authorize(b.state, "g-mia", "mia@example.com"), b.pre), "sid"))).json() as any;
+    await fetch(`${srv!.url}/api/people/${mia.personId}`, { method: "PATCH", headers: { "content-type": "application/json", cookie: o.cookie, "x-csrf-token": o.csrf }, body: JSON.stringify({ state: "approved" }) });
+    const r = await link("g-mia", "mia@example.com");
+    expect([r.status, ((await r.json()) as any).code]).toEqual([400, "google_account_is_member"]);
+    const after = ((await (await get("/api/people", o.cookie)).json()) as any).people as Array<{ id: string; state: string }>;
+    expect(after.find((p) => p.id === mia.personId)?.state).toBe("approved");
+    const s = await start();
+    expect((await (await get("/api/session", cookieFrom(await get(await authorize(s.state, "g-owner", "me@example.com"), s.pre), "sid"))).json() as any).personId).toBe("owner");
+  });
+
   it("does not let junk callbacks lock anyone out; only failures in this browser's own flow count toward the client limit", async () => {
     await boot();
     for (let i = 0; i < 20; i++) expect((await get(`/api/auth/google/callback?state=junk${i}&code=x`)).headers.get("location")).toBe("/?signin=failed");
