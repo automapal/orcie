@@ -216,6 +216,11 @@ export interface UpdateRoomBody {
   readonly replyMode?: ReplyMode;
   /** An archived room keeps its history, stays readable, and wakes no agent; posting to it is refused with 409 `archived`. */
   readonly archived?: boolean;
+  /**
+   * D106: the agent that answers a post naming nobody (an agent id, a current agent member, else 400 `not_member`); null clears
+   * it, and the earliest-joined agent member answers.
+   */
+  readonly ownerFacing?: string | null;
 }
 
 // DELETE /api/rooms/:id/members/:agentId, owner only, CSRF: removes the agent from the room. Its earlier messages stay; it is no
