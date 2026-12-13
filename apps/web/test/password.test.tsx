@@ -167,3 +167,21 @@ describe("Account menu: Change password (members only)", () => {
     expect(screen.queryByTestId("more-change-password")).toBeNull();
   });
 });
+
+describe("PUT /api/me/password: a wrong current password", () => {
+  it("is a refusal, not a sign-out", async () => {
+    const onSignedOut = vi.fn();
+    const f = vi.fn(async () => new Response(JSON.stringify({ error: "bad_credentials", code: "bad_credentials" }), { status: 401 }));
+    const api = new Api({ fetch: f, onSignedOut });
+    (api as unknown as { csrf: string }).csrf = "c";
+    await expect(api.changePassword("a", "b")).rejects.toMatchObject({ status: 401, code: "bad_credentials" });
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+  it("a plain 401 there still signs out", async () => {
+    const onSignedOut = vi.fn();
+    const api = new Api({ fetch: vi.fn(async () => new Response(null, { status: 401 })), onSignedOut });
+    (api as unknown as { csrf: string }).csrf = "c";
+    await expect(api.changePassword("a", "b")).rejects.toBeTruthy();
+    expect(onSignedOut).toHaveBeenCalled();
+  });
+});

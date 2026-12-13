@@ -1509,3 +1509,7 @@ select:disabled { opacity: .55; cursor: default; }
 .password-form button[type="submit"] { min-height: 44px; align-self: flex-start; }
 .password-signin summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
 .reset-page .primary-link { display: inline-flex; align-items: center; min-height: 44px; }
+.password-form .error, .password-form [role="status"] { margin: 0; font-size: 14px; }
+.password-form .error, .signed-out .error { color: var(--bad, #c0392b); }
+.signed-out .so-card + .so-card { margin-top: 12px; }
+.more-menu .password-form { padding: 8px 12px; }

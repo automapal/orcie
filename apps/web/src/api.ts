@@ -561,7 +561,7 @@ export class Api {
     return () => { this.secondFactorListeners.delete(cb); };
   }
 
-  private async call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: unknown, opts: { refusal401?: boolean } = {}): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (method !== "GET") {
       if (this.csrf === undefined) throw new Error("session not loaded");
@@ -571,6 +571,8 @@ export class Api {
     const init: RequestInit = { method, headers, credentials: "same-origin" };
     if (body !== undefined) init.body = JSON.stringify(body);
     const res = await this.doFetch(path, init);
+    // D109: on PUT /api/me/password a 401 with bad_credentials is a wrong current password, not an ended session.
+    if (res.status === 401 && opts.refusal401) { const r = await refusal(res.clone()); if (r.code === "bad_credentials") throw new ApiError(401, r.code); }
     if (res.status === 401) { this.onSignedOut(); throw new SignedOutError(); }
     if (!res.ok) {
       const r = await refusal(res);
@@ -742,7 +744,7 @@ export class Api {
   }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
-    await this.call<unknown>("PUT", "/api/me/password", { current, next });
+    await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });
   }
   /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
   async accessRequests(): Promise<AccessRequestsBody> {
