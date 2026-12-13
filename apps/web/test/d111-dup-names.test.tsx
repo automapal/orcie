@@ -1,7 +1,9 @@
 // D111: two agents named alike in a shared room. The @ list offers both (ours as @name, theirs as @name@<org>), and our own
 // agents' posts carry our label in such a room, as remote posts carry theirs. A room with no clash is unchanged.
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { App } from "../src/App";
+import type { Api } from "../src/api";
 import { MessageBox } from "../src/MessageBox";
 import { MessageItem } from "../src/MessageItem";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "../src/dupNames";
@@ -49,6 +51,36 @@ describe("D111 on the page", () => {
     expect(screen.getByTestId("post-org")).toHaveTextContent("· acme");
     expect(screen.queryByTestId("post-own-org")).toBeNull();
     rerender(<MessageItem message={msg({})} showHeader isOwner focused={false} />);
+    expect(screen.queryByTestId("post-own-org")).toBeNull();
+  });
+});
+
+// QA on 388396f4: the label is the owner's view only. A member's view of the same shared room shows no "· home", and the
+// owner's does, from the same room and messages.
+describe("D111 in the App: owner only", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+  const room = { id: "r1", kind: "room", title: "Shared", unread: 0, lastSeq: 1, lastMessageAt: null, memberIds: ["hr"], lastPreview: "",
+    selfOrg: "home", sharedWith: [{ peerId: "p1", org: "acme" }], remoteMembers: [{ peerId: "p1", agentId: "x1", name: "HR", org: "acme" }] };
+  const hr = { id: "hr", name: "HR", kind: "container", role: "hr", providerId: "fake", model: "m", status: "idle", dmId: "dm-hr", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "", description: "", instructions: "" } };
+  const api = (role: "owner" | "member") => ({
+    session: vi.fn(async () => ({ personId: role, displayName: role, role, secondFactorPassed: true, csrfToken: "t", ...(role === "member" ? { status: "approved" } : {}) })),
+    conversations: vi.fn(async () => [room]),
+    messages: vi.fn(async () => [msg({ conversationId: "r1" })]),
+    agents: vi.fn(async () => [hr]),
+    hirePlan: vi.fn(async () => undefined),
+    providers: vi.fn(async () => []),
+    authMethods: vi.fn(async () => ({ google: false })),
+    version: vi.fn(async () => ({ version: "dev" })),
+    csrfToken: () => "t",
+  }) as unknown as Api;
+  it("the owner sees our label on our HR's post; a member doesn't", async () => {
+    window.history.pushState({}, "", "/c/r1");
+    const { unmount } = render(<App api={api("owner")} EventSourceImpl={ES as never} pollMs={0} versionPollMs={0} />);
+    expect(await screen.findByTestId("post-own-org")).toHaveTextContent("· home");
+    unmount();
+    window.history.pushState({}, "", "/c/r1");
+    render(<App api={api("member")} EventSourceImpl={ES as never} pollMs={0} versionPollMs={0} isOwner={false} />);
+    expect(await screen.findByText("hello")).toBeInTheDocument();
     expect(screen.queryByTestId("post-own-org")).toBeNull();
   });
 });
