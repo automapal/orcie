@@ -717,7 +717,7 @@ describe("App: HR's proposed plan (propose_plan)", () => {
     await waitFor(() => expect(screen.getByTestId("hire-role")).toHaveValue("Lead tester"));
     expect(screen.getByTestId("hire-name")).toHaveValue("Bo");
     expect(screen.queryByTestId("hire-plan-tainted")).toBeNull();
-  });
+  }, 15_000); // a whole App render and two live events: went past the 5 s default once under a full parallel run
 });
 
 describe("App: web tag", () => {
