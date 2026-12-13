@@ -57,6 +57,7 @@ for (const w of [1280, 390]) {
       await expect(co.getByTestId("google-link")).toHaveCount(0);
       await expect(co.getByTestId("cloud-section")).toHaveCount(0);
       await expect(co.getByTestId("safety-relaxed")).toBeDisabled();
+      await expect(co.getByTestId("host-agents-switch")).toBeDisabled(); // D114: first owner only
       expect(await noOverflow(co)).toBe(0);
       await co.screenshot({ path: test.info().outputPath(`coowner-settings-${w}.png`), fullPage: true });
       // ...and their People page offers no co-owner links and no controls over the first owner.

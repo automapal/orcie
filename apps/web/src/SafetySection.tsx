@@ -3,6 +3,7 @@
 // lock-down after a password is fetched is off, and OpenAI agents get a browser. Turning it on asks once, with the risk in one line.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
+import { HostAgentsSection } from "./HostAgentsSection";
 
 export const SAFETY_TEXT = {
   label: "Relaxed mode (fewer guards)",
@@ -74,6 +75,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
         </div>
       )}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="safety-note">{note.text}</p> : null}
+      <HostAgentsSection api={api} onSignedOut={onSignedOut} readOnly={readOnly} />
     </>
   );
 }

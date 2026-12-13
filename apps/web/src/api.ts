@@ -133,6 +133,11 @@ const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.inval
 
 export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
 
+function hostAgentsOf(v: unknown): { on: boolean; since?: string } {
+  const o = v as { on?: unknown; since?: unknown } | undefined;
+  const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
+  return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
+}
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number) { super(`request failed (${status})`); }
@@ -1195,6 +1200,15 @@ export class Api {
    *  turning it off never does. Sending the current state is a no-op. */
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
+  }
+  /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
+  async hostAgents(): Promise<{ on: boolean; since?: string } | undefined> {
+    try { return hostAgentsOf(await this.call<unknown>("GET", "/api/safety/host-agents")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** D114: first owner only (co-owner: 403 first_owner_only); on needs two-step set up and passed (403 2fa_setup_required). Off ends every host session. */
+  async setHostAgents(on: boolean): Promise<{ on: boolean; since?: string }> {
+    return hostAgentsOf(await this.call<unknown>("PUT", "/api/safety/host-agents", { on: on === true }));
   }
   /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */
   async doctor(): Promise<DoctorCheck[] | undefined> {
