@@ -1084,7 +1084,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings"); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name ?? "The agent"; void restartAgent(a.agentId).then(() => setFlash(`${n} is restarting. Send the message again when it's back.`), () => setFlash(`${n} couldn't be restarted. Is Docker running?`)); return; }
-                const dm = allAgents.find((x) => x.id === a.agentId)?.dmId; if (dm) openDm(dm);
+                const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? `${ag.name} has no DM here.` : "That agent isn't on this Orcie any more.");
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)

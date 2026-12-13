@@ -36,3 +36,22 @@ describe("failed-turn notices: the owner's one action (item 3b, item 4)", () => 
     expect(screen.queryByTestId("notice-action")).toBeNull();
   });
 });
+
+describe("in the app (QA on d984a3b7)", () => {
+  it("Open DM for an agent that isn't here says so instead of doing nothing", async () => {
+    const { App } = await import("../src/App");
+    class FakeES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) { /* */ } close() { /* */ } }
+    const api = {
+      session: vi.fn(async () => ({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" })),
+      conversations: vi.fn(async () => [{ id: "room-1", kind: "room", title: "r", unread: 0, lastSeq: 3, lastMessageAt: null }]),
+      messages: vi.fn(async () => [notice("guest-tools-refused", { noticeAgentId: "a_gone" })]),
+      agents: vi.fn(async () => []), people: vi.fn(async () => []), pauseState: vi.fn(async () => ({ paused: false })),
+      providers: vi.fn(async () => []), authMethods: vi.fn(async () => ({ google: false })), csrfToken: () => "t", version: vi.fn(async () => undefined),
+      roomMembers: vi.fn(async () => ({ agents: [], people: [] })), markRead: vi.fn(async () => undefined),
+    } as never;
+    window.history.pushState({}, "", "/c/room-1");
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("notice-action", {}, { timeout: 5000 }));
+    expect((await screen.findByTestId("flash")).textContent).toContain("That agent isn't on this Orcie any more.");
+  });
+});

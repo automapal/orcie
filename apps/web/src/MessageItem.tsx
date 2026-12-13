@@ -69,7 +69,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     const outside = (e: Event) => { if (!(e.target instanceof Node && row.current?.contains(e.target))) close(); };
     window.addEventListener("scroll", close, true);
     document.addEventListener("touchstart", outside, true);
-  return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
+    return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
   }, [touchOpen]);
   useEffect(() => () => { if (press.current) clearTimeout(press.current); }, []);
 
