@@ -17,7 +17,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "orcie-vmw-")); dataDir = join(root, "data"); mkdirSync(dataDir);
   mkdirSync(join(root, dirname(BROWSER_PROFILE_FILE)), { recursive: true });
   cpSync(join(repo, BROWSER_PROFILE_FILE), join(root, BROWSER_PROFILE_FILE));
-  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode: "docker", image: "orcie-agent:1", model: "m", dockerNamespace: "abc123" }));
+  writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode: "docker", image: "orcie-agent:1", model: "m", dockerNamespace: "abc123", codexImage: "orcie-agent-codex:1", geminiImage: "orcie-agent-gemini:1" })); // every image recorded: this file is about hardening, not adding images
   writeFileSync(join(dataDir, "server.pid"), "4242\n");
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
