@@ -349,6 +349,15 @@ describe("D105: the guest owner posts in a mirror (lead: the host answers before
     expect(stored).toBe(0);
     expect(turns).toEqual([]);
   });
+  it("the owner's display name goes with the post, cleaned to what the strict parse takes; none, or nothing left, sends no name", async () => {
+    const g = answering();
+    await g.hooks.invited(invite());
+    await g.post("conv_1", "a", () => {}, "pa", "  Dana\u200b  Lee ");
+    await g.post("conv_1", "b", () => {}, "pb", "\u200b");
+    await g.post("conv_1", "c", () => {}, "pc");
+    expect(sent.filter((x) => x.type === "room.post").map((x) => x.body["name"])).toEqual(["Dana Lee", undefined, undefined]);
+    expect(sent.filter((x) => x.type === "room.post").map((x) => x.body["postId"])).toEqual(["pa", "pb", "pc"]);
+  });
   it("an answer for a post it isn't waiting for, or from another pairing, is refused and changes nothing", async () => {
     const g = answering();
     await g.hooks.invited(invite());

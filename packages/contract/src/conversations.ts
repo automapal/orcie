@@ -24,6 +24,8 @@ export interface ConversationView {
   readonly trusted?: boolean;
   /** An archived room is read-only and wakes no agent. Absent means not archived. */
   readonly archived?: boolean;
+  /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
+  readonly ownerFacing?: string;
   /** A member's view of a room only: who can read it, by cleaned display name. No emails, roles, grants or ids. `you` marks the member. */
   readonly people?: readonly { readonly name: string; readonly you?: true }[];
   /**
