@@ -465,7 +465,7 @@ export function isOpenAISignInUrl(u: unknown): u is string {
   try { const url = new URL(u); return url.protocol === "https:" && url.hostname === "auth.openai.com" && url.username === "" && url.password === "" && url.port === ""; }
   catch { return false; }
 }
-export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" }
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google" }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -717,7 +717,7 @@ export class Api {
     const out: ProviderInfo[] = [];
     for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      const kind = p.kind === "chatgpt" ? p.kind : undefined;
+      const kind = p.kind === "chatgpt" || p.kind === "google" ? p.kind : undefined;
       out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: p.signedIn === true, ...(kind ? { kind } : {}) });
     }
     return out;
@@ -799,6 +799,16 @@ export class Api {
     return value;
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
+  /** D103: start the owner's Google sign-in for Gemini. The answer's URL is only ever Google's own sign-in page. */
+  async geminiSignInStart(): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", {});
+    if (!isGoogleSignInUrl(r?.url)) throw new Error("not a Google sign-in address");
+    return r.url;
+  }
+  /** D103: finish with the code Google showed. 204 once signed in; 400 no_flow | bad_code | exchange_failed | no_project. */
+  async geminiSignInFinish(code: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", { code: String(code).trim() }); }
+  /** D103: cancel this session's waiting sign-in (404 when there is none, which is fine). */
+  async geminiSignInCancel(): Promise<void> { try { await this.call("DELETE", "/api/providers/gemini/signin"); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; } }
   async signOutProvider(providerId: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
   }
@@ -1354,3 +1364,9 @@ export function parseVersion(s: { version?: unknown; build?: unknown } | undefin
 }
 /** "Orcie 0.0.53 (0d41ba1)", or "Orcie development build (ca34a99)". */
 export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? "development build" : v.version}${v.build ? ` (${v.build})` : ""}`;
+
+/** D103: a Google sign-in page and nothing else (https, accounts.google.com), so the page never opens a link the server didn't mean. */
+export function isGoogleSignInUrl(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 4096) return false;
+  try { const u = new URL(v); return u.protocol === "https:" && u.hostname === "accounts.google.com" && u.username === "" && u.password === ""; } catch { return false; }
+}
