@@ -176,12 +176,12 @@ describe("claude provider", () => {
   it("commander 3b: a container that isn't running or doesn't take the connection fails the turn as container_down", async () => {
     const { provider, runtime } = await setup(() => ndjson());
     await runtime.stop("alice");
-    await expect(drain(provider.runTurn({ agentId: "alice", prompt: "hi", model: "sonnet" }))).rejects.toMatchObject({ code: "container_down" });
+    await expect(drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }))).rejects.toMatchObject({ code: "container_down" });
     const refused = await setup(() => { throw new TypeError("fetch failed"); });
-    await expect(drain(refused.provider.runTurn({ agentId: "alice", prompt: "hi", model: "sonnet" }))).rejects.toMatchObject({ code: "container_down" });
+    await expect(drain(refused.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }))).rejects.toMatchObject({ code: "container_down" });
     // Another failure of the service is not a container that is down.
     const broken = await setup(() => new Response("", { status: 500 }));
-    const e = await drain(broken.provider.runTurn({ agentId: "alice", prompt: "hi", model: "sonnet" })).catch((x: unknown) => x);
+    const e = await drain(broken.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" })).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(Error);
     expect((e as { code?: string }).code).toBeUndefined();
   });
@@ -203,7 +203,7 @@ describe("claude provider", () => {
         return new Response('{"type":"error"}', { status, headers: { "content-type": "application/json" } }); // the provider
       });
       await provider.signIn();
-      const e = await drain(provider.runTurn({ agentId: "alice", prompt: "hi", model: "sonnet" })).catch((x: unknown) => x);
+      const e = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" })).catch((x: unknown) => x);
       expect([status, (e as { code?: string }).code]).toEqual([status, status === 429 ? "provider_limit" : undefined]);
     }
   });
