@@ -34,6 +34,13 @@ describe("gemini settings and arguments (D103: everything fixed by the runner, n
     expect(a.slice(a.indexOf("--resume"), a.indexOf("--resume") + 2)).toEqual(["--resume", "6931ff09-cdcf-42f6-b9e6-c42251bd17fe"]);
     expect(geminiArgs(base)).not.toContain("--resume");
   });
+  it("allows the browser MCP server to the CLI only for a relaxed turn with web and the browser on (D102)", () => {
+    const servers = (a: string[]) => a.flatMap((x, i) => (a[i - 1] === "--allowed-mcp-server-names" ? [x] : []));
+    expect(servers(geminiArgs(base))).toEqual(["orcie"]);
+    expect(servers(geminiArgs({ ...base, relaxed: true }))).toEqual(["orcie"]);
+    expect(servers(geminiArgs({ ...base, relaxed: true, web: true, browser: true }))).toEqual(["orcie", "browser"]);
+    expect(servers(geminiArgs({ ...base, web: true, browser: true }))).toEqual(["orcie"]);
+  });
   it("refuses an unapproved model, a bad session or profile, a restricted turn, and a turn without the tunnel", () => {
     expect(() => geminiSettings({ ...base, model: "gpt-6-luna" })).toThrow(/not approved/);
     expect(() => geminiArgs({ ...base, model: "x;rm" })).toThrow();
