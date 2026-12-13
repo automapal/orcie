@@ -1199,7 +1199,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
     const bs = browserStatusOf(a);
-    const view = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    const view0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
+    const actor = auditActor.getStore();
+    const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
     const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
@@ -1537,9 +1540,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     { id: "owner", name: "Owner", role: "owner" as const },
     ...people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
+  /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
+  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
+  const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
-    if (p.role === "owner") return OWNER_VIEWER;
+    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid) };
     if (p.state !== "approved") return NOBODY;
     return {
       role: "member", canSeeConversation: (cid) => canSee(p, cid),
@@ -1784,6 +1791,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const key = `${method} ${hit.policy.pattern}`;
       const id = hit.params["id"];
       if (id !== undefined && !isValidId(id)) return notFound(res);
+      // D115: an owner's direct message is theirs alone; another owner's looks like it does not exist.
+      if (session && session.person.role === "owner" && id !== undefined && hit.policy.pattern.startsWith("/api/conversations/") && dmHiddenFrom(session.person, id)) { req.resume(); return notFound(res); }
 
       // D83: the two-step handlers act on the owner's store only. Besides the member gate above, they refuse anyone else themselves.
       const tf = session ? twoOf(session.person) : undefined;
@@ -2880,7 +2889,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/conversations": {
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
+          ensureCoOwnerDms(me);
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => !dmHiddenFrom(me, c.id)).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
@@ -4068,7 +4078,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/files/:id": {
           const f = store.file(id!);
           const v = reqViewer();
-          if (!f || (v.role !== "owner" && !v.canSeeConversation(f.conversationId))) return notFound(res);
+          if (!f || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
           const body = fileDisk.open(f.id);
           if (!body) return notFound(res);
           res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
@@ -4093,7 +4103,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return send(res, 400, { error: "bad_query" });
           const only = url.searchParams.get("conversationId") ?? undefined;
           const v = reqViewer();
-          const canSee = (cid: string) => v.role === "owner" || v.canSeeConversation(cid);
+          const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) : v.canSeeConversation(cid);
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
           return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
         }

@@ -122,6 +122,12 @@ export interface Store {
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
+  /** D115: a co-owner's own direct message with an agent (`dm-<agent>-<person>`), made on first need. Returns its id. */
+  ensureCoOwnerDm(agentId: string, personId: string): string | undefined;
+  /** D115: every owner-DM of this agent: the first owner's (`agent.dmId`) and each co-owner's, as `{conversationId, personId}`. */
+  ownerDmsOf(agentId: string): Array<{ conversationId: string; personId: string }>;
+  /** D115: whose direct message this is (the first owner is "owner"); undefined for rooms and agent pairs. */
+  dmOwnerOf(conversationId: string): string | undefined;
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;

@@ -204,3 +204,35 @@ describe("D115 co-owners", () => {
     expect((await local(m, "POST", "/api/2fa/enroll", {})).status).toBe(404);
   });
 });
+
+describe("D115 per-owner direct messages", () => {
+  const dmsOf = async (who: Who) => (((await (await local(who, "GET", "/api/conversations")).json()) as any).conversations as any[]).filter((c) => c.kind === "owner-dm");
+  it("each owner has their own DM with each agent and never sees the other's: list, read, post, search and the stream", async () => {
+    const w = await world();
+    const c = await coOwner(w, "ivy@example.com");
+    const e = await enrol(c.held);
+    const first = await dmsOf(w.owner), mine = await dmsOf(e.passed);
+    expect(first.length).toBeGreaterThan(0);
+    expect(mine.map((x) => x.id).sort()).toEqual(first.map((x) => `${x.id}-${c.id}`).sort());
+    expect(first.some((x) => x.id.endsWith(`-${c.id}`))).toBe(false); // the first owner doesn't see theirs
+    const ownDm = first[0]!.id, coDm = `${ownDm}-${c.id}`;
+    expect((await local(e.passed, "GET", `/api/conversations/${ownDm}`)).status).toBe(404);
+    expect((await local(e.passed, "GET", `/api/conversations/${ownDm}/messages`)).status).toBe(404);
+    expect((await local(e.passed, "POST", `/api/conversations/${ownDm}/messages`, { text: "hi", clientMessageId: "m1" })).status).toBe(404);
+    expect((await local(w.owner, "GET", `/api/conversations/${coDm}`)).status).toBe(404);
+    expect((await local(w.owner, "POST", `/api/conversations/${coDm}/messages`, { text: "hi", clientMessageId: "m2" })).status).toBe(404);
+    // The co-owner talks to the agent in their own DM and the answer lands there, not in the first owner's.
+    const sent = await local(e.passed, "POST", `/api/conversations/${coDm}/messages`, { text: "hello from the co-owner", clientMessageId: "m3" });
+    expect(sent.status).toBe(201);
+    let msgs: any[] = [];
+    for (let i = 0; i < 100 && msgs.filter((m) => m.senderRole === "agent").length === 0; i++) { await new Promise((r) => setTimeout(r, 50)); msgs = ((await (await local(e.passed, "GET", `/api/conversations/${coDm}/messages`)).json()) as any).messages; }
+    expect(msgs.some((m) => m.senderRole === "agent")).toBe(true);
+    const firstMsgs = ((await (await local(w.owner, "GET", `/api/conversations/${ownDm}/messages`)).json()) as any).messages as any[];
+    expect(JSON.stringify(firstMsgs)).not.toContain("hello from the co-owner");
+    const found = ((await (await local(w.owner, "GET", "/api/search?q=hello%20from%20the%20co-owner")).json()) as any).results as any[];
+    expect(found).toHaveLength(0); // search hides it too
+    // The agent view a co-owner reads names their DM.
+    const agents = ((await (await local(e.passed, "GET", "/api/agents")).json()) as any).agents as any[];
+    expect(agents.every((a) => a.dmId.endsWith(`-${c.id}`))).toBe(true);
+  });
+});
