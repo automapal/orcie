@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 // D115: co-owners. An owner invite makes a second owner who must enrol their own authenticator, on every address, and who can't do what only the first owner can.
 import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -277,5 +278,32 @@ describe("D115 owner names", () => {
     const r = await coOwner(w, "user@three.example.com");
     const mr = await postedName(w, (await enrol(r.held)).passed, "from r");
     expect(mr.senderName).not.toMatch(/^user \(owner\)$/); // "user" would pass for the platform's own speaker tag
+  });
+});
+
+describe("D115 old owner posts", () => {
+  it("a post stored as \"Owner\" reads back with the first owner's current name: list, thread and stream", async () => {
+    const w = await world();
+    const dm = ((await (await local(w.owner, "GET", "/api/conversations")).json() as any).conversations as any[]).find((c) => c.kind === "owner-dm");
+    expect((await local(w.owner, "POST", `/api/conversations/${dm.id}/messages`, { text: "an old post", clientMessageId: "old1" })).status).toBe(201);
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const raw = new DatabaseSync(join(dir, "orcie.db"));
+    raw.prepare("UPDATE messages SET sender_name='Owner' WHERE text='an old post'").run();
+    raw.prepare("UPDATE people SET display_name='Boss Lee' WHERE id='owner'").run(); // the owner gets their name after the post was stored
+    raw.close();
+    const msgs = ((await (await local(w.owner, "GET", `/api/conversations/${dm.id}/messages`)).json()) as any).messages as any[];
+    const old = msgs.find((m) => m.text === "an old post");
+    expect(old.senderName).not.toBe("Owner");
+    expect(old.senderName).toBe("Boss Lee (owner)");
+    // The stream replays the event as it was stored; the viewer still names it.
+    const ctl = new AbortController();
+    const res = await fetch(`${srv!.url}/api/events`, { headers: { cookie: w.owner.cookie, "last-event-id": "0" }, signal: ctl.signal });
+    const reader = res.body!.getReader();
+    let seen = "";
+    for (let i = 0; i < 40 && !seen.includes("an old post"); i++) { const r = await Promise.race([reader.read(), new Promise<{ done: true; value: undefined }>((ok) => setTimeout(() => ok({ done: true, value: undefined }), 500))]); if (r.done) break; seen += new TextDecoder().decode(r.value); }
+    ctl.abort();
+    const frame = seen.split("\n\n").find((f) => f.includes("an old post")) ?? "";
+    expect(frame).toContain("Boss Lee (owner)");
+    expect(frame).not.toContain('"senderName":"Owner"');
   });
 });

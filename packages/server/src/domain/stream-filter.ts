@@ -31,7 +31,10 @@ export function messageForViewer<M extends { readonly senderName?: string; reado
 /** The event as written to this viewer's stream, or undefined when canSend refuses it. */
 export function eventForViewer(viewer: Viewer, event: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!canSend(viewer, event)) return undefined;
-  if (viewer.role === "owner") return event;
+  if (viewer.role === "owner") {
+    const om = event["message"];
+    return event["type"] === "message" && viewer.named && typeof om === "object" && om !== null ? { ...event, message: messageForViewer(viewer, om as { senderName?: string }) } : event; // D115: old owner lines show the current name here too
+  }
   // `unread` is the owner's own read state: a member's copy of a conversation event carries 0, as their lists and rooms do.
   if (event["type"] === "conversation") return "unread" in event ? { ...event, unread: 0 } : event;
   if (event["type"] !== "message") return event;
