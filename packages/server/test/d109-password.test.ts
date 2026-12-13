@@ -57,7 +57,7 @@ async function world() {
   const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
   const c = openFileCredentials(dir, "default");
   c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
-  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
+  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, ownerEmail: "Boss@Example.com", clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
   const signIn = async (sub: string, email: string, ip = "192.0.2.10", verified = true, join?: string, between?: () => Promise<void>) => {
     const st = await pub("GET", `/api/auth/google/start${join ? `?join=${join}` : ""}`, [["CF-Connecting-IP", ip]]);
     const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-orcie_pre=")) ?? "").split(";")[0]!;
@@ -137,6 +137,7 @@ describe("D109 email and password", () => {
     expect(await code("not an email", PW)).toBe("bad_email");
     expect((await joinPw(t, "ok@example.com")).status).toBe(201);
     expect(await code("OK@example.com", PW)).toBe("email_taken");
+    expect(await code("boss@example.com", PW)).toBe("email_taken"); // the owner's own email counts too
     expect((await w.people()).filter((p) => /^a\d@/.test(p.email))).toHaveLength(0);
     expect(json(await pub("GET", `/api/join/${t}`)).kind).toBe("link"); // refusals spent nothing: 1 of 10 used
     expect(((await (await local(w.owner, "GET", "/api/invite-links")).json()) as any).links[0].used).toBe(1);
