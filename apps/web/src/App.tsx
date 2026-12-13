@@ -1025,14 +1025,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} /> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">
             <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}

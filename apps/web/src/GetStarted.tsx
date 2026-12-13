@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 // First-run path on the home screen (web-ui-parity U12), after `orcie setup`. Each step is checked off from live
 // state (agents, rooms, two-factor), never from browser storage, so it is right on any device and after a reload.
 // Wording adapted from the earlier Orcie onboarding (D38); plain JSX and CSS classes only.
@@ -54,7 +55,7 @@ export function getStartedProgress(s: GetStartedState): { done: number; total: n
   return { done: steps.filter((x) => x.done).length, total: steps.length };
 }
 
-export function GetStarted({ state, actions, onBack }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined }) {
+export function GetStarted({ state, actions, onBack, health }: { state: GetStartedState; actions: GetStartedActions; onBack?: (() => void) | undefined; health?: ReactNode }) {
   const steps = stepsFor(state, actions);
   const done = steps.filter((s) => s.done).length;
   const next = steps.find((s) => !s.done);
@@ -64,6 +65,8 @@ export function GetStarted({ state, actions, onBack }: { state: GetStartedState;
       <p className="gs-lead" data-testid="gs-progress">
         {next ? `${done} of ${steps.length} steps done. Your agents run on this computer and keep their own memory.` : "Everything's in place. Here are a few more things to try."}
       </p>
+      {/* Item 4: the doctor's problems, if any, before the steps (they usually block them). */}
+      {health}
       <ol className="gs-steps">
         {steps.map((s) => (
           <li key={s.id} className={`gs-step${s.done ? " done" : ""}${s === next ? " next" : ""}`} data-testid="gs-step" data-step={s.id} data-done={s.done ? "true" : "false"}>

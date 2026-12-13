@@ -1475,6 +1475,7 @@ select:disabled { opacity: .55; cursor: default; }
 .doctor-body small { display: block; }
 .doctor-fix { font-weight: 500; }
 .doctor-check .gs-action { min-height: 44px; }
-.doctor-home { margin: 12px 16px 0; }
-.doctor-home.fail { border-color: var(--bad, #c0392b); }
+.notice.doctor-home { font-style: normal; color: inherit; margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 8%, transparent); }
+.notice.doctor-home.fail { border-color: var(--bad, #c0392b); background: color-mix(in srgb, var(--bad, #c0392b) 6%, transparent); }
+.doctor-home .row { margin-top: 4px; }
 .doctor-passed summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }

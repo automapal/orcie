@@ -1,0 +1,44 @@
+import { expect, test } from "@playwright/test";
+import { signInAsOwner } from "./helpers";
+
+// Item 4 on the page (web side; the server's GET /api/doctor comes from backend): Home shows only what's wrong with its fix and
+// a button, Settings lists every check with Run again, at 390 and 1280. The checks are answered by a route mock here.
+const CHECKS = [
+  { id: "server", name: "Server", level: "ok", detail: "running" },
+  { id: "disk", name: "Disk", level: "ok", detail: "plenty free" },
+  { id: "providers", name: "AI providers", level: "fail", detail: "no provider signed in", fix: "Sign in to Claude, or run `orcie provider signin claude`.", action: "providers" },
+  { id: "images", name: "Images", level: "warn", detail: "the agent image is older than this Orcie", fix: "Run `orcie update`." },
+];
+
+for (const w of [390, 1280]) {
+  test(`Doctor on Home and in Settings at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    let fixed = false; let calls = 0;
+    await page.route("**/api/doctor", (r) => { calls++; return r.fulfill({ json: { checks: fixed ? CHECKS.map((c) => ({ ...c, level: "ok" })) : CHECKS } }); });
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
+    await page.goto("/");
+    // Phone: Home is the sidebar; the checklist, and the health check above it, open from "Get started".
+    if (w === 390) await page.getByTestId("gs-phone").click();
+    const home = page.getByTestId("doctor-home");
+    await expect(home).toBeVisible();
+    await expect(page.getByTestId("doctor-home-title")).toHaveText("Something needs fixing before your agents can work");
+    await expect(home.getByTestId("doctor-check")).toHaveCount(2);
+    await expect(home.getByTestId("doctor-check").first()).toHaveAttribute("data-id", "providers");
+    await expect(home.getByTestId("doctor-fix").first()).toHaveText("Fix: Sign in to Claude, or run orcie provider signin claude.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`doctor-home-${w}.png`) });
+    await home.getByTestId("doctor-action").click();
+    await expect(page.getByTestId("settings-page")).toBeVisible();
+    await expect(page.getByTestId("providers-section")).toBeInViewport();
+    const sec = page.getByTestId("doctor-section");
+    await expect(sec.getByTestId("doctor-problems").getByTestId("doctor-check")).toHaveCount(2);
+    await expect(sec.getByTestId("doctor-summary")).toHaveText("2 other checks passed.");
+    await sec.scrollIntoViewIfNeeded();
+    await sec.screenshot({ path: test.info().outputPath(`doctor-settings-${w}.png`) });
+    fixed = true; const before = calls;
+    await sec.getByTestId("doctor-run").click();
+    await expect(sec.getByTestId("doctor-summary")).toHaveText("All 4 checks passed.");
+    expect(calls).toBeGreaterThan(before);
+    await expect(sec.getByTestId("doctor-problems")).toHaveCount(0);
+  });
+}

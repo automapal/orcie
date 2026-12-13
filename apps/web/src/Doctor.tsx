@@ -45,7 +45,7 @@ function useDoctor(api: DoctorApi, onSignedOut: () => void) {
 function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorCheck) => void; busy: boolean }) {
   const label = actionLabel(c);
   return (
-    <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-name={c.name}>
+    <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
       <span className="doctor-mark" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
       <span className="doctor-body">
         <b>{c.name}</b><span className="sr-only">{c.level === "ok" ? ": passed" : c.level === "warn" ? ": warning" : ": failed"}</span>
@@ -86,10 +86,10 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
       <p className="admin-sub">{withCode(DOCTOR_TEXT.lead)}</p>
       {checks === null ? <p data-testid="doctor-loading">Checking…</p> : <>
         {error ? <p className="error" role="alert" data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
-        {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.name} c={c} onAction={act} busy={acting} />)}</ul> : null}
+        {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul> : null}
         {!error && checks.length > 0 ? <p className={problems.length ? "admin-sub" : "admin-ok"} data-testid="doctor-summary">{problems.length ? DOCTOR_TEXT.okCount(ok.length) : DOCTOR_TEXT.allOk(ok.length)}</p> : null}
         {ok.length > 0 ? <details className="doctor-passed"><summary>Show passed checks</summary>
-          <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.name} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
+          <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
       </>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
       <div className="row"><button type="button" data-testid="doctor-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Run again"}</button></div>
@@ -108,7 +108,7 @@ export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: D
     <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label="Health check">
       {problems.length > 0 ? <>
         <b data-testid="doctor-home-title">{failing ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn}</b>
-        <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.name} c={c} onAction={act} busy={acting} />)}</ul>
+        <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
       </> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
       <div className="row"><button type="button" data-testid="doctor-home-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Check again"}</button></div>

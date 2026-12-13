@@ -183,6 +183,8 @@ export function profileLength(s: string): number { return [...s].length; }
 /** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
 /** One `orcie doctor` check (same shape as the CLI's DoctorCheck), plus the button the web can offer for it. */
 export interface DoctorCheck {
+  /** Stable (providers, agents, disk, …); `name` is display text only. Falls back to the name if a server leaves it out. */
+  readonly id: string;
   readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string | undefined;
   readonly action?: "providers" | "restart-agents" | undefined; readonly agentIds?: readonly string[] | undefined;
 }
@@ -194,7 +196,7 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
     const level = r["level"]; if (level !== "ok" && level !== "warn" && level !== "fail") continue;
     const action = r["action"] === "providers" || r["action"] === "restart-agents" ? r["action"] : undefined;
     const ids = Array.isArray(r["agentIds"]) ? (r["agentIds"] as unknown[]).filter((x): x is string => typeof x === "string") : undefined;
-    out.push({ name: r["name"], level, detail: r["detail"], fix: typeof r["fix"] === "string" ? r["fix"] : undefined, action, agentIds: ids });
+    out.push({ id: typeof r["id"] === "string" && r["id"] ? r["id"] : r["name"], name: r["name"], level, detail: r["detail"], fix: typeof r["fix"] === "string" ? r["fix"] : undefined, action, agentIds: ids });
   }
   return out;
 }

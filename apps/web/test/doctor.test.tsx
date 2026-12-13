@@ -4,9 +4,9 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { DoctorSection, DoctorHomeBanner, DOCTOR_TEXT } from "../src/Doctor";
 import { ApiError, parseDoctorChecks, type Api, type DoctorCheck } from "../src/api";
 
-const OK: DoctorCheck = { name: "Server", level: "ok", detail: "running on port 8080" };
-const FAIL: DoctorCheck = { name: "AI providers", level: "fail", detail: "no provider signed in", fix: "Sign in to Claude, or run `orcie provider signin claude`.", action: "providers" };
-const WARN: DoctorCheck = { name: "Agents", level: "warn", detail: "2 agents stopped", fix: "Restart them.", action: "restart-agents", agentIds: ["a1", "a2"] };
+const OK: DoctorCheck = { id: "server", name: "Server", level: "ok", detail: "running on port 8080" };
+const FAIL: DoctorCheck = { id: "providers", name: "AI providers", level: "fail", detail: "no provider signed in", fix: "Sign in to Claude, or run `orcie provider signin claude`.", action: "providers" };
+const WARN: DoctorCheck = { id: "agents", name: "Agents", level: "warn", detail: "2 agents stopped", fix: "Restart them.", action: "restart-agents", agentIds: ["a1", "a2"] };
 const fake = (checks: DoctorCheck[] | undefined | Error, over: Partial<Api> = {}) => ({
   doctor: checks instanceof Error ? vi.fn().mockRejectedValue(checks) : vi.fn().mockResolvedValue(checks), restartAgent: vi.fn().mockResolvedValue(undefined), ...over,
 }) as unknown as Api;
@@ -15,7 +15,8 @@ describe("parseDoctorChecks", () => {
   it("keeps well-formed checks and drops the rest", () => {
     const out = parseDoctorChecks([OK, { name: "x", level: "bad", detail: "" }, { name: 1 }, null, { ...WARN, action: "nope", agentIds: ["a", 3] }]);
     expect(out.map((c) => c.name)).toEqual(["Server", "Agents"]);
-    expect(out[1]).toMatchObject({ action: undefined, agentIds: ["a"] });
+    expect(out[1]).toMatchObject({ id: "agents", action: undefined, agentIds: ["a"] });
+    expect(parseDoctorChecks([{ name: "Old", level: "ok", detail: "" }])[0]!.id).toBe("Old");
     expect(parseDoctorChecks("no")).toEqual([]);
   });
 });
@@ -28,7 +29,7 @@ describe("Doctor in Settings (item 4)", () => {
     expect(container.querySelector("[data-testid=doctor-section]")).toBeNull();
   });
   it("all passed: says so", async () => {
-    render(<DoctorSection api={fake([OK, { ...OK, name: "Disk" }])} onSignedOut={vi.fn()} />);
+    render(<DoctorSection api={fake([OK, { ...OK, id: "disk", name: "Disk" }])} onSignedOut={vi.fn()} />);
     expect((await screen.findByTestId("doctor-summary")).textContent).toBe(DOCTOR_TEXT.allOk(2));
     expect(screen.queryByTestId("doctor-problems")).toBeNull();
   });
