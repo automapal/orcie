@@ -35,6 +35,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     if (turn !== undefined && q("SELECT 1 AS x FROM conversations WHERE workspace_id=? AND id=? AND kind='owner-dm' AND dm_agent=?").get(workspaceId, turn, agentId) !== undefined) return turn;
     return (q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined)?.dm_id;
   };
+  const tableExists = (name: string) => q("SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
   const conversationIds = (agentId: string, turn?: string): string[] => {
     const dm = dmOf(agentId, turn);
     if (!dm) return [];
@@ -42,7 +43,8 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     // D115: with a co-owner in the house, a turn that is not in an owner's own DM (a room, an agent pair) reaches no owner's DM,
     // or either owner could ask the agent in a room what the other said. Without co-owners D93's rule stands unchanged.
     const inOwnerDm = turn === undefined || turn === dm;
-    const coOwners = q("SELECT 1 AS x FROM conversations WHERE workspace_id=? AND dm_agent=? AND owner_person IS NOT NULL LIMIT 1").get(workspaceId, agentId) !== undefined;
+    // Whether a co-owner exists, not whether their DM row does: rows are made lazily, and a co-owner who has not listed yet still counts.
+    const coOwners = tableExists("people") && q("SELECT 1 AS x FROM people WHERE workspace_id=? AND role='owner' AND id<>'owner' LIMIT 1").get(workspaceId) !== undefined;
     return inOwnerDm || !coOwners ? [dm, ...rooms.map((r) => r.room_id)] : rooms.map((r) => r.room_id);
   };
   // Top-level and thread messages alike. System notices are never journaled (spec 03.2). D93: tainted messages are journaled too; the router taints a turn that pulls one in from a conversation where it isn't reviewed.

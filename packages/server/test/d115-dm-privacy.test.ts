@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
 import { buildMemoryBlock } from "../src/domain/memory-block.js";
@@ -22,7 +23,11 @@ function setup() {
   const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
   const room = store.createRoom({ title: "Team", agentIds: [ada.id] });
   if (room === "no-agent") throw new Error("room");
-  const coDm = store.ensureCoOwnerDm(ada.id, "p-co")!;
+  const people = openSqlitePeople(dir, "w", clock.now());
+  const co = people.create({ displayName: "Co", email: "co@example.com", googleSub: null }, clock.now());
+  people.makeOwner(co.id);
+  people.close();
+  const coDm = store.ensureCoOwnerDm(ada.id, co.id)!;
   const sent: Array<{ to: string; text: string }> = [];
   const tools = createToolHandlers(mem, clock, (_a, to, text) => { sent.push({ to, text }); return true; });
   return { ada, room, coDm, sent, asFirst: tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false }), asCo: tools({ agentId: ada.id, conversationId: coDm, tainted: false }) };
@@ -55,6 +60,27 @@ describe("D115 an agent in two owners' DMs", () => {
     expect(await inRoom("send_message", { to: "owner", text: "heads up" })).toBe("sent"); // writing to the owner still works from a room turn
   });
 
+  it("a co-owner who has never listed their conversations still closes the first owner's DM to a room turn (no DM row needed)", async () => {
+    const people = openSqlitePeople(dir, "w", new Date("2026-12-13T12:00:00Z"));
+    const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const room = store.createRoom({ title: "Team", agentIds: [ada.id] });
+    if (room === "no-agent") throw new Error("room");
+    say(ada.dmId, "first owner note about the budget");
+    const inRoom = createToolHandlers(mem, clock)({ agentId: ada.id, conversationId: room.id, tainted: false });
+    expect(await inRoom("read_room", { conversationId: ada.dmId })).toContain("budget"); // no co-owner yet: D93
+    const co = people.create({ displayName: "Co", email: "co@example.com", googleSub: null }, new Date("2026-12-13T12:00:00Z"));
+    people.makeOwner(co.id); // approved as an owner; no conversation row exists for them
+    expect(store.ownerDmsOf(ada.id)).toHaveLength(1);
+    await expect(inRoom("read_room", { conversationId: ada.dmId })).rejects.toThrow("not a conversation you are part of");
+    // An agent hired after that is covered the same way.
+    const bo = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
+    const roomBo = store.createRoom({ title: "More", agentIds: [bo.id] });
+    if (roomBo === "no-agent") throw new Error("room");
+    say(bo.dmId, "bo private plan");
+    await expect(createToolHandlers(mem, clock)({ agentId: bo.id, conversationId: roomBo.id, tainted: false })("read_room", { conversationId: bo.dmId })).rejects.toThrow("not a conversation you are part of");
+    people.close();
+  });
+
   it("with no co-owner, a room turn reads the owner's DM as D93 says", async () => {
     const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     const room = store.createRoom({ title: "Team", agentIds: [ada.id] });
@@ -85,8 +111,9 @@ describe("D115 an agent in two owners' DMs", () => {
 
   it("the stream never carries one owner's DM to the other owner", () => {
     const { ada, coDm } = setup();
+    const coId = coDm.slice(`dm-${ada.id}-`.length);
     const hides = (owner: string) => (cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== owner; };
-    const first: Viewer = { role: "owner", hides: hides("owner") }, co: Viewer = { role: "owner", hides: hides("p-co") };
+    const first: Viewer = { role: "owner", hides: hides("owner") }, co: Viewer = { role: "owner", hides: hides(coId) };
     const ev = (cid: string) => ({ type: "message", message: { conversationId: cid, text: "x" } });
     expect(eventForViewer(co, ev(ada.dmId))).toBeUndefined();
     expect(eventForViewer(first, ev(coDm))).toBeUndefined();
