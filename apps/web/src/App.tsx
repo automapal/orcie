@@ -1152,7 +1152,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? `A member's chat with ${selected.title}${memberNameOf(selected) ? ` (${memberNameOf(selected)})` : ""}. Every owner can read it.`
-              : memberDmOwnersLine((selected as { owners?: unknown }).owners)}</p> : null}
+              : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}

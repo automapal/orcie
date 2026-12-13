@@ -119,5 +119,7 @@ describe("D116: the member's line names one owner or several", () => {
     expect(memberDmOwnersLine(1)).toBe("The owner of this Orcie can read this chat.");
     expect(memberDmOwnersLine(2)).toBe("The owners of this Orcie can read this chat.");
     expect(memberDmOwnersLine("2")).toBe("The owner of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(undefined, true)).toBe("The owners of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(undefined, "true")).toBe("The owner of this Orcie can read this chat.");
   });
 });
