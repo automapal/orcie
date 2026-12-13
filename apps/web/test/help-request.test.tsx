@@ -1,17 +1,21 @@
 // B4 on the page (GAPS "Browser help request"): an agent asks the owner to take over its browser. The owner sees it in any
 // conversation, with the reason as plain text, the agent's chat gets a "Needs you" tag, and one button opens that browser.
 import { render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { Api } from "../src/api";
 
 class FakeES {
-  static last: FakeES;
+  static last: FakeES | undefined;
   onmessage: ((e: { data: string }) => void) | null = null; onerror = null; onopen = null;
   constructor(public url: string) { FakeES.last = this; }
   close() { /* */ }
   emit(o: unknown) { this.onmessage?.({ data: JSON.stringify(o) }); }
 }
+// Each test waits for its own App's stream: cleared between tests, so an event can't reach the previous test's stream (the race
+// fixed in app.test on 6d066491).
+afterEach(() => { FakeES.last = undefined; });
+const ownStream = async (): Promise<FakeES> => { await waitFor(() => expect(FakeES.last).toBeDefined()); return FakeES.last!; };
 const base = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" };
 const T0 = "2026-12-05T10:00:00.000Z";
 const idle = { agentId: "a_echo", running: true, active: false, holder: "agent", since: T0, helpPending: false, session: 1 };
@@ -63,7 +67,8 @@ describe("browser help request", () => {
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} twoFactor={{ enrolled: true }} />);
     await waitFor(() => expect(api.browserView).toHaveBeenCalledWith("a_echo"));
     expect(screen.queryByTestId("browser-help-notice")).toBeNull(); // nothing pending: browsing alone shows nothing here
-    const ev = (id: number, helpPending: boolean, helpReason?: string) => FakeES.last.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: T0, helpPending, session: 1, ...(helpReason ? { helpReason } : {}) } });
+    const es = await ownStream();
+    const ev = (id: number, helpPending: boolean, helpReason?: string) => es.emit({ id, type: "browser", agentId: "a_echo", state: { active: true, holder: "agent", since: T0, helpPending, session: 1, ...(helpReason ? { helpReason } : {}) } });
     ev(1, true, "<b>Enter</b> the code from https://evil.example");
     const reason = await screen.findByTestId("browser-help-ask-reason");
     expect(reason.textContent).toBe("<b>Enter</b> the code from https://evil.example");
@@ -80,7 +85,7 @@ describe("browser help request", () => {
     await waitFor(() => expect(api.agents).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 30));
     expect(api.browserView).not.toHaveBeenCalled();
-    FakeES.last.emit({ id: 1, type: "agent", agentId: "a_echo", status: "working", workingIn: [], browserStatus: "running" });
+    (await ownStream()).emit({ id: 1, type: "agent", agentId: "a_echo", status: "working", workingIn: [], browserStatus: "running" });
     await waitFor(() => expect(api.browserView).toHaveBeenCalledWith("a_echo"));
     expect(await screen.findByTestId("browser-help-notice")).toBeTruthy();
   });

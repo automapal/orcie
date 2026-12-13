@@ -81,27 +81,33 @@ describe("App", () => {
   });
   it("shows a live message from the stream", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "message", message: m(2, "from the agent", { senderRole: "agent", senderName: "echo", senderId: "echo" }) });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(2, "from the agent", { senderRole: "agent", senderName: "echo", senderId: "echo" }) });
     expect(await screen.findByText("from the agent")).toBeInTheDocument();
   });
   it("signs out and freezes sending when the stream reports a revoke", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi();
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 5, type: "session-revoked" });
+    const es = await newStream(esBefore);
+    es.emit({ id: 5, type: "session-revoked" });
     expect(await screen.findByTestId("signed-out")).toBeInTheDocument();
     expect(screen.queryByText("hello there")).toBeNull();
   });
   it("refetches after a resync", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi();
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
     const before = (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
-    FakeES.last.emit({ id: 9, type: "resync" });
+    const es = await newStream(esBefore);
+    es.emit({ id: 9, type: "resync" });
     await waitFor(() => expect((api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before));
   });
   it("an agent HR just hired shows in the sidebar without a reload (event for an unknown id refetches)", async () => {
@@ -110,10 +116,10 @@ describe("App", () => {
     const nova = { ...base, id: "nova", name: "nova", role: "worker", dmId: "dm-nova" };
     let list: unknown[] = [base];
     const api = fakeApi({ agents: vi.fn(async () => list as never) });
-    const before = FakeES.last;
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
-    const es = await newStream(before);
+    const es = await newStream(esBefore);
     list = [base, nova];
     es.emit({ id: 3, type: "agent", agentId: "nova", status: "idle" });
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("2 agents"));
@@ -173,9 +179,11 @@ describe("App unread badges", () => {
   });
   it("keeps the open conversation at zero when a live unread count arrives for it", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ conversations: vi.fn(async () => withUnread) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "conversation", conversationId: "dm-echo", unread: 4 });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "conversation", conversationId: "dm-echo", unread: 4 });
     const open = screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("aria-current") === "page")!;
     expect(open.querySelector(".badge")).toBeNull();
   });
@@ -285,11 +293,13 @@ describe("App threads", () => {
   });
   it("shows a live reply in the open thread and bumps the parent's count", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={threadApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("parent text");
     fireEvent.click(screen.getByTestId("open-thread"));
     await screen.findByTestId("thread-panel");
-    FakeES.last.emit({ id: 9, type: "message", message: m(3, "live reply", { parentSeq: 1, senderId: "echo", senderName: "echo", senderRole: "agent" }), thread: { parentSeq: 1, replyCount: 2, lastReplyAt: "2026-12-03T10:06:00Z" } });
+    const es = await newStream(esBefore);
+    es.emit({ id: 9, type: "message", message: m(3, "live reply", { parentSeq: 1, senderId: "echo", senderName: "echo", senderRole: "agent" }), thread: { parentSeq: 1, replyCount: 2, lastReplyAt: "2026-12-03T10:06:00Z" } });
     expect(await screen.findByText("live reply")).toBeInTheDocument();
     expect(screen.getByTestId("open-thread")).toHaveTextContent("2 replies");
   });
@@ -324,36 +334,44 @@ describe("App typing indicators", () => {
   const echo = { id: "echo", name: "echo", kind: "container", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo" };
   it("shows who is typing in the open conversation and hides it on off", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents: vi.fn(async () => [echo]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     expect(await screen.findByTestId("activity-row")).toHaveTextContent("echo");
     expect(screen.getByTestId("activity-row")).toHaveTextContent("is thinking");
-    FakeES.last.emit({ id: 2, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
+    es.emit({ id: 2, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());
   });
   it("does not show typing from another conversation", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "room1", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "room1", agentId: "echo", on: true });
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId("activity-row")).toBeNull();
   });
   it("hides the indicator when the agent's message arrives", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     await screen.findByTestId("activity-row");
-    FakeES.last.emit({ id: 2, type: "message", message: m(2, "done", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    es.emit({ id: 2, type: "message", message: m(2, "done", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());
   });
   it("drops a stale indicator after the timeout even without an off event", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} typingTimeoutMs={50} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     await screen.findByTestId("activity-row");
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull(), { timeout: 1500 });
   });
@@ -363,11 +381,13 @@ describe("App read state", () => {
   it("tells the server the open conversation is read when a new message arrives in it", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi();
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={10} />);
     await screen.findByText("hello there");
     const calls = () => (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
     const before = calls();
-    FakeES.last.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
     await waitFor(() => expect(calls()).toBeGreaterThan(before));
     const last = (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls.at(-1)!;
     expect(last[0]).toBe("dm-echo");
@@ -377,10 +397,12 @@ describe("App read state", () => {
 describe("App unread after leaving", () => {
   it("shows no badge on a conversation the owner read, after moving to another", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi()} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={10} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
-    FakeES.last.emit({ id: 2, type: "conversation", conversationId: "dm-echo", unread: 1 });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(2, "new one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    es.emit({ id: 2, type: "conversation", conversationId: "dm-echo", unread: 1 });
     await screen.findByText("new one");
     await new Promise((r) => setTimeout(r, 60));
     fireEvent.click(screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!);
@@ -411,20 +433,24 @@ describe("App New divider placement", () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const list = [{ id: "dm-echo", kind: "owner-dm", title: "echo", unread: 1, lastSeq: 3, lastMessageAt: null }];
     const msgs = [m(1, "read before", { senderId: "echo", senderName: "echo", senderRole: "agent" }), m(2, "unread reply", { senderId: "echo", senderName: "echo", senderRole: "agent" }), m(3, "owner after")];
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ conversations: vi.fn(async () => list), messages: vi.fn(async () => msgs) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("owner after");
     expect(screen.getByTestId("new-divider").nextElementSibling).toHaveAttribute("data-seq", "2");
-    FakeES.last.emit({ id: 1, type: "message", message: m(4, "later one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(4, "later one", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
     await screen.findByText("later one");
     expect(screen.getByTestId("new-divider").nextElementSibling).toHaveAttribute("data-seq", "2");
   });
   it("still marks the conversation read on the server when leaving right after a message lands", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi();
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} readDelayMs={5000} />);
     await screen.findByText("hello there");
     const calls = () => (api.messages as unknown as ReturnType<typeof vi.fn>).mock.calls;
-    FakeES.last.emit({ id: 1, type: "message", message: m(2, "just landed", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(2, "just landed", { senderId: "echo", senderName: "echo", senderRole: "agent" }) });
     await screen.findByText("just landed");
     const before = calls().length;
     fireEvent.click(screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "room1")!);
@@ -455,40 +481,48 @@ describe("App F4: live activity, Stop, reconnect", () => {
   const echo = { id: "echo", name: "echo", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 } };
   it("shows the live activity row while the agent works, and clears it when the turn ends", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents: vi.fn(async () => [echo]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
-    FakeES.last.emit({ id: 2, type: "activity", conversationId: "dm-echo", agentId: "echo", item: { id: "c1", tool: "web_search", summary: "grinders", startedAt: "x" } });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    es.emit({ id: 2, type: "activity", conversationId: "dm-echo", agentId: "echo", item: { id: "c1", tool: "web_search", summary: "grinders", startedAt: "x" } });
     expect(await screen.findByTestId("activity-row")).toHaveTextContent("is running web_search");
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…");
-    FakeES.last.emit({ id: 3, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
+    es.emit({ id: 3, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());
   });
   it("Stop calls the stop route for the working agent", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const stopAgent = vi.fn(async () => undefined);
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents: vi.fn(async () => [echo]), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle"));
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     fireEvent.click(await screen.findByTestId("stop"));
     await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("echo"));
   });
   it("updates status dots from agent events", async () => {
     window.history.pushState({}, "", "/");
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents: vi.fn(async () => [echo]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByTestId("conversation-list");
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
-    FakeES.last.emit({ id: 1, type: "agent", agentId: "echo", status: "queued" });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "agent", agentId: "echo", status: "queued" });
     const row = await waitFor(() => screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "dm-echo")!);
     await waitFor(() => expect(row.querySelector("[data-testid=status-dot]")).toHaveAttribute("data-status", "queued"));
   });
   it("refetches agents and drops stale live state when the stream reconnects", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const agents = vi.fn(async () => [echo]);
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
-    FakeES.last.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     await screen.findByTestId("stop");
     const before = agents.mock.calls.length;
     (FakeES.last as unknown as { onerror: () => void }).onerror();
@@ -503,6 +537,7 @@ describe("App: working state from status after a reload (no typing replayed)", (
   it("a DM whose agent is working shows Working…, Stop and the live row without any typing event", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const stopAgent = vi.fn(async () => undefined);
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ agents: vi.fn(async () => [bo]), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByText("hello there");
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…"));
@@ -511,7 +546,8 @@ describe("App: working state from status after a reload (no typing replayed)", (
     expect(row).toHaveAttribute("data-working", "true");
     fireEvent.click(screen.getByTestId("stop"));
     await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("bo"));
-    FakeES.last.emit({ id: 1, type: "agent", agentId: "bo", status: "idle" });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "agent", agentId: "bo", status: "idle" });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle"));
     expect(screen.queryByTestId("stop")).toBeNull();
   });
@@ -521,12 +557,14 @@ describe("App: working state from status after a reload (no typing replayed)", (
     const ada = { ...bo, id: "ada", name: "ada", dmId: "dm-ada", workingIn: "room1" };
     const idleBo = { ...bo, status: "idle", dmId: "dm-bo" };
     const stopAgent = vi.fn(async () => undefined);
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada, idleBo]), messages: vi.fn(async () => []), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
     fireEvent.click(screen.getByTestId("stop"));
     await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("ada"));
     expect(stopAgent).not.toHaveBeenCalledWith("bo");
-    FakeES.last.emit({ id: 1, type: "agent", agentId: "ada", status: "idle" });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "agent", agentId: "ada", status: "idle" });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("2 members"));
   });
 });
@@ -576,10 +614,10 @@ describe("App: agent profiles and live workingIn", () => {
   it("follows workingIn on agent events in a room: working, then moved elsewhere", async () => {
     window.history.pushState({}, "", "/c/room1");
     const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada"] }];
-    const before = FakeES.last;
+    const esBefore = FakeES.last;
     render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada]), messages: vi.fn(async () => []) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("1 member"));
-    const es = await newStream(before);
+    const es = await newStream(esBefore);
     es.emit({ id: 1, type: "agent", agentId: "ada", status: "working", workingIn: ["room1"] });
     await waitFor(() => expect(screen.getByTestId("conversation-status")).toHaveTextContent("ada working"));
     expect(screen.getByTestId("stop")).toBeInTheDocument();
@@ -693,25 +731,27 @@ describe("App: HR's proposed plan (propose_plan)", () => {
     window.history.pushState({}, "", "/c/dm-echo");
     let plan: unknown = { conversationId: "dm-echo", agentId: "hr", at: "2026-12-06T09:00:00.000Z", plan: { name: "Old" }, tainted: false };
     const api = fakeApi({ agents: vi.fn(async () => [hr]), hirePlan: vi.fn(async () => plan) });
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(api.hirePlan).toHaveBeenCalledWith("dm-echo"));
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByTestId("hire-plan")).toBeNull(); // made before this page opened
     plan = { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Cy" }, tainted: false };
-    FakeES.last.emit({ id: 1, type: "message", message: m(2, "Here is a plan.", { senderRole: "agent", senderName: "HR", senderId: "hr" }) });
+    const es = await newStream(esBefore);
+    es.emit({ id: 1, type: "message", message: m(2, "Here is a plan.", { senderRole: "agent", senderName: "HR", senderId: "hr" }) });
     await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Cy"));
   });
 
   it("a live plan from HR opens the window beside HR's chat, and a tainted one says to check it", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi({ agents: vi.fn(async () => [hr]) });
-    const before = FakeES.last;
+    const esBefore = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
     expect(screen.queryByTestId("hire-plan")).toBeNull();
     // QA on 388396f4: emit on this App's own stream, not on whatever FakeES.last is yet (an event sent before the stream's effect
     // ran went to the previous test's stream and was lost, so the waits below ran out under a loaded parallel run).
-    const es = await newStream(before);
+    const es = await newStream(esBefore);
     es.emit({ id: 1, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Bo", role: "Tester" }, tainted: true } });
     await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Bo"));
     expect(screen.getByTestId("hire-role")).toHaveValue("Tester");
