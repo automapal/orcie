@@ -130,7 +130,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
     if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
     try {
       const info = await t.runtime.inspect(input.agentId);
-      if (info.state !== "running" || !info.hostPort) throw new Error("agent container is not running");
+      if (info.state !== "running" || !info.hostPort) throw new ProviderTurnError("agent container is not running", "container_down");
       const token = t.agentToken(input.agentId);
       if (!token) throw new Error("agent has no token");
       // C3 (QA): before any restricted prompt leaves the server, ask the image whether it really runs restricted turns. Asked every
@@ -140,12 +140,13 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         const body = cap && cap.ok ? ((await cap.json().catch(() => undefined)) as { restricted?: unknown } | undefined) : undefined;
         if (!body || body.restricted !== true) throw new Error(RESTRICTED_UNSUPPORTED);
       }
+      // A container that doesn't take the connection is down (commander item 3b); a Stop is not.
       const r = await t.fetch(`http://127.0.0.1:${info.hostPort}/turn`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
         body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}) }),
-      });
+      }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down"); });
       if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
       // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).
       if (input.restricted === true && r.headers.get("x-orcie-restricted") !== "1") { abort.abort(); throw new Error(RESTRICTED_UNSUPPORTED); }
@@ -155,6 +156,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         t.fetch(`${base}/toolresult`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ id, ...body }) }).catch(() => undefined);
       // D46: a model call runs beside the stream too; it is cut when its CLI gives up or the turn ends.
       const modelCalls = new Map<string, AbortController>();
+      let lastUpstream = 0; // the provider's last answer in this turn: a 429 before the turn fails makes it a usage limit
       const runModel = (l: Line) => {
         const id = String(l["id"]);
         if (modelCalls.has(id)) return;
@@ -169,6 +171,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           ...(t.modelAudit ? { audit: t.modelAudit } : {}),
           ...(t.modelLog ? { log: t.modelLog } : {}),
           ...(input.restricted === true ? { maxTokens: RESTRICTED_MAX_TOKENS } : {}),
+          onUpstreamStatus: (status) => { lastUpstream = status; },
         }, { id, provider: String(l["provider"]), method: String(l["method"]), path: String(l["path"]), headers: l["headers"], length: l["length"] }, signal)
           .catch(() => undefined).finally(() => modelCalls.delete(id));
       };
@@ -238,7 +241,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "toolcall" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["name"] === "string" && l["name"].length <= 40) runCall(l["id"], l["name"], l["args"]);
         else if (l.type === "error") {
           const msg = typeof l["message"] === "string" ? l["message"] : "turn failed";
-          throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"]) : new Error(msg);
+          throw l["code"] === "model_not_found" || l["code"] === "stopped_vault" ? new ProviderTurnError(msg, l["code"])
+            : lastUpstream === 429 ? new ProviderTurnError(msg, "provider_limit") : new Error(msg);
         }
       };
       // D61: each read races the idle limit; a stream with nothing for idleMs is cancelled here (not left to the fetch's abort).

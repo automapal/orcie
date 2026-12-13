@@ -50,6 +50,25 @@ describe("Settings: Automapal cloud", () => {
     expect(screen.getByTestId("cloud-connect")).toBeEnabled();
   });
 
+  it("D110: a refused Connect says why from the server's code, in the page's own words; unknown codes get the generic line", async () => {
+    const api = fake([{ offered: true, registered: false, signInReady: false, connectError: "google_account_is_member" }]);
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-connect-error")).toHaveTextContent("That Google account is a member of this Orcie. Remove it in People first");
+    expect(screen.queryByTestId("cloud-expired")).toBeNull();
+    expect(screen.getByTestId("cloud-connect")).toBeEnabled();
+    cleanup();
+    render(<CloudSection api={fake([{ offered: true, registered: false, signInReady: false, connectError: "something_new" }])} onSignedOut={() => undefined} pollMs={0} />);
+    expect(await screen.findByTestId("cloud-connect-error")).toHaveTextContent("Connecting didn't finish. Press Connect to try again.");
+  });
+  it("D110: the status keeps connectError only as a plain code", async () => {
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+    const { Api } = await import("../src/api");
+    let body: unknown = { offered: true, registered: false, connectError: "request_expired" };
+    const api = new Api({ fetch: vi.fn(async () => json(body)) as unknown as typeof fetch });
+    expect((await api.cloudStatus()).connectError).toBe("request_expired");
+    body = { offered: true, registered: false, connectError: "<b>Pwned</b>" };
+    expect((await api.cloudStatus()).connectError).toBeUndefined();
+  });
   it("D94: a stray 2fa_required on Connect is not worded as a two-step prompt", async () => {
     const api = fake([{ offered: true, registered: false, signInReady: false }], async () => { throw new ApiError(403, "2fa_required"); });
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
+import { connectErrorText } from "./contract";
 import { breakAtDots, CloudSection } from "./CloudSection";
 import { ProvidersSection } from "./Providers";
 import { AgentsSudoSection } from "./AgentsSudoSection";
@@ -49,7 +50,9 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     if (!linkPending || finishing.current) return;
     finishing.current = true;
     window.history.replaceState(window.history.state, "", "/settings");
-    api.completeGoogleLink().then(() => { setNote({ ok: true, text: "Your Google account is linked. You can now sign in with it." }); void load(); }).catch(fail);
+    api.completeGoogleLink().then(() => { setNote({ ok: true, text: "Your Google account is linked. You can now sign in with it." }); void load(); })
+      // D110: a member's or a blocked Google account says why, in the page's own words for the code.
+      .catch((e: unknown) => { if (e instanceof ApiError && (e.code === "google_account_is_member" || e.code === "google_account_disabled")) setNote({ ok: false, text: connectErrorText(e.code) }); else fail(e); });
   }, [linkPending, api, load, fail]);
 
   // The cloud section sits further down (owner, 0.0.96: the Connect button wasn't found); bring it into view and to the name field.

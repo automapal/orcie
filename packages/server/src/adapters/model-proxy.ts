@@ -217,6 +217,8 @@ export interface ModelProxyDeps {
   fetch: typeof fetch;
   /** The container's agent service and its token. */
   base: string; agentToken: string;
+  /** Commander item 3b: told the provider's status for each answer that came back (the turn uses a 429 to name a usage limit). */
+  onUpstreamStatus?: (status: number) => void;
   agentId: string;
   /** The model the agent was hired with, for the model lock. */
   hiredModel: string;
@@ -329,6 +331,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     d.audit?.(d.agentId, `${l.method} ${l.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
     const headersMs = Date.now() - started, retryAfter = up.headers.get("retry-after");
     remember(up.status);
+    d.onUpstreamStatus?.(up.status);
     // The answer's bytes are counted as they pass (counts and times only): a call that hangs shows whether upstream went quiet or kept sending.
     let bytes = 0, firstByteMs: number | undefined, lastByteMs: number | undefined;
     const shaped = up.body && up.ok && d.rules.transformResponse ? up.body.pipeThrough(d.rules.transformResponse(l.path)) : up.body;

@@ -48,6 +48,11 @@ export interface MessageView {
   /** Set on system messages (`senderRole: "system"`) that are platform notices. */
   readonly noticeCode?: NoticeCode;
   /**
+   * The agent a notice is about (commander item 3b/4), so the owner's client can offer the one thing to do (Restart it, open its
+   * DM). Owner views only: the server omits it for members and viewers, and it never leaves this Orcie.
+   */
+  readonly noticeAgentId?: string;
+  /**
    * Agent narration and tool calls, shown collapsed. Owner views only: it can hold secrets or
    * owner-private material, so the server must omit it for members and viewers.
    */
@@ -88,6 +93,9 @@ export interface WorkLogEntry {
  *   members get `agent-unavailable` instead.
  * - `provider_signed_out` (P0): the agent's AI provider isn't signed in, so its turn was refused.
  *   Owner views only, like the provider state itself; members get `agent-unavailable`.
+ * - `agent-container-down`: the agent's container isn't running or doesn't answer. `provider-limit`: the AI provider answered
+ *   429 (a usage or rate limit) and the turn failed. `guest-tools-refused`: in another Orcie's shared room (a mirror), the
+ *   agent was asked for tool work it may only do at home. All owner views only; members get `agent-unavailable`.
  */
 export type NoticeCode =
   | "paused-fan-out"
@@ -95,7 +103,10 @@ export type NoticeCode =
   | "approval-expired"
   | "budget-stop"
   | "agent-unavailable"
-  | "provider_signed_out";
+  | "provider_signed_out"
+  | "agent-container-down"
+  | "provider-limit"
+  | "guest-tools-refused";
 
 /** Codes a member may ever see. Owner-only codes must be replaced or withheld for members. */
 export function noticeVisibleToMembers(code: NoticeCode): boolean {
@@ -107,6 +118,9 @@ export function noticeVisibleToMembers(code: NoticeCode): boolean {
     case "approval-expired":
     case "budget-stop":
     case "provider_signed_out":
+    case "agent-container-down":
+    case "provider-limit":
+    case "guest-tools-refused":
       return false;
     default:
       return assertNever(code);

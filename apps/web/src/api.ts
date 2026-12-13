@@ -108,6 +108,8 @@ export interface CloudStatus {
   keyPrefix?: string;
   /** Disconnected here, but the cloud hasn't confirmed the delete yet (Orcie keeps trying; Connect waits), and why. */
   disconnectPending?: boolean; disconnectReason?: CloudDisconnectReason;
+  /** D110: why the last Connect didn't finish, as a code; the page shows connectErrorText for it, never server text. */
+  connectError?: string;
 }
 export type CloudDisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 const DISCONNECT_REASONS: readonly CloudDisconnectReason[] = ["cloud_unreachable", "request_expired", "cloud_not_updated", "cloud_refused"];
@@ -959,7 +961,7 @@ export class Api {
     const code = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const nameState = (["none", "pending", "active", "refused"] as const).find((x) => x === r.nameState);
     const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
-    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError);
+    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError), connectError = code(r.connectError);
     // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
     const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
     const nameApproveUrl = cloudUrl(r.nameApproveUrl);
@@ -967,7 +969,7 @@ export class Api {
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
     return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
-      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
   }
   /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
