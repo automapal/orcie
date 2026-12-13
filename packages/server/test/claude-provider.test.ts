@@ -186,6 +186,33 @@ describe("claude provider", () => {
     expect((e as { code?: string }).code).toBeUndefined();
   });
 
+  it("commander's check: a container that crashes mid-turn (the stream drops) fails as container_down; a drop while it still runs does not", async () => {
+    for (const crash of [true, false]) {
+      const enc = new TextEncoder();
+      let rt!: FakeRuntime;
+      const { provider, runtime } = await setup(() => new Response(new ReadableStream({ async start(c) {
+        c.enqueue(enc.encode(JSON.stringify({ type: "text", text: "working" }) + "\n"));
+        if (crash) await rt.stop("alice");
+        c.error(new TypeError("terminated"));
+      } })));
+      rt = runtime;
+      const e = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" })).catch((x: unknown) => x);
+      expect([crash, (e as { code?: string }).code]).toEqual([crash, crash ? "container_down" : undefined]);
+    }
+  });
+
+  it("a Stop is never reported as a container that is down, even when the container is gone by then", async () => {
+    const enc = new TextEncoder(); const stop = new AbortController();
+    let rt!: FakeRuntime;
+    const { provider, runtime } = await setup(() => new Response(new ReadableStream({ async start(c) {
+      c.enqueue(enc.encode(JSON.stringify({ type: "text", text: "working" }) + "\n"));
+      await rt.stop("alice"); stop.abort(); c.error(new TypeError("terminated"));
+    } })));
+    rt = runtime;
+    const e = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet", signal: stop.signal })).catch((x: unknown) => x);
+    expect((e as { code?: string } | undefined)?.code).not.toBe("container_down");
+  });
+
   it("commander 3b: a turn that fails after the provider answered 429 fails as provider_limit; after a 200, as a plain error", async () => {
     for (const status of [429, 200]) {
       const id = "0123456789abcdef01234567", B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 100, messages: [{ role: "user", content: "q" }] });
