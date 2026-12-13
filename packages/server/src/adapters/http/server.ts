@@ -1630,6 +1630,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const addressableFor = (p: Person, cid: string): string[] => {
     const c = store.conversation(cid);
+    const md = store.memberDmOf(cid); // D116: in their own DM a member addresses that one agent
+    if (md !== undefined) return canPost(p) && canSee(p, cid) ? [md.agentId] : [];
     return c && c.kind === "room" && canPost(p) && canSee(p, cid) ? [...c.memberIds] : [];
   };
 
