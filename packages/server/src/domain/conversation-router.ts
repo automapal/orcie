@@ -310,10 +310,15 @@ export function createRouter(d: RouterDeps): Router {
     const startPos = d.delivery.position(agentId, conversationId);
     // Wake cap (owner's token plan, item B): one wake carries only the newest unseen messages that fit WAKE_MAX_*. The older ones
     // are named in a note (the agent can read them with read_room) and marked seen by this turn's claim, which runs to the newest.
-    const tail = d.delivery.unseenTail ? d.delivery.unseenTail(agentId, conversationId, WAKE_MAX_MESSAGES) : { messages: d.delivery.unseen(agentId, conversationId, BATCH), older: 0 };
+    const tail = d.delivery.unseenTail ? d.delivery.unseenTail(agentId, conversationId, WAKE_MAX_MESSAGES) : { messages: d.delivery.unseen(agentId, conversationId, BATCH), older: 0, olderTainted: false, olderAllOwner: true };
     const cappedWake = capWake(tail.messages);
     const unseen = cappedWake.kept;
     const omitted = tail.older + cappedWake.dropped;
+    // QA on 654927d2: the turn claims every unseen message, shown or not, so taint and "only the owner wrote" are decided over all
+    // of them: a tainted line, or someone else's, just past the cap still makes the turn tainted and not owner-only.
+    const left = tail.messages.slice(0, cappedWake.dropped);
+    const allTainted = tail.olderTainted || left.some((m) => m.tainted) || unseen.some((m) => m.tainted);
+    const leftOwnerOnly = tail.olderAllOwner && left.every((m) => m.senderRole === "owner" && !m.tainted);
     if (unseen.length === 0) {
       // Nothing left to handle: an interrupted turn whose batch another turn already answered needs no retry.
       for (const r of pending.get(pkey(agentId, conversationId)) ?? []) d.turns?.end(r.turnKey);
@@ -331,7 +336,7 @@ export function createRouter(d: RouterDeps): Router {
     // or before the owner's latest post are reviewed (members' lines), or before the owner's latest @mention of this agent (peer
     // lines and agent lines with taint_orgs); a reviewed line delivered now doesn't taint, an unreviewed one seen earlier still does.
     const rv = review?.tainting(conversationId, agentId);
-    const batchTainted = rv ? rv.tainted : unseen.some((m) => m.tainted);
+    const batchTainted = rv ? rv.tainted : allTainted;
     const session = d.sessions.get(agentId, conversationId, agent.providerId);
     const sessionTainted = session?.taintFresh === true;
     const sessionOrgs = session?.taintOrgs ?? [];
@@ -357,7 +362,7 @@ export function createRouter(d: RouterDeps): Router {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
       const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
-      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted); }
+      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly); }
       finally { d.turnEnded?.(agentId, conversationId); }
     } finally {
       if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
@@ -366,7 +371,7 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -432,7 +437,7 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
-      const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
+      const ownerOnly = kind === "owner-dm" && !tainted && leftOwnerOnly && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked

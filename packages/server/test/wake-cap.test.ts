@@ -18,19 +18,23 @@ import type { AuditLog, MemoryStore, SessionStore, Store } from "../src/ports.js
 
 let dir: string; let n = 0;
 const clock = { now: () => new Date(Date.UTC(2026, 11, 7, 9, 0, n++)) };
+const ctxs: Array<{ tainted: boolean; ownerOnly: boolean | undefined }> = [];
 type World = { turns: ReturnType<typeof openSqliteTurns>; delivery: ReturnType<typeof openSqliteDelivery>; store: Store; router: Router; fake: FakeProvider; sessions: SessionStore; memory: MemoryStore; audit: AuditLog; close(): void };
-function world(): World {
+function world(o: { noReview?: boolean } = {}): World {
   const store = openSqliteStore(dir, clock, "w"), memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w");
-  const delivery = openSqliteDelivery(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w");
+  const opened = openSqliteDelivery(dir, "w");
+  // Without a review source (D91), the router decides taint from the delivered lines themselves.
+  const delivery = o.noReview ? Object.assign(Object.create(opened) as typeof opened, { review: undefined }) : opened;
+  const audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w");
   const fake = new FakeProvider();
   const providers = createProviderRegistry(); providers.register(fake);
   let router!: Router;
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint));
-  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, onError: () => {} });
-  return { turns, delivery, store, router, fake, sessions, memory, audit, close: () => { for (const h of [memory, sessions, delivery, audit, turns] as Array<{ close(): void }>) h.close(); store.close(); } };
+  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => { ctxs.push({ tainted: ctx.tainted, ownerOnly: ctx.ownerOnly }); return tools(ctx); }, audit, turns, onError: () => {} });
+  return { turns, delivery, store, router, fake, sessions, memory, audit, close: () => { for (const h of [memory, sessions, opened, audit, turns] as Array<{ close(): void }>) h.close(); store.close(); } };
 }
 let w: World;
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-wakecap-")); n = 0; w = world(); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-wakecap-")); n = 0; ctxs.length = 0; w = world(); });
 afterEach(() => { w.close(); rmSync(dir, { recursive: true, force: true }); });
 
 
@@ -111,5 +115,40 @@ describe("wake cap (owner's token plan, item B)", () => {
     const c = capWake(msgs, { maxChars: 250 });
     expect(c.kept.map((m) => m.seq)).toEqual([4, 5]);
     expect(c.dropped).toBe(3);
+  });
+
+  describe("QA on 654927d2 / f0e7d3e7: what the cap leaves out still counts for taint and owner-only", () => {
+    const tainted = (x: World, conversationId: string) => x.store.append({ conversationId, senderId: "peer-agent", senderName: "Peer", senderRole: "agent", text: "outside text", tainted: true });
+    const reminder = (x: World, conversationId: string) => x.store.append({ conversationId, senderId: "reminder", senderName: "Reminder", senderRole: "system", text: "a reminder" });
+    it("without a review source: a tainted message just past the 30-message cap makes the turn tainted", async () => {
+      w.close(); w = world({ noReview: true });
+      const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+      tainted(w, a.dmId); backlog(w, a.dmId, WAKE_MAX_MESSAGES - 1); wake(w, a.dmId, "now");
+      await w.router.idle();
+      expect(newPart(w.fake.turns[0]!.prompt)).not.toContain("outside text");
+      expect(ctxs.at(-1)).toMatchObject({ tainted: true, ownerOnly: false });
+    });
+    it("without a review source: a tainted message the character cap leaves out makes the turn tainted", async () => {
+      w.close(); w = world({ noReview: true });
+      const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+      wake(w, a.dmId, "first"); await w.router.idle(); // a first, clean turn: the next wake carries no history block
+      tainted(w, a.dmId); backlog(w, a.dmId, 1, () => "x".repeat(WAKE_MAX_CHARS - 30)); wake(w, a.dmId, "now");
+      await w.router.idle();
+      expect(w.fake.turns).toHaveLength(2);
+      expect(w.fake.turns[1]!.prompt).toMatch(/^1 older message not shown/); // the character cap left the tainted line out
+      expect(ctxs.at(-1)).toMatchObject({ tainted: true, ownerOnly: false });
+    });
+    it("someone else's untainted line just past the cap makes an owner-DM turn not owner-only", async () => {
+      const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+      reminder(w, a.dmId); backlog(w, a.dmId, WAKE_MAX_MESSAGES - 1); wake(w, a.dmId, "now");
+      await w.router.idle();
+      expect(ctxs.at(-1)).toMatchObject({ tainted: false, ownerOnly: false });
+    });
+    it("a backlog of only the owner's own clean posts past the cap stays clean and owner-only", async () => {
+      const a = w.store.createAgent({ name: "Shopper", providerId: "fake", model: "m" });
+      backlog(w, a.dmId, WAKE_MAX_MESSAGES + 5); wake(w, a.dmId, "now");
+      await w.router.idle();
+      expect(ctxs.at(-1)).toMatchObject({ tainted: false, ownerOnly: true });
+    });
   });
 });
