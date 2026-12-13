@@ -234,3 +234,19 @@ describe("D116 the daily limit of turns", () => {
     expect(((await (await local(w.owner, "PUT", `/api/people/${a.id}/dm-cap`, { perDay: null })).json()) as any).perDay).toBe(50);
   });
 });
+
+describe("D116 what the screens need", () => {
+  it("People rows carry each member's daily cap, and a member's DM says how many owners can read it", async () => {
+    const w = await world();
+    const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
+    const row = async () => (((await (await local(w.owner, "GET", "/api/people")).json()) as any).people as any[]).find((p) => p.id === a.id);
+    expect((await row()).dmCap).toBe(50);
+    await local(w.owner, "PUT", `/api/people/${a.id}/dm-cap`, { perDay: 7 });
+    expect((await row()).dmCap).toBe(7);
+    expect((await dmsOf(a.who))[0].owners).toBe(1);
+    const made = await local(w.owner, "POST", "/api/invite-links", { role: "owner" });
+    await localPost(`/api/join/${tokenOf(((await made.json()) as any).url)}/password`, { email: "max@example.com", password: PW });
+    expect((await dmsOf(a.who))[0].owners).toBe(2);
+    expect(JSON.stringify((await dmsOf(a.who))[0])).not.toContain("max@");
+  });
+});

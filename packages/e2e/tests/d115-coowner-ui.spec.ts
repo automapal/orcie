@@ -51,12 +51,12 @@ for (const w of [1280, 390]) {
       await co.getByTestId("twofa-done").click();
       await expect(co.getByTestId("conversation-list")).toBeVisible();
 
-      // A co-owner's Settings leaves out the first owner's parts.
+      // A co-owner's Settings has every owner setting (the owner's decision) except the first owner's own Google sign-in.
       await co.goto(`${srv.base()}/settings`);
-      await expect(co.getByTestId("settings-first-owner")).toBeVisible();
+      await expect(co.getByTestId("settings-passwords")).toBeVisible();
+      await expect(co.getByTestId("cloud-section")).toBeVisible();
+      await expect(co.getByTestId("safety-relaxed")).toBeEnabled();
       await expect(co.getByTestId("google-link")).toHaveCount(0);
-      await expect(co.getByTestId("cloud-section")).toHaveCount(0);
-      await expect(co.getByTestId("safety-relaxed")).toBeDisabled();
       expect(await noOverflow(co)).toBe(0);
       await co.screenshot({ path: test.info().outputPath(`coowner-settings-${w}.png`), fullPage: true });
       // ...and their People page offers no co-owner links and no controls over the first owner.

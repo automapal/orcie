@@ -89,6 +89,10 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
+/** D116: the member's line in their own DM. "owners" once a co-owner can read it too (the view's `coOwners: true`, or `owners` 2 or more). */
+export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
+  coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? "The owners of this Orcie can read this chat." : "The owner of this Orcie can read this chat.";
+
 export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];

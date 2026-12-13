@@ -93,7 +93,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
         </div>
       </> : null}
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />
-      {coOwner ? <p className="admin-sub" data-testid="settings-first-owner">You are a co-owner. Only the first owner can change the Automapal cloud connection, the passwords your agents use, relaxed mode and host agents.</p> : <>
+      {/* D115 (owner): a co-owner has every owner setting except the first owner's own Google sign-in, which only they link. */}
+      {coOwner ? null : <>
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>
@@ -102,15 +103,15 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
           : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link on the computer running Orcie: run <code>orcie signin</code> in Terminal (installed with Homebrew), or <code>./orcie signin</code> in the Orcie folder.<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>Go to Automapal cloud</button></p>}
       </>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
-      <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined && !coOwner} />
-      {onOpenPasswords && !coOwner ? <>
+      <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
+      {onOpenPasswords ? <>
         <h2>Passwords</h2>
         <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
       </> : null}
-      <SafetySection api={api} onSignedOut={onSignedOut} readOnly={coOwner} />
+      <SafetySection api={api} onSignedOut={onSignedOut} />
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
-      {coOwner ? null : <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />}
+      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>

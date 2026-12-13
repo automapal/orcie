@@ -346,10 +346,9 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
-/** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
-const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
-  pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
-  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT") || (pattern === "/api/conversations/:id/relaxed" && method === "PUT");
+/** D115 (owner's decision, 2026-12-13): a co-owner has the full owner's permissions, so the only routes left to the first owner alone are the Google account the first owner is bound to. Making, demoting and removing owners are checked in their own handlers. */
+const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
+  pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -881,6 +880,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Grants of an invite from a request body (create and edit): role member|viewer (default viewer), canSend, existing rooms, known agents.
   /** D115: only the install's first owner is "the first owner"; a co-owner has role owner too. Every first-owner-only limit asks this, never `role`. */
   const isFirstOwner = (p: { id: string }) => p.id === OWNER_ID;
+  /** The session's owner has their own two-step sign-in set up and passed (the first owner's, or a co-owner's own). */
+  const secondStepPassed = (s: { person: { id: string; role: string; email?: string | null }; passed: boolean }) => s.passed && twoOf(s.person)?.enrolled() === true;
   /** D115: how an owner's own message is signed: the first owner is "Owner"; a co-owner says who they are, so a room can tell them apart. */
   /** D115: an owner's name passes the member-name rules (never "owner", "user", "system", an agent, a room or look-alike text); two owners with the same name are told apart by "#2", "#3" in the order they joined. */
   const ownerLabel = (p: { id: string; displayName: string; email?: string | null }) => {
@@ -1618,6 +1619,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const memberRoomView = (me: Person, c: ConversationView): ConversationView => {
     const base = { ...c, unread: 0 };
+    if (c.kind === "member-dm") return { ...base, owners: people.list().filter((p) => p.role === "owner").length }; // D116: how many owners can read it (the line says "owners" once there is more than one)
     if (c.kind !== "room") return base;
     const answers = canPost(me);
     const agents = c.memberIds.map((id) => ({ id, name: store.agent(id)?.name ?? "" })).filter((a) => a.name !== "")
@@ -2415,7 +2417,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
-            ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id) }),
+            ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
           }));
           return send(res, 200, { people: list });
         }
@@ -2535,7 +2537,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (c.kind === "member-dm") return send(res, 400, { error: "a member's chat is never relaxed", code: "not_allowed" });
           const mode = b["mode"] as "default" | "on" | "off", before = store.relaxedMode(id!) ?? "default";
           // Anything that would make the conversation relaxed needs two-step sign-in set up and passed (D102): "on", or "default" while the switch is on.
-          if ((mode === "on" || (mode === "default" && control.relaxedSince() !== undefined)) && (!twofa.enrolled() || !session!.passed)) {
+          if ((mode === "on" || (mode === "default" && control.relaxedSince() !== undefined)) && !secondStepPassed(session!)) {
             audit.record({ kind: "conversation.relaxed_refused", detail: `${id}: two-step sign-in not set up or not passed` }, clock.now());
             return send(res, 403, { error: "making a chat relaxed needs two-step sign-in set up and passed", code: "2fa_setup_required" });
           }
@@ -3294,7 +3296,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
           if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
-          if (b["on"] && (!twofa.enrolled() || !session!.passed)) {
+          if (b["on"] && !secondStepPassed(session!)) {
             audit.record({ kind: "safety.relaxed_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
             return send(res, 403, { error: "turning relaxed mode on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
           }
