@@ -349,7 +349,7 @@ const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/p
 /** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
 const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
-  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT");
+  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT") || (pattern === "/api/conversations/:id/relaxed" && method === "PUT");
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -624,6 +624,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
     if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
+    if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
@@ -1284,7 +1285,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // turn in a mirror room runs like a home turn (memory block, session, normal tools). Only the local flag is read, at each
   // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
   // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
-  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
+  /** D108: whether turns in this conversation run relaxed: the room's own setting, else the whole-Orcie switch. A member DM never does. */
+  const relaxedFor = (cid: string): boolean => {
+    if (store.conversation(cid)?.kind === "member-dm") return false;
+    // The whole-Orcie switch is the master (commander, QA): while it is off nothing is relaxed, whatever a chat is set to. With it on, a chat set "off" stays guarded.
+    return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
+  };
+  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
@@ -1298,7 +1305,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: () => control.relaxedSince() !== undefined, reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: (cid) => relaxedFor(cid), reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -1947,7 +1954,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
+              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -2518,6 +2525,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (gone === "used") return send(res, 409, { error: "this invite was already used; remove the person's access on the People page", code: "invite_used" });
           audit.record({ kind: "invite.deleted", detail: id! }, clock.now());
           return send(res, 204);
+        }
+        case "PUT /api/conversations/:id/relaxed": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "mode" || (b["mode"] !== "default" && b["mode"] !== "on" && b["mode"] !== "off")) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          const c = store.conversation(id!);
+          if (!c || dmHiddenFrom(session!.person, id!)) return notFound(res);
+          if (c.kind === "member-dm") return send(res, 400, { error: "a member's chat is never relaxed", code: "not_allowed" });
+          const mode = b["mode"] as "default" | "on" | "off", before = store.relaxedMode(id!) ?? "default";
+          // Anything that would make the conversation relaxed needs two-step sign-in set up and passed (D102): "on", or "default" while the switch is on.
+          if ((mode === "on" || (mode === "default" && control.relaxedSince() !== undefined)) && (!twofa.enrolled() || !session!.passed)) {
+            audit.record({ kind: "conversation.relaxed_refused", detail: `${id}: two-step sign-in not set up or not passed` }, clock.now());
+            return send(res, 403, { error: "making a chat relaxed needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
+          store.setRelaxedMode(id!, mode);
+          audit.record({ kind: "conversation.relaxed_changed", detail: `by ${session!.person.id}: ${id}: ${before} -> ${mode}` }, clock.now());
+          const v = store.conversation(id!)!;
+          return send(res, 200, withC4(v));
         }
         case "PUT /api/people/:id/dm-cap": {
           const body = await readJson(req);
