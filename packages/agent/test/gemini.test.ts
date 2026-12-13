@@ -127,7 +127,7 @@ import { createGeminiRunner } from "../src/gemini.js";
 import type { TurnLine } from "../src/claude.js";
 
 const DIST = join(import.meta.dirname, "../dist");
-async function realTurn(o: { askExec: boolean; allow: boolean }) {
+async function realTurn(o: { askExec: boolean; allow: boolean; relaxed?: boolean }) {
   const seen: { url: string; key: unknown; tools: string[]; text: string }[] = [];
   const decided: unknown[] = [];
   const srv = createServer((req, res) => {
@@ -150,10 +150,10 @@ async function realTurn(o: { askExec: boolean; allow: boolean }) {
   const cwd = mkdtempSync(join(tmpdir(), "gemcwd-"));
   try {
     const port = (srv.address() as AddressInfo).port;
-    const run = createGeminiRunner({ bin: process.execPath, binArgs: [process.env["GEMINI_BIN"]!], geminiHome: home, cwd, env: { PATH: process.env["PATH"] }, mcpPath: join(DIST, "mcp.js"),
+    const run = createGeminiRunner({ bin: process.execPath, binArgs: [process.env["GEMINI_BIN"]!], geminiHome: home, cwd, env: { PATH: process.env["PATH"] }, mcpPath: join(DIST, "mcp.js"), browserPipeArgs: [join(import.meta.dirname, "browser-mcp-stub.mjs"), ...BROWSER_TOOLS.map((t) => t.replace(/^mcp__browser__/, ""))],
       hookCommand: `${process.execPath} ${join(DIST, "gemini-hook.js")} || exit 2` });
     const out: TurnLine[] = [];
-    for await (const l of run({ prompt: "say hi", model: "gemini-2.5-pro", system: "You are Ann.", hook: { port, token: "hooktoken" }, tools: { url: `http://127.0.0.1:${port}/tool`, token: "tooltoken" }, modelAccess: { root: `http://127.0.0.1:${port}/model`, key: "turnkey" } }, new AbortController().signal)) out.push(l);
+    for await (const l of run({ prompt: "say hi", model: "gemini-2.5-pro", system: "You are Ann.", ...(o.relaxed ? { relaxed: true, web: true, browser: true } : {}), hook: { port, token: "hooktoken" }, tools: { url: `http://127.0.0.1:${port}/tool`, token: "tooltoken" }, modelAccess: { root: `http://127.0.0.1:${port}/model`, key: "turnkey" } }, new AbortController().signal)) out.push(l);
     return { out, seen, decided, ran: existsSync(join(cwd, "ran.txt")) };
   } finally { srv.close(); rmSync(home, { recursive: true, force: true }); rmSync(cwd, { recursive: true, force: true }); }
 }
@@ -169,6 +169,14 @@ describe.skipIf(!process.env["GEMINI_BIN"] || !existsSync(join(DIST, "gemini-hoo
     for (const s of seen) { expect(s.url.startsWith("/model/gemini/")).toBe(true); expect(s.key).toBe("turnkey"); }
     for (const s of gen) { expect([...s.tools].sort()).toEqual([...GEMINI_CORE_TOOLS].sort()); expect(s.text).toContain("You are Ann."); }
   }, 60_000);
+  it("relaxed mode (D102): the model is offered the browser tools and the vault tools; an ordinary turn is offered neither", async () => {
+    const off = await realTurn({ askExec: false, allow: true });
+    const on = await realTurn({ askExec: false, allow: true, relaxed: true });
+    const offered = (r: typeof off) => [...new Set(r.seen.filter((x) => x.url.includes("streamGenerateContent")).flatMap((x) => x.tools))];
+    expect(offered(off).some((t) => /^mcp_browser_|vault|browser/.test(t))).toBe(false);
+    expect(offered(on)).toEqual(expect.arrayContaining(["mcp_orcie_vault_get", "mcp_orcie_request_browser_help"]));
+    expect(offered(on).some((t) => t.startsWith("mcp_browser_"))).toBe(true);
+  }, 90_000);
   it("asks the platform about every tool call and does not run one it refuses", async () => {
     const { out, decided, ran } = await realTurn({ askExec: true, allow: false });
     expect(decided).toEqual([expect.objectContaining({ tool: "mcp__orcie__exec" })]); // the platform's name for the call

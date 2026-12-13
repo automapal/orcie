@@ -55,7 +55,7 @@ export const GEMINI_HOOK_COMMAND = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u
 export const geminiHooks = (command = GEMINI_HOOK_COMMAND) => ({ BeforeTool: [{ matcher: ".*", hooks: [{ type: "command", command, timeout: 30_000 }] }] });
 export const GEMINI_HOOKS = geminiHooks();
 
-export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
+export interface GeminiOpts { /** Tests only (the checkout has no /app): the hook command. */ hookCommand?: string | undefined; /** Tests only: the browser pipe command's arguments. */ browserPipeArgs?: readonly string[] | undefined; reaper?: string | undefined; execCwd?: string | undefined; mcpPath?: string | undefined }
 
 /** The settings file for one turn. Throws on anything malformed, and without the model tunnel (no credential ever enters the container). */
 export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<string, unknown> {
@@ -75,7 +75,7 @@ export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<s
     hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
     mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true },
       // D102 (c), as for Codex: the browser through the pipe to the sidecar's socket, only in relaxed mode with web and browser on.
-      ...(input.relaxed === true && input.web === true && input.browser === true ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH], trust: true } } : {}) },
+      ...(input.relaxed === true && input.web === true && input.browser === true ? { browser: { command: NODE_BIN, args: [...(opts.browserPipeArgs ?? [BROWSER_PIPE_PATH])], trust: true } } : {}) },
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
   };
@@ -90,6 +90,7 @@ export function geminiArgs(input: RunInput): string[] {
   if (!validModel(input.model) || !GEMINI_MODELS.includes(input.model)) throw new Error("model not approved for the Gemini runner");
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   return ["-m", input.model, "-o", "stream-json", "--skip-trust", "--approval-mode", "default", "--allowed-mcp-server-names", "orcie",
+    ...(input.relaxed === true && input.web === true && input.browser === true ? ["--allowed-mcp-server-names", "browser"] : []),
     ...(input.sessionId ? ["--resume", input.sessionId] : []), "-p", ""];
 }
 
