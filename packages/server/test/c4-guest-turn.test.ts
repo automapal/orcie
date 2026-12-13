@@ -97,7 +97,7 @@ describe("C4 guest turns", () => {
   });
 
   it("D104: the guest agent's mirror turn follows its own Orcie's relaxed mode (memory, session, tools), never the host's (mutation: GUEST_TURNS_FOLLOW_RELAXED false)", async () => {
-    const { a, b, rid, bAgent } = await sharedRoom();
+    const { a, b, rid, bAgent, mirror } = await sharedRoom();
     // A fact the guest agent saw at home, in its DM with Beta's owner.
     await b.ctl("/api/test/script", { replies: [{ text: "noted" }] });
     expect((await b.call("POST", `/api/conversations/${bAgent.dmId}/messages`, { text: "the launch codename is Bluefin-D104", clientMessageId: "d1" })).status).toBeLessThan(300);
@@ -119,6 +119,10 @@ describe("C4 guest turns", () => {
     expect(off.sessionIn).toBeNull();
     expect(off.prompt).not.toContain("Bluefin-D104");
     expect(off.toolResults).toEqual([{ name: "remember", ok: false, out: "not available in this conversation" }]);
+    // Commander item 4: the guest owner is told to ask at home, with the agent for the Open DM link; the host gets no such notice.
+    const refusal = (await msgs(b, mirror.id)).filter((m: any) => m.noticeCode === "guest-tools-refused");
+    expect(refusal.map((m: any) => [m.noticeAgentId, m.text])).toEqual([[bAgent.id, `${bAgent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`]]);
+    expect(JSON.stringify(await msgs(a, rid))).not.toMatch(/guest-tools-refused|noticeAgentId|Ask it in your own Orcie/);
     // The guest's owner turns relaxed on (the host turns its own off): a home-like turn, with its memory and its tools.
     expect((await a.call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
     expect((await b.call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);

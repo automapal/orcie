@@ -9,6 +9,9 @@ export const NOTICE_TEXT: Readonly<Record<NoticeCode, string>> = {
   "budget-stop": "An agent stopped because its budget ran out.",
   "agent-unavailable": "An agent is unavailable right now.",
   "provider_signed_out": "An agent could not answer because its AI provider is signed out. Sign in again in Settings.",
+  "agent-container-down": "An agent could not answer because its container isn't running.",
+  "provider-limit": "An agent could not answer because its AI provider's usage limit was reached. Try again later.",
+  "guest-tools-refused": "An agent can't use its tools in another Orcie's shared room. Ask it in your own Orcie.",
 };
 export const GENERIC_NOTICE = "A system notice.";
 
