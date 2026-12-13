@@ -285,6 +285,13 @@ describe("D105: room.post, the guest owner's own post", () => {
     await r.handlers["room.post"](post("pA", "r1"));
     expect(posts).toHaveLength(21);
   });
+  it("the guest owner's name, if sent, reaches the hook (the host cleans it again); a bad one makes the frame bad", async () => {
+    const r = bootP(); share("r1", "pA");
+    await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "n1", text: "hi", name: "Dana Lee" }) });
+    await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "n2", text: "hi", name: "Dana\u202eLee" }) });
+    expect(posts.map((p) => p.name)).toEqual(["Dana Lee"]);
+    expect(refusals()).toEqual(["pairing pA: room.post refused: bad_frame"]);
+  });
   it("refused once the Orcie left the room, answered not_shared", async () => {
     const r = bootP(); share("r1", "pA"); join_("r1", "pA", "ag1");
     await r.handlers["room.leave"]({ peerId: "pA", frame: frame("room.leave", { roomId: "r1" }) });

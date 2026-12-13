@@ -39,7 +39,7 @@ export type RoomFrame =
   | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
   /** D105: the guest owner's own message in a room the host shares with it (guest -> host); `postId` is the guest's, for the answer. */
-  | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number })
+  | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number; /** The guest owner's display name, if set; the host falls back to "Owner". */ readonly name?: string })
   /** D105: the host's answer to one `room.post` (host -> guest): stored, or refused with the reason. */
   | (Base & { readonly t: "room.post_result"; readonly roomId: string; readonly postId: string; readonly result: RoomPostResult })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
@@ -71,6 +71,8 @@ const label = (v: unknown, max: number): v is string => typeof v === "string" &&
 const text = (v: unknown): v is string => typeof v === "string" && v.length >= 1 && v.length <= ROOM_LIMITS.textMax && !TEXT_CONTROL.test(v.replace(/[\n\t]/g, "")) && !TEXT_BAD.test(v);
 const nat = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
 const orgs = (v: unknown): v is string[] => Array.isArray(v) && v.length <= ROOM_LIMITS.orgsMax && v.every((o) => label(o, ROOM_LIMITS.labelMax)) && new Set(v.map(labelKey)).size === v.length;
+/** A display name or org label as the strict parse takes it (D105: also the owner's "Your name in shared rooms"). */
+export const isRoomLabel = (v: unknown): v is string => label(v, ROOM_LIMITS.labelMax);
 const exactly = (o: Record<string, unknown>, keys: readonly string[], optional: readonly string[] = []) =>
   Object.keys(o).every((k) => keys.includes(k) || optional.includes(k)) && keys.every((k) => k in o);
 
@@ -119,7 +121,8 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.post":
-      if (!exactly(o, [...base, "roomId", "postId", "text"], ["parentSeq"]) || !id(o["roomId"]) || !id(o["postId"]) || !text(o["text"])) return undefined;
+      if (!exactly(o, [...base, "roomId", "postId", "text"], ["parentSeq", "name"]) || !id(o["roomId"]) || !id(o["postId"]) || !text(o["text"])) return undefined;
+      if (o["name"] !== undefined && !label(o["name"], ROOM_LIMITS.labelMax)) return undefined;
       if (o["parentSeq"] !== undefined && !nat(o["parentSeq"])) return undefined;
       return o as unknown as RoomFrame;
     case "room.post_result":
