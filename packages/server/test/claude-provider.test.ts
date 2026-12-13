@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createOpenRouterProvider } from "../src/adapters/openrouter-provider.js";
 import { createClaudeProvider, extractToken, RESTRICTED_UNSUPPORTED, runContainerTurn, TURN_QUIET_ERROR } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -30,6 +31,18 @@ async function setup(respond: (url: string, init: RequestInit) => Response | Pro
 const drain = async (t: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of t) out.push(e); return out; };
 
 describe("claude provider", () => {
+  it("D112: the /turn body says `limited` for an OpenRouter turn (Claude's runner, another provider's rules) and never for a Claude turn", async () => {
+    const turnBody = async (make: (o: Parameters<typeof createClaudeProvider>[0]) => ReturnType<typeof createClaudeProvider>, model: string) => {
+      const runtime = new FakeRuntime(); await runtime.ensure(spec);
+      const bodies: Record<string, unknown>[] = [];
+      const provider = make({ runtime, credentials: openFileCredentials(tmp(), "default"), agentToken: () => "agent-token-1234567890",
+        fetch: (async (_u: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return ndjson({ type: "session", id: "sess-1" }); }) as unknown as typeof fetch });
+      await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model, relaxed: true }));
+      return bodies[0]!;
+    };
+    expect(await turnBody(createOpenRouterProvider, "openai/gpt-5")).toMatchObject({ limited: true, relaxed: true, model: "openai/gpt-5" });
+    expect(await turnBody(createClaudeProvider, "sonnet")).not.toHaveProperty("limited");
+  });
   it("passes a web tool's host on only when it is a bare host name, and sends the web flag", async () => {
     const { provider, credentials, calls } = await setup(() => ndjson(
       { type: "session", id: "sess-1" },

@@ -23,7 +23,7 @@ export type TurnLine =
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
 
-const MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,63}$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-/:[\]]{0,63}$/; // OpenRouter ids have a slash and a tag: openai/gpt-5, x/y:free
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 export const validModel = (m: unknown): m is string => typeof m === "string" && MODEL.test(m);
@@ -171,12 +171,14 @@ export interface HookAccess { port: number; token: string; onPid?: (pid: number)
 /** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
 /** D46: the turn's model tunnel. `root` is http://127.0.0.1:<port>/model; each runner adds its provider (/anthropic, /openai). */
 export interface ModelAccess { root: string; key: string }
-export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined; /** D102: the owner's relaxed mode is on for this turn (the server decides; the Codex runner widens its rule by it). */ relaxed?: boolean | undefined }
+export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined; /** D102: the owner's relaxed mode is on for this turn (the server decides; the Codex runner widens its rule by it). */ relaxed?: boolean | undefined; /** D112: a turn on a model that is not Anthropic's (OpenRouter), run by this runner: no vault tools and no browser unless relaxed (D102), whatever the Claude rules say. */ limited?: boolean | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
 export const BROWSER_HELP_TOOL = "mcp__orcie__request_browser_help";
-export const toolAllowed = (tool: string, web: boolean, browser = false) => ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL));
+/** D112: what a limited turn (see RunInput.limited) is refused unless relaxed: the vault tools, the browser tools and the browser help. */
+const limitedRefuses = (tool: string) => VAULT_TOOL_NAMES.includes(tool) || isBrowserTool(tool) || tool === BROWSER_HELP_TOOL;
+export const toolAllowed = (tool: string, web: boolean, browser = false, relaxed = false, limited = false) => !(limited && !relaxed && limitedRefuses(tool)) && (ALLOWED_TOOLS.includes(tool) || (web && WEB_TOOLS.includes(tool)) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL)));
 
 /** The ids of tool_result blocks in one stream-json line (a "user" message), for in-flight tracking. */
 export function toolResultIds(line: string): string[] {
@@ -190,7 +192,7 @@ export function toolResultIds(line: string): string[] {
 export const SYSTEM_MAX = 8000;
 export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
 /** The hook's tool rule: whether a tool may run in a turn with this web and browser setting (and D102 relaxed mode). */
-export type Decide = (tool: string, web: boolean, browser: boolean, relaxed?: boolean) => boolean;
+export type Decide = (tool: string, web: boolean, browser: boolean, relaxed?: boolean, limited?: boolean) => boolean;
 export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 /**
  * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is
@@ -228,13 +230,15 @@ export const NODE_BIN = process.execPath;
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
-export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess): NodeJS.ProcessEnv {
+export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess, only?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
+  // D112: on another provider's models the CLI's own family names (and its small model for titles) all mean the hired model: the tunnel allows no other.
+  if (only !== undefined) for (const k of ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"]) env[k] = only;
   return env;
 }
 
@@ -264,13 +268,14 @@ export function claudeArgs(input: RunInput): string[] {
   if (input.sessionId !== undefined && !validSession(input.sessionId)) throw new Error("invalid session");
   // The prompt goes through stdin, never argv. Headless runs cannot ask for permission, so the tools are an explicit allowlist (D29).
   // No user, project or local settings: the agent can write those files, so only managed settings (the hooks, D39) apply.
-  const browser = input.web === true && input.browser === true;
-  const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER])];
+  const held = input.limited === true && input.relaxed !== true; // D112: a limited turn outside relaxed mode has no vault and no browser
+  const browser = input.web === true && input.browser === true && !held;
+  const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];
   const servers: Record<string, unknown> = {
     ...(input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
     ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
   };
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS, ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS.filter((t) => !(held && VAULT_TOOL_NAMES.includes(t))), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
@@ -370,7 +375,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
-    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess, input.limited === true ? input.model : undefined), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     // SIGTERM, then SIGKILL after a short grace if the CLI hasn't closed: a stop from the caller (the service aborts when the
     // server drops the request) and our own limits both end a CLI that ignores SIGTERM.
