@@ -227,7 +227,7 @@ describe("D115 per-owner direct messages", () => {
     let msgs: any[] = [];
     for (let i = 0; i < 100 && msgs.filter((m) => m.senderRole === "agent").length === 0; i++) { await new Promise((r) => setTimeout(r, 50)); msgs = ((await (await local(e.passed, "GET", `/api/conversations/${coDm}/messages`)).json()) as any).messages; }
     expect(msgs.some((m) => m.senderRole === "agent")).toBe(true);
-    expect(msgs.find((m) => m.text === "hello from the co-owner")?.senderName).toMatch(/^Owner \(/); // a co-owner's lines say who wrote them
+    expect(msgs.find((m) => m.text === "hello from the co-owner")?.senderName).toMatch(/ \(owner\)$/); // a co-owner's lines say who wrote them
     const firstMsgs = ((await (await local(w.owner, "GET", `/api/conversations/${ownDm}/messages`)).json()) as any).messages as any[];
     expect(JSON.stringify(firstMsgs)).not.toContain("hello from the co-owner");
     const found = ((await (await local(w.owner, "GET", "/api/search?q=hello%20from%20the%20co-owner")).json()) as any).results as any[];

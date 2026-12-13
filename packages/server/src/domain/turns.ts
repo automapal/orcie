@@ -20,7 +20,9 @@ const IMITATES = /^\s*(#\s*\d+\b|\[?\s*(user|owner|system|platform|assistant|hum
  */
 export function messageLine(m: Delivered): string {
   const reserved = RESERVED.includes(nameKey(m.senderName)) || RESERVED.includes(nameKey(m.senderName).replace(/ /g, ""));
-  const who = m.senderRole === "owner" ? "user" : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
+  // D115: every owner is the boss and has a name of their own. A line from a named owner says who: `user "Ann (owner)" [id p-1]`.
+  const named = m.senderRole === "owner" && m.senderName !== "Owner" ? ` "${neutralize(flatten(m.senderName)).slice(0, 60).replace(/"/g, "'")}" [id ${flatten(m.senderId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}]` : "";
+  const who = m.senderRole === "owner" ? `user${named}` : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
   const text = normalizeText(m.text);
   const lines = text.split("\n").map((l) => (m.senderRole === "owner" ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
   // D63: each attached file as one line the agent can act on. The name is text from whoever posted it, so it is cleaned and
