@@ -1,6 +1,7 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
 import { createGeminiSignIns } from "../adapters/gemini-login.js";
+import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -162,6 +163,12 @@ const deps: Deps = {
     const r = await signIns.complete("cli", code ?? "");
     if (!r.ok) throw new Error(r.code === "bad_code" ? "that is not a code from Google; run the sign-in again" : r.code === "no_project" ? "Google gave this account no Gemini project; nothing was saved" : "Google did not accept the code; nothing was saved");
   },
+  // D112: the key is asked for with echo off, never taken from the command line (it would sit in the shell history and the process list).
+  signInOpenRouter: async () => {
+    const key = cleanOpenRouterKey((await askHidden("OpenRouter API key (starts with sk-or-v1-): ")) ?? "");
+    if (!key) throw new Error("that is not an OpenRouter key; nothing was saved");
+    credentials.put("provider", "openrouter", key);
+  },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
     askToken: () => askHidden(),
@@ -251,7 +258,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|remove claude|openai | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
