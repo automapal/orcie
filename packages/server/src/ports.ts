@@ -128,6 +128,12 @@ export interface Store {
   ownerDmsOf(agentId: string): Array<{ conversationId: string; personId: string }>;
   /** D115: whose direct message this is (the first owner is "owner"); undefined for rooms and agent pairs. */
   dmOwnerOf(conversationId: string): string | undefined;
+  /** D116: a member's own DM with an agent they were granted, made when first needed. Undefined for an unknown or retired agent. */
+  ensureMemberDm(agentId: string, personId: string): string | undefined;
+  /** D116: who a member DM belongs to and which agent is on the other side; undefined for any other conversation. */
+  memberDmOf(conversationId: string): { personId: string; agentId: string } | undefined;
+  /** D116: every member DM of one member (all agents). */
+  memberDmsOf(personId: string): Array<{ conversationId: string; agentId: string }>;
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
@@ -535,7 +541,7 @@ export interface DeliveredMessage { readonly seq: number; readonly senderId: str
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
-  kind(conversationId: string): "owner-dm" | "room" | "agent-pair" | undefined;
+  kind(conversationId: string): "owner-dm" | "room" | "agent-pair" | "member-dm" | undefined;
   title(conversationId: string): string | undefined;
   /** Agent members in member order: a room's members (none while it is archived), or the one agent of an owner DM. */
   members(conversationId: string): Array<{ id: string; name: string }>;

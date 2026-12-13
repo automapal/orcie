@@ -2,7 +2,7 @@
 import type { MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 import type { MessageView } from "./events.js";
 
-export type ConversationKind = "owner-dm" | "room" | "agent-pair";
+export type ConversationKind = "owner-dm" | "room" | "agent-pair" | "member-dm";
 
 export interface ConversationView {
   readonly id: string;
