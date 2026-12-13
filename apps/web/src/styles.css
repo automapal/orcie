@@ -1464,3 +1464,27 @@ select:disabled { opacity: .55; cursor: default; }
 .shared-name .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
 .shared-name button { min-height: 44px; }
+
+/* Item 4: the doctor checks in Settings and on Home. */
+.doctor-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.doctor-check { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.doctor-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: var(--ok-bg, #e6f4ea); color: var(--ok, #1e7e34); }
+.doctor-check.warn .doctor-mark { background: #fff4d6; color: #8a5a00; }
+.doctor-check.fail .doctor-mark { background: #fde8e6; color: var(--bad, #c0392b); }
+.doctor-body { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.doctor-body small { display: block; }
+.doctor-fix { font-weight: 500; }
+.doctor-check .gs-action { min-height: 44px; }
+.notice.doctor-home { font-style: normal; color: inherit; margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 8%, transparent); }
+.notice.doctor-home.fail { border-color: var(--bad, #c0392b); background: color-mix(in srgb, var(--bad, #c0392b) 6%, transparent); }
+.doctor-home .row { margin-top: 4px; }
+.doctor-passed summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+@media (max-width: 600px) {
+  /* Commander on b1f1b950: at 390 every fix button sits under its text, not some beside it. */
+  .doctor-body { flex-basis: calc(100% - 32px); }
+  .doctor-check .gs-action { margin-left: 32px; }
+}
+.doctor-passed summary { list-style: none; color: var(--accent); gap: 6px; }
+.doctor-passed summary::-webkit-details-marker { display: none; }
+.doctor-passed summary::before { content: "▸"; display: inline-block; transition: transform .15s; }
+.doctor-passed[open] summary::before { transform: rotate(90deg); }

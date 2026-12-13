@@ -1,0 +1,117 @@
+// Item 4 (commander, Phase 1 onboarding): the `orcie doctor` checks in the web, in Settings and on Home while something is wrong,
+// each with its fix. The server runs the same checks as the CLI (GET /api/doctor, owner only); this only shows them.
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { SignedOutError, type Api, type DoctorCheck } from "./api";
+
+export const DOCTOR_TEXT = {
+  title: "Health check",
+  lead: "The same checks as `orcie doctor` on the computer running Orcie.",
+  allOk: (n: number) => `All ${n} checks passed.`,
+  okCount: (n: number) => `${n} other ${n === 1 ? "check" : "checks"} passed.`,
+  failed: "The health check didn't run. Try again.",
+  homeTitle: "Something needs fixing before your agents can work",
+  homeWarn: "Something on this Orcie needs a look",
+  restarted: "Restarting. Run the check again in a minute.",
+  restartFailed: "Restarting didn't work. Try again, or run `orcie doctor` on the computer running Orcie.",
+} as const;
+
+/** Text with `code` spans, as the CLI writes its fixes; React text nodes only. */
+export function withCode(text: string): ReactNode[] {
+  return text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part));
+}
+
+export function actionLabel(c: DoctorCheck): string | undefined {
+  if (c.action === "providers") return "Open AI providers";
+  if (c.action === "restart-agents" && c.agentIds && c.agentIds.length > 0) return c.agentIds.length === 1 ? "Restart the agent" : "Restart the agents";
+  return undefined;
+}
+
+type DoctorApi = Pick<Api, "doctor" | "restartAgent">;
+
+function useDoctor(api: DoctorApi, onSignedOut: () => void) {
+  const [checks, setChecks] = useState<DoctorCheck[] | undefined | null>(null); // null: loading; undefined: not served
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const run = useCallback(async () => {
+    setBusy(true); setError(false);
+    try { setChecks(typeof api.doctor === "function" ? await api.doctor() : undefined); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(true); setChecks((c) => c ?? []); } }
+    finally { setBusy(false); }
+  }, [api, onSignedOut]);
+  useEffect(() => { void run(); }, [run]);
+  return { checks, busy, error, run };
+}
+
+function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorCheck) => void; busy: boolean }) {
+  const label = actionLabel(c);
+  return (
+    <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
+      <span className="doctor-mark" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
+      <span className="doctor-body">
+        <b>{c.name}</b><span className="sr-only">{c.level === "ok" ? ": passed" : c.level === "warn" ? ": warning" : ": failed"}</span>
+        <small data-testid="doctor-detail">{withCode(c.detail)}</small>
+        {c.level !== "ok" && c.fix ? <small className="doctor-fix" data-testid="doctor-fix">Fix: {withCode(c.fix)}</small> : null}
+      </span>
+      {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} disabled={busy} onClick={() => onAction(c)}>{label}</button> : null}
+    </li>
+  );
+}
+
+function useActions(api: DoctorApi, run: () => Promise<void>, onOpenProviders: (() => void) | undefined, onSignedOut: () => void) {
+  const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  const [acting, setActing] = useState(false);
+  const act = useCallback((c: DoctorCheck) => {
+    setNote(undefined);
+    if (c.action === "providers") { onOpenProviders?.(); return; }
+    if (c.action !== "restart-agents" || !c.agentIds?.length) return;
+    setActing(true);
+    Promise.all(c.agentIds.map((id) => api.restartAgent(id)))
+      .then(() => { setNote({ ok: true, text: DOCTOR_TEXT.restarted }); })
+      .catch((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: DOCTOR_TEXT.restartFailed }); })
+      .finally(() => { setActing(false); void run(); });
+  }, [api, run, onOpenProviders, onSignedOut]);
+  return { note, acting, act };
+}
+
+/** Settings: every check, problems first, with Run again. Hidden while the server doesn't serve /api/doctor. */
+export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
+  const { checks, busy, error, run } = useDoctor(api, onSignedOut);
+  const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
+  if (checks === undefined) return null;
+  const problems = (checks ?? []).filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
+  const ok = (checks ?? []).filter((c) => c.level === "ok");
+  return (
+    <div className="doctor" data-testid="doctor-section" id="doctor-section">
+      <h2>{DOCTOR_TEXT.title}</h2>
+      <p className="admin-sub">{withCode(DOCTOR_TEXT.lead)}</p>
+      {checks === null ? <p data-testid="doctor-loading">Checking…</p> : <>
+        {error ? <p className="error" role="alert" data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
+        {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul> : null}
+        {!error && checks.length > 0 && (ok.length > 0 || problems.length === 0) ? <p className={problems.length ? "admin-sub" : "admin-ok"} data-testid="doctor-summary">{problems.length ? DOCTOR_TEXT.okCount(ok.length) : DOCTOR_TEXT.allOk(ok.length)}</p> : null}
+        {ok.length > 0 ? <details className="doctor-passed"><summary>Show passed checks</summary>
+          <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
+      </>}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
+      <div className="row"><button type="button" data-testid="doctor-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Run again"}</button></div>
+    </div>
+  );
+}
+
+/** Home (first run and after): only what's wrong, failures before warnings, with the same fixes. Nothing when all is well. */
+export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
+  const { checks, busy, run } = useDoctor(api, onSignedOut);
+  const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
+  const problems = (checks ?? []).filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
+  if (problems.length === 0 && !note) return null;
+  const failing = problems.some((c) => c.level === "fail");
+  return (
+    <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label="Health check">
+      {problems.length > 0 ? <>
+        <b data-testid="doctor-home-title">{failing ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn}</b>
+        <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
+      </> : null}
+      {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
+      <div className="row"><button type="button" data-testid="doctor-home-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Check again"}</button></div>
+    </div>
+  );
+}
