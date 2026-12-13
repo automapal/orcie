@@ -174,6 +174,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/safety/relaxed", access: "owner" },
   /** D105: the owner's "Your name in shared rooms": GET {name: string | null}; PUT {name} (blank clears it; 400 bad_name otherwise). */
   { method: "GET", pattern: "/api/settings/room-name", access: "owner" },
+  // Item 4, Doctor in the UI: the checks the server can make itself, each with its fix (the CLI's DoctorCheck plus id and action).
+  { method: "GET", pattern: "/api/doctor", access: "owner" },
   { method: "PUT", pattern: "/api/settings/room-name", access: "owner" },
   { method: "POST", pattern: "/api/pause", access: "owner" },
   { method: "POST", pattern: "/api/resume", access: "owner" },

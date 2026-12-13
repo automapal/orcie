@@ -452,6 +452,40 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   opts.containers?.useKnown?.((id) => store.agent(id) !== undefined || store.retiredAgents().some((a) => a.id === id));
   opts.containers?.useLimits((id) => { const a = store.agent(id); return a ? { cpus: a.cpus, memoryMb: a.memoryMb } : undefined; });
   const browserAvailable = opts.browserAvailable ?? BROWSER_AVAILABLE;
+  /**
+   * Item 4, Doctor in the UI: what the server itself can check, in the CLI's DoctorCheck shape plus a stable `id` and, where the
+   * web can do the fix, an `action` (open AI providers, restart these agents). Failures name agents by id for the button only;
+   * the text names them. Nothing here runs a command or reads a secret: provider state, the agents' last start, images, disk.
+   */
+  type DoctorLine = { id: string; name: string; level: "ok" | "warn" | "fail"; detail: string; fix?: string; action?: "providers" | "restart-agents"; agentIds?: string[] };
+  const doctorChecks = async (): Promise<DoctorLine[]> => {
+    const out: DoctorLine[] = [];
+    const signed = (await Promise.all(providers.ids().map(async (pid) => ((await providers.resolve(pid).catch(() => ({ ok: false }))).ok ? pid : undefined)))).filter((x): x is string => x !== undefined);
+    out.push(signed.length
+      ? { id: "providers", name: "AI providers", level: "ok", detail: `signed in: ${signed.join(", ")}` }
+      : { id: "providers", name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in under Settings → AI providers.", action: "providers" });
+    const agents = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+    const signedOut = agents.filter((a) => router.status(a.id) === "provider_signed_out");
+    if (signedOut.length) out.push({ id: "agents-signed-out", name: "Agents' AI providers", level: "warn", detail: `${signedOut.map((a) => a.name).join(", ")}: the AI provider is not signed in`, fix: "Sign in under Settings → AI providers.", action: "providers", agentIds: signedOut.map((a) => a.id) });
+    const down = agents.filter((a) => containerFailed.has(a.id));
+    out.push(down.length
+      ? { id: "agents-starting", name: "Agents", level: "fail", detail: `${down.map((a) => a.name).join(", ")}: the container didn't start`, fix: "Restart them. If that fails, run `orcie logs` on this computer for why.", action: "restart-agents", agentIds: down.map((a) => a.id) }
+      : { id: "agents-starting", name: "Agents", level: "ok", detail: `${agents.length} agent${agents.length === 1 ? "" : "s"}, none stuck` });
+    if (opts.containers?.canRun) {
+      const missing = [...new Set(agents.map((a) => a.providerId))].filter((pid) => !opts.containers!.canRun!(pid));
+      out.push(missing.length
+        ? { id: "images", name: "Agent images", level: "fail", detail: `no agent image for ${missing.join(", ")}`, fix: "Run `orcie setup` on this computer; it builds the images." }
+        : { id: "images", name: "Agent images", level: "ok", detail: "built for every provider in use" });
+    }
+    try {
+      const st = statfsSync(opts.dataDir);
+      const gb = (st.bavail * st.bsize) / 1024 ** 3;
+      out.push({ id: "disk", name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for Orcie's data`, ...(gb < 10 ? { fix: "Free some disk space; agents and their browsers write under Orcie's data folder." } : {}) });
+    } catch { /* no statfs here: say nothing */ }
+    return out;
+  };
+  /** Agents whose container failed its last start here (cleared by the next good start or a Restart); for GET /api/doctor. */
+  const containerFailed = new Set<string>();
   // While the browser is held (browser-flag.ts) no sidecar starts, whatever an agent's stored switch says.
   opts.containers?.useProvider((id) => store.agent(id)?.providerId);
   opts.containers?.useBrowser((id) => browserAvailable && store.agent(id)?.browser === true);
@@ -462,14 +496,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (!providers.ids().includes(opts.hrProviderId)) { store.close(); throw new Error(`refusing to start: the HR agent's provider "${opts.hrProviderId}" is not registered`); }
     const hr = store.ensureHr(opts.hrProviderId, opts.hrModel);
     if (opts.containers) {
-      const p = opts.containers.ensure(hr.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      const p = opts.containers.ensure(hr.id).then(() => { containerFailed.delete(hr.id); }, (e: unknown) => { containerFailed.add(hr.id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
       pending.add(p);
     }
   }
   if (opts.defaultAgent && !store.agents().some((a) => a.providerId === opts.defaultAgent!.providerId)) {
     const created = store.createAgent(opts.defaultAgent);
     if (opts.containers) {
-      const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      const p = opts.containers.ensure(created.id).then(() => { containerFailed.delete(created.id); }, (e: unknown) => { containerFailed.add(created.id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
       pending.add(p);
     }
   }
@@ -946,7 +980,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
-      const p = opts.containers.ensure(id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+      const p = opts.containers.ensure(id).then(() => { containerFailed.delete(id); }, (e: unknown) => { containerFailed.add(id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
       pending.add(p);
     },
   });
@@ -2820,6 +2854,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, done.request);
         }
         case "GET /api/pause": return send(res, 200, control.pauseState());
+        // Item 4, Doctor in the UI (doctorChecks above): owner only, like every route in this part of the switch.
+        case "GET /api/doctor": return send(res, 200, { checks: await doctorChecks() });
         // D102 relaxed mode (owner, 2026-12-09; off by default). On: the taint gate and the post-vault_get lockdown no longer
         // apply, every provider gets the vault, and linked Orcies' turns are relaxed too (owner's #102/#103, domain/relaxed.ts).
         // Turning it on needs two-step sign-in set up and passed, so a stolen cookie alone can't; turning it off needs only the
@@ -2974,7 +3010,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             audit.record({ kind: "agent.sudo", agentId: a.id, detail: `${a.sudo} -> ${on}` }, clock.now());
             if (opts.containers) {
               router.stop(a.id);
-              const p = opts.containers.ensure(a.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+              const p = opts.containers.ensure(a.id).then(() => { containerFailed.delete(a.id); }, (e: unknown) => { containerFailed.add(a.id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
               pending.add(p);
             }
             return send(res, 200, agentView(updated));
@@ -3263,7 +3299,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           const created = store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model: hireModel, ...(parsed.value.resources ? parsed.value.resources : {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}), ...(parsed.value.web !== undefined ? { web: parsed.value.web } : {}), ...(parsed.value.browser !== undefined && parsed.value.providerId !== EXTERNAL_PROVIDER ? { browser: parsed.value.browser } : {}) });
           // Start the container now so the first turn is quick; a failure is retried by the first turn.
           if (opts.containers) {
-            const p = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            const p = opts.containers.ensure(created.id).then(() => { containerFailed.delete(created.id); }, (e: unknown) => { containerFailed.add(created.id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
             pending.add(p);
           }
           return send(res, 201, agentView(created));
@@ -3299,7 +3335,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
           if (updated.browser !== before.browser && opts.containers) {
             router.stop(updated.id);
-            const p = sidecars.reset(updated.id).then(() => opts.containers!.ensure(updated.id)).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
+            const p = sidecars.reset(updated.id).then(() => opts.containers!.ensure(updated.id)).then(() => { containerFailed.delete(updated.id); }, (e: unknown) => { containerFailed.add(updated.id); console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(p));
             pending.add(p);
           }
           return send(res, 200, agentView(updated));
@@ -3442,7 +3478,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container to restart", code: "no_container" });
           router.stop(a.id); // running turns end and the queue is cleared first
           if (opts.containers) {
-            try { await opts.containers.recreate(a.id); } catch { return send(res, 503, { error: "the agent's container could not be restarted" }); }
+            try { await opts.containers.recreate(a.id); containerFailed.delete(a.id); } catch { containerFailed.add(a.id); return send(res, 503, { error: "the agent's container could not be restarted" }); }
           }
           audit.record({ kind: "agent.restarted", agentId: a.id, detail: "" }, clock.now());
           return send(res, 200, { restarted: true });
