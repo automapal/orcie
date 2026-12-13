@@ -791,7 +791,7 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider signin openrouter [--key] | provider remove claude|openai|gemini|openrouter");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider signin openrouter | provider remove claude|openai|gemini|openrouter");
   return 1;
 }
 
