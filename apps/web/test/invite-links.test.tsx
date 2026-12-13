@@ -3,7 +3,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { InviteLinks, LINK_TEXT, linkState, roomsWord, usesLine } from "../src/InviteLinks";
 import { JoinPage, joinTokenOf } from "../src/SignedOut";
-import { ApiError, isJoinUrl, parseInviteLinks, type Api, type InviteLinkRow } from "../src/api";
+import { Api as ApiClient, ApiError, isJoinUrl, parseInviteLinks, type Api, type InviteLinkRow } from "../src/api";
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
 const URL_OK = `https://orcie.example/join/${TOKEN}`;
@@ -40,6 +40,29 @@ describe("invite links: parsing (D113)", () => {
     expect(usesLine(ROW)).toBe("Single-use");
     expect([0, 1, 3].map(roomsWord)).toEqual(["no rooms yet", "1 room", "3 rooms"]);
     expect(usesLine({ uses: 10, used: 3 })).toBe("3 of 10 used");
+  });
+});
+
+describe("invite links: the create answer (QA on 14c10984)", () => {
+  const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" };
+  const client = async (body: unknown) => {
+    const c = new ApiClient({ fetch: (async (u: string) => new Response(JSON.stringify(String(u).endsWith("/api/session") ? session : body), { status: String(u).endsWith("/api/session") ? 200 : 201, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch });
+    await c.session();
+    return c;
+  };
+  it("a create answer whose url isn't a join link is refused, so nothing odd is ever offered to copy", async () => {
+    for (const url of [`javascript:alert(1)//join/${TOKEN}`, `https://x/join/${TOKEN}?next=//evil`, "https://x/settings", undefined]) {
+      await expect((await client({ ...ROW, url })).createInviteLink({ uses: 1, days: 7 }), String(url)).rejects.toMatchObject({ code: "bad_answer" });
+    }
+    await expect((await client({ ...ROW, url: URL_OK })).createInviteLink({ uses: 1, days: 7 })).resolves.toMatchObject({ id: "l1", url: URL_OK });
+  });
+  it("a refused answer shows an error and no link", async () => {
+    const api = fake({ createInviteLink: vi.fn().mockRejectedValue(new ApiError(500, "bad_answer")) });
+    render(<InviteLinks api={api} rooms={rooms} onSignedOut={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId("link-new"));
+    fireEvent.click(screen.getByTestId("link-create"));
+    expect(await screen.findByTestId("link-error")).toBeTruthy();
+    expect(screen.queryByTestId("link-url")).toBeNull();
   });
 });
 
@@ -88,6 +111,20 @@ describe("invite links in People (D113)", () => {
     fireEvent.click(screen.getByTestId("link-create"));
     await waitFor(() => expect(api.createInviteLink).toHaveBeenCalledWith({ uses: 10, days: 30, letInWithoutAsking: true, role: "member", canSend: true, rooms: [] }));
     expect((await screen.findByTestId("link-made-meta")).textContent).toContain(LINK_TEXT.autoNote);
+  });
+  it("single-use never sends letInWithoutAsking, even after ticking it for several and switching back", async () => {
+    const api = fake();
+    render(<InviteLinks api={api} rooms={rooms} onSignedOut={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId("link-new"));
+    fireEvent.click(screen.getByTestId("link-several"));
+    fireEvent.click(screen.getByTestId("link-auto"));
+    fireEvent.click(screen.getByTestId("link-single"));
+    expect(screen.queryByTestId("link-auto")).toBeNull();
+    fireEvent.click(screen.getByTestId("link-create"));
+    await waitFor(() => expect(api.createInviteLink).toHaveBeenCalled());
+    const body = (api.createInviteLink as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+    expect(body["uses"]).toBe(1);
+    expect(body).not.toHaveProperty("letInWithoutAsking");
   });
   it("lists links with their state; only an active one can be revoked, after a confirm", async () => {
     const api = fake({ inviteLinks: vi.fn().mockResolvedValue([{ ...ROW, state: "active" }, { ...ROW, id: "l2", uses: 10, used: 10, state: "used_up" }, { ...ROW, id: "l3", state: "revoked" }, { ...ROW, id: "l4", state: "expired" }]) });
