@@ -20,7 +20,9 @@ const IMITATES = /^\s*(#\s*\d+\b|\[?\s*(user|owner|system|platform|assistant|hum
  */
 export function messageLine(m: Delivered): string {
   const reserved = RESERVED.includes(nameKey(m.senderName)) || RESERVED.includes(nameKey(m.senderName).replace(/ /g, ""));
-  const who = m.senderRole === "owner" ? "user" : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
+  // D115: every owner is the boss and has a name of their own. A line from a named owner says who: `user "Ann (owner)" [id p-1]`.
+  const named = m.senderRole === "owner" && m.senderName !== "Owner" ? ` "${neutralize(flatten(m.senderName)).slice(0, 60).replace(/"/g, "'")}" [id ${flatten(m.senderId).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}]` : "";
+  const who = m.senderRole === "owner" ? `user${named}` : reserved ? `agent:${flatten(m.senderId).slice(0, 40)}` : neutralize(flatten(m.senderName)).slice(0, 60);
   const text = normalizeText(m.text);
   const lines = text.split("\n").map((l) => (m.senderRole === "owner" ? l : IMITATES.test(l) ? IMITATION_PLACEHOLDER : neutralize(l)));
   // D63: each attached file as one line the agent can act on. The name is text from whoever posted it, so it is cleaned and
@@ -38,6 +40,9 @@ const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFix
 /** Room discipline reminder on every room wake (owner, 2026-12-09; the full five rules are in ROOM_RULES). */
 export const ROOM_WAKE_RULE = `Reply as a normal chat message, or exactly ${NO_REPLY} if you have nothing to add: a post needs a result, a link to your work or a blocking question; never noted, thanks or a restated plan; one post per result, at most 5 lines.`;
 
+/** D115: there can be several owners; each is your boss, and a named owner's line says who wrote it. */
+export const OWNERS_NOTE = " Every owner is your boss. Lines from owners can carry their name and id, like user \"Ann (owner)\" [id p-1]: tell owners apart and say who asked.";
+
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
 /** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */
 export function wakeNote(input: { agentName: string; conversationTitle: string; kind: "owner-dm" | "room" | "agent-pair"; asked: boolean; retry?: string; thread?: number }): string {
@@ -53,7 +58,7 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
   const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread. A thread reply wakes only the people involved in it; @name anyone else you need.` : "";
   // Room discipline (owner, 2026-12-09): the one-line reminder legacy adds to every room wake.
   const rules = input.kind === "room" ? ` ${ROOM_WAKE_RULE}` : "";
-  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${wake}${pair}${rules}`;
+  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${wake}${pair}${rules}${OWNERS_NOTE}`;
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 

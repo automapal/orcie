@@ -30,7 +30,8 @@ export interface PeopleStore {
   /** Approving also records `approvedAt` and clears `requested_at`, so a person approved through the public flow is never swept as a request. */
   setState(id: string, state: PersonState, at: Date): void;
   /** Binds (or with null, removes) the Google account of a person. */
-  setSub(id: string, sub: string | null, email?: string): void;
+  /** `name` (D115) replaces the placeholder name "Owner" only: every owner has a name of their own. */
+  setSub(id: string, sub: string | null, email?: string, name?: string): void;
   seen(id: string, at: Date): void;
   grants(id: string): Grants;
   /** Replaces the member's grants, can-send and role (member or viewer) in one transaction. Never touches the owner record. */
@@ -113,8 +114,9 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND id<>?").run(at.toISOString(), workspaceId, id, OWNER_ID);
       else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND id<>?").run(state, workspaceId, id, OWNER_ID); // D115: a co-owner can be disabled; the first owner never
     },
-    setSub(id, sub, email) {
+    setSub(id, sub, email, name) {
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
+      if (name !== undefined && name.trim()) q("UPDATE people SET display_name=? WHERE workspace_id=? AND id=? AND lower(display_name)='owner'").run(name.trim().slice(0, 60), workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
     },
     takePost(id, at, limits) {

@@ -227,7 +227,12 @@ describe("D115 per-owner direct messages", () => {
     let msgs: any[] = [];
     for (let i = 0; i < 100 && msgs.filter((m) => m.senderRole === "agent").length === 0; i++) { await new Promise((r) => setTimeout(r, 50)); msgs = ((await (await local(e.passed, "GET", `/api/conversations/${coDm}/messages`)).json()) as any).messages; }
     expect(msgs.some((m) => m.senderRole === "agent")).toBe(true);
-    expect(msgs.find((m) => m.text === "hello from the co-owner")?.senderName).toMatch(/^Owner \(/); // a co-owner's lines say who wrote them
+    expect(msgs.find((m) => m.text === "hello from the co-owner")?.senderName).toMatch(/ \(owner\)$/); // a co-owner's lines say who wrote them
+    const coPost = msgs.find((m) => m.text === "hello from the co-owner");
+    expect(coPost.senderId).not.toBe("owner"); // D115: a co-owner's post carries their own id, so no check meant for the first owner trusts it
+    expect(coPost.senderId).toBe(c.id);
+    expect(JSON.stringify(coPost)).not.toContain("ivy@example.com"); // and never their email
+    expect(coPost.senderName).toMatch(/^ivy \(owner\)$/);
     const firstMsgs = ((await (await local(w.owner, "GET", `/api/conversations/${ownDm}/messages`)).json()) as any).messages as any[];
     expect(JSON.stringify(firstMsgs)).not.toContain("hello from the co-owner");
     const found = ((await (await local(w.owner, "GET", "/api/search?q=hello%20from%20the%20co-owner")).json()) as any).results as any[];
@@ -253,5 +258,24 @@ describe("D115 the router writes owner notices to every owner", () => {
     const sys = async (who: Who, cid: string) => (((await (await local(who, "GET", `/api/conversations/${cid}/messages`)).json()) as any).messages as any[]).filter((m) => m.senderRole === "system" && /daily token limit/.test(m.text));
     expect(await sys(w.owner, "dm-echo")).toHaveLength(1);
     expect(await sys(e.passed, coDm)).toHaveLength(1);
+  });
+});
+
+describe("D115 owner names", () => {
+  const postedName = async (w: W, who: Who, text: string) => {
+    const dm = (((await (await local(who, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.kind === "owner-dm");
+    expect((await local(who, "POST", `/api/conversations/${dm.id}/messages`, { text, clientMessageId: `n-${text.replace(/ /g, "-")}` })).status).toBe(201);
+    const msgs = ((await (await local(who, "GET", `/api/conversations/${dm.id}/messages`)).json()) as any).messages as any[];
+    return msgs.find((m) => m.text === text);
+  };
+  it("two owners with the same name are told apart, and a reserved name is not taken", async () => {
+    const w = await world();
+    const a = await coOwner(w, "sam@one.example.com"), b = await coOwner(w, "sam@two.example.com");
+    const ma = await postedName(w, (await enrol(a.held)).passed, "from a"), mb = await postedName(w, (await enrol(b.held)).passed, "from b");
+    expect([ma.senderName, mb.senderName].sort()).toEqual(["sam #2 (owner)", "sam (owner)"]); // which is "#2" follows who joined first
+    expect(ma.senderId).not.toBe(mb.senderId);
+    const r = await coOwner(w, "user@three.example.com");
+    const mr = await postedName(w, (await enrol(r.held)).passed, "from r");
+    expect(mr.senderName).not.toMatch(/^user \(owner\)$/); // "user" would pass for the platform's own speaker tag
   });
 });
