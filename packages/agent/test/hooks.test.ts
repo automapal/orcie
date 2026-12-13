@@ -189,4 +189,40 @@ describe("D39 hook endpoints on the agent service", () => {
     expect(await run({ web: true, browser: true, relaxed: true }, tools)).toEqual([true, true, true, true, false, false, false, false]);
     expect(await run({ web: false, browser: true, relaxed: true }, tools)).toEqual([true, true, false, false, false, false, false, false]);
   });
+  it("D112: a limited turn (OpenRouter on Claude's runner) is offered and allowed no vault and no browser tools unless relaxed (mutation: drop `limited` from the /turn body, the args or the rule)", async () => {
+    const vault = ["mcp__orcie__vault_list", "mcp__orcie__vault_get"], browser = ["mcp__browser__browser_navigate", "mcp__orcie__request_browser_help"];
+    const offered = (i: Parameters<typeof claudeArgs>[0]) => { const a = claudeArgs(i); return a[a.indexOf("--allowedTools") + 1]!.split(","); };
+    const base = { prompt: "p", model: "openai/gpt-5", web: true, browser: true, tools: { url: "http://127.0.0.1:1/tool", token: "t" } };
+    // What the model is offered:
+    for (const t of [...vault, ...browser]) expect(offered({ ...base, limited: true })).not.toContain(t);
+    expect(offered({ ...base, limited: true })).toContain("mcp__orcie__remember");
+    expect(offered({ ...base })).toEqual(expect.arrayContaining([...vault, ...browser])); // an ordinary Claude turn still has them
+    expect(offered({ ...base, limited: true, relaxed: true })).toEqual(expect.arrayContaining([...vault, ...browser]));
+    const a = claudeArgs({ ...base, limited: true });
+    expect(a[a.indexOf("--disallowedTools") + 1]).toContain("mcp__orcie__vault_get");
+    expect(JSON.parse(a[a.indexOf("--mcp-config") + 1]!).mcpServers.browser).toBeUndefined();
+    expect(JSON.parse(claudeArgs({ ...base, limited: true, relaxed: true })[claudeArgs({ ...base, limited: true, relaxed: true }).indexOf("--mcp-config") + 1]!).mcpServers.browser).toBeDefined();
+    // The hook's rule, through the service:
+    const run = async (body: Record<string, unknown>, tools: string[]) => {
+      const h = holdingRunner();
+      const url = await start(h.runner, toolAllowed);
+      const t = turn(url, { prompt: "x", model: "openai/gpt-5", ...body });
+      await h.ready;
+      const tok = h.hook().token;
+      const out: boolean[] = [];
+      for (const tool of tools) out.push(((await (await hookCall(url, "/decide", tok, { tool, input: {} })).json()) as { allow: boolean }).allow);
+      h.release(); await (await t).text();
+      return out;
+    };
+    const tools = [...vault, ...browser, "mcp__orcie__remember"];
+    expect(await run({ web: true, browser: true, limited: true }, tools)).toEqual([false, false, false, false, true]);
+    expect(await run({ web: true, browser: true, limited: true, relaxed: true }, tools)).toEqual([true, true, true, true, true]);
+    expect(await run({ web: true, browser: true }, tools)).toEqual([true, true, true, true, true]);
+  });
+  it("D112: a limited turn's CLI treats every model family as the hired model, and an ordinary turn's environment has none of that", () => {
+    const m = { root: "http://127.0.0.1:1/model", key: "k" };
+    const env = claudeEnv({ PATH: "/bin" }, undefined, m, "openai/gpt-5");
+    expect([env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], env["ANTHROPIC_DEFAULT_SONNET_MODEL"], env["ANTHROPIC_DEFAULT_OPUS_MODEL"], env["ANTHROPIC_SMALL_FAST_MODEL"]]).toEqual(Array(4).fill("openai/gpt-5"));
+    expect(Object.keys(claudeEnv({ PATH: "/bin" }, undefined, m)).filter((k) => /MODEL/.test(k))).toEqual([]);
+  });
 });

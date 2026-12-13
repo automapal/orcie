@@ -119,7 +119,7 @@ export function betaRefusal(header: unknown): string | undefined {
  * Checks a messages or count_tokens body: JSON, only known keys, plain tools (web search only in a turn with web on, as
  * /decide treats WebSearch), the locked model, and a bounded max_tokens. Returns why not, or undefined.
  */
-export function bodyRefusal(hired: string, raw: ArrayBuffer, web = false): string | undefined {
+export function bodyRefusal(hired: string, raw: ArrayBuffer, web = false, modelOk: (hired: string, requested: unknown) => boolean = allowedClaudeModel): string | undefined {
   let b: unknown;
   try { b = JSON.parse(Buffer.from(raw).toString("utf8")); } catch { return "the request body is not JSON"; }
   if (typeof b !== "object" || b === null) return "the request body is not a JSON object";
@@ -146,7 +146,7 @@ export function bodyRefusal(hired: string, raw: ArrayBuffer, web = false): strin
   }
   const sys = contentRefusal(o["system"]);
   if (sys) return sys;
-  if (!allowedClaudeModel(hired, o["model"])) return `model ${String(o["model"]).slice(0, 60)} is not this agent's model`;
+  if (!modelOk(hired, o["model"])) return `model ${String(o["model"]).slice(0, 60)} is not this agent's model`;
   if (o["max_tokens"] !== undefined && !(typeof o["max_tokens"] === "number" && Number.isInteger(o["max_tokens"]) && o["max_tokens"] > 0 && o["max_tokens"] <= MAX_OUTPUT_TOKENS)) return `max_tokens must be 1 to ${MAX_OUTPUT_TOKENS}`;
   return undefined;
 }
@@ -209,6 +209,32 @@ export function anthropicRules(base = ANTHROPIC_API): ModelRules {
     headerRefusal: (h) => betaRefusal(h?.["anthropic-beta"]),
     bodyRefusal: (hired, raw, web) => bodyRefusal(hired, raw, web),
     upstream: (path, client, credential) => ({ url: `${base}${path}`, headers: upstreamHeaders(client, credential) }),
+  };
+}
+
+/** D112: OpenRouter's Anthropic-compatible API. */
+export const OPENROUTER_API = "https://openrouter.ai/api";
+/** The key's shape (OpenRouter's own prefix); nothing else is stored or sent as a bearer. */
+export const OPENROUTER_KEY = /^sk-or-v1-[A-Za-z0-9_-]{20,200}$/;
+/**
+ * D112: the rules for an OpenRouter agent, which runs Claude Code. The container's CLI speaks Anthropic's wire format to the
+ * tunnel's `anthropic` segment (the CLI's own), so `provider` is that segment; what differs is where the call goes and with what:
+ * only POST /v1/messages, on OpenRouter's host, with the owner's key as the bearer, and no model but the hired one (its id is
+ * OpenRouter's, e.g. openai/gpt-5; the CLI is told every family means that model). The key never leaves the server.
+ */
+export function openrouterRules(base = OPENROUTER_API): ModelRules {
+  return {
+    provider: "anthropic",
+    allowed: (method, path) => method === "POST" && /^\/v1\/messages(\?beta=true)?$/.test(path),
+    headerRefusal: (h) => betaRefusal(h?.["anthropic-beta"]),
+    bodyRefusal: (hired, raw, web) => bodyRefusal(hired, raw, web, (h, r) => typeof r === "string" && r === h),
+    upstream: (path, client, credential) => {
+      if (!OPENROUTER_KEY.test(credential)) return { refused: "the OpenRouter key is not usable; sign in again" };
+      const c = (typeof client === "object" && client !== null ? client : {}) as Record<string, unknown>;
+      const headers: Record<string, string> = { authorization: `Bearer ${credential}` };
+      for (const h of ["content-type", "accept", "anthropic-version"]) { const v = c[h]; if (typeof v === "string" && v.length <= 200 && !/[\r\n\0]/.test(v)) headers[h] = v; }
+      return { url: `${base}${path}`, headers };
+    },
   };
 }
 

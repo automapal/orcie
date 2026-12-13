@@ -129,6 +129,8 @@ export interface ProviderKeys {
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
   check?(raw: string): string | undefined;
+  /** What to tell the owner when `check` refuses (default: Claude's token hint). */
+  hint?: string;
 }
 
 export interface ServerOptions {
@@ -2717,7 +2719,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             const token = keys.check?.((v as { token: string }).token);
             if (!token) {
               audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now());
-              return send(res, 400, { error: CLAUDE_TOKEN_HINT, code: "token_invalid" });
+              return send(res, 400, { error: keys.hint ?? CLAUDE_TOKEN_HINT, code: "token_invalid" });
             }
             keys.paste!(token);
             audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
