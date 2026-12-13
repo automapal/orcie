@@ -29,7 +29,7 @@ describe("invite routes (D78 part (c))", () => {
     const made = await call("POST", "/api/invites", { email: "Ann@Example.com" });
     expect(made.status).toBe(201);
     const inv = (await made.json()) as any;
-    expect(Object.keys(inv).sort()).toEqual(["createdAt", "email", "expiresAt", "id", "status"]);
+    expect(Object.keys(inv).sort()).toEqual(["createdAt", "email", "expiresAt", "id", "joinUrl", "status"]);
     expect(inv.email).toBe("ann@example.com");
     expect(Date.parse(inv.expiresAt) - Date.parse(inv.createdAt)).toBe(14 * 86_400_000);
     const list = (await (await call("GET", "/api/invites")).json()) as any;

@@ -30,6 +30,8 @@ export interface WebSessionStore {
   byPublicId(publicId: string): WebSessionRow | undefined;
   /** Ends every sign-in of a person; returns their key hashes, so live streams can be cut. */
   deletePerson(personId: string): string[];
+  /** D109: end a person's other sign-ins (keeps the one making the change); returns the ended keys. */
+  deletePersonExcept(personId: string, keep: string): string[];
   /** Ends every sign-in (C1: the instance's name changed); returns their key hashes, so live streams can be cut. */
   deleteAll(): string[];
   /** Disconnect: ends every sign-in made through a public address (a non-empty Host); local ones stay. Returns their key hashes. */
@@ -101,6 +103,11 @@ export function openSqliteWebSessions(dataDir: string, workspaceId: string): Web
     deletePerson(personId) {
       const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=?").all(workspaceId, personId) as Array<{ key_hash: string }>).map((r) => r.key_hash);
       q("DELETE FROM web_sessions WHERE workspace_id=? AND person_id=?").run(workspaceId, personId);
+      return keys;
+    },
+    deletePersonExcept(personId, keep) {
+      const keys = (q("SELECT key_hash FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>?").all(workspaceId, personId, keep) as Array<{ key_hash: string }>).map((r) => r.key_hash);
+      q("DELETE FROM web_sessions WHERE workspace_id=? AND person_id=? AND key_hash<>?").run(workspaceId, personId, keep);
       return keys;
     },
     deleteAll() {
