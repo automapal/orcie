@@ -1479,3 +1479,12 @@ select:disabled { opacity: .55; cursor: default; }
 .notice.doctor-home.fail { border-color: var(--bad, #c0392b); background: color-mix(in srgb, var(--bad, #c0392b) 6%, transparent); }
 .doctor-home .row { margin-top: 4px; }
 .doctor-passed summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+@media (max-width: 600px) {
+  /* Commander on b1f1b950: at 390 every fix button sits under its text, not some beside it. */
+  .doctor-body { flex-basis: calc(100% - 32px); }
+  .doctor-check .gs-action { margin-left: 32px; }
+}
+.doctor-passed summary { list-style: none; color: var(--accent); gap: 6px; }
+.doctor-passed summary::-webkit-details-marker { display: none; }
+.doctor-passed summary::before { content: "▸"; display: inline-block; transition: transform .15s; }
+.doctor-passed[open] summary::before { transform: rotate(90deg); }

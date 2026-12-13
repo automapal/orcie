@@ -33,6 +33,16 @@ for (const w of [390, 1280]) {
     const sec = page.getByTestId("doctor-section");
     await expect(sec.getByTestId("doctor-problems").getByTestId("doctor-check")).toHaveCount(2);
     await expect(sec.getByTestId("doctor-summary")).toHaveText("2 other checks passed.");
+    if (w === 390) {
+      // Every fix button sits under its text on a phone (commander's nit on b1f1b950).
+      for (const row of await sec.getByTestId("doctor-problems").getByTestId("doctor-check").all()) {
+        const b = row.getByTestId("doctor-action"); if (!(await b.count())) continue;
+        const [tb, bb] = [await row.getByTestId("doctor-detail").boundingBox(), await b.boundingBox()];
+        expect(bb!.y).toBeGreaterThan(tb!.y);
+      }
+    }
+    await sec.getByText("Show passed checks").click();
+    await expect(sec.getByTestId("doctor-passed").getByTestId("doctor-check")).toHaveCount(2);
     await sec.scrollIntoViewIfNeeded();
     await sec.screenshot({ path: test.info().outputPath(`doctor-settings-${w}.png`) });
     fixed = true; const before = calls;
