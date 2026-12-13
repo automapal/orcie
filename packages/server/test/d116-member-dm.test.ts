@@ -160,7 +160,7 @@ describe("D116 members DM the agents the owner shares", () => {
   it("owners see whose chat a member DM is, by cleaned name and nothing else; a member's own view has no member field", async () => {
     const w = await world();
     const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
-    expect(await dmsOf(a.who)).toHaveLength(1); // the DM is made when the member first lists their chats
+    // The DM exists as soon as the grant does: the owners see it before the member has loaded anything.
     const seen = (((await (await local(w.owner, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.kind === "member-dm");
     expect(seen.member).toEqual({ name: "kim" });
     expect(JSON.stringify(seen)).not.toContain("example.com");

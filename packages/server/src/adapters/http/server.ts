@@ -1556,7 +1556,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const before = new Set(people.grants(personId).agents);
     const ok = people.setAccess(personId, a);
     if (ok) {
-      for (const g of a.agents) if (!before.has(g)) audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now());
+      for (const g of a.agents) if (!before.has(g)) { if (grantableAgent(g)) store.ensureMemberDm(g, personId); audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now()); } // the DM exists as soon as the grant does
       for (const g of before) if (!a.agents.includes(g)) audit.record({ kind: "member_dm.revoked", detail: `${personId}: ${g}` }, clock.now());
     }
     return ok;
