@@ -990,10 +990,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   function signInClaude() { setClaudeOpen(true); openPage("settings"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
-  const showClaudeBanner = isOwner && claudeSignedIn === false && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
+  const otherProviderIn = providerList.some((p) => p.id !== "claude" && p.signedIn);
+  const agentsOnClaude = allAgents.some((a) => a.kind !== "external" && (a.providerId ?? "claude") === "claude");
+  const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>Claude isn't signed in, so your agents can't answer.</span>
+      <span>{otherProviderIn ? "Claude isn't signed in, so your agents on Claude can't answer." : "Claude isn't signed in, so your agents can't answer."}</span>
       <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
     </p>
   );

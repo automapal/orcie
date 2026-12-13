@@ -13,6 +13,13 @@ export function firstChatStage(messages: readonly Msg[]): FirstChatStage {
   return messages.some((m) => m.senderRole === "agent" && m.seq > firstOwner) ? "answered" : "sent";
 }
 
+const READ_LIMIT = 100;
+/** The stage from the latest `limit` messages: a full page with no owner line means the chat is long past its first answer. */
+export function stageOfLatest(messages: readonly Msg[], limit: number): FirstChatStage {
+  const st = firstChatStage(messages);
+  return st === "none" && messages.length >= limit ? "answered" : st;
+}
+
 /** Reads the DM's top-level messages whenever its last message changes, until it's answered; then stops asking. */
 export function useFirstChatStage(api: Pick<Api, "messages">, dm: { id: string; lastSeq: number } | undefined): FirstChatStage | undefined {
   const [got, setGot] = useState<{ id: string; seq: number; stage: FirstChatStage } | undefined>(undefined);
@@ -23,7 +30,8 @@ export function useFirstChatStage(api: Pick<Api, "messages">, dm: { id: string; 
     if (!id || settled) return;
     if (seq === 0) { setGot({ id, seq, stage: "none" }); return; }
     let live = true;
-    api.messages(id, { topOnly: true, limit: 100 }).then((ms) => { if (live) setGot({ id, seq, stage: firstChatStage(ms) }); }, () => undefined);
+    // QA: only the latest 100 are read; a DM that long with no owner line among them was answered long ago.
+    api.messages(id, { topOnly: true, limit: READ_LIMIT }).then((ms) => { if (live) setGot({ id, seq, stage: stageOfLatest(ms, READ_LIMIT) }); }, () => undefined);
     return () => { live = false; };
   }, [api, id, seq, settled]);
   if (!id) return undefined;

@@ -81,4 +81,11 @@ describe("item 5: the first chat's stage", async () => {
     expect(firstChatStage([{ seq: 2, senderRole: "owner" }, { seq: 3, senderRole: "system" }])).toBe("sent");
     expect(firstChatStage([{ seq: 2, senderRole: "owner" }, { seq: 3, senderRole: "agent" }])).toBe("answered");
   });
+  it("QA: a full page of the latest messages with no owner line counts as answered", async () => {
+    const { stageOfLatest } = await import("../src/firstChat");
+    const agentOnly = (n: number) => Array.from({ length: n }, (_, i) => ({ seq: 200 + i, senderRole: "agent" }));
+    expect(stageOfLatest(agentOnly(100), 100)).toBe("answered");
+    expect(stageOfLatest(agentOnly(3), 100)).toBe("none");
+    expect(stageOfLatest([{ seq: 1, senderRole: "owner" }], 100)).toBe("sent");
+  });
 });
