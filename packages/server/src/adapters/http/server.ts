@@ -1689,11 +1689,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // People who are not the owner (spec 04 sections 1 and 3, L2.2). Pending: only their session, sign-out and the public
       // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
       // conversation list; every other route looks like it does not exist.
-      // D109: a password member's session off the Mac's loopback is held until the second factor passes (slice 2 adds enrolment).
-      if (session && pub && session.person.role !== "owner" && !session.passed && passwords.has(session.person.id)
-        && !(hit && (hit.policy.pattern === "/api/session" || hit.policy.pattern === "/api/session/logout" || hit.policy.access === "public"))) {
-        req.resume(); return send(res, 403, { error: "second_factor_required", code: "second_factor_required" });
-      }
+      // D109 (owner, option B): a member who signs in with only a password needs no second factor, on any address; their sessions are passed.
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
         const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
@@ -1993,9 +1989,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // A queued joiner gets a pending session, as a Google joiner does (D109); it opens nothing until the owner lets them in.
           // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
           // the gate below keeps every password session from the member routes.
-          if (isPub(req) && admitted) return send(res, 201, { state: "approved", signedIn: false, reason: "second_factor_unavailable" });
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !isPub(req), person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
           return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true });
@@ -2018,7 +2013,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
           passwords.clearFailures(email);
-          if (isPub(req)) return send(res, 403, { error: "second_factor_unavailable", code: "second_factor_unavailable" });
           const sid = randomBytes(32).toString("base64url");
           const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
