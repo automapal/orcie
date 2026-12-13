@@ -43,6 +43,27 @@ describe("D115 an agent in two owners' DMs", () => {
     expect(await asCo("read_room", { conversationId: room.id })).toContain("roadmap");
   });
 
+  it("a room or agent-pair turn reaches no owner's DM once a co-owner exists, and everything it does read is still shared rooms", async () => {
+    const { ada, room, coDm } = setup();
+    say(ada.dmId, "first owner private budget figure"); say(coDm, "co-owner private hiring plan"); say(room.id, "room note about the roadmap");
+    const tools = createToolHandlers(mem, clock, () => true);
+    const inRoom = tools({ agentId: ada.id, conversationId: room.id, tainted: false });
+    await expect(inRoom("read_room", { conversationId: ada.dmId })).rejects.toThrow("not a conversation you are part of");
+    await expect(inRoom("read_room", { conversationId: coDm })).rejects.toThrow("not a conversation you are part of");
+    expect(await inRoom("recall", { query: "budget figure hiring plan" })).toBe("nothing found");
+    expect(await inRoom("read_room", { conversationId: room.id })).toContain("roadmap");
+    expect(await inRoom("send_message", { to: "owner", text: "heads up" })).toBe("sent"); // writing to the owner still works from a room turn
+  });
+
+  it("with no co-owner, a room turn reads the owner's DM as D93 says", async () => {
+    const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const room = store.createRoom({ title: "Team", agentIds: [ada.id] });
+    if (room === "no-agent") throw new Error("room");
+    say(ada.dmId, "owner note about the budget");
+    const inRoom = createToolHandlers(mem, clock)({ agentId: ada.id, conversationId: room.id, tainted: false });
+    expect(await inRoom("read_room", { conversationId: ada.dmId })).toContain("budget");
+  });
+
   it("send_message to 'owner' stays in the DM of the turn; the other owner's DM cannot be named", async () => {
     const { ada, coDm, sent, asFirst, asCo } = setup();
     await asCo("send_message", { to: "owner", text: "for the co-owner" });

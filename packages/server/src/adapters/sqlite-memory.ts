@@ -39,7 +39,11 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     const dm = dmOf(agentId, turn);
     if (!dm) return [];
     const rooms = q("SELECT room_id FROM room_members WHERE workspace_id=? AND agent_id=?").all(workspaceId, agentId) as Array<{ room_id: string }>;
-    return [dm, ...rooms.map((r) => r.room_id)];
+    // D115: with a co-owner in the house, a turn that is not in an owner's own DM (a room, an agent pair) reaches no owner's DM,
+    // or either owner could ask the agent in a room what the other said. Without co-owners D93's rule stands unchanged.
+    const inOwnerDm = turn === undefined || turn === dm;
+    const coOwners = q("SELECT 1 AS x FROM conversations WHERE workspace_id=? AND dm_agent=? AND owner_person IS NOT NULL LIMIT 1").get(workspaceId, agentId) !== undefined;
+    return inOwnerDm || !coOwners ? [dm, ...rooms.map((r) => r.room_id)] : rooms.map((r) => r.room_id);
   };
   // Top-level and thread messages alike. System notices are never journaled (spec 03.2). D93: tainted messages are journaled too; the router taints a turn that pulls one in from a conversation where it isn't reviewed.
   const SELECT = `SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at FROM messages m

@@ -142,7 +142,8 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         }
         // D91: a turn holding another Orcie's unreviewed text may answer where it is and tell its own owner, but carries nothing to a
         // third conversation (QA's peer test). Checked after the membership check, so "not yours" still gets the same answer.
-        const known = typeof id === "string" && isValidId(id) && memory.conversationIds(ctx.agentId, ctx.conversationId).includes(id);
+        const toOwner = a["to"] !== undefined && text(a["to"], "to", 80).trim().toLowerCase() === "owner"; // the owner DM to write to is always allowed, even where it cannot be read (D115)
+        const known = typeof id === "string" && isValidId(id) && (toOwner || memory.conversationIds(ctx.agentId, ctx.conversationId).includes(id));
         if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
         const ok = send !== undefined && known && send(ctx.agentId, id as string, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
