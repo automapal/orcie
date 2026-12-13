@@ -104,7 +104,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   function track(value: string, caret: number) { setMention(mentionQuery(value, caret)); setPick(0); }
   function choose(o: Mentionable) {
     if (!mention) return;
-    const next = insertMention(text, mention, o.name);
+    const next = insertMention(text, mention, o.insert ?? o.name);
     caretTo.current = next.caret;
     setText(next.text);
     setMention(undefined);

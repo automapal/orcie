@@ -15,6 +15,8 @@ export interface MessagePaneProps {
   messages: readonly MessageView[];
   isOwner: boolean;
   pending?: readonly Pending[];
+  /** D111: the label to show beside one of our own agents' posts (only in a room with a name clash). */
+  ownOrg?: ((m: MessageView) => string | undefined) | undefined;
   /** A message number from the address: scrolled to and marked on open. */
   highlightSeq?: number | undefined;
   /** Seq of the first unread message when the conversation was opened; the "New" line goes before it. */
@@ -111,7 +113,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label="New messages"><span>New</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} ownOrg={props.ownOrg?.(e.message)} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>
