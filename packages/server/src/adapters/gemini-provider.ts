@@ -42,7 +42,7 @@ export function createGeminiProvider(opts: GeminiProviderOptions): AiProvider {
   };
 }
 
-/** The web sign-in for Gemini (D103): POST /api/providers/gemini/signin gives the link, PUT …/signin {code} finishes; DELETE signs out. */
+/** The web sign-in for Gemini (D103): POST /api/providers/gemini/signin gives the link, PUT …/signin {code} finishes; DELETE …/signin cancels the flow; DELETE /api/providers/gemini signs out. */
 export function geminiProviderKeys(credentials: CredentialStore, o: Omit<GeminiLoginOptions, "credentials"> = {}) {
   return {
     codeSignIns: () => createGeminiSignIns({ credentials, ...o }),
