@@ -4,7 +4,7 @@
 // page keeps it in memory until Done. The list never shows a token. A multi-use link queues each joiner in "Let in" unless the
 // owner ticked "Let them in without asking"; a single-use link counts as the owner's approval (server rule).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow } from "./api";
+import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
@@ -31,14 +31,16 @@ export function linkErrorText(e: unknown): string {
   return "That didn't work. Try again.";
 }
 
-export type LinkState = "active" | "used" | "expired" | "revoked";
+export type LinkState = InviteLinkState;
+/** The server's `state` (D113); worked out from the counts and dates only when an older server leaves it out. */
 export function linkState(l: InviteLinkRow, now = Date.now()): LinkState {
+  if (l.state) return l.state;
   if (l.revoked) return "revoked";
-  if (l.used >= l.uses) return "used";
+  if (l.used >= l.uses) return "used_up";
   if (Date.parse(l.expiresAt) <= now) return "expired";
   return "active";
 }
-const STATE_WORD: Readonly<Record<LinkState, string>> = { active: "Active", used: "Used up", expired: "Expired", revoked: "Revoked" };
+const STATE_WORD: Readonly<Record<LinkState, string>> = { active: "Active", used_up: "Used up", expired: "Expired", revoked: "Revoked" };
 
 export function usesLine(l: Pick<InviteLinkRow, "uses" | "used">): string {
   return l.uses === 1 ? (l.used ? "Single-use, used" : "Single-use") : `${l.used} of ${l.uses} used`;

@@ -15,7 +15,7 @@ for (const w of [390, 1280]) {
     await page.route("**/api/invite-links", async (r) => {
       if (r.request().method() === "POST") {
         created = r.request().postDataJSON();
-        const row = { id: "l1", uses: 1, used: 0, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), letInWithoutAsking: false, role: "member", rooms: [] };
+        const row = { id: "l1", uses: 1, used: 0, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), letInWithoutAsking: false, role: "member", rooms: [], state: "active" };
         links.push(row);
         return r.fulfill({ status: 201, json: { ...row, url: url(baseURL!) } });
       }

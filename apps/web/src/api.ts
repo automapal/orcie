@@ -203,7 +203,10 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
 export interface InviteLinkRow {
   readonly id: string; readonly uses: number; readonly used: number; readonly expiresAt: string; readonly letInWithoutAsking: boolean;
   readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | undefined; readonly rooms: readonly string[];
+  /** D113 (lead's 402f09b5): the server's word for the link; ended links stay listed 30 days. */
+  readonly state?: InviteLinkState | undefined;
 }
+export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
 export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
 export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
 /** The token in a join link: one path segment of URL-safe characters. */
@@ -224,7 +227,9 @@ export function parseInviteLinks(raw: unknown): InviteLinkRow[] {
     if (typeof exp !== "string" || Number.isNaN(Date.parse(exp))) continue;
     const role = r["role"] === "member" || r["role"] === "viewer" ? r["role"] : undefined;
     const rooms = Array.isArray(r["rooms"]) ? (r["rooms"] as unknown[]).filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
-    out.push({ id: r["id"], uses, used, expiresAt: exp, letInWithoutAsking: r["letInWithoutAsking"] === true, revoked: r["revoked"] === true ? true : undefined, role, rooms });
+    const st = r["state"];
+    const state = st === "active" || st === "used_up" || st === "expired" || st === "revoked" ? st : undefined;
+    out.push({ id: r["id"], uses, used, expiresAt: exp, letInWithoutAsking: r["letInWithoutAsking"] === true, revoked: r["revoked"] === true ? true : undefined, role, rooms, state });
   }
   return out;
 }

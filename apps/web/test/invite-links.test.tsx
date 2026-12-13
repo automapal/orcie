@@ -30,7 +30,11 @@ describe("invite links: parsing (D113)", () => {
   });
   it("states and the uses line", () => {
     expect(linkState(ROW)).toBe("active");
-    expect(linkState({ ...ROW, used: 1 })).toBe("used");
+    expect(linkState({ ...ROW, used: 1 })).toBe("used_up");
+    // The server's word wins over the counts and dates (lead's 402f09b5).
+    expect(linkState({ ...ROW, state: "revoked" })).toBe("revoked");
+    expect(linkState({ ...ROW, used: 1, state: "active" })).toBe("active");
+    expect(parseInviteLinks([{ ...ROW, state: "used_up" }, { ...ROW, state: "weird" }]).map((l) => l.state)).toEqual(["used_up", undefined]);
     expect(linkState({ ...ROW, expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe("expired");
     expect(linkState({ ...ROW, revoked: true })).toBe("revoked");
     expect(usesLine(ROW)).toBe("Single-use");
@@ -85,10 +89,10 @@ describe("invite links in People (D113)", () => {
     expect((await screen.findByTestId("link-made-meta")).textContent).toContain(LINK_TEXT.autoNote);
   });
   it("lists links with their state; only an active one can be revoked, after a confirm", async () => {
-    const api = fake({ inviteLinks: vi.fn().mockResolvedValue([ROW, { ...ROW, id: "l2", uses: 10, used: 10 }, { ...ROW, id: "l3", revoked: true }]) });
+    const api = fake({ inviteLinks: vi.fn().mockResolvedValue([{ ...ROW, state: "active" }, { ...ROW, id: "l2", uses: 10, used: 10, state: "used_up" }, { ...ROW, id: "l3", state: "revoked" }, { ...ROW, id: "l4", state: "expired" }]) });
     render(<InviteLinks api={api} rooms={rooms} onSignedOut={vi.fn()} />);
     const rows = await screen.findAllByTestId("link-row");
-    expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["active", "used", "revoked"]);
+    expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["active", "used_up", "revoked", "expired"]);
     expect(screen.getAllByTestId("link-revoke")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("link-revoke"));
     fireEvent.click(screen.getByTestId("link-revoke-confirm"));
