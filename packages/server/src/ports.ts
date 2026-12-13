@@ -11,6 +11,8 @@ export interface NewMessage {
   readonly parentSeq?: number;
   /** Set by the platform on its own notices only (system messages); clients show their fixed text for it. */
   readonly noticeCode?: NoticeCode;
+  /** With a notice only: the agent it is about (owner views only, see MessageView.noticeAgentId). */
+  readonly noticeAgentId?: string;
   /** G5: uploads of this conversation not yet attached anywhere; checked and attached in the same transaction as the post. */
   readonly attachmentIds?: readonly string[];
   /**
@@ -115,7 +117,8 @@ export interface Store {
   /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
-  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean }): ConversationView | undefined;
+  /** `not-member`: ownerFacing names an agent that isn't a current agent member of the room (nothing is changed). */
+  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
@@ -173,6 +176,9 @@ export interface ControlStore {
   relaxedSince(): string | undefined;
   /** True when it changed. */
   setRelaxed(on: boolean, now: Date): boolean;
+  /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
+  roomName(): string | undefined;
+  setRoomName(name: string | undefined): void;
   /** Usage on one UTC day ("YYYY-MM-DD"). */
   usage(agentId: string, day: string): { tokens: number; actions: number };
   addUsage(agentId: string, day: string, tokens: number, actions: number): void;
@@ -232,7 +238,7 @@ export interface SessionRef {
 
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found" | "stopped_vault") { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit") { super(message); }
 }
 
 export type TurnEvent =
@@ -530,6 +536,11 @@ export interface DeliveryStore {
   setTrusted(conversationId: string, on: boolean, at: Date): boolean;
   /** "sequential" only for a room set so (U2); everything else answers in parallel. */
   replyMode(conversationId: string): ReplyMode;
+  /**
+   * D106: the agent a room post naming nobody wakes, chosen now and never stored: the room's set agent if it is still a member, else
+   * the earliest-joined agent member; undefined for a room with no agent member (and for anything that isn't a room).
+   */
+  ownerFacing?(conversationId: string): string | undefined;
   /** Last message number the agent has seen in the conversation (0 if none). */
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */

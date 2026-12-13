@@ -52,10 +52,13 @@ const agentReplies = async (w: { owner: S }, room: string) =>
   ((await json(await call(w.owner, "GET", `/api/conversations/${room}/messages`))).messages as any[]).filter((m) => m.senderRole === "agent");
 
 describe("D88a: who answers a member", () => {
-  it("a member with no agent grant is answered by every agent in the room; the turns are still tainted", async () => {
+  it("a member with no agent grant is answered by every agent in the room they ask (D106: naming nobody, only the owner-facing one); the turns are still tainted", async () => {
     const w = await world();
     const r = await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: "hello all", clientMessageId: "a1" });
     expect(r.status).toBe(201);
+    await srv!.idle();
+    expect((await agentReplies(w, w.two)).map((m) => m.senderId)).toEqual(["echo"]); // the earliest-joined agent
+    expect((await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: "hello everyone", clientMessageId: "a2" })).status).toBe(201);
     await srv!.idle();
     const replies = await agentReplies(w, w.two);
     expect(new Set(replies.map((m) => m.senderId))).toEqual(new Set(["echo", w.quiet]));
@@ -85,7 +88,7 @@ describe("D88 (owner 2026-12-08): no member room limit", () => {
   it("a member's messages keep waking every agent past the old limit, with no notice and no limit audit", async () => {
     const w = await world();
     for (let i = 0; i < 16; i++) { // 16 messages x 2 agents = 32 turns, past D88a's 30
-      const r = await json(await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: `round ${i}`, clientMessageId: `m${i}` }));
+      const r = await json(await call(w.mia, "POST", `/api/conversations/${w.two}/messages`, { text: `round ${i}, everyone`, clientMessageId: `m${i}` }));
       expect(r.notice, `message ${i}`).toBeUndefined();
       await srv!.idle();
     }

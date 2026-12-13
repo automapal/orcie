@@ -97,7 +97,7 @@ describe("C4 guest turns", () => {
   });
 
   it("D104: the guest agent's mirror turn follows its own Orcie's relaxed mode (memory, session, tools), never the host's (mutation: GUEST_TURNS_FOLLOW_RELAXED false)", async () => {
-    const { a, b, rid, bAgent } = await sharedRoom();
+    const { a, b, rid, bAgent, mirror } = await sharedRoom();
     // A fact the guest agent saw at home, in its DM with Beta's owner.
     await b.ctl("/api/test/script", { replies: [{ text: "noted" }] });
     expect((await b.call("POST", `/api/conversations/${bAgent.dmId}/messages`, { text: "the launch codename is Bluefin-D104", clientMessageId: "d1" })).status).toBeLessThan(300);
@@ -119,6 +119,10 @@ describe("C4 guest turns", () => {
     expect(off.sessionIn).toBeNull();
     expect(off.prompt).not.toContain("Bluefin-D104");
     expect(off.toolResults).toEqual([{ name: "remember", ok: false, out: "not available in this conversation" }]);
+    // Commander item 4: the guest owner is told to ask at home, with the agent for the Open DM link; the host gets no such notice.
+    const refusal = (await msgs(b, mirror.id)).filter((m: any) => m.noticeCode === "guest-tools-refused");
+    expect(refusal.map((m: any) => [m.noticeAgentId, m.text])).toEqual([[bAgent.id, `${bAgent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`]]);
+    expect(JSON.stringify(await msgs(a, rid))).not.toMatch(/guest-tools-refused|noticeAgentId|Ask it in your own Orcie/);
     // The guest's owner turns relaxed on (the host turns its own off): a home-like turn, with its memory and its tools.
     expect((await a.call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
     expect((await b.call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
@@ -163,6 +167,17 @@ describe("C4 guest turns", () => {
     expect(await b.audit("room.post_sent")).toHaveLength(1);
     const th = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "in a thread", clientMessageId: "g2", parentSeq: 1 });
     expect([th.status, (await th.json()).code]).toEqual([400, "mirror_text_only"]);
+  });
+
+  it("D105 owner's name in shared rooms: set on the guest, the host shows it beside the org; cleared, it shows Owner again", async () => {
+    const { a, b, rid, mirror } = await sharedRoom();
+    expect((await b.call("PUT", "/api/settings/room-name", { name: "Dana Lee" })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "named line", clientMessageId: "n1" })).status).toBe(201);
+    expect((await msgs(a, rid)).find((m) => m.text === "named line")).toMatchObject({ senderName: "Dana Lee", senderRole: "member", senderOrg: "Beta", tainted: true });
+    expect((await b.call("PUT", "/api/settings/room-name", { name: "" })).status).toBe(200);
+    expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "unnamed line", clientMessageId: "n2" })).status).toBe(201);
+    expect((await msgs(a, rid)).find((m) => m.text === "unnamed line")).toMatchObject({ senderName: "Owner", senderOrg: "Beta" });
+    await a.srv.idle(); await b.srv.idle();
   });
 
   it("D105 GAPS (QA on d940954c): the host stores a post but answers late; the owner's Retry (same client id) is the same post: stored once, woken once", async () => {

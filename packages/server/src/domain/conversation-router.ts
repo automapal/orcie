@@ -211,10 +211,11 @@ export function createRouter(d: RouterDeps): Router {
   }) : undefined);
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
-  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false) => {
+  /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
+  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false, agentId?: string) => {
     const recent = perTurn ? (d.delivery.noticesSinceLastPost?.(conversationId) ?? d.delivery.recentNotices(conversationId, 10)) : d.delivery.recentNotices(conversationId, 10);
     if (recent.includes(text)) return; // one notice per condition, not one per attempt
-    d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode } : {}) });
+    d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode, ...(agentId ? { noticeAgentId: agentId } : {}) } : {}) });
   };
 
   // Retries after a restart (G4). The first turn that runs for an agent and conversation takes the oldest row left there.
@@ -277,7 +278,7 @@ export function createRouter(d: RouterDeps): Router {
     overBudget.add(agentId);
     const { lim } = limitState(agentId);
     const what = which === "tokens" ? `daily token limit (${lim.tokens.toLocaleString("en-US")})` : `daily action limit (${lim.actions.toLocaleString("en-US")} tool calls)`;
-    notice(agent.dmId, `${agent.name} reached its ${what} for ${utcDay(d.clock.now())} and stopped. It continues at 00:00 UTC, or when you raise the limit.`);
+    notice(agent.dmId, `${agent.name} reached its ${what} for ${utcDay(d.clock.now())} and stopped. It continues at 00:00 UTC, or when you raise the limit.`, "budget-stop", false, agent.id);
   }
 
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
@@ -369,7 +370,7 @@ export function createRouter(d: RouterDeps): Router {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
-      notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out");
+      notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
       return;
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
@@ -430,6 +431,7 @@ export function createRouter(d: RouterDeps): Router {
       const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       let refusedRestricted = false;
+      let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
@@ -438,7 +440,7 @@ export function createRouter(d: RouterDeps): Router {
         get relaxed() { return d.relaxed?.() === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
-        if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };
+        if (!allowed(tool)) { refusedGuestTool = true; return { allow: false, reason: "not available in this conversation" }; }
         const r = d.egress?.decide(agentId, tool, input) ?? { allow: true };
         if (!r.allow) d.audit.record({ kind: "vault.egress_refused", agentId, conversationId, detail: toolLabel(tool) }, d.clock.now());
         return r;
@@ -462,7 +464,7 @@ export function createRouter(d: RouterDeps): Router {
       });
       const turnGate = gate.begin(ctx);
       const full = d.toolsFor?.(ctx);
-      const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : Promise.reject(new Error("not available in this conversation")))) : full;
+      const inner: typeof full = full && rt !== undefined ? ((n, a, io) => (allowed(n) ? full(n, a, io) : (refusedGuestTool = true, Promise.reject(new Error("not available in this conversation"))))) : full;
       const handler = inner ? turnGate.wrap(inner) : undefined;
       let text = "";
       // Each text event is one whole block of the turn (the providers send blocks, never deltas), redacted on its own. Only the last
@@ -673,6 +675,9 @@ export function createRouter(d: RouterDeps): Router {
         d.audit.record({ kind: "agent.empty_turn", agentId, conversationId, detail: "the turn ended with no answer and no error" }, d.clock.now());
         notice(conversationId, `${agent.name} gave no answer. Send the message again or try later.`);
       }
+      // Commander item 4: in another Orcie's shared room the agent may only chat. The guest owner's own view (this notice stays on
+      // this Orcie: a mirror forwards only agent lines) says to ask it at home, with its id for the Open DM link.
+      if (rt !== undefined && refusedGuestTool) notice(conversationId, `${agent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`, "guest-tools-refused", true, agent.id);
     } finally {
       browserRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
@@ -718,8 +723,11 @@ export function createRouter(d: RouterDeps): Router {
     }
     // One notice per failed turn (owner's open1: seven "hi", one notice): a failure is said again after each new message.
     // The provider's own text is not shown (it can quote the agent's text); only a reason we recognise, in our words.
+    // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
+    if (e instanceof ProviderTurnError && e.code === "container_down") return notice(conversationId, `${agent.name} could not answer: its container isn't running. Restart it, then send the message again.`, "agent-container-down", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
     const why = failureReason(e);
-    notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, undefined, true);
+    notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false): boolean {
@@ -771,6 +779,13 @@ export function createRouter(d: RouterDeps): Router {
     }
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
     let woken = [...t.woken], asked = new Set(t.asked);
+    // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
+    // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
+    // everyone are unchanged; the others see the post on their next turn. Thread replies keep their own rule below.
+    if (kind === "room" && m.senderRole !== "agent" && m.parentSeq === undefined && t.asked.size === 0) {
+      const front = d.delivery.ownerFacing ? d.delivery.ownerFacing(conversationId) : undefined;
+      woken = front !== undefined ? [front] : d.delivery.ownerFacing ? [] : woken;
+    }
     // A person's reply in a room thread wakes only the people involved: the root's author, anyone who already replied, anyone the
     // root addressed, and whoever the reply names. Nobody else (not the whole room); they catch up on their next turn.
     if (kind === "room" && m.parentSeq !== undefined && m.senderRole !== "agent") {

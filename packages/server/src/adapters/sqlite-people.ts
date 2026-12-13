@@ -44,6 +44,12 @@ export interface PeopleStore {
   /** Marks a person as created by a public access request. Only such rows are ever swept. */
   markRequested(id: string, at: Date): void;
   clearDenial(id: string): void;
+  /**
+   * D110: binds the owner to Google account `sub` in one transaction. Another person holding it refuses (a member, or a blocked
+   * person), except a pending or denied request: the owner's own earlier visit, removed first (`tookOver` names it). A refusal
+   * or a failure rolls back the whole step: no request removed without the bind, no bind while anyone else holds `sub`.
+   */
+  bindOwner(sub: string, email: string): { ok: true; tookOver?: string } | { ok: false; code: "google_account_is_member" | "google_account_disabled" };
   /** Pending people who are not denied: the ones holding one of the owner's request slots. */
   pendingOpen(now: Date): Person[];
   /**
@@ -141,6 +147,23 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     },
     markRequested(id, at) { q("UPDATE people SET requested_at=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(at.toISOString(), workspaceId, id); },
     deny(id, until) { q("INSERT OR REPLACE INTO people_denials (workspace_id, person_id, until_ms) VALUES (?,?,?)").run(workspaceId, id, until.getTime()); },
+    bindOwner(sub, email) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const holder = q("SELECT id, state, role FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub) as { id: string; state: string; role: string } | undefined;
+        let tookOver: string | undefined;
+        if (holder && holder.id !== OWNER_ID) {
+          if (holder.state !== "pending" || holder.role === "owner") { db.exec("ROLLBACK"); return { ok: false, code: holder.state === "disabled" ? "google_account_disabled" : "google_account_is_member" }; }
+          q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, holder.id);
+          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, holder.id);
+          tookOver = holder.id;
+        }
+        // The unique index on google_sub makes this throw (and roll back, binding nothing) if anyone else still held it.
+        q("UPDATE people SET google_sub=?, email=? WHERE workspace_id=? AND id=?").run(sub, email, workspaceId, OWNER_ID);
+        db.exec("COMMIT");
+        return tookOver ? { ok: true, tookOver } : { ok: true };
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
     clearDenial(id) { q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },
     pendingOpen(now) {
       return (q("SELECT * FROM people WHERE workspace_id=? AND state='pending' AND role<>'owner' AND id NOT IN (SELECT person_id FROM people_denials WHERE workspace_id=? AND until_ms>?) ORDER BY created_at, id")

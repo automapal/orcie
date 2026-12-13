@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { maskAccount } from "./account";
-import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
+import { checkName, connectErrorText, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -271,7 +271,9 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
           <p>Connect this Orcie to the Automapal cloud to sign in with Google and open it from any device. Your conversations stay on this computer.</p>
           <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
           {/* D99: no name field until the Orcie is linked. */}
-          {started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
+          {/* D110: the server's code says why; only our own words for it are shown. */}
+          {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorText(s.connectError)}</p>
+            : started ? <p className="error" role="alert" data-testid="cloud-expired">Connecting didn't finish: the approval expired or was refused. Start again.</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? "Connecting…" : LINK_TEXT}</button></div>
         </>
       )}

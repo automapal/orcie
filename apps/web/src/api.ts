@@ -108,6 +108,8 @@ export interface CloudStatus {
   keyPrefix?: string;
   /** Disconnected here, but the cloud hasn't confirmed the delete yet (Orcie keeps trying; Connect waits), and why. */
   disconnectPending?: boolean; disconnectReason?: CloudDisconnectReason;
+  /** D110: why the last Connect didn't finish, as a code; the page shows connectErrorText for it, never server text. */
+  connectError?: string;
 }
 export type CloudDisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 const DISCONNECT_REASONS: readonly CloudDisconnectReason[] = ["cloud_unreachable", "request_expired", "cloud_not_updated", "cloud_refused"];
@@ -463,7 +465,7 @@ export function isOpenAISignInUrl(u: unknown): u is string {
   try { const url = new URL(u); return url.protocol === "https:" && url.hostname === "auth.openai.com" && url.username === "" && url.password === "" && url.port === ""; }
   catch { return false; }
 }
-export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" }
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google" }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -715,7 +717,7 @@ export class Api {
     const out: ProviderInfo[] = [];
     for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      const kind = p.kind === "chatgpt" ? p.kind : undefined;
+      const kind = p.kind === "chatgpt" || p.kind === "google" ? p.kind : undefined;
       out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: p.signedIn === true, ...(kind ? { kind } : {}) });
     }
     return out;
@@ -797,6 +799,16 @@ export class Api {
     return value;
   }
   /** Owner only: sign out of a provider. Its agents then show provider_signed_out. */
+  /** D103: start the owner's Google sign-in for Gemini. The answer's URL is only ever Google's own sign-in page. */
+  async geminiSignInStart(): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", "/api/providers/gemini/signin", {});
+    if (!isGoogleSignInUrl(r?.url)) throw new Error("not a Google sign-in address");
+    return r.url;
+  }
+  /** D103: finish with the code Google showed. 204 once signed in; 400 no_flow | bad_code | exchange_failed | no_project. */
+  async geminiSignInFinish(code: string): Promise<void> { await this.call("PUT", "/api/providers/gemini/signin", { code: String(code).trim() }); }
+  /** D103: cancel this session's waiting sign-in (404 when there is none, which is fine). */
+  async geminiSignInCancel(): Promise<void> { try { await this.call("DELETE", "/api/providers/gemini/signin"); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; } }
   async signOutProvider(providerId: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}`);
   }
@@ -959,7 +971,7 @@ export class Api {
     const code = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const nameState = (["none", "pending", "active", "refused"] as const).find((x) => x === r.nameState);
     const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
-    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError);
+    const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError), connectError = code(r.connectError);
     // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
     const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
     const nameApproveUrl = cloudUrl(r.nameApproveUrl);
@@ -967,7 +979,7 @@ export class Api {
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
     return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
-      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
   }
   /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
@@ -1038,6 +1050,18 @@ export class Api {
    *  turning it off never does. Sending the current state is a no-op. */
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
+  }
+  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
+   *  shows "Owner"). `undefined` when not served. */
+  async sharedName(): Promise<string | undefined> {
+    try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/room-name"); return typeof v?.name === "string" ? v.name : ""; }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** Owner only, body exactly {name}; a blank name clears it. Answers the name as stored. 400 `bad_name` over 60 characters or
+   *  with control or invisible characters. */
+  async setSharedName(name: string): Promise<string> {
+    const v = await this.call<{ name?: unknown }>("PUT", "/api/settings/room-name", { name: String(name) });
+    return typeof v?.name === "string" ? v.name : "";
   }
   /** Owner only (spec 06.2): the agent's pause, daily limits and today's usage. */
   async agentLimits(agentId: string): Promise<AgentLimitsView> {
@@ -1340,3 +1364,9 @@ export function parseVersion(s: { version?: unknown; build?: unknown } | undefin
 }
 /** "Orcie 0.0.53 (0d41ba1)", or "Orcie development build (ca34a99)". */
 export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? "development build" : v.version}${v.build ? ` (${v.build})` : ""}`;
+
+/** D103: a Google sign-in page and nothing else (https, accounts.google.com), so the page never opens a link the server didn't mean. */
+export function isGoogleSignInUrl(v: unknown): v is string {
+  if (typeof v !== "string" || v.length > 4096) return false;
+  try { const u = new URL(v); return u.protocol === "https:" && u.hostname === "accounts.google.com" && u.username === "" && u.password === ""; } catch { return false; }
+}

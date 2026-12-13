@@ -93,6 +93,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin/:flow", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id/signin", access: "owner" },
+  { method: "PUT", pattern: "/api/providers/:id/signin", access: "owner" },
   { method: "DELETE", pattern: "/api/providers/:id", access: "owner" },
   { method: "GET", pattern: "/api/agents", access: "owner" },
   { method: "POST", pattern: "/api/agents", access: "owner" },
@@ -171,6 +172,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** D102 relaxed mode: GET the state; PUT {on}. Turning it on needs two-step sign-in enrolled and passed (403 2fa_setup_required). Answers {relaxed: false} or {relaxed: true, since}. */
   { method: "GET", pattern: "/api/safety/relaxed", access: "owner" },
   { method: "PUT", pattern: "/api/safety/relaxed", access: "owner" },
+  /** D105: the owner's "Your name in shared rooms": GET {name: string | null}; PUT {name} (blank clears it; 400 bad_name otherwise). */
+  { method: "GET", pattern: "/api/settings/room-name", access: "owner" },
+  { method: "PUT", pattern: "/api/settings/room-name", access: "owner" },
   { method: "POST", pattern: "/api/pause", access: "owner" },
   { method: "POST", pattern: "/api/resume", access: "owner" },
   /** The owner's audit log (U11), newest first. */

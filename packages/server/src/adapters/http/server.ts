@@ -35,7 +35,7 @@ import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAct
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
-import { sanitizeDisplayName } from "../../domain/display-name.js";
+import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
@@ -114,7 +114,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
-import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
+import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -122,7 +122,9 @@ export interface ProviderKeys {
   deviceSignIns?(onEvent: (kind: "provider.signin_started" | "provider.signed_in" | "provider.signin_expired" | "provider.signin_denied") => void): DeviceSignIns;
   /** Deletes the stored credential; whether there was one. */
   remove(): boolean;
-  kind(): "chatgpt" | undefined;
+  kind(): "chatgpt" | "google" | undefined;
+  /** D103: the paste-a-code sign-in (Gemini). */
+  codeSignIns?(): { start(sessionKey: string): { url: string }; complete(sessionKey: string, code: string): Promise<{ ok: true } | { ok: false; code: string }>; cancel(sessionKey: string): boolean };
   /** D59: stores a pasted token that already passed the provider's check (Claude). Absent: PUT is refused. */
   paste?(token: string): void;
   /** D59: the provider's own check of a pasted token; the cleaned token, or undefined. Required with `paste`. */
@@ -538,6 +540,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
   // D49: one device-code sign-in manager per provider that offers it; audited without the code or any token.
   const deviceSignIns = new Map<string, DeviceSignIns>();
+  const codeSignIns = new Map<string, NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>>();
+  for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) { const c = keys.codeSignIns?.(); if (c) codeSignIns.set(pid, c); }
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
     const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
     if (d) deviceSignIns.set(pid, d);
@@ -595,7 +599,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror };
     const h = roomHost.view(c.id);
-    const t = delivery.trusted(c.id) ? { trusted: true as const } : {};
+    const of = delivery.ownerFacing?.(c.id);
+    const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
     return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
@@ -747,14 +752,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const t = await googleKeys.check(out.idToken, { clientId: GOOGLE_CLIENT_ID, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
       if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
       const owner = people.get(OWNER_ID)!;
-      const other = people.bySub(t.value.sub);
       // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
-      if ((owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) || (other && other.id !== OWNER_ID)) return await undo("owner_linked_elsewhere", "another Google account");
+      if (owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) return await undo("owner_linked_elsewhere", "another Google account");
+      // D110: bound first, so a refusal (a member's or a blocked person's account) undoes the registration before it is kept.
+      const bound = bindOwnerTo(t.value.sub, t.value.email, "cloud connect");
+      if (!bound.ok) return await undo(bound.code, bound.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
       cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
       void cloud.refreshKeys();
       // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
       if (owner.googleSub && owner.googleSub !== t.value.sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
-      people.setSub(OWNER_ID, t.value.sub, t.value.email);
       cloudStore.setAccountEmail(t.value.email);
       audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
       audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
@@ -850,6 +856,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
     for (const id of gone) cutStreams(sessions.deletePerson(id));
     if (gone.length) publishAccess();
+  };
+  /**
+   * D110: binds the owner to Google account `sub` (people.bindOwner: one transaction, refused while anyone else holds it). The
+   * owner's own pending or denied request with it is removed there; here its sessions and streams end and the takeover is audited.
+   */
+  const bindOwnerTo = (sub: string, email: string, path: string) => {
+    const r = people.bindOwner(sub, email);
+    if (r.ok && r.tookOver) {
+      cutStreams(sessions.deletePerson(r.tookOver));
+      audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
+      publishAccess();
+    }
+    return r;
   };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
@@ -2005,9 +2024,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           for (const f of flows.values()) if (f.kind === "link" && f.sessionKey === session!.key && f.result && !f.done && clock.now().getTime() - f.created <= FLOW_MS) match = f;
           if (!match) { audit.record({ kind: "google.link_refused", detail: "no finished link flow for this session" }, clock.now()); return send(res, 404, { error: "not_found" }); }
           match.done = true;
-          const other = people.bySub(match.result!.sub);
-          if (other && other.id !== OWNER_ID) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: "bad_request" }); }
-          people.setSub(OWNER_ID, match.result!.sub, match.result!.email);
+          const bound = bindOwnerTo(match.result!.sub, match.result!.email, "google link");
+          if (!bound.ok) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: connectErrorText(bound.code), code: bound.code }); }
           audit.record({ kind: "google.linked", detail: "owner" }, clock.now());
           return send(res, 204);
         }
@@ -2568,7 +2586,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
             let stored: ReturnType<typeof store.append> | undefined;
             // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
             const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
-            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId);
+            // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
+            // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, control.roomName());
             if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
             mirrorPostsSent.add(dupKey);
             if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
@@ -2639,9 +2659,29 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         case "POST /api/providers/:id/signin":
         case "DELETE /api/providers/:id/signin":
         case "GET /api/providers/:id/signin/:flow":
-        case "DELETE /api/providers/:id/signin/:flow": {
+        case "DELETE /api/providers/:id/signin/:flow":
+        case "PUT /api/providers/:id/signin": {
           const pid = hit.params["id"] ?? "";
           if (!providers.ids().includes(pid)) return send(res, 404, { error: "provider_unknown", code: "provider_unknown" });
+          // D103: Gemini signs in with Google by pasting a code: POST gives the link, PUT {code} finishes, DELETE cancels.
+          const byCode = codeSignIns.get(pid);
+          if (byCode || req.method === "PUT") {
+            if (!byCode) return send(res, 400, { error: "this provider signs in another way", code: "sign_in_not_here" });
+            const sk = hash(cookieToken(req) ?? "");
+            if (req.method === "POST") { audit.record({ kind: "provider.signin_started", detail: `${pid} google` }, clock.now()); return send(res, 200, byCode.start(sk)); }
+            if (req.method === "DELETE") { if (!byCode.cancel(sk)) return send(res, 404, { error: "not_found" }); res.writeHead(204).end(); return; }
+            if (req.method === "PUT") {
+              const body = await readCapped(req, 4096);
+              let v: unknown; try { v = body.ok ? JSON.parse(body.text) : undefined; } catch { v = undefined; }
+              if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).join() !== "code" || typeof (v as { code: unknown }).code !== "string") return send(res, 400, { error: "send exactly {\"code\": \"...\"}", code: "bad_request" });
+              const r = await byCode.complete(sk, (v as { code: string }).code);
+              if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
+              audit.record({ kind: "provider.signed_in", detail: `${pid} google` }, clock.now());
+              try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
+              res.writeHead(204).end(); return;
+            }
+            return send(res, 405, { error: "method_not_allowed" });
+          }
           const signIns = deviceSignIns.get(pid);
           if (!signIns) return send(res, 400, { error: "this provider signs in with orcie setup on the server's machine", code: "sign_in_not_here" });
           const sk = hash(cookieToken(req) ?? "");
@@ -2784,6 +2824,21 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         // apply, every provider gets the vault, and linked Orcies' turns are relaxed too (owner's #102/#103, domain/relaxed.ts).
         // Turning it on needs two-step sign-in set up and passed, so a stolen cookie alone can't; turning it off needs only the
         // owner. Audited both ways.
+        case "GET /api/settings/room-name": return send(res, 200, { name: control.roomName() ?? null });
+        case "PUT /api/settings/room-name": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "the body must be {name: string}", code: "bad_body" });
+          // Blank clears it. Otherwise exactly a room label: NFC, no invisible or control characters, at most 60 characters.
+          const raw = b["name"].trim();
+          if (raw !== "" && !isRoomLabel(raw.normalize("NFC"))) return send(res, 400, { error: "a name of up to 60 visible characters", code: "bad_name" });
+          // Not an email address, nor the owner's own address before the "@": the name goes to other organizations.
+          if (raw !== "" && revealsEmail(raw, [session!.person.email, cloudStore.accountEmail()])) return send(res, 400, { error: "a name that is not an email address", code: "bad_name" });
+          control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
+          audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
+          return send(res, 200, { name: control.roomName() ?? null });
+        }
         case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
         case "PUT /api/safety/relaxed": {
           const body = await readJson(req);
@@ -3508,8 +3563,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
+          if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
-          return send(res, 200, room);
+          if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          return send(res, 200, withC4(room));
         }
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
@@ -4012,7 +4069,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
       // Each post id is stored once per pairing (the store's client-id dedupe): a retry of a post already stored is answered accepted
       // and wakes nobody again (GAPS, QA on d940954c).
-      const base = { conversationId: r.roomId, senderId: "remote", senderName: "Owner", senderRole: "member" as const,
+      // The guest owner's own display name (cleaned again here; "system", "you" and the like are marked "(peer)"); none, or "Owner"
+      // itself, is "Owner". The org label is shown beside it either way.
+      const given = r.name !== undefined ? cleanPeerName(r.name).slice(0, 60).trim() : "";
+      const shownName = !given || given.toLowerCase() === "owner (peer)" ? "Owner" : given;
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: shownName, senderRole: "member" as const,
         senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true, clientMessageId: `room.post:${r.peerId}:${r.postId}` };
       appendingFromPeer = r.peerId;
       let res: ReturnType<typeof store.append>;

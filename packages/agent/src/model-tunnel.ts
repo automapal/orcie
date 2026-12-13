@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 export const MODEL_BODY_MAX = 32 * 1024 * 1024;
 export const MODEL_PER_TURN = 8;
 export const MODEL_FIRST_BYTE_MS = 300_000;
-export const PROVIDERS = ["anthropic", "openai"] as const;
+export const PROVIDERS = ["anthropic", "openai", "gemini"] as const;
 /** Request headers passed on to the server. Never any credential; the server filters again (strip, then set). */
 export const FORWARD_HEADERS = ["content-type", "accept", "anthropic-version", "anthropic-beta", "openai-beta"] as const;
 
@@ -24,9 +24,9 @@ const jsonErr = (res: ServerResponse, code: number, message: string) => {
   res.end(JSON.stringify({ type: "error", error: { type: "orcie_tunnel", message } }));
 };
 
-/** The CLI's key: x-api-key (Anthropic) or a bearer token (OpenAI). */
+/** The CLI's key: x-api-key (Anthropic), a bearer token (OpenAI) or x-goog-api-key (Gemini). */
 export function modelKey(req: IncomingMessage): string | undefined {
-  const x = req.headers["x-api-key"];
+  const x = req.headers["x-api-key"] ?? req.headers["x-goog-api-key"];
   if (typeof x === "string" && x) return x;
   return /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
 }

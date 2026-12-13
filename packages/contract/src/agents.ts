@@ -216,6 +216,11 @@ export interface UpdateRoomBody {
   readonly replyMode?: ReplyMode;
   /** An archived room keeps its history, stays readable, and wakes no agent; posting to it is refused with 409 `archived`. */
   readonly archived?: boolean;
+  /**
+   * D106: the agent that answers a post naming nobody (an agent id, a current agent member, else 400 `not_member`); null clears
+   * it, and the earliest-joined agent member answers.
+   */
+  readonly ownerFacing?: string | null;
 }
 
 // DELETE /api/rooms/:id/members/:agentId, owner only, CSRF: removes the agent from the room. Its earlier messages stay; it is no
@@ -259,7 +264,7 @@ export interface ProviderView {
   /** False when sign-in is missing or expired. */
   readonly signedIn: boolean;
   /** How it is signed in, for providers with more than one way (OpenAI). Never the credential itself. */
-  readonly kind?: "api_key" | "chatgpt";
+  readonly kind?: "api_key" | "chatgpt" | "google";
 }
 export interface ProviderListBody { readonly providers: readonly ProviderView[] }
 

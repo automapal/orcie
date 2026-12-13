@@ -17,11 +17,11 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
 
 /**
  * A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5), and an owner-only
- * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers).
+ * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers), and a notice's agent id is dropped.
  */
-export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode }>(viewer: Viewer, m: M): M {
+export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
   if (viewer.role === "owner") return m;
-  const { tainted: _drop, ...rest } = m;
+  const { tainted: _drop, noticeAgentId: _agent, ...rest } = m;
   return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;
 }
 
@@ -33,7 +33,7 @@ export function eventForViewer(viewer: Viewer, event: Record<string, unknown>): 
   if (event["type"] === "conversation") return "unread" in event ? { ...event, unread: 0 } : event;
   if (event["type"] !== "message") return event;
   const m = event["message"];
-  return typeof m === "object" && m !== null ? { ...event, message: messageForViewer(viewer, m as { tainted?: boolean; noticeCode?: NoticeCode }) } : event;
+  return typeof m === "object" && m !== null ? { ...event, message: messageForViewer(viewer, m as { tainted?: boolean; noticeCode?: NoticeCode; noticeAgentId?: string }) } : event;
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);

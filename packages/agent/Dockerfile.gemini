@@ -1,0 +1,59 @@
+# Gemini agent image (D103): non-root user, the agent service with the Gemini runner, the pinned Gemini CLI.
+# Build from the repository root:
+#   docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .
+# The Gemini CLI version and its checksum are pinned in tools/versions.env; tools/fetch-gemini.sh refuses a tarball that doesn't match.
+ARG NODE_IMAGE=node:22.23.4-slim
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+COPY tsconfig.base.json ./
+COPY packages/agent packages/agent
+WORKDIR /src/packages/agent
+RUN npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.7 \
+ && npx tsc -p tsconfig.build.json
+
+FROM ${NODE_IMAGE} AS reaper
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+COPY packages/agent/reaper/reaper.c /src/reaper.c
+RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
+
+FROM ${NODE_IMAGE} AS gemini
+COPY tools/fetch-gemini.sh tools/versions.env /tools/
+RUN entry="$(/tools/fetch-gemini.sh /fetch)" && mkdir -p /opt && cp -r "$(dirname "$(dirname "$entry")")" /opt/gemini-cli
+
+FROM ${NODE_IMAGE}
+WORKDIR /app
+COPY --from=build /src/packages/agent/package.json ./package.json
+COPY --from=build /src/packages/agent/dist ./dist
+COPY --from=reaper /exec-reaper /app/bin/exec-reaper
+COPY --from=gemini /opt/gemini-cli /opt/gemini-cli
+RUN printf '#!/bin/sh\nexec /usr/local/bin/node /opt/gemini-cli/bundle/gemini.js "$@"\n' > /usr/local/bin/gemini && chmod 0755 /usr/local/bin/gemini
+# D71: the tools an agent with sudo works with (see Dockerfile); sudo only works in a container started with sudo on.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq \
+ && rm -rf /var/lib/apt/lists/* \
+ && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
+# protoc (pinned, SHA-256 checked) through the repository's own tools/fetch-protoc.sh, run in this image with its own curl and
+# unzip: the build fails if the script can't run here, which is the check the owner's developer agents need (lead, 0.0.86).
+COPY tools/fetch-protoc.sh tools/versions.env /tmp/protoc-tools/
+RUN bin="$(HOME=/tmp/protoc-home sh /tmp/protoc-tools/fetch-protoc.sh)" \
+ && install -m 0755 "$bin" /usr/local/bin/protoc && cp -r "$(dirname "$(dirname "$bin")")/include/." /usr/local/include/ \
+ && rm -rf /tmp/protoc-tools /tmp/protoc-home \
+ && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null
+# ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
+COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
+# Everything the agent must not change is root-owned: the service, the hook script, the CLI and what is on PATH. The CLI's settings
+# (tools allowlist, hook) are rewritten by the runner before every turn.
+RUN chown -R root:root /app /opt/gemini-cli /usr/local/bin/gemini \
+ && chmod -R go-w /app /opt/gemini-cli \
+ && chmod 0755 /usr/local/bin/gemini \
+ && mkdir -p /data && chown 1000:1000 /data
+USER 1000:1000
+ENV HOME=/data AGENT_PORT=7000 ORCIE_EXEC_REAPER=/app/bin/exec-reaper
+# D71: what the agent installs itself (pip --user, npm -g, go, cargo) goes into its own storage, and those folders come last
+# on PATH, after every root-owned one, so nothing it installs can stand in for the image's node, sh or git. The hooks run node
+# by absolute path (/usr/local/bin/node) anyway, and the service orders PATH the same way for every process it starts.
+ENV NPM_CONFIG_PREFIX=/data/.npm-global PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/data/.local/bin:/data/.npm-global/bin:/data/go/bin:/data/.cargo/bin
+EXPOSE 7000
+# Run with --init (D39 rule 3), like the Claude image.
+CMD ["node", "dist/main-gemini.js"]
