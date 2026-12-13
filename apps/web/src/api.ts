@@ -179,8 +179,6 @@ function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
 /** Length as the server counts it: characters (code points), not UTF-16 units. */
 export function profileLength(s: string): number { return [...s].length; }
 
-/** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
-/** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
 /** One `orcie doctor` check (same shape as the CLI's DoctorCheck), plus the button the web can offer for it. */
 export interface DoctorCheck {
   /** Stable (providers, agents, disk, …); `name` is display text only. Falls back to the name if a server leaves it out. */
@@ -200,6 +198,9 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
   }
   return out;
 }
+
+/** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
+/** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
 export interface ProviderSwitchView { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
 export function providerSwitchOf(v: unknown): ProviderSwitchView | undefined {
   if (!v || typeof v !== "object") return undefined;
