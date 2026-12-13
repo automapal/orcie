@@ -84,3 +84,28 @@ describe("D114 host model tunnel", () => {
     expect((await call(w.d, w.keys.issue("h1"))).status).toBe(502);
   });
 });
+
+describe("D114 host model tunnel over HTTP", () => {
+  it("answers on the loopback listener at /host-model; a request with an Origin, or with no tunnel set, is 404", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { startServer } = await import("../src/adapters/http/server.js");
+    const w = world();
+    const k = w.keys.issue("h1");
+    const dir = mkdtempSync(join(tmpdir(), "d114t-"));
+    const srv = await startServer({ port: 0, dataDir: dir, hostTunnel: w.d });
+    const bare = mkdtempSync(join(tmpdir(), "d114t0-"));
+    const srv0 = await startServer({ port: 0, dataDir: bare });
+    try {
+      const post = (url: string, extra: Record<string, string> = {}) => fetch(`${url}/host-model/v1/messages?beta=true`, { method: "POST", headers: { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-api-key": k, ...extra }, body: Buffer.from(good()) });
+      const r = await post(srv.url);
+      expect(r.status).toBe(200);
+      expect(await r.text()).toBe("{\"ok\":true}");
+      expect(w.sent[0]!.url).toBe("https://api.example/v1/messages?beta=true");
+      expect((await post(srv.url, { origin: srv.url })).status).toBe(404);
+      expect((await post(srv0.url)).status).toBe(404);
+      expect(w.sent).toHaveLength(1);
+    } finally { await srv.stop(); await srv0.stop(); rmSync(dir, { recursive: true, force: true }); rmSync(bare, { recursive: true, force: true }); }
+  });
+});

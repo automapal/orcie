@@ -55,6 +55,9 @@ import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
 import { HOST_PROVIDER } from "../host-provider.js";
+import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
+import { MODEL_BODY_MAX } from "../model-proxy.js";
+import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
@@ -236,6 +239,8 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
+  /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
+  readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
   readonly hostHome?: string;
   readonly clock?: Clock;
@@ -357,6 +362,24 @@ const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
   || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT")
   || (pattern === "/api/safety/host-agents" && method === "PUT"); // D114: the host-agent switch is the first owner's
+/** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
+export const HOST_TUNNEL_PREFIX = "/host-model";
+/** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
+async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: HostTunnelDeps, path: string): Promise<void> {
+  const ac = new AbortController();
+  res.on("close", () => { if (!res.writableFinished) ac.abort(); });
+  let body: ArrayBuffer | undefined;
+  if (req.method === "POST") {
+    const chunks: Buffer[] = []; let n = 0;
+    for await (const c of req) { n += (c as Buffer).length; if (n > MODEL_BODY_MAX) { req.destroy(); res.writeHead(413, { "content-type": "application/json" }); res.end(JSON.stringify({ type: "error", error: { type: "request_too_large", message: "request too large" } })); return; } chunks.push(c as Buffer); }
+    const b = Buffer.concat(chunks);
+    body = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  } else req.resume();
+  const r = await hostModelCall(d, { method: req.method ?? "GET", path, headers: req.headers, ...(body ? { body } : {}) }, ac.signal);
+  res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json", "cache-control": "no-store" });
+  if (!r.body) { res.end(); return; }
+  Readable.fromWeb(r.body as import("node:stream/web").ReadableStream).on("error", () => res.destroy()).pipe(res);
+}
 /** D114: the folder refusals in words (the web shows its own sentence per code). */
 const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
   folder_not_absolute: "the folder must be a full path, or start with ~/",
@@ -1775,6 +1798,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // A body from a session: an early 100 tells the relay (through the tunnel client) to let it past its 256 KB pre-answer limit.
           if (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) res.writeContinue();
         }
+      }
+      // D114: the host agents' model tunnel, on this loopback listener only (never the public one), for Claude Code on this Mac.
+      // A browser never calls it, so a request with an Origin is refused.
+      if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
+        if (pub || !opts.hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        return hostTunnelRequest(req, res, opts.hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 

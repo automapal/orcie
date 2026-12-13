@@ -73,6 +73,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   pairing: "test injection; production builds the real store inside startServer (sqlite record, signed mailbox client)",
   hostSessions: "D114 WIP: main.ts wires the tmux sessions next (on a Mac with tmux); until then the switch stops none",
   hostHome: "D114: tests only; production uses this process's home folder",
+  hostTunnel: "D114 WIP: main.ts wires the tunnel with the tmux sessions next",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",
