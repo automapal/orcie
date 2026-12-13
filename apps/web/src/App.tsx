@@ -670,13 +670,22 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const ours = selected.mirror ? selected.mirror.agents.map((a) => a.name) : baseMentionables.map((m) => m.name);
     const seen = new Map<string, { id: string; name: string; org: string }>();
     if (selected.mirror) {
-      for (const m of messages) if (m.senderRole === "agent" && m.senderOrg) seen.set(`${nameKey(m.senderName)}@${m.senderOrg}`, { id: `remote:${m.senderId}`, name: m.senderName, org: m.senderOrg });
+      // Our own agents' posts come back through the mirror too; only the host's agents are "theirs".
+      const mine = new Set(selected.mirror.agents.map((a) => a.agentId));
+      for (const m of messages) if (m.senderRole === "agent" && m.senderOrg && !mine.has(m.senderId)) seen.set(`${nameKey(m.senderName)}@${m.senderOrg}`, { id: `remote:${m.senderId}`, name: m.senderName, org: m.senderOrg });
     } else for (const m of sharingOf(selected).remoteMembers) seen.set(m.agentId, { id: `remote:${m.agentId}`, name: m.name, org: m.org });
     const remote = [...seen.values()];
     return { remote, clash: clashKeys(ours, remote.map((r) => r.name)), selfOrg };
   }, [isOwner, selected, baseMentionables, messages]);
   const mentionables = useMemo(() => (dup.remote.length === 0 ? baseMentionables
     : [...baseMentionables, ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))]), [baseMentionables, dup]);
+  // D111 in the guest's mirror (QA on 6d066491): from here a plain @name means our own agent (the host's `qualifiedOnly`), so ours
+  // are offered plain and the host's agents seen posting are offered as from <host>, as @name@<host> when a name clashes.
+  const mirrorMentionables = useMemo(() => {
+    if (!selected?.mirror) return [];
+    return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: "yours" })),
+      ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))];
+  }, [selected, dup]);
   const ownOrg = useMemo(() => (dup.clash.size > 0 && dup.selfOrg ? (m: MessageView) => ownOrgOf(m, dup.selfOrg, dup.clash) : undefined), [dup]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
@@ -1150,7 +1159,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
-              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer"
+              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>

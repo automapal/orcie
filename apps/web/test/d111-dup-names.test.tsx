@@ -84,3 +84,33 @@ describe("D111 in the App: owner only", () => {
     expect(screen.queryByTestId("post-own-org")).toBeNull();
   });
 });
+
+// The guest's mirror composer gets an @ list (commander on 6d066491, QA's direction): from here a plain @name means our own
+// agent, so ours are plain and the host's same-name agent is @name@<host>. Our own agents' posts never count as the host's.
+describe("D111 in the guest's mirror composer", () => {
+  class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
+  const room = { id: "m1", kind: "room", title: "Shared", unread: 0, lastSeq: 2, lastMessageAt: null, memberIds: [], lastPreview: "",
+    mirror: { hostOrg: "alpha", state: "active", agents: [{ agentId: "a1", name: "Alvin" }] } };
+  const api = {
+    session: vi.fn(async () => ({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" })),
+    conversations: vi.fn(async () => [room]),
+    messages: vi.fn(async () => [
+      msg({ conversationId: "m1", seq: 1, senderId: "h1", senderName: "Alvin", senderOrg: "alpha", text: "host here" }),
+      msg({ conversationId: "m1", seq: 2, senderId: "a1", senderName: "Alvin", senderOrg: "bravo", text: "guest here" }),
+    ]),
+    agents: vi.fn(async () => []), hirePlan: vi.fn(async () => undefined), providers: vi.fn(async () => []),
+    authMethods: vi.fn(async () => ({ google: false })), version: vi.fn(async () => ({ version: "dev" })), csrfToken: () => "t",
+  } as unknown as Api;
+  it("offers our Alvin plain and the host's as @Alvin@alpha", async () => {
+    window.history.pushState({}, "", "/c/m1");
+    render(<App api={api} EventSourceImpl={ES as never} pollMs={0} versionPollMs={0} />);
+    await screen.findByText("host here");
+    const box = await screen.findByTestId("mirror-composer-input") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@Al", selectionStart: 3, selectionEnd: 3 } });
+    box.setSelectionRange(3, 3); fireEvent.select(box);
+    const options = await screen.findAllByTestId("mention-option");
+    expect(options.map((o) => o.querySelector(".mention-role")?.textContent)).toEqual(["yours", "from alpha"]);
+    fireEvent.mouseDown(options[1]!); fireEvent.click(options[1]!);
+    expect(box.value).toBe("@Alvin@alpha ");
+  });
+});
