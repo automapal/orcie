@@ -171,7 +171,7 @@ export interface HookAccess { port: number; token: string; onPid?: (pid: number)
 /** D46: where the CLI sends its model calls (the agent service's tunnel) and the per-turn key it uses there. Never a real key. */
 /** D46: the turn's model tunnel. `root` is http://127.0.0.1:<port>/model; each runner adds its provider (/anthropic, /openai). */
 export interface ModelAccess { root: string; key: string }
-export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined }
+export interface RunInput { prompt: string; model: string; /** D63: images of this turn, saved in the agent's storage. */ images?: readonly string[] | undefined; sessionId?: string | undefined; tools?: ToolAccess | undefined; system?: string | undefined; web?: boolean | undefined; browser?: boolean | undefined; hook?: HookAccess | undefined; modelAccess?: ModelAccess | undefined; /** C3/D81: a restricted turn runs with no built-in tools and the one platform tool `still_working`. */ restricted?: boolean | undefined; /** D102: the owner's relaxed mode is on for this turn (the server decides; the Codex runner widens its rule by it). */ relaxed?: boolean | undefined }
 
 /** Whether the hook may allow this tool in a turn (the same list the CLI gets; D39 adds the holds-a-secret rules with V). */
 /** B4: asking the owner for help in the browser; a platform tool, only for an agent with its browser on (it does not taint). */
@@ -189,8 +189,8 @@ export function toolResultIds(line: string): string[] {
 /** The framed profile from the platform (spec 02.3): text only, bounded, no NUL. */
 export const SYSTEM_MAX = 8000;
 export const validSystem = (s: unknown): s is string => typeof s === "string" && s.length > 0 && s.length <= SYSTEM_MAX && !s.includes("\u0000");
-/** The hook's tool rule: whether a tool may run in a turn with this web and browser setting. */
-export type Decide = (tool: string, web: boolean, browser: boolean) => boolean;
+/** The hook's tool rule: whether a tool may run in a turn with this web and browser setting (and D102 relaxed mode). */
+export type Decide = (tool: string, web: boolean, browser: boolean, relaxed?: boolean) => boolean;
 export type TurnFn = (input: RunInput, signal: AbortSignal) => AsyncIterable<TurnLine>;
 /**
  * A runner is its turn function and its own tool rule (lead on 9f58cc3): the service takes the rule from the runner it is

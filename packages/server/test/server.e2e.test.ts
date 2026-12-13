@@ -1439,6 +1439,27 @@ describe("agents and rooms", () => {
     expect((await fetch(`${srv.url}/api/rooms/${room.id}/members/echo`, { method: "DELETE", headers: { cookie: s.cookie } })).status).toBe(403); // CSRF
   });
 
+  it("D106: the owner sets a room's owner-facing agent (a current agent member only, CSRF, audited); the room view shows who answers", async () => {
+    const s = await login();
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, {
+      method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    await post("/api/agents", { name: "Bo", providerId: "fake" }, s);
+    await post("/api/agents", { name: "Cy", providerId: "fake" }, s);
+    const room = await j(await post("/api/rooms", { title: "Front", agentIds: ["echo", "bo"] }, s));
+    const view = async () => (await j(await fetch(`${srv.url}/api/conversations/${room.id}`, { headers: { cookie: s.cookie } }))).ownerFacing;
+    expect(await view()).toBe("echo"); // none set: the earliest-joined agent
+    const notMember = await call("PATCH", `/api/rooms/${room.id}`, { ownerFacing: "cy" });
+    expect([notMember.status, (await j(notMember)).code]).toEqual([400, "not_member"]);
+    for (const bad of [{ ownerFacing: 3 }, { ownerFacing: "../x" }]) expect((await call("PATCH", `/api/rooms/${room.id}`, bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await fetch(`${srv.url}/api/rooms/${room.id}`, { method: "PATCH", headers: { "content-type": "application/json", cookie: s.cookie }, body: JSON.stringify({ ownerFacing: "bo" }) })).status).toBe(403); // CSRF
+    expect(await j(await call("PATCH", `/api/rooms/${room.id}`, { ownerFacing: "bo" }))).toMatchObject({ ownerFacing: "bo" });
+    expect(await view()).toBe("bo");
+    const audit = (await j(await fetch(`${srv.url}/api/audit?kind=room.owner_facing`, { headers: { cookie: s.cookie } }))).entries;
+    expect(audit[0]).toMatchObject({ kind: "room.owner_facing", detail: `${room.id}: bo` });
+    expect(await j(await call("PATCH", `/api/rooms/${room.id}`, { ownerFacing: null }))).toMatchObject({ ownerFacing: "echo" });
+  });
+
   it("needs a session", async () => {
     expect((await fetch(`${srv.url}/api/agents`)).status).toBe(401);
   });

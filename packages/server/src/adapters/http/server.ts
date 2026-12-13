@@ -35,7 +35,7 @@ import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAct
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
 import { parsePostBody } from "../../domain/messages.js";
-import { sanitizeDisplayName } from "../../domain/display-name.js";
+import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
@@ -90,6 +90,7 @@ import { openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
+import { GUEST_TURNS_FOLLOW_RELAXED, RELAXED_VAULT_ALL_PROVIDERS } from "../../domain/relaxed.js";
 import { codeHostGrant, createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
@@ -113,7 +114,7 @@ import { cleanPeerName } from "../peer-link.js";
 import { createRoomGuest } from "../../domain/room-guest.js";
 import { guestRestricted } from "../../domain/guest-restricted.js";
 import { createRoomHost } from "../../domain/room-host.js";
-import { parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
+import { connectErrorText, isRoomLabel, parseMirrorAddAgentBody, parseMirrorLeaveBody, parseSharePeerBody } from "@orcie/contract";
 
 /** One provider's web sign-in (P1): save a key (checked with the provider first), delete it, and the stored kind. */
 export interface ProviderKeys {
@@ -169,6 +170,8 @@ export interface ServerOptions {
   readonly require2fa?: boolean;
   /** Where the server key file is (default: the platform's config folder); `serverKey` (base64) replaces the file. */
   readonly serverKeyPath?: string;
+  /** Tests only: how long the owner's post in a mirror waits for the host's answer (D105; default 10 s), read at each post. */
+  readonly roomPostTimeoutMs?: () => number;
   readonly serverKey?: string;
   /** The repository folder, which the key file must stay out of. */
   readonly repoDir?: string;
@@ -543,6 +546,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const tasks = openSqliteTasks(opts.dataDir, workspaceId);
   const requests = openSqliteRequests(opts.dataDir, workspaceId);
   const control = openSqliteControl(opts.dataDir, workspaceId);
+  opts.containers?.useRelaxed?.(() => control.relaxedSince() !== undefined); // D102 (c): a Codex agent's browser while relaxed
   const external = openSqliteExternal(opts.dataDir, workspaceId);
   if (opts.external && !allowedExternalHost(opts.external.host)) throw new Error(`external agents' listener: refusing to bind ${opts.external.host}; use loopback or a private-network address`);
   if (opts.external && opts.external.port !== 0 && opts.external.port === opts.port) throw new Error("external agents' listener: its port must differ from the UI's");
@@ -560,8 +564,9 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
+  const mirrorPostsSent = new Set<string>(); // D105: mirror + client id of the owner's posts already sent as room.post (recent 1000)
   const roomGuest = createRoomGuest({
-    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
+    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}),
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
     // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
     createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
@@ -590,7 +595,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror };
     const h = roomHost.view(c.id);
-    const t = delivery.trusted(c.id) ? { trusted: true as const } : {};
+    const of = delivery.ownerFacing?.(c.id);
+    const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
     return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
@@ -742,14 +748,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const t = await googleKeys.check(out.idToken, { clientId: GOOGLE_CLIENT_ID, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
       if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
       const owner = people.get(OWNER_ID)!;
-      const other = people.bySub(t.value.sub);
       // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
-      if ((owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) || (other && other.id !== OWNER_ID)) return await undo("owner_linked_elsewhere", "another Google account");
+      if (owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) return await undo("owner_linked_elsewhere", "another Google account");
+      // D110: bound first, so a refusal (a member's or a blocked person's account) undoes the registration before it is kept.
+      const bound = bindOwnerTo(t.value.sub, t.value.email, "cloud connect");
+      if (!bound.ok) return await undo(bound.code, bound.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
       cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
       void cloud.refreshKeys();
       // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
       if (owner.googleSub && owner.googleSub !== t.value.sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
-      people.setSub(OWNER_ID, t.value.sub, t.value.email);
       cloudStore.setAccountEmail(t.value.email);
       audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
       audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
@@ -845,6 +852,19 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
     for (const id of gone) cutStreams(sessions.deletePerson(id));
     if (gone.length) publishAccess();
+  };
+  /**
+   * D110: binds the owner to Google account `sub` (people.bindOwner: one transaction, refused while anyone else holds it). The
+   * owner's own pending or denied request with it is removed there; here its sessions and streams end and the takeover is audited.
+   */
+  const bindOwnerTo = (sub: string, email: string, path: string) => {
+    const r = people.bindOwner(sub, email);
+    if (r.ok && r.tookOver) {
+      cutStreams(sessions.deletePerson(r.tookOver));
+      audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
+      publishAccess();
+    }
+    return r;
   };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
@@ -961,9 +981,11 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     return next;
   };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
-    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake"; },
+    // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS).
+    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); },
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
+      if (ctx.relaxed === true) return; // D102: no post-get lockdown (no egress hold, no browser hold) in relaxed mode
       if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
       // A sidecar not running now gets the hold at its next lease (a start in progress too: its lease syncs after the start).
       if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
@@ -1140,7 +1162,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     src: delivery.review!, agentName: (id) => store.agent(id)?.name, members: (c) => delivery.members(c),
     isMirror: (c) => roomGuest.view(c) !== undefined, trusted: (c) => delivery.trusted(c), peerLabel: (id) => peerStore.peer(id)?.name,
   });
-  const restrictedFor = (cid: string, aid: string) => opts.restricted?.(cid, aid) ?? guestHook(cid, aid); // the one hook the router is given
+  // The one hook the router is given. D104 (owner, 2026-12-09): with this Orcie's own relaxed mode on (D102), a guest agent's
+  // turn in a mirror room runs like a home turn (memory block, session, normal tools). Only the local flag is read, at each
+  // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
+  const restrictedFor = (cid: string, aid: string) => opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
@@ -1153,7 +1178,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: () => control.relaxedSince() !== undefined, reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -1995,9 +2020,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           for (const f of flows.values()) if (f.kind === "link" && f.sessionKey === session!.key && f.result && !f.done && clock.now().getTime() - f.created <= FLOW_MS) match = f;
           if (!match) { audit.record({ kind: "google.link_refused", detail: "no finished link flow for this session" }, clock.now()); return send(res, 404, { error: "not_found" }); }
           match.done = true;
-          const other = people.bySub(match.result!.sub);
-          if (other && other.id !== OWNER_ID) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: "bad_request" }); }
-          people.setSub(OWNER_ID, match.result!.sub, match.result!.email);
+          const bound = bindOwnerTo(match.result!.sub, match.result!.email, "google link");
+          if (!bound.ok) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: connectErrorText(bound.code), code: bound.code }); }
           audit.record({ kind: "google.linked", detail: "owner" }, clock.now());
           return send(res, 204);
         }
@@ -2069,7 +2093,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         // D78 part (c): invites. The owner names a Google email and its grants ahead of time; the first sign-in of a verified matching
         // email becomes approved with exactly those grants (consume is wired into the Google callback separately).
-        case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants: _g, ...i }) => i) });
+        case "GET /api/invites": return send(res, 200, { invites: invites.list(clock.now()).map(({ grants, ...i }) => (i.status === "open" ? { ...i, grants } : i)) }); // GAPS 148: grants only on open rows, so Edit can show them
         case "POST /api/invites": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
@@ -2538,7 +2562,36 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         }
         case "POST /api/conversations/:id/messages": {
           const me = session!.person, isOwner = me.role === "owner";
-          if (mirrors.byConversation(id!)) { req.resume(); return isOwner ? send(res, 409, { error: "this room belongs to another Orcie; you can read it here", code: "mirror_read_only" }) : notFound(res); }
+          if (mirrors.byConversation(id!)) {
+            // D105: the owner may speak in a room another Orcie shares with us; members never see a mirror.
+            if (!isOwner) { req.resume(); return notFound(res); }
+            const body = await readJson(req);
+            if (!body.ok) return send(res, body.status, { error: "bad_body" });
+            const parsed = parsePostBody(body.value);
+            if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
+            // Text only: a thread parent or an attachment here would name things the host doesn't have.
+            if (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds) return send(res, 400, { error: "a post in a shared room is text only", code: "mirror_text_only" });
+            const line = { conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner" as const, text: parsed.value.text, clientMessageId: parsed.value.clientMessageId };
+            // A retry of a post already sent (same client id) is answered from the store and never sent to the host twice.
+            const dupKey = `${id}\u0000${parsed.value.clientMessageId}`;
+            if (mirrorPostsSent.has(dupKey)) {
+              const again = store.append(line);
+              if (again.status === "created" || again.status === "existing") return send(res, again.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), again.message) });
+              return notFound(res);
+            }
+            let stored: ReturnType<typeof store.append> | undefined;
+            // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
+            const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
+            // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
+            // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
+            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, control.roomName());
+            if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
+            mirrorPostsSent.add(dupKey);
+            if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
+            const r = stored!;
+            if (r.status !== "created" && r.status !== "existing") return notFound(res);
+            return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message) });
+          }
           // L2.3: a member posts only where granted (else the same 404 as an unknown id), and only with every condition met. Checked before the body is read.
           if (!isOwner) {
             if (!canSee(me, id!)) { req.resume(); return notFound(res); }
@@ -2743,6 +2796,44 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           return send(res, 200, done.request);
         }
         case "GET /api/pause": return send(res, 200, control.pauseState());
+        // D102 relaxed mode (owner, 2026-12-09; off by default). On: the taint gate and the post-vault_get lockdown no longer
+        // apply, every provider gets the vault, and linked Orcies' turns are relaxed too (owner's #102/#103, domain/relaxed.ts).
+        // Turning it on needs two-step sign-in set up and passed, so a stolen cookie alone can't; turning it off needs only the
+        // owner. Audited both ways.
+        case "GET /api/settings/room-name": return send(res, 200, { name: control.roomName() ?? null });
+        case "PUT /api/settings/room-name": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "name" || typeof b["name"] !== "string") return send(res, 400, { error: "the body must be {name: string}", code: "bad_body" });
+          // Blank clears it. Otherwise exactly a room label: NFC, no invisible or control characters, at most 60 characters.
+          const raw = b["name"].trim();
+          if (raw !== "" && !isRoomLabel(raw.normalize("NFC"))) return send(res, 400, { error: "a name of up to 60 visible characters", code: "bad_name" });
+          // Not an email address, nor the owner's own address before the "@": the name goes to other organizations.
+          if (raw !== "" && revealsEmail(raw, [session!.person.email, cloudStore.accountEmail()])) return send(res, 400, { error: "a name that is not an email address", code: "bad_name" });
+          control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
+          audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
+          return send(res, 200, { name: control.roomName() ?? null });
+        }
+        case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
+        case "PUT /api/safety/relaxed": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
+          if (b["on"] && (!twofa.enrolled() || !session!.passed)) {
+            audit.record({ kind: "safety.relaxed_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
+            return send(res, 403, { error: "turning relaxed mode on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
+          if (control.setRelaxed(b["on"], clock.now())) {
+            audit.record({ kind: b["on"] ? "safety.relaxed_on" : "safety.relaxed_off", detail: `by ${session!.person.role}` }, clock.now());
+            // Off: a sidecar a Codex agent had only because of relaxed mode goes now, as at a switch off Claude (D100), so nothing
+            // reaches a browser the agent no longer has. Its next start recreates its container without the browser socket.
+            if (!b["on"]) for (const id of sidecars.running()) if (opts.containers?.hasBrowser?.(id) === false) await sidecars.remove(id).catch(() => undefined);
+          }
+          const since = control.relaxedSince();
+          return send(res, 200, since ? { relaxed: true, since } : { relaxed: false });
+        }
         case "POST /api/pause":
         case "POST /api/resume": {
           const body = await readJson(req);
@@ -3448,8 +3539,10 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
+          if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
-          return send(res, 200, room);
+          if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
+          return send(res, 200, withC4(room));
         }
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
@@ -3946,8 +4039,32 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
         const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") store.append(base);
       } finally { appendingFromPeer = undefined; }
+    }, post: (r) => {
+      // D105: the guest owner's own post shows here as a person of that org (the org and pairing from the pairing record, never the
+      // frame), stored tainted as peer text. It is never echoed back to that pairing, and it goes on to any other pairing waking nobody
+      // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
+      // Each post id is stored once per pairing (the store's client-id dedupe): a retry of a post already stored is answered accepted
+      // and wakes nobody again (GAPS, QA on d940954c).
+      // The guest owner's own display name (cleaned again here; "system", "you" and the like are marked "(peer)"); none, or "Owner"
+      // itself, is "Owner". The org label is shown beside it either way.
+      const given = r.name !== undefined ? cleanPeerName(r.name).slice(0, 60).trim() : "";
+      const shownName = !given || given.toLowerCase() === "owner (peer)" ? "Owner" : given;
+      const base = { conversationId: r.roomId, senderId: "remote", senderName: shownName, senderRole: "member" as const,
+        senderOrg: cleanPeerName(r.org).slice(0, 60), senderPeer: r.peerId, text: r.text, tainted: true, clientMessageId: `room.post:${r.peerId}:${r.postId}` };
+      appendingFromPeer = r.peerId;
+      let res: ReturnType<typeof store.append>;
+      try {
+        res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
+        if (res.status === "no-parent") res = store.append(base);
+      } finally { appendingFromPeer = undefined; }
+      if (res.status === "existing") { audit.record({ kind: "room.post_repeated", detail: `pairing ${r.peerId}: a post already stored was sent again` }, clock.now()); return true; }
+      if (res.status !== "created") return false;
+      audit.record({ kind: "room.post_received", detail: `pairing ${r.peerId}: the guest owner posted in a shared room` }, clock.now());
+      const c = store.conversation(r.roomId);
+      router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [] });
+      return true;
     } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r) },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), postResult: (r) => guestTap.postResult(r) },
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.

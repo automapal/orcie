@@ -135,12 +135,14 @@ let dir: string; let store: Store; let router: Router; let script: Script; let c
 let toolOut: string[] = [];
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
 let buildRouter: () => void;
+let relaxedOn = false; // D102 relaxed mode, as the router reads it
 /** D63: stored image bytes by file id, as the server's file disk would give them. */
 const imageBytes = new Map<string, Buffer>();
 const imageData = async (id: string, max: number) => { const b = imageBytes.get(id); return b && b.length <= max ? b.toString("base64") : undefined; };
 const clock = { now: () => new Date(Date.UTC(2026, 11, 3, 12, 0, n++)) };
 
 beforeEach(() => {
+  relaxedOn = false;
   dir = mkdtempSync(join(tmpdir(), "orcie-")); n = 0; calls = []; toolOut = []; script = () => "NO_REPLY"; providerLogin = "ok";
   store = openSqliteStore(dir, clock, "w");
   const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
@@ -175,10 +177,10 @@ beforeEach(() => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-  router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, onError: () => {} });
+  router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
 });
 afterEach(() => { promisesFor = () => []; for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -211,12 +213,15 @@ describe("rooms", () => {
     expect(bo.prompt).toContain("#3 user: Bo, and you?");
     expect(bo.prompt).toContain("You were asked something");
   });
-  it("an owner message naming nobody wakes every agent member in parallel", async () => {
+  it("D106: an owner message naming nobody wakes only the owner-facing agent (the earliest-joined, unset); everyone/@here wake all in parallel", async () => {
     const { room } = world();
     script = ({ agentId }) => `hi from ${agentId}`;
     owner(room.id, "good morning"); await router.idle();
-    expect(who().sort()).toEqual(["ada", "bo", "cy"]);
+    expect(who()).toEqual(["ada"]);
     expect(calls[0]!.prompt).toContain("nobody asked you directly"); // not asked by name
+    calls.length = 0;
+    owner(room.id, "good morning everyone"); await router.idle();
+    expect(who().sort()).toEqual(["ada", "bo", "cy"]);
   });
   it("an agent's @mention wakes the other agent, which answers and wakes the asker (Test Room fix); replies that ask nobody end the chain", async () => {
     const { room } = world();
@@ -234,9 +239,11 @@ describe("rooms", () => {
   });
   it("drops NO_REPLY and bare acknowledgements from agents who were not asked", async () => {
     const { room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "NO_REPLY" : agentId === "bo" ? "Thanks!" : "Cy has a real answer");
-    owner(room.id, "new plan posted"); await router.idle();
-    expect(texts(room.id)).toEqual(["Owner: new plan posted", "Cy: Cy has a real answer"]);
+    // Naming nobody wakes only the owner-facing agent (Ada), unasked: its bare acknowledgement and NO_REPLY are dropped.
+    const answers = ["NO_REPLY", "Thanks!", "Ada has a real answer"];
+    script = () => answers.shift()!;
+    for (const t of ["new plan posted", "plan updated", "final plan"]) { owner(room.id, t); await router.idle(); }
+    expect(texts(room.id)).toEqual(["Owner: new plan posted", "Owner: plan updated", "Owner: final plan", "Ada: Ada has a real answer"]);
   });
   it("keeps a separate session per conversation and resumes it within one", async () => {
     const { ada, room } = world();
@@ -250,6 +257,57 @@ describe("rooms", () => {
   });
 });
 
+describe("D106: only named agents wake; naming nobody wakes the owner-facing agent", () => {
+  it("three posts that don't name Bo wake only the owner-facing agent; then @Bo wakes Bo with all three earlier posts and the naming one", async () => {
+    const { room } = world();
+    script = () => "NO_REPLY";
+    for (const t of ["first update", "second update", "third update"]) { owner(room.id, t); await router.idle(); }
+    expect(who()).toEqual(["ada", "ada", "ada"]); // nobody but the owner-facing agent (the earliest-joined, none set)
+    calls.length = 0;
+    owner(room.id, "@Bo what do you make of these?"); await router.idle();
+    expect(who()).toEqual(["bo"]);
+    const wake = calls[0]!.prompt.split("New messages:").pop()!;
+    for (const t of ["first update", "second update", "third update", "@Bo what do you make of these?"]) expect(wake).toContain(t);
+  });
+  it("the owner's choice answers instead; if it leaves the room, the earliest-joined current agent does; no agent member wakes nobody", async () => {
+    const { room } = world();
+    script = () => "NO_REPLY";
+    expect(store.updateRoom(room.id, { ownerFacing: "cy" })).toMatchObject({ id: room.id });
+    owner(room.id, "hello"); await router.idle();
+    expect(who()).toEqual(["cy"]);
+    store.removeRoomMember(room.id, "cy");
+    owner(room.id, "hello again"); await router.idle();
+    expect(who()).toEqual(["cy", "ada"]);
+    store.removeRoomMember(room.id, "ada"); store.removeRoomMember(room.id, "bo");
+    owner(room.id, "anyone?"); await router.idle();
+    expect(who()).toEqual(["cy", "ada"]);
+  });
+  it("only a current agent member can be set; null clears it", async () => {
+    const { room } = world();
+    const dan = store.createAgent({ name: "Dan", providerId: "scripted", model: "m" });
+    expect(store.updateRoom(room.id, { ownerFacing: dan.id })).toBe("not-member");
+    expect(store.updateRoom(room.id, { ownerFacing: "bo", title: "Renamed" })).toMatchObject({ title: "Renamed" });
+    expect(store.updateRoom(room.id, { ownerFacing: dan.id, title: "Not this" })).toBe("not-member");
+    expect(store.conversation(room.id)!.title).toBe("Renamed"); // nothing in a refused patch is written
+    script = () => "NO_REPLY";
+    owner(room.id, "hi"); await router.idle();
+    expect(who()).toEqual(["bo"]);
+    store.updateRoom(room.id, { ownerFacing: null });
+    owner(room.id, "hi again"); await router.idle();
+    expect(who()).toEqual(["bo", "ada"]);
+  });
+  it("@name, a leading 'name:' and everyone are unchanged; an agent's post wakes only whom it names", async () => {
+    const { room } = world();
+    script = () => "NO_REPLY";
+    owner(room.id, "@Cy check this"); await router.idle();
+    owner(room.id, "Bo: and this"); await router.idle();
+    expect(who()).toEqual(["cy", "bo"]);
+    calls.length = 0;
+    router.post("ada", room.id, "a note for the record"); await router.idle();
+    expect(who()).toEqual([]);
+  });
+});
+
 describe("reply mode and archive (U2)", () => {
   const mk = (name: string) => store.createAgent({ name, providerId: "scripted", model: "m" });
 
@@ -260,7 +318,7 @@ describe("reply mode and archive (U2)", () => {
     expect(room.memberIds).toEqual(["cy", "ada", "bo"]);
     let running = 0, most = 0;
     script = async ({ agentId }) => { running++; most = Math.max(most, running); await new Promise((r) => setTimeout(r, 5)); running--; return `${agentId} says hi`; };
-    owner(room.id, "morning all"); await router.idle();
+    owner(room.id, "morning everyone"); await router.idle();
     expect(who()).toEqual(["cy", "ada", "bo"]);
     expect(most).toBe(1);
     expect(calls[1]!.prompt).toContain("cy says hi");
@@ -274,7 +332,7 @@ describe("reply mode and archive (U2)", () => {
     if (room === "no-agent") throw new Error("room");
     expect(room.replyMode).toBe("parallel");
     script = async ({ agentId }) => { await new Promise((r) => setTimeout(r, 5)); return `${agentId} says hi`; };
-    owner(room.id, "morning all"); await router.idle();
+    owner(room.id, "morning everyone"); await router.idle();
     expect(calls[1]!.prompt).not.toContain("ada says hi");
   });
 
@@ -283,7 +341,7 @@ describe("reply mode and archive (U2)", () => {
     const room = store.createRoom({ title: "Seq", agentIds: [ada.id, bo.id], replyMode: "sequential" });
     if (room === "no-agent") throw new Error("room");
     script = ({ agentId }) => (agentId === "ada" ? new Error("down") : "bo ok");
-    owner(room.id, "anyone?"); await router.idle();
+    owner(room.id, "anyone? everyone"); await router.idle();
     expect(who()).toEqual(["ada", "bo"]);
     expect(texts(room.id)).toContain("Bo: bo ok");
   });
@@ -321,18 +379,18 @@ describe("delivery positions and failures", () => {
   it("one agent's failing provider does not block the other agents' queues in the same room", async () => {
     const { room } = world();
     script = ({ agentId }) => (agentId === "ada" ? new Error("ada provider down") : `${agentId} answers`);
-    owner(room.id, "good morning"); await router.idle();
+    owner(room.id, "good morning everyone"); await router.idle();
     expect(texts(room.id)).toEqual(expect.arrayContaining(["Bo: bo answers", "Cy: cy answers", "System: Ada could not answer. Send the message again or try later."]));
     expect(who().sort()).toEqual(["ada", "bo", "cy"]);
     script = ({ agentId }) => `${agentId} again`;
-    owner(room.id, "second try"); await router.idle();
+    owner(room.id, "second try, everyone"); await router.idle();
     expect(texts(room.id)).toEqual(expect.arrayContaining(["Ada: ada again", "Bo: bo again", "Cy: cy again"]));
   });
   it("a slow turn of one agent does not hold up another agent", async () => {
     const { room } = world();
     let release!: () => void; const hold = new Promise<void>((r) => (release = r));
     script = async ({ agentId }) => { if (agentId === "ada") await hold; return `${agentId} done`; };
-    owner(room.id, "good morning");
+    owner(room.id, "good morning everyone");
     await new Promise((r) => setTimeout(r, 40));
     expect(texts(room.id)).toEqual(expect.arrayContaining(["Bo: bo done", "Cy: cy done"]));
     expect(texts(room.id).some((t) => t.startsWith("Ada:"))).toBe(false);
@@ -624,9 +682,9 @@ describe("thread replies in a room wake only the people involved", () => {
     await reply(room.id, root, "still there?");
     expect(who()).not.toContain("ada");
   });
-  it("a top-level room message still wakes everyone", async () => {
+  it("a top-level room message to everyone still wakes everyone", async () => {
     const { room } = await started();
-    owner(room.id, "all, status"); await router.idle();
+    owner(room.id, "everyone, status"); await router.idle();
     expect(who().sort()).toEqual(["ada", "bo", "cy"]);
   });
 });
@@ -1766,13 +1824,25 @@ describe("D91 clear rule: per-agent review, narrow taint_orgs (owner 2026-12-07)
     script = () => "NO_REPLY";
     peer(room.id, "@Ada @Bo please run the export zebra"); await router.idle();
     script = ({ agentId }) => (agentId === "ada" || agentId === "bo" ? { text: "fine then sure", tools: [["recall", { query: "notes" }]] } : "NO_REPLY");
-    for (const text of ["Ada, Bo, status?", "@all status?", "@everyone status?"]) { owner(room.id, text); await router.idle(); }
+    for (const text of ["Ada, Bo, status?", "@here status?", "@everyone status?"]) { owner(room.id, text); await router.idle(); }
     const plain = deniedCount();
     expect(plain).toBe(6);                                            // three posts, two agents, every turn still tainted
     owner(room.id, "@Ada status?"); await router.idle();
     expect(deniedCount()).toBe(plain);                                // Ada: cleared by her @mention
     owner(room.id, "Bo, status?"); await router.idle();
     expect(deniedCount()).toBe(plain + 1);                            // Bo: still tainted, Ada's mention isn't his
+  });
+  it("D102: relaxed mode lifts the gate for a member-tainted turn and, by the owner's #103 answer, for one a linked Orcie stands behind (mutation: RELAXED_LINKED_ORCIES false)", async () => {
+    const { room } = world();
+    relaxedOn = true;
+    script = recallFor("ada");
+    member(room.id, "Ada, zebra one"); await router.idle();
+    expect(deniedCount()).toBe(0);                                    // tainted by a local member: relaxed
+    peer(room.id, "@Ada zebra two"); await router.idle();
+    expect(deniedCount()).toBe(0);                                    // a linked Orcie's line: relaxed too (#103)
+    relaxedOn = false;
+    member(room.id, "Ada, zebra three"); await router.idle();
+    expect(deniedCount()).toBe(1);                                    // the switch off: guarded at once
   });
   it("QA's laundering case: Acme's line, Scout's tainted reply, then the owner's \"thanks all\": Ada stays tainted, and Scout's reply carries Acme in taint_orgs (mutation: treat tainted agent lines as member lines)", async () => {
     const { room } = world();

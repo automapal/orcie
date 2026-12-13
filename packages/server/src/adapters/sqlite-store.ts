@@ -141,6 +141,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // Rooms made before U2 answer in parallel and are not archived.
   const convCols = (db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!convCols.includes("reply_mode")) db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
+  if (!convCols.includes("owner_facing")) db.exec("ALTER TABLE conversations ADD COLUMN owner_facing TEXT"); // D106
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
@@ -351,6 +352,9 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     },
     updateRoom(roomId, patch) {
       if (!q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId)) return undefined;
+      // D106: only a current, unretired agent member; checked before anything in the patch is written.
+      if (typeof patch.ownerFacing === "string" && !q("SELECT 1 FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? AND r.agent_id=? AND a.retired=0").get(workspaceId, roomId, patch.ownerFacing)) return "not-member";
+      if (patch.ownerFacing !== undefined) q("UPDATE conversations SET owner_facing=? WHERE workspace_id=? AND id=?").run(patch.ownerFacing, workspaceId, roomId);
       if (patch.title !== undefined) q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);

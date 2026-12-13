@@ -112,7 +112,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
   // A call finishes at the first of its PostToolUse, its tool_result in the stream, or the end of the turn's CLI.
   // ask: set when the server decides this turn's calls (D37): the question goes out on the turn's own stream and the answer
   // comes back on /decideresult. Unset (an older caller, or the D39 hook test driving /turn itself): the local rule alone.
-  const hookTurns = new Map<string, { web: boolean; browser: boolean; inFlight: Set<string>; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
+  const hookTurns = new Map<string, { web: boolean; browser: boolean; relaxed: boolean; inFlight: Set<string>; ask?: (tool: string, input: unknown) => Promise<{ allow: boolean; reason?: string }>; credential?: (host: string) => Promise<{ username: string; password: string } | undefined> }>();
   // D66: code-host credentials asked by git's credential helper, by request id, until /credentialresult or the turn ends.
   const credentials = new Map<string, (c: { username: string; password: string } | undefined) => void>();
   const decisions = new Map<string, (d: { allow: boolean; reason?: string }) => void>();
@@ -191,7 +191,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       recordStartup(m![1]!); // the first hook call of the turn comes before its first tool runs
       if (path === "/posttool") { if (id) ht.inFlight.delete(id); return json(200, { ok: true }); }
       if (typeof b["tool"] !== "string") return json(400, { error: "bad request" });
-      if (!opts.runner.decide(b["tool"], ht.web, ht.browser)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
+      if (!opts.runner.decide(b["tool"], ht.web, ht.browser, ht.relaxed)) return json(200, { allow: false, reason: `${b["tool"].slice(0, 80)} is not allowed for this agent` });
       if (ht.ask) {
         const d = await ht.ask(b["tool"], decisionInput(b["tool"], b["input"]));
         if (!d.allow) return json(200, { allow: false, reason: (d.reason ?? "refused by the platform").slice(0, 300) });
@@ -266,7 +266,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return json(400, { error: "bad json" }); }
     const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["restricted"] === true && (b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
+    if (typeof b["prompt"] !== "string" || b["prompt"] === "" || !validModel(b["model"]) || (b["sessionId"] !== undefined && !validSession(b["sessionId"])) || (b["system"] !== undefined && !validSystem(b["system"])) || (b["web"] !== undefined && typeof b["web"] !== "boolean") || (b["browser"] !== undefined && typeof b["browser"] !== "boolean") || (b["serverDecides"] !== undefined && typeof b["serverDecides"] !== "boolean") || (b["restricted"] !== undefined && typeof b["restricted"] !== "boolean") || (b["relaxed"] !== undefined && typeof b["relaxed"] !== "boolean") || (b["restricted"] === true && (b["relaxed"] === true || b["sessionId"] !== undefined || b["web"] === true || b["browser"] === true || (Array.isArray(b["images"]) && b["images"].length > 0)))) return json(400, { error: "bad request" });
     // A restricted turn only runs on a runner that really switches its tools off; otherwise it is refused before any stream starts.
     const restricted = b["restricted"] === true;
     if (restricted && opts.runner.restricted !== true) return json(400, { error: "restricted turns are not supported by this runner" });
@@ -310,7 +310,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
       askedCredentials.add(rid);
       mine.emit({ type: "credential", id: rid, host });
     });
-    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, inFlight: new Set<string>(), ...(b["serverDecides"] === true ? { ask, credential } : {}) };
+    const ht = { web: b["web"] === true, browser: b["web"] === true && b["browser"] === true, relaxed: b["relaxed"] === true, inFlight: new Set<string>(), ...(b["serverDecides"] === true ? { ask, credential } : {}) };
     hookTurns.set(hookToken, ht);
     const modelKey = opts.port !== undefined ? tunnel.open(mine.emit) : undefined;
     const modelAccess = modelKey ? { root: `http://127.0.0.1:${opts.port}/model`, key: modelKey } : undefined;
@@ -318,7 +318,7 @@ export function createAgentService(opts: { token: string; runner: Runner; filesD
     try {
       const tools = opts.toolUrl ? { url: opts.toolUrl, token: turnToken } : undefined;
       const imagePaths = images.length > 0 ? saveImages(opts.filesDir ?? "/data/files", images) : [];
-      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
+      for await (const line of opts.runner({ prompt: b["prompt"], model: b["model"], ...(imagePaths.length > 0 ? { images: imagePaths } : {}), sessionId: b["sessionId"] as string | undefined, tools, ...(b["system"] !== undefined ? { system: b["system"] as string } : {}), web: b["web"] === true, browser: ht.browser, ...(b["restricted"] === true ? { restricted: true } : {}), ...(ht.relaxed ? { relaxed: true } : {}), ...(hook ? { hook } : {}), ...(modelAccess ? { modelAccess } : {}) }, ac.signal)) {
         if (stoppedByVault.has(hookToken) && (line as { type?: unknown }).type === "error") break; // its CLI was killed: said below
         res.write(`${JSON.stringify(line)}\n`);
       }

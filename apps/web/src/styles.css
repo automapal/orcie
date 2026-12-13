@@ -338,6 +338,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
    explanation (that is plain text under the title, .page-lead) or like an alert. */
 .admin-note { padding: 12px 14px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); }
 .admin-ok { color: #1e7e34; }
+.admin .error { color: var(--bad, #c0392b); } /* a refusal in Settings (shared name, Safety, …) reads red, like .admin-ok reads green */
 .admin-code { display: block; padding: 8px; margin: 6px 0 12px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); overflow-wrap: anywhere; }
 .admin-form { padding: 0; }
 .google-signin { display: inline-block; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; font-weight: 600; }
@@ -865,6 +866,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .provider-head { margin: 0 0 8px; }
 .provider-state { font-size: 13px; }
 .provider-state.on { color: #1a7f37; }
+/* D102: relaxed mode on is a warning, not a good state (commander's nit on 1f86a8a2). */
+.provider-state.warn { color: color-mix(in srgb, var(--warn) 75%, var(--fg)); font-weight: 600; }
 .provider-state.todo { color: var(--muted); }
 .provider-row .admin-sub code { white-space: nowrap; }
 @media (prefers-color-scheme: dark) { .provider-state.on { color: #4ac26b; } }
@@ -1407,6 +1410,9 @@ select:disabled { opacity: .55; cursor: default; }
 /* C4 guest mirror: the only controls on a shared room mirrored from another Orcie. */
 .mirror-bar { padding: 10px 12px; border-top: 1px solid var(--border, #ddd); display: flex; flex-direction: column; gap: 8px; }
 .mirror-bar p { margin: 0; overflow-wrap: anywhere; }
+.mirror-fold { display: flex; align-items: center; gap: 8px; }
+.mirror-fold .mirror-line { flex: 1; min-width: 0; color: var(--muted, inherit); }
+.mirror-more { min-height: 44px; min-width: 44px; font-size: 1.2em; line-height: 1; }
 .mirror-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mirror-actions button { min-height: 44px; min-width: 44px; }
 .mirror-added { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1451,3 +1457,10 @@ select:disabled { opacity: .55; cursor: default; }
 .invite-card .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .invite-code { font-size: 1.8em; font-weight: 700; letter-spacing: .08em; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 700px) { .invite-card button, .invite-form button { min-height: 44px; } }
+
+/* D105: the owner's name in shared rooms (Settings, under Safety). */
+.shared-name { display: grid; gap: 6px; max-width: 560px; }
+.shared-name p { margin: 0; }
+.shared-name .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
+.shared-name button { min-height: 44px; }

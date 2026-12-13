@@ -179,9 +179,18 @@ describe("D94: GET /api/connect/name, the Connect screen's inline check", () => 
 
 describe("D94: Connect is one Google sign-in; the nonce belongs to the local owner session that pressed Connect", () => {
   let nowMs = 0;
-  async function world(o: { ownerSub?: string } = {}) {
+  async function world(o: { ownerSub?: string; visitor?: "pending" | "denied" | "approved" | "disabled" } = {}) {
     nowMs = Date.now();
     if (o.ownerSub) { const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, o.ownerSub, "old@example.com"); }
+    // D110: a person already holding the Google account the owner approves with (sub 111): the owner's own earlier visit, or a member.
+    if (o.visitor) {
+      const p = openSqlitePeople(dir, "default", new Date());
+      const v = p.create({ displayName: "Visitor", email: "owner@example.com", googleSub: "111" }, new Date());
+      p.markRequested(v.id, new Date());
+      if (o.visitor === "denied") p.deny(v.id, new Date(Date.now() + 86_400_000));
+      if (o.visitor === "approved" || o.visitor === "disabled") p.setState(v.id, o.visitor, new Date());
+      p.close();
+    }
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
     const owner = await login({ as: "owner" });
     const cloudOf = async (s: S) => { nowMs += 2500; return json(await call(s, "GET", "/api/cloud")); };
@@ -274,6 +283,37 @@ describe("D94: Connect is one Google sign-in; the nonce belongs to the local own
     expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: "owner_linked_elsewhere" });
     expect((await json(await call(w.owner, "GET", "/api/session")))["owner"]).toEqual({ email: "old@example.com" });
     expect(w.names.lookup("alice")).toBeUndefined();
+  });
+
+  it("D110: Connect takes over the owner's own pending or denied request with the same Google account, and binds the owner", async () => {
+    for (const visitor of ["pending", "denied"] as const) {
+      const w = await world({ visitor });
+      await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+      w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+      expect([visitor, await w.settled(w.owner)]).toEqual([visitor, expect.objectContaining({ registered: true, name: "alice" })]);
+      const p = openSqlitePeople(dir, "default", new Date());
+      expect(p.get(OWNER_ID)!.googleSub).toBe("111");
+      expect(p.list().map((x) => x.id)).toEqual([OWNER_ID]);
+      p.close();
+      expect((await w.audits()).filter((e) => e.kind === "owner.took_over_request").map((e) => e.detail)).toEqual([expect.stringContaining("by cloud connect")]);
+      await srv!.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); dir = mkdtempSync(join(tmpdir(), "orcie-d94-"));
+    }
+  });
+
+  it("D110: Connect with a member's or a blocked person's Google account is refused with its own code; nothing is bound or removed", async () => {
+    for (const [visitor, code] of [["approved", "google_account_is_member"], ["disabled", "google_account_disabled"]] as const) {
+      const w = await world({ visitor });
+      await call(w.owner, "POST", "/api/cloud/register", { name: "alice" });
+      w.names.approveConnect({ sub: "111", email: "owner@example.com" });
+      expect(await w.cloudOf(w.owner)).toMatchObject({ registered: false, connectError: code });
+      const p = openSqlitePeople(dir, "default", new Date());
+      expect(p.get(OWNER_ID)!.googleSub).toBeNull();
+      expect(p.bySub("111")?.state).toBe(visitor);
+      p.close();
+      expect(w.names.lookup("alice")).toBeUndefined();
+      expect((await w.audits()).some((e) => e.kind === "owner.took_over_request")).toBe(false);
+      await srv!.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); dir = mkdtempSync(join(tmpdir(), "orcie-d94-"));
+    }
   });
 
   it("an owner bound earlier by a pairwise cloud sub is re-bound to Google's sub: owner.rebound records the kind, never the old value", async () => {

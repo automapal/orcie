@@ -34,7 +34,7 @@ import type { ActivityEntry } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
-import { noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomSharing, sharingOf } from "./RoomSharing";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
@@ -132,6 +132,9 @@ function narrowScreen(): boolean {
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
+  // The first load's failure, so it never sits on "Loading…": a 403 is "No access" (with Sign out), anything else "Try again".
+  const [loadFail, setLoadFail] = useState<{ kind: "noAccess"; code?: string } | { kind: "failed" } | undefined>(undefined);
+  const [loadTry, setLoadTry] = useState(0);
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
@@ -328,11 +331,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         setSignedOut(false); noteSignedIn();
         setReady(true);
       } catch (e) {
-        if (live && e instanceof SignedOutError) goSignedOut();
+        if (!live) return;
+        if (e instanceof SignedOutError) { goSignedOut(); return; }
+        // 2fa_required is the two-step screen's (Root reads the session again); every other refusal or failure is said here.
+        if (e instanceof ApiError && e.code === "2fa_required") return;
+        setLoadFail(e instanceof ApiError && e.status === 403 ? { kind: "noAccess", ...(e.code ? { code: e.code } : {}) } : { kind: "failed" });
       }
     })();
     return () => { live = false; };
-  }, [api, goSignedOut]);
+  }, [api, goSignedOut, loadTry]);
 
 
   // An event is newer than any GET still in flight, so once one has arrived a slower GET answer is ignored (QA on 0ee6c9b).
@@ -814,6 +821,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       <SignedOut api={api} outcome={signinOutcome} />
     );
   }
+  const signOutNow = () => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); };
+  if (!ready && loadFail?.kind === "noAccess") return <NoAccessScreen onSignOut={signOutNow} code={loadFail.code} />;
+  if (!ready && loadFail?.kind === "failed") return <LoadFailedScreen onSignOut={signOutNow} onRetry={() => { setLoadFail(undefined); setLoadTry((n) => n + 1); }} />;
   if (!ready) return <main className="loading"><p>Loading…</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
@@ -1090,7 +1100,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
-              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }} />
+              onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
+              composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer"
+                placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}

@@ -9,6 +9,7 @@ import { namedWithAt, wakeTargets } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
+import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
@@ -85,6 +86,8 @@ export interface RouterDeps {
    * False: no browser note and no lease; the agent is told instead that its browser is off on this provider. Absent: true.
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
+  /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
+  relaxed?: (() => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -423,7 +426,11 @@ export function createRouter(d: RouterDeps): Router {
       let usedTools = false;
       let refusedRestricted = false;
       const ownerOnly = kind === "owner-dm" && !tainted && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs: () => [...new Set([...orgs, ...agentOrgs(agentId)])] };
+      const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
+        // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
+        // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
+        get relaxed() { return d.relaxed?.() === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) return { allow: false, reason: "not available in this conversation" };
@@ -541,7 +548,7 @@ export function createRouter(d: RouterDeps): Router {
           if (data) images.push({ ...im, data });
         }
         const turn = found.provider.runTurn({
-          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}),
+          agentId, sessionRef: prior?.ref, prompt, model: agent.model, ...(images.length > 0 ? { images } : {}), signal: abort.signal, ...(system ? { system } : {}), web: rt === undefined && agent.web, browser: rt === undefined && browserNow, ...(rt !== undefined ? { restricted: true } : {}), ...(ctx.relaxed === true ? { relaxed: true } : {}),
           // D46: the agent's web setting as it is now, read on each model call, so switching web off mid-turn applies at once.
           webNow: () => rt === undefined && d.store.agent(agentId)?.web === true,
           decide,
@@ -759,6 +766,13 @@ export function createRouter(d: RouterDeps): Router {
     }
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members);
     let woken = [...t.woken], asked = new Set(t.asked);
+    // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
+    // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
+    // everyone are unchanged; the others see the post on their next turn. Thread replies keep their own rule below.
+    if (kind === "room" && m.senderRole !== "agent" && m.parentSeq === undefined && t.asked.size === 0) {
+      const front = d.delivery.ownerFacing ? d.delivery.ownerFacing(conversationId) : undefined;
+      woken = front !== undefined ? [front] : d.delivery.ownerFacing ? [] : woken;
+    }
     // A person's reply in a room thread wakes only the people involved: the root's author, anyone who already replied, anyone the
     // root addressed, and whoever the reply names. Nobody else (not the whole room); they catch up on their next turn.
     if (kind === "room" && m.parentSeq !== undefined && m.senderRole !== "agent") {

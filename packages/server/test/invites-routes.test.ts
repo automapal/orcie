@@ -24,7 +24,7 @@ async function owner(twoFactor = true) {
 }
 
 describe("invite routes (D78 part (c))", () => {
-  it("creates, lists and deletes an invite; the list never carries grants", async () => {
+  it("creates, lists and deletes an invite; the list carries grants on open rows only", async () => {
     const { call } = await owner();
     const made = await call("POST", "/api/invites", { email: "Ann@Example.com" });
     expect(made.status).toBe(201);
@@ -34,7 +34,8 @@ describe("invite routes (D78 part (c))", () => {
     expect(Date.parse(inv.expiresAt) - Date.parse(inv.createdAt)).toBe(14 * 86_400_000);
     const list = (await (await call("GET", "/api/invites")).json()) as any;
     expect(list.invites).toHaveLength(1);
-    expect(Object.keys(list.invites[0]).sort()).toEqual(["createdAt", "email", "expiresAt", "id", "status"]);
+    expect(Object.keys(list.invites[0]).sort()).toEqual(["createdAt", "email", "expiresAt", "grants", "id", "status"]);
+    expect(list.invites[0].grants).toEqual({ role: "viewer", canSend: false, rooms: [], agents: [] });
     expect((await call("DELETE", `/api/invites/${inv.id}`)).status).toBe(204);
     expect((await call("DELETE", `/api/invites/${inv.id}`)).status).toBe(404);
     expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
@@ -75,6 +76,7 @@ describe("invite routes (D78 part (c))", () => {
     const list = ((await (await call("GET", "/api/invites")).json()) as any).invites;
     expect(list).toHaveLength(1);
     expect(list[0].status).toBe("used");
+    expect(list[0]).not.toHaveProperty("grants");
     expect(((await (await call("GET", "/api/audit?kind=invite.deleted")).json()) as any).entries).toHaveLength(0);
   });
   it("refuses an invite for the owner's own email, in any case, with bad_email", async () => {
@@ -114,6 +116,7 @@ describe("invite routes (D78 part (c))", () => {
     const body = (await r.json()) as any;
     expect(body).toMatchObject({ id: inv.id, email: "ed@x.org", status: "open", expiresAt: inv.expiresAt });
     expect(Object.keys(body).sort()).toEqual(["createdAt", "email", "expiresAt", "id", "status"]);
+    expect(((await (await call("GET", "/api/invites")).json()) as any).invites[0].grants).toEqual({ role: "viewer", canSend: false, rooms: [], agents: [] });
     const st = openSqliteInvites(dir, "default");
     expect(st.consume("ed@x.org", "sub-1", new Date())).toEqual({ role: "viewer", canSend: false, rooms: [], agents: [] }); // replaced, not merged
     st.close();

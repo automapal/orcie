@@ -108,6 +108,12 @@ describe("share_file", () => {
     await expect(w.tools.call(w.ctx({ tainted: true }), "share_file", { path: "/data/a.txt" }, w.io)).rejects.toThrow(/untrusted/);
     expect(w.posts).toHaveLength(0);
   });
+  it("D102: allowed in a tainted turn in relaxed mode", async () => {
+    const w = world();
+    w.shared.set("/data/a.txt", "x");
+    await expect(w.tools.call(w.ctx({ tainted: true, relaxed: true }), "share_file", { path: "/data/a.txt" }, w.io)).resolves.toMatch(/^Shared a\.txt/);
+    expect(w.posts).toHaveLength(1);
+  });
   it("never shares a file or a caption holding a vault password, and keeps nothing of it", async () => {
     const w = world();
     w.shared.set("/data/env.txt", "PASSWORD=hunter2-secret\n");

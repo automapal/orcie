@@ -7,6 +7,8 @@ const good: Record<string, Record<string, unknown>> = {
   "room.agents": { t: "room.agents", ...base, roomId: "room_ab12", add: [{ agentId: "agent_x", displayName: "Scout" }], remove: ["agent_y"] },
   "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: ["agent_x"] },
   "room.reply": { t: "room.reply", ...base, roomId: "room_ab12", agentId: "agent_x", text: "ok", inReplyTo: 7 },
+  "room.post": { t: "room.post", ...base, roomId: "room_ab12", postId: "p_1", text: "from the guest owner" },
+  "room.post_result": { t: "room.post_result", ...base, roomId: "room_ab12", postId: "p_1", result: "accepted" },
   "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
@@ -20,6 +22,13 @@ describe("room frames (C4)", () => {
     for (const [t, f] of Object.entries(good)) expect(parseRoomFrame(f), t).toEqual(f);
     expect(parseRoomFrame({ ...good["room.msg"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
     expect(parseRoomFrame({ ...good["room.reply"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(parseRoomFrame({ ...good["room.post"], parentSeq: 2 })).toMatchObject({ parentSeq: 2 });
+    expect(parseRoomFrame({ ...good["room.post"], text: "" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.post"], text: "x\u202e" })).toBeUndefined();
+    for (const result of ["room_post_rate", "not_shared"]) expect(parseRoomFrame({ ...good["room.post_result"], result })).toMatchObject({ result });
+    expect(parseRoomFrame({ ...good["room.post_result"], result: "delivered" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.post"], name: "Dana Lee" })).toMatchObject({ name: "Dana Lee" });
+    for (const name of ["", " Dana", "D\u200bana", "x".repeat(61)]) expect(parseRoomFrame({ ...good["room.post"], name }), JSON.stringify(name)).toBeUndefined();
     expect(isRoomFrameType("room.msg")).toBe(true);
     expect(isRoomFrameType("ping")).toBe(false);
   });

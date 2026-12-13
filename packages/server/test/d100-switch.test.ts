@@ -17,7 +17,7 @@ afterEach(async () => { skew.ms = 0; claudeP?.release(); openaiP?.release(); awa
 const skew = { ms: 0 };
 let claudeP: FakeProvider | undefined; let openaiP: FakeProvider | undefined;
 
-async function boot(o: { browser?: boolean } = {}) {
+async function boot(o: { browser?: boolean; twofa?: boolean } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d100-"));
   const providers = createProviderRegistry();
   const claude = (claudeP = new FakeProvider("claude"));
@@ -28,7 +28,7 @@ async function boot(o: { browser?: boolean } = {}) {
   for (const p of ["claude", "openai"]) credentials.put("provider", p, "test-login-not-a-secret"); // the containers start only for a signed-in provider
   const containers = createAgentContainers({ runtime, credentials, image: "orcie-agent:1", images: { openai: "orcie-codex:1" }, dataDir: dir, ...(o.browser ? { browser: { image: "orcie-browser:1", seccompProfile: join(dir, "seccomp.json") } } : {}) });
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, hrProviderId: "claude", ...(o.browser ? { browserAvailable: true } : {}), clock: { now: () => new Date(Date.now() + skew.ms) } });
-  const { cookie, csrf } = await ownerSession(srv.url, dir, false);
+  const { cookie, csrf } = await ownerSession(srv.url, dir, o.twofa === true);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const ada = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude", model: "opus", ...(o.browser ? { browser: true } : {}) })).json() as { id: string; dmId: string };
   let n = 0;
@@ -154,6 +154,33 @@ describe("D100 provider switch over HTTP", () => {
     await say("and now?");
     await srv!.idle();
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
+  });
+
+  it("D102 (c): in relaxed mode a Codex agent gets its browser (sidecar, tools, note, a relaxed turn); turned off, the sidecar goes at once (mutation: Claude-only providerBrowser)", async () => {
+    const { openai, runtime, call, ada, say, sw } = await boot({ browser: true, twofa: true });
+    const removed: string[] = [];
+    const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
+    r.removeBrowser = async (id) => { removed.push(id); };
+    r.startBrowser = async () => {}; // the sidecar "starts" and takes the (empty) hold, so the turn gets the browser tools
+    r.browserControl = async () => ({ held: false });
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    await srv!.idle();
+    await say("browse?"); await srv!.idle();
+    expect(openai.turns.at(-1)!.browser).not.toBe(true);
+    expect(openai.turns.at(-1)!.relaxed).not.toBe(true);
+    expect(runtime.specs.get(ada.id)?.browser).toBeUndefined();
+    expect((await call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    await say("browse now?"); await srv!.idle();
+    expect(openai.turns.at(-1)).toMatchObject({ browser: true, relaxed: true });
+    expect(openai.turns.at(-1)!.system).toContain("You have your own web browser");
+    expect(runtime.specs.get(ada.id)?.browser).toBeDefined(); // its container is made with the browser socket
+    removed.length = 0;
+    expect((await call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    expect(removed).toContain(ada.id);
+    await say("and now?"); await srv!.idle();
+    expect(openai.turns.at(-1)!.browser).not.toBe(true);
+    expect(openai.turns.at(-1)!.relaxed).not.toBe(true);
+    expect(await code(await call("POST", `/api/agents/${ada.id}/browser/restart`, {}))).toEqual([409, "browser_off"]);
   });
 
   it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {

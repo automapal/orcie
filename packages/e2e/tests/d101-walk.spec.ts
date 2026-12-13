@@ -78,4 +78,147 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const tunnels = lc.journal().filter((l) => JSON.stringify(l).includes("tunnel")).map((l) => JSON.stringify(l));
     console.log(`relay journal (tunnel lines):\n${tunnels.join("\n")}`);
   });
+
+  test("D104 walk: B's agent answers in A's shared room from its home memory only while B's own relaxed mode is on", async () => {
+    const tB = async () => (JSON.parse((await b.control("GET", "/api/test/turns")).body) as { turns: Array<{ agentId: string; prompt: string; restricted?: boolean; toolResults?: Array<{ name: string; ok: boolean }> }> }).turns;
+    const agents = ((await (await B.request.get("/api/agents")).json()) as { agents: Array<{ id: string; name: string; dmId: string }> }).agents;
+    const bella = agents.find((x) => x.name === "Bella")!;
+    { const r = await b.control("POST", "/api/test/script", { replies: ["noted"] }); expect(r.status, r.body).toBe(200); }
+    expect((await post(B, `/api/conversations/${bella.dmId}/messages`, { text: "Judy's favourite gift is a Bluefin-D104 teapot", clientMessageId: "w-dm" })).status()).toBeLessThan(300);
+    await expect.poll(async () => (await tB()).some((t) => t.prompt.includes("Bluefin-D104")), { timeout: 30_000 }).toBe(true);
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const ask = async (text: string, id: string) => {
+      const n = (await tB()).length;
+      expect((await b.control("POST", "/api/test/script", { replies: [{ text: `reply ${id}`, tools: [{ name: "remember", args: { text: `NOTE-${id}` } }] }] })).status).toBe(200);
+      expect((await post(A, `/api/conversations/${roomId}/messages`, { text, clientMessageId: id })).status()).toBeLessThan(300);
+      let mine: Awaited<ReturnType<typeof tB>>[number] | undefined;
+      await expect.poll(async () => { mine = (await tB()).slice(n).find((t) => t.agentId === bella.id && t.prompt.includes(text)); return !!mine; }, { timeout: 30_000 }).toBe(true);
+      return mine!;
+    };
+    const off = await ask("@Bella what is Judy's favourite gift?", "w1");
+    expect(off.restricted).toBe(true); expect(off.prompt).not.toContain("Bluefin-D104");
+    expect((await B.request.put("/api/safety/relaxed", { data: { on: true }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
+    const on = await ask("@Bella and now, Judy's favourite gift?", "w2");
+    expect(on.restricted).toBe(false); expect(on.prompt).toContain("Bluefin-D104");
+    expect((on.toolResults ?? []).map((t) => `${t.name}:${t.ok}`)).toEqual(["remember:true"]);
+    expect((await B.request.put("/api/safety/relaxed", { data: { on: false }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
+    const again = await ask("@Bella once more?", "w3");
+    expect(again.restricted).toBe(true); expect(again.prompt).not.toContain("Bluefin-D104");
+    console.log(`D104 walk: off restricted=${off.restricted}, on restricted=${on.restricted} (fact seen, remember ok), off again restricted=${again.restricted}`);
+  });
+
+  test("D105 walk: B's owner posts in the shared room; A shows it under B's org, tainted, and A's agent answers in a tainted turn", async ({ page }) => {
+    type M = { text: string; senderRole: string; senderName?: string; senderOrg?: string; tainted?: boolean };
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const tA = async () => (JSON.parse((await a.control("GET", "/api/test/turns")).body) as { turns: Array<{ prompt: string; toolResults?: Array<{ name: string; ok: boolean }> }> }).turns;
+    { const r = await a.control("POST", "/api/test/script", { replies: [{ text: "Alvin answers the guest", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] }); expect(r.status, r.body).toBe(200); }
+    const r = await post(B, `/api/conversations/${mirror}/messages`, { text: "Hi from the bravo owner", clientMessageId: "w105" });
+    expect(r.status(), await r.text()).toBe(201);
+    const shown = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: M[] }).messages.find((m) => m.text === "Hi from the bravo owner");
+    expect(shown?.senderRole).toBe("member"); expect(shown?.senderOrg).toBeTruthy(); expect(shown?.tainted).toBe(true);
+    let turn: Awaited<ReturnType<typeof tA>>[number] | undefined;
+    await expect.poll(async () => { turn = (await tA()).find((t) => t.prompt.includes("Hi from the bravo owner")); return !!turn; }, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => (await tA()).find((t) => t.prompt.includes("Hi from the bravo owner"))?.toolResults?.map((x) => `${x.name}:${x.ok}`).join(), { timeout: 30_000 }).toBe("remember:false");
+    await expect.poll(async () => ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: M[] }).messages.some((m) => m.text === "Alvin answers the guest"), { timeout: 30_000 }).toBe(true);
+    const own = ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: M[] }).messages.filter((m) => m.text === "Hi from the bravo owner").map((m) => m.senderRole);
+    expect(own).toEqual(["owner"]);
+    for (const w of [1280, 390]) {
+      await page.context().clearCookies(); await page.context().addCookies(B.cookies);
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
+      await page.goto(`${b.base()}/c/${mirror}`);
+      await expect(page.getByText("Alvin answers the guest").first()).toBeVisible({ timeout: 15_000 });
+      const box = page.getByRole("textbox").last();
+      await expect(box).toBeVisible();
+      await box.fill(`typed at ${w}`); await box.press("Enter");
+      await expect(page.getByText(`typed at ${w}`).first()).toBeVisible({ timeout: 15_000 });
+      await expect(box).toHaveValue("");
+      await expect.poll(async () => ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: M[] }).messages.some((m) => m.text === `typed at ${w}`)).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+      await expect(page.getByText(/not sent/i)).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath(`b-mirror-${w}.png`) });
+      await page.context().clearCookies(); await page.context().addCookies(A.cookies);
+      await page.goto(`${a.base()}/c/${roomId}`);
+      await expect(page.getByText(`typed at ${w}`).first()).toBeVisible({ timeout: 15_000 });
+      await page.screenshot({ path: test.info().outputPath(`a-room-${w}.png`) });
+    }
+    console.log(`D105 walk: host shows ${shown?.senderRole} of org ${shown?.senderOrg ? "set" : "none"} tainted=${shown?.tainted}; host agent's remember refused; answer reached the guest; guest copy once`);
+  });
+
+  test("D105 walk (UI): B's owner types in the mirror's message box at 390 and 1280; A's room shows it from B's Orcie", async ({ page }) => {
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    await page.context().addCookies(B.cookies);
+    for (const w of [390, 1280]) {
+      const text = `Hello from the guest owner at ${w}`;
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
+      await page.goto(`${b.base()}/c/${mirror}`);
+      // B has Bella in the room, so the bar is folded to one line (commander's 390 finding) and the box sits under it.
+      await expect(page.getByTestId("mirror-line")).toHaveText("Your agents here: Bella");
+      const box = page.getByTestId("mirror-composer-input");
+      await expect(box).toBeVisible();
+      await expect(page.getByTestId("mirror-composer-attach")).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      const answered = page.waitForResponse((r) => r.url().endsWith(`/api/conversations/${mirror}/messages`) && r.request().method() === "POST");
+      await box.fill(text); await box.press("Enter");
+      expect((await answered).status()).toBe(201);
+      await expect(page.getByTestId("pending-reason")).toHaveCount(0);
+      await expect(page.locator("main")).toContainText(text);
+      await page.screenshot({ path: test.info().outputPath(`d105-b-mirror-${w}.png`) });
+      let got: Record<string, unknown> | undefined;
+      await expect.poll(async () => {
+        const ms = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        got = ms.find((m) => m["text"] === text); return !!got;
+      }, { timeout: 30_000 }).toBe(true);
+      expect({ name: got!["senderName"], org: got!["senderOrg"] }).toEqual({ name: "Owner", org: "d101-bravo" });
+      await expect.poll(async () => {
+        const ms = ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        return ms.some((m) => m["senderName"] === "Bella" && String(m["text"]).includes(text));
+      }, { timeout: 30_000 }).toBe(true);
+      console.log(`D105 walk ${w}: host copy ${JSON.stringify({ senderRole: got!["senderRole"], senderName: got!["senderName"], org: got!["senderOrg"] })}`);
+    }
+  });
+  test("D105 name: B's owner sets 'Your name in shared rooms' in Settings at 390; A shows that name with B's org; Clear goes back to Owner", async ({ page }) => {
+    const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    await page.context().addCookies(B.cookies);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${b.base()}/settings`);
+    const input = page.getByTestId("shared-name-input");
+    await expect(input).toHaveValue("");
+    await input.fill("  Sam Guest  ");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toHaveText("Saved. Your next posts in shared rooms use it.");
+    await expect(input).toHaveValue("Sam Guest");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    await page.getByTestId("shared-name").screenshot({ path: test.info().outputPath("d105-name-390.png") });
+    const hostCopy = async (text: string) => {
+      let got: Record<string, unknown> | undefined;
+      await expect.poll(async () => {
+        const ms = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: Array<Record<string, unknown>> }).messages;
+        got = ms.find((m) => m["text"] === text); return !!got;
+      }, { timeout: 30_000 }).toBe(true);
+      return { name: got!["senderName"], org: got!["senderOrg"] };
+    };
+    expect((await post(B, `/api/conversations/${mirror}/messages`, { text: "Named post", clientMessageId: "w-name-1" })).status()).toBe(201);
+    expect(await hostCopy("Named post")).toEqual({ name: "Sam Guest", org: "d101-bravo" });
+    await page.reload();
+    await expect(input).toHaveValue("Sam Guest");
+    await page.getByTestId("shared-name-clear").click();
+    await expect(page.getByTestId("shared-name-note")).toHaveText('Cleared. You show as "Owner" in shared rooms.');
+    await expect(input).toHaveValue("");
+    expect((await post(B, `/api/conversations/${mirror}/messages`, { text: "Unnamed post", clientMessageId: "w-name-2" })).status()).toBe(201);
+    expect(await hostCopy("Unnamed post")).toEqual({ name: "Owner", org: "d101-bravo" });
+    // A refused name stays unsaved with the reason (the server refuses invisible characters).
+    await input.fill("Sam\u200bGuest");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toContainText("Use a plain name");
+    // An email address is refused too (backend 17b17a98), so the owner's address can't reach other Orcies.
+    await input.fill("sam@example.org");
+    await page.getByTestId("shared-name-save").click();
+    await expect(page.getByTestId("shared-name-note")).toContainText("not an email address");
+    // Commander on 1ad806e6: the refusal reads red, not body colour.
+    expect(await page.getByTestId("shared-name-note").evaluate((el) => getComputedStyle(el).color)).toMatch(/^rgb\((1[5-9]\d|2\d\d), (\d|[1-9]\d), (\d|[1-9]\d)\)$/);
+    expect((((await (await B.request.get("/api/settings/room-name")).json()) as { name: string | null }).name)).toBeNull();
+  });
 });

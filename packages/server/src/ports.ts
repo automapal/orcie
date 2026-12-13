@@ -115,7 +115,8 @@ export interface Store {
   /** The one agent-pair conversation of two agents (spec 01: agents message each other), created on first use. */
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
-  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean }): ConversationView | undefined;
+  /** `not-member`: ownerFacing names an agent that isn't a current agent member of the room (nothing is changed). */
+  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
@@ -166,6 +167,16 @@ export interface ControlStore {
   /** The owner's own daily limits; null means the default. */
   agentLimits(agentId: string): { dailyTokens: number | null; dailyActions: number | null };
   setAgentLimits(agentId: string, l: { dailyTokens: number | null; dailyActions: number | null }): void;
+  /**
+   * D102 relaxed mode (owner, 2026-12-09, off by default): when it was turned on, or undefined. Stored, so it survives a restart.
+   * On: the taint gate's refusals, the post-vault_get lockdown and the Claude-only limits on the browser and the vault are off.
+   */
+  relaxedSince(): string | undefined;
+  /** True when it changed. */
+  setRelaxed(on: boolean, now: Date): boolean;
+  /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
+  roomName(): string | undefined;
+  setRoomName(name: string | undefined): void;
   /** Usage on one UTC day ("YYYY-MM-DD"). */
   usage(agentId: string, day: string): { tokens: number; actions: number };
   addUsage(agentId: string, day: string, tokens: number, actions: number): void;
@@ -259,6 +270,11 @@ export interface ToolContext {
    * delivered into it was written by the owner. Hiring and room creation need it (spec 02.3, scenario 31).
    */
   ownerOnly?: boolean;
+  /**
+   * D102 relaxed mode, read when the turn starts (set by the router): the taint gate (GATED) lets these tools run in a tainted
+   * turn. `tainted` itself is unchanged, so what the turn posts is still labelled.
+   */
+  readonly relaxed?: boolean;
   /** The running turn's own key (set by the router): a vault get holds its secret against this turn (D37). */
   turnKey?: string;
   /** D63: taints the rest of the turn (set by the router), as a web call does: fetch_file of a file the owner didn't upload. */
@@ -290,6 +306,8 @@ export interface AiProvider {
   runTurn(input: { agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; /** D63: up to 4 images of this turn's messages, base64. */ images?: ReadonlyArray<{ id: string; contentType: string; data: string }>; onToolCall?: ToolHandler; signal?: AbortSignal; system?: string; web?: boolean; browser?: boolean; webNow?: () => boolean; decide?: DecideTool;
     /** C3/C4: a restricted turn runs with no tools but the one named in `onToolCall`'s allow-list, a fresh session, no web, browser or images. A provider that cannot do this refuses the turn (RESTRICTED_UNSUPPORTED); it never falls back to a normal turn. */
     restricted?: boolean;
+    /** D102: relaxed mode is on for this turn; a container provider tells the agent, whose runner may widen its tool rule by it. */
+    relaxed?: boolean;
     /** D66: git's credential helper in the agent's container asks for a code-host credential for this https host; undefined refuses. Never a tool, never in the turn's text. */
     codeHost?: (host: string) => { readonly username: string; readonly password: string } | undefined }): AsyncIterable<TurnEvent> & {
     /** Resolves after the stream ends with the session to resume next time. */
@@ -515,6 +533,11 @@ export interface DeliveryStore {
   setTrusted(conversationId: string, on: boolean, at: Date): boolean;
   /** "sequential" only for a room set so (U2); everything else answers in parallel. */
   replyMode(conversationId: string): ReplyMode;
+  /**
+   * D106: the agent a room post naming nobody wakes, chosen now and never stored: the room's set agent if it is still a member, else
+   * the earliest-joined agent member; undefined for a room with no agent member (and for anything that isn't a room).
+   */
+  ownerFacing?(conversationId: string): string | undefined;
   /** Last message number the agent has seen in the conversation (0 if none). */
   position(agentId: string, conversationId: string): number;
   /** Moves the position forward, never back. */
