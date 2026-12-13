@@ -71,9 +71,12 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const messages = rows.map(msg);
       return { notes, messages };
     },
-    readRoom(agentId, conversationId, limit) {
+    readRoom(agentId, conversationId, limit, before) {
       if (!conversationIds(agentId).includes(conversationId)) return undefined;
-      const rows = q(`${SELECT} WHERE m.workspace_id=? AND m.conversation_id=? AND m.sender_role != 'system' ORDER BY m.seq DESC LIMIT ?`).all(workspaceId, conversationId, Math.max(1, Math.min(100, Math.floor(limit)))) as Row[];
+      const n = Math.max(1, Math.min(100, Math.floor(limit)));
+      const rows = (before !== undefined
+        ? q(`${SELECT} WHERE m.workspace_id=? AND m.conversation_id=? AND m.sender_role != 'system' AND m.seq < ? ORDER BY m.seq DESC LIMIT ?`).all(workspaceId, conversationId, Math.floor(before), n)
+        : q(`${SELECT} WHERE m.workspace_id=? AND m.conversation_id=? AND m.sender_role != 'system' ORDER BY m.seq DESC LIMIT ?`).all(workspaceId, conversationId, n)) as Row[];
       return rows.reverse().map(msg);
     },
     others(agentId, exceptConversationId, limit) {

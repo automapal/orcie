@@ -103,6 +103,17 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?")
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
+    unseenTail(a, c, limit) {
+      const pos = this.position(a, c);
+      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake'))";
+      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages ${where} ORDER BY seq DESC LIMIT ?`)
+        .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view).reverse();
+      // The unseen rows before the returned ones: their count, whether any is tainted, and how many aren't the owner's clean posts.
+      const first = rows[0]?.seq ?? Number.MAX_SAFE_INTEGER;
+      const o = q(`SELECT COUNT(*) AS n, COALESCE(MAX(tainted), 0) AS t, COALESCE(SUM(CASE WHEN sender_role='owner' AND tainted=0 THEN 0 ELSE 1 END), 0) AS other FROM messages ${where} AND seq < ?`)
+        .get(workspaceId, c, pos, a, first) as { n: number; t: number; other: number };
+      return { messages: rows, older: o.n, olderTainted: o.t === 1, olderAllOwner: o.other === 0 };
+    },
     threadSenders(c, root) {
       const r = q("SELECT sender_id, sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, c, root) as { sender_id: string; sender_role: string; text: string } | undefined;
       const reps = q("SELECT DISTINCT sender_id FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? AND sender_role<>'system'").all(workspaceId, c, root) as Array<{ sender_id: string }>;
