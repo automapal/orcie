@@ -482,6 +482,59 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(codex.w.deps)).toBe(0);
     expect(codex.w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
+    expect(codex.builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1); // not tried again in the same up
+  });
+  // An install set up before Gemini existed (owner's 0.1.19 had no Gemini card): settings never recorded its image.
+  const withoutGemini = () => { const f = join(dataDir, "settings.json"); const j = JSON.parse(readFileSync(f, "utf8")); delete j.geminiImage; writeFileSync(f, JSON.stringify(j)); };
+  const GEM = "packages/agent/Dockerfile.gemini";
+  it("an install that never had Gemini: up builds its image once, records it, and starts the server offering it", async () => {
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    withoutGemini();
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toEqual([GEM]);
+    expect(w.logs.join("\n")).toMatch(/Gemini agents aren't set up on this Orcie yet[\s\S]*Gemini agents are now available/);
+    expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+    await down(w.deps);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toEqual([GEM]); // recorded: not built again
+  });
+  it("a stale rebuild that builds an image settings never recorded records it, so it isn't built a second time", async () => {
+    const { w, builds } = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD });
+    withoutGemini();
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.filter((b) => b === GEM)).toHaveLength(1);
+    expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+  });
+  it("a Gemini build that fails is tried once per build: up starts without it, does not retry, and setup tries again", async () => {
+    const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD }, [GEM]);
+    withoutGemini();
+    expect(await up(w.deps)).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/Building the Gemini agent image failed.*run `\.\/orcie setup` to try again/);
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBeUndefined();
+    expect(readSettings(w.deps)?.triedImages).toEqual({ gemini: BUILD });
+    await down(w.deps);
+    expect(await up(w.deps)).toBe(0);
+    expect(builds.filter((b) => b === GEM)).toHaveLength(1);
+    await down(w.deps);
+    await setup(w.deps);
+    expect(builds.filter((b) => b === GEM).length).toBeGreaterThan(1); // setup builds every image again, whatever was tried
+  });
+  it("already running this build without Gemini: up adds it and restarts, so the page offers it", async () => {
+    const first = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    expect(await up(first.w.deps)).toBe(0);
+    withoutGemini();
+    const { w, builds } = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    // the same server is still running, on this build
+    for (const pid of first.w.alive) w.alive.add(pid);
+    w.healthy.value = true;
+    const base = w.deps.get;
+    (w.deps as { get: Deps["get"] }).get = async (u) => (u.endsWith("/api/status") ? { status: 200, body: { version: "0.0.38", build: BUILD } } : base(u));
+    expect(await up(w.deps)).toBe(0);
+    expect(builds).toEqual([GEM]);
+    expect(w.logs.join("\n")).toMatch(/Restarting Orcie so it offers Gemini agents/);
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
   });
   it("no build id (QA on 6c26b10): a release refuses to start or set up; a clone warns and goes on", async () => {
     const rel = world({ prebuilt: true });

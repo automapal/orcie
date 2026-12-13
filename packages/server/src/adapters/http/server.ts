@@ -225,6 +225,11 @@ export interface ServerOptions {
    * with a ChatGPT account. A registered provider missing here signs in another way (Claude: `orcie setup`): sign_in_not_here.
    */
   readonly providerKeys?: Readonly<Record<string, ProviderKeys>>;
+  /**
+   * Providers this install has no agent image for (set up before they existed, or the image failed to build): GET /api/providers
+   * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
+   */
+  readonly notSetUp?: readonly string[];
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -2906,7 +2911,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const ok = (await providers.resolve(pid)).ok; const kind = ok ? opts.providerKeys?.[pid]?.kind() : undefined;
             return { id: pid, signedIn: ok, ...(kind ? { kind } : {}) };
           }));
-          return send(res, 200, { providers: list });
+          const missing = (opts.notSetUp ?? []).filter((pid) => !providers.ids().includes(pid)).map((pid) => ({ id: pid, signedIn: false, setup: "missing" as const }));
+          return send(res, 200, { providers: [...list, ...missing] });
         }
         // D49 (request #7): OpenAI signs in only with a ChatGPT account, by device code, from any browser. Start, poll and cancel
         // is open to any owner session (D94: no gate after sign-in); a flow belongs to the session that started it (404 for any other). The user code is in the

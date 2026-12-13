@@ -108,7 +108,9 @@ if (image) {
     providers.register(createGeminiProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
     providerKeys["gemini"] = geminiProviderKeys(credentials);
   }
-  real = { providers, containers, providerKeys };
+  // An install set up before Gemini (or with a failed Codex build) has no image for it: Settings says how to add it.
+  const notSetUp = [...(codexImage ? [] : ["openai"]), ...(geminiImage ? [] : ["gemini"])];
+  real = { providers, containers, providerKeys, ...(notSetUp.length ? { notSetUp } : {}) };
 }
 // Without Docker (the e2e server), the test issuer adds OpenAI next to the fake provider so the Settings sign-in can be run
 // end to end. Its turns never run there (no containers); only sign-in, refresh and sign-out are exercised.

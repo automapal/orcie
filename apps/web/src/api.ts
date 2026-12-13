@@ -533,7 +533,7 @@ export function isOpenAISignInUrl(u: unknown): u is string {
   try { const url = new URL(u); return url.protocol === "https:" && url.hostname === "auth.openai.com" && url.username === "" && url.password === "" && url.port === ""; }
   catch { return false; }
 }
-export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google" }
+export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google"; /** No agent image on this install yet: it can't be signed in to or hired until setup adds it. */ readonly notSetUp?: true }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
 export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
@@ -847,9 +847,10 @@ export class Api {
     const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");
     const raw = Array.isArray(body.providers) ? body.providers : [];
     const out: ProviderInfo[] = [];
-    for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown }>) {
+    for (const p of raw as Array<{ id?: unknown; label?: unknown; signedIn?: unknown; kind?: unknown; setup?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
       const kind = p.kind === "chatgpt" || p.kind === "google" ? p.kind : undefined;
+      if (p.setup === "missing") { out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: false, notSetUp: true }); continue; }
       out.push({ id: p.id, label: typeof p.label === "string" && p.label.length > 0 ? p.label : p.id, signedIn: p.signedIn === true, ...(kind ? { kind } : {}) });
     }
     return out;
