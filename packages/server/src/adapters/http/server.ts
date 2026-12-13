@@ -841,7 +841,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return undefined;
     return { role, canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds };
   };
-  const linkView = (r: ReturnType<typeof inviteLinks.list>[number]) => ({ id: r.id, uses: r.uses, used: r.used, createdAt: r.createdAt, expiresAt: r.expiresAt, status: r.status, letInWithoutAsking: r.letInWithoutAsking, role: r.grants.role, canSend: r.grants.canSend, rooms: r.grants.rooms, agents: r.grants.agents });
+  const linkView = (r: ReturnType<typeof inviteLinks.list>[number]) => ({ id: r.id, uses: r.uses, used: r.used, createdAt: r.createdAt, expiresAt: r.expiresAt, state: r.state, letInWithoutAsking: r.letInWithoutAsking, role: r.grants.role, canSend: r.grants.canSend, rooms: r.grants.rooms, agents: r.grants.agents });
   const recordSensitive = (s: { created: number; device?: string; deviceNew?: boolean; publicId?: string }, action: SensitiveAction, what: { roomId?: string; person?: string; name?: string } = {}) => {
     const unusual = unusualDevice(s, clock.now().getTime());
     const room = what.roomId !== undefined ? noticeName(roomTitle(what.roomId)) : undefined;
@@ -2198,7 +2198,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!int(uses, LINK_USES_MAX) || !int(days, LINK_DAYS_MAX) || (b["letInWithoutAsking"] !== undefined && typeof b["letInWithoutAsking"] !== "boolean")) return send(res, 400, { error: "bad_request", code: "bad_link" });
           const { uses: _u, days: _d, letInWithoutAsking: _l, ...grantFields } = b;
           const grants = inviteGrants(grantFields);
-          if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          // Which agents a member may DM is Phase 2 item 3; until it lands a link that names any is refused, not silently ignored.
+          if (!grants || grants.agents.length > 0) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const made = inviteLinks.create({ uses: uses as number, days: days as number, letInWithoutAsking: b["letInWithoutAsking"] === true, grants }, clock.now());
           audit.record({ kind: "invite.link_created", detail: `${made.row.id}: ${made.row.uses} use(s), ${days} day(s), role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)${made.row.letInWithoutAsking ? ", let in without asking" : ""}` }, clock.now());
           recordSensitive(session!, "invite_created");

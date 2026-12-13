@@ -65,17 +65,17 @@ export type InviteEdit = ApproveBody;
 /**
  * D113 invite links: POST /api/invite-links {uses 1..25, days 1..30, letInWithoutAsking?, role?, canSend?, rooms?, agents?} (owner, two-step) →
  * 201 {@link InviteLink} with `url` (the only answer that ever holds the token); GET /api/invite-links → {links} without `url`;
- * DELETE /api/invite-links/:id → 204. GET /api/join/:token (public) → 200 {orcieName?}, or 404 `link_unknown` for an unknown, used-up,
+ * DELETE /api/invite-links/:id → 204 (ended links stay listed 30 days). `agents` is refused with 400 `bad_grants` until Phase 2 item 3. GET /api/join/:token (public) → 200 {orcieName?}, or 404 `link_unknown` for an unknown, used-up,
  * expired or revoked link. The sign-in start takes `?join=<token>`; the callback lands on `/?join=already_member` or `/?join=link_unknown`.
  */
-export type InviteLinkStatus = "open" | "used_up" | "expired" | "revoked";
+export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
 export interface InviteLink {
   readonly id: string;
   readonly uses: number;
   readonly used: number;
   readonly createdAt: string;
   readonly expiresAt: string;
-  readonly status: InviteLinkStatus;
+  readonly state: InviteLinkState;
   readonly letInWithoutAsking: boolean;
   readonly role: "member" | "viewer";
   readonly canSend: boolean;

@@ -97,9 +97,9 @@ describe("D113 invite links", () => {
   it("a single-use link lands the person with its grants at once; a second use is link_unknown and creates nobody", async () => {
     const w = await world();
     const r1 = await room(w);
-    const made = await mkLink(w, { role: "member", canSend: true, rooms: [r1], agents: ["echo"] });
+    const made = await mkLink(w, { role: "member", canSend: true, rooms: [r1] });
     expect(made.status).toBe(201);
-    expect(made.body).toMatchObject({ uses: 1, used: 0, status: "open", letInWithoutAsking: false, role: "member", canSend: true, rooms: [r1] });
+    expect(made.body).toMatchObject({ uses: 1, used: 0, state: "active", letInWithoutAsking: false, role: "member", canSend: true, rooms: [r1] });
     expect(made.body.url).toMatch(new RegExp(`^https://${HOST}/join/[A-Za-z0-9_-]{43}$`));
     const t = tokenOf(made.body.url);
     expect((await joinGet(t)).status).toBe(200);
@@ -107,7 +107,7 @@ describe("D113 invite links", () => {
     expect(ok.headers["location"]).toBe("/");
     expect((await sessionOf(cookieOf(ok))).status).toBe("approved");
     const row = (await w.people()).find((p) => p.email === "ann@example.com");
-    expect([row.state, row.role, row.canSend, row.grants]).toEqual(["approved", "member", true, { rooms: [r1], agents: ["echo"] }]);
+    expect([row.state, row.role, row.canSend, row.grants]).toEqual(["approved", "member", true, { rooms: [r1], agents: [] }]);
     expect((await joinGet(t)).status).toBe(404);
     expect(json(await joinGet(t))).toMatchObject({ code: "link_unknown" });
     const again = await pub("GET", `/api/auth/google/start?join=${t}`);
@@ -128,7 +128,7 @@ describe("D113 invite links", () => {
     expect((await sessionOf(cookieOf(await w.signIn("sub-ed", "ed@example.com", "192.0.2.13", true, open)))).status).toBe("approved");
     expect((await joinGet(open)).status).toBe(404); // both uses taken
     const list = ((await (await local(w.owner, "GET", "/api/invite-links")).json()) as any).links;
-    expect(list.map((l: any) => [l.uses, l.used, l.status]).sort()).toEqual([[2, 2, "used_up"], [3, 1, "open"]]);
+    expect(list.map((l: any) => [l.uses, l.used, l.state]).sort()).toEqual([[2, 2, "used_up"], [3, 1, "active"]]);
   });
 
   it("an expired or a revoked link looks exactly like an unknown one", async () => {
@@ -142,6 +142,24 @@ describe("D113 invite links", () => {
     expect(unknown.status).toBe(404);
     expect((await joinGet("short")).status).toBe(404);
     expect((await local(w.owner, "DELETE", `/api/invite-links/${b.body.id}`)).status).toBe(404);
+  });
+
+  it("revoking a multi-use link leaves the people already waiting in Let in; the list says why each ended link ended, and drops it after 30 days", async () => {
+    const w = await world();
+    const made = await mkLink(w, { uses: 5 });
+    await w.signIn("sub-jo", "jo@example.com", "192.0.2.31", true, tokenOf(made.body.url));
+    const exp = await mkLink(w, { days: 1 });
+    const used = await mkLink(w, { uses: 1, letInWithoutAsking: true });
+    await w.signIn("sub-kai", "kai@example.com", "192.0.2.32", true, tokenOf(used.body.url));
+    const states = async () => Object.fromEntries(((await (await local(w.owner, "GET", "/api/invite-links")).json()) as any).links.map((l: any) => [l.id, l.state]));
+    nowMs += 2 * DAY;
+    expect((await local(w.owner, "DELETE", `/api/invite-links/${made.body.id}`)).status).toBe(204); // revoked on day 2
+    expect((await w.requests()).requests.map((x: any) => x.email)).toEqual(["jo@example.com"]);
+    expect(await states()).toEqual({ [made.body.id]: "revoked", [exp.body.id]: "expired", [used.body.id]: "used_up" });
+    nowMs += 29.5 * DAY;
+    expect(await states()).toEqual({ [made.body.id]: "revoked" }); // the expired and the used-up one are past 30 days; the revoked one was revoked later
+    nowMs += DAY; // day 32.5
+    expect(await states()).toEqual({});
   });
 
   it("the token is in no list answer, no audit line and no database row in clear", async () => {
@@ -194,7 +212,7 @@ describe("D113 invite links", () => {
 
   it("is owner-only and checks its body: bad uses, days, extra fields and unknown rooms are refused", async () => {
     const w = await world();
-    for (const body of [{ uses: 0 }, { uses: 26 }, { days: 31 }, { days: 0 }, { uses: 1.5 }, { letInWithoutAsking: "yes" }, { email: "a@b.c" }, { rooms: ["nope"] }, { role: "owner" }]) {
+    for (const body of [{ uses: 0 }, { uses: 26 }, { days: 31 }, { days: 0 }, { uses: 1.5 }, { letInWithoutAsking: "yes" }, { email: "a@b.c" }, { rooms: ["nope"] }, { agents: ["echo"] }, { role: "owner" }]) {
       expect((await mkLink(w, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await mkLink(w, { uses: 25, days: 30 })).status).toBe(201);
