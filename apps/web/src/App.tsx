@@ -39,6 +39,7 @@ import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomSharing, sharingOf } from "./RoomSharing";
+import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
@@ -561,7 +562,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => { clearTimeout(t); if (!done && currentId.current !== id) markRead(); };
   }, [openCount, selectedId, ready, api, readDelayMs]);
   // Who can be @-mentioned: the agents in the open room. DMs have one agent and need no mention.
-  const mentionables = useMemo(() => {
+  const baseMentionables = useMemo(() => {
     if (!selected || selected.kind !== "room") return [];
     // An invited person can't read the agent list; the server tells them the room's agents by name. Those that answer them come
     // first, and the others say so, the same words as the room's member list.
@@ -660,6 +661,23 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const profileAgent = profileAgentId ? agentsLive.find((a) => a.id === profileAgentId) : undefined;
   const openResources = openAgent && openAgent.kind !== "external" ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
+  // D111, owner only: another Orcie's agents in the room, and the names both sides use. On the host they come from remoteMembers;
+  // in a guest's mirror, from the host's agents seen posting (the mirror lists only our own agents).
+  const dup = useMemo(() => {
+    const none = { remote: [] as { id: string; name: string; org: string }[], clash: new Set<string>(), selfOrg: undefined as string | undefined };
+    if (!isOwner || !selected || selected.kind !== "room") return none;
+    const selfOrg = typeof (selected as { selfOrg?: unknown }).selfOrg === "string" && (selected as { selfOrg: string }).selfOrg.trim() ? (selected as { selfOrg: string }).selfOrg : undefined;
+    const ours = selected.mirror ? selected.mirror.agents.map((a) => a.name) : baseMentionables.map((m) => m.name);
+    const seen = new Map<string, { id: string; name: string; org: string }>();
+    if (selected.mirror) {
+      for (const m of messages) if (m.senderRole === "agent" && m.senderOrg) seen.set(`${nameKey(m.senderName)}@${m.senderOrg}`, { id: `remote:${m.senderId}`, name: m.senderName, org: m.senderOrg });
+    } else for (const m of sharingOf(selected).remoteMembers) seen.set(m.agentId, { id: `remote:${m.agentId}`, name: m.name, org: m.org });
+    const remote = [...seen.values()];
+    return { remote, clash: clashKeys(ours, remote.map((r) => r.name)), selfOrg };
+  }, [isOwner, selected, baseMentionables, messages]);
+  const mentionables = useMemo(() => (dup.remote.length === 0 ? baseMentionables
+    : [...baseMentionables, ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))]), [baseMentionables, dup]);
+  const ownOrg = useMemo(() => (dup.clash.size > 0 && dup.selfOrg ? (m: MessageView) => ownOrgOf(m, dup.selfOrg, dup.clash) : undefined), [dup]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
   const newFromSeq = useMemo(() => {
@@ -1115,7 +1133,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
-              callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
+              callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings"); return; }
                 if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name ?? "The agent"; void restartAgent(a.agentId).then(() => setFlash(`${n} is restarting. Send the message again when it's back.`), () => setFlash(`${n} couldn't be restarted. Is Docker running?`)); return; }

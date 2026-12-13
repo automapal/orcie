@@ -705,15 +705,19 @@ describe("App: HR's proposed plan (propose_plan)", () => {
   it("a live plan from HR opens the window beside HR's chat, and a tainted one says to check it", async () => {
     window.history.pushState({}, "", "/c/dm-echo");
     const api = fakeApi({ agents: vi.fn(async () => [hr]) });
+    const before = FakeES.last;
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
     await waitFor(() => expect(screen.getByTestId("sidebar-footer")).toHaveTextContent("1 agent"));
     expect(screen.queryByTestId("hire-plan")).toBeNull();
-    FakeES.last.emit({ id: 1, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Bo", role: "Tester" }, tainted: true } });
+    // QA on 388396f4: emit on this App's own stream, not on whatever FakeES.last is yet (an event sent before the stream's effect
+    // ran went to the previous test's stream and was lost, so the waits below ran out under a loaded parallel run).
+    const es = await newStream(before);
+    es.emit({ id: 1, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: T, plan: { name: "Bo", role: "Tester" }, tainted: true } });
     await waitFor(() => expect(screen.getByTestId("hire-name")).toHaveValue("Bo"));
     expect(screen.getByTestId("hire-role")).toHaveValue("Tester");
     expect(screen.getByTestId("hire-plan-tainted")).toBeInTheDocument();
     // A newer plan replaces the fields HR gives again.
-    FakeES.last.emit({ id: 2, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: "2026-12-06T10:43:00.000Z", plan: { role: "Lead tester" }, tainted: false } });
+    es.emit({ id: 2, type: "hire_plan", plan: { conversationId: "dm-echo", agentId: "hr", at: "2026-12-06T10:43:00.000Z", plan: { role: "Lead tester" }, tainted: false } });
     await waitFor(() => expect(screen.getByTestId("hire-role")).toHaveValue("Lead tester"));
     expect(screen.getByTestId("hire-name")).toHaveValue("Bo");
     expect(screen.queryByTestId("hire-plan-tainted")).toBeNull();
