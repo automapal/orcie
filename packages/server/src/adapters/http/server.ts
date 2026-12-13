@@ -1,3 +1,4 @@
+import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
@@ -609,11 +610,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const withC4 = (c: ConversationView): ConversationView => {
     if (c.kind !== "room") return c;
     const mirror = roomGuest.view(c.id);
-    if (mirror) return { ...c, mirror };
+    if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
     const of = delivery.ownerFacing?.(c.id);
     const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers } : { ...c, ...t };
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -671,6 +672,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The name other Orcies see on this one's room lines: the owner's instance name, else the active cloud name (two linked Orcies would otherwise
   // both read "Orcie" and refuse each other's lines as own_org), else "Orcie".
   const selfOrgLabel = () => roomLabel(opts.instanceName ?? cloudStore.nameState().active ?? "Orcie", "Orcie");
+  // D111: the name every pairing is sent (bind and pairing code), and the label a peer stores for it (cleanPeerName, so a bare "Orcie"
+  // is held as "Orcie (peer)"). That stored label is what peers see beside our agents and type in `@name@<orcie>`.
+  const pairingName = (): string => (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax);
+  // The names `@name@<orcie>` may use for this Orcie: the label peers hold, the name sent, our room label and the cloud name.
+  const selfOrgs = (): string[] => [...new Set([cleanPeerName(pairingName()).slice(0, 60), pairingName(), selfOrgLabel(), cloudStore.nameState().active].filter((x): x is string => typeof x === "string" && x.length > 0))];
+  /** D111: the label peers store for us (from the name our pairings are sent); with no instance name set there is none to show. */
+  const selfOrgView = (): { selfOrg?: string } => (opts.instanceName ? { selfOrg: cleanPeerName(pairingName()).slice(0, 60) } : {});
+  /** D111: this room's local agent members (id and name), for the clash checks. */
+  const localAgentsOf = (roomId: string): { id: string; name: string }[] => delivery.members(roomId).map((x) => ({ id: x.id, name: x.name }));
   const wiring = cloudWiring(opts);
   const localCloud = wiring.root === "local" ? opts.localCloud : undefined;
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
@@ -1217,7 +1227,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ review, restricted: restrictedFor, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined,
+  const router = createRouter({ review, restricted: restrictedFor, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
+    remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
     turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
@@ -3636,6 +3647,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
             if (store.agent(parsed.value.agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(id!, "external_agent_added");
             roomLine(id!, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
+            // D111: another Orcie's agent of the same name is already here: the hint names that Orcie (its text, so tainted).
+            const nm = store.agent(parsed.value.agentId)?.name;
+            const twin = nm !== undefined ? netRooms.members(id!).find((x) => nameKey(x.name) === nameKey(nm)) : undefined;
+            if (twin && nm !== undefined) roomLine(id!, clashNotice(nm, cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60)), true);
           }
           return send(res, 200, store.conversation(id!));
         }
@@ -4127,7 +4142,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
   c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
 
-  peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
+  peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth) } } : {}),
     onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
@@ -4143,6 +4158,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
       roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, true); // the name is the guest's own text: stored tainted
+      // D111: a same-named agent already here (ours, or another Orcie's) gets the one-line hint; nobody is renamed.
+      const k = nameKey(j.name);
+      const clash = localAgentsOf(j.roomId).some((x) => nameKey(x.name) === k)
+        || netRooms.members(j.roomId).some((x) => !(x.peerId === j.peerId && x.agentRef === j.agentRef) && nameKey(x.name) === k);
+      if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), true);
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
     }, left: (l) => {
@@ -4183,7 +4203,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (res.status !== "created") return false;
       audit.record({ kind: "room.post_received", detail: `pairing ${r.peerId}: the guest owner posted in a shared room` }, clock.now());
       const c = store.conversation(r.roomId);
-      router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [] });
+      // D111: a plain @name from that Orcie means its own agent; ours of the same name need @name@<this orcie>.
+      const theirs = new Set(netRooms.members(r.roomId).filter((x) => x.peerId === r.peerId).map((x) => nameKey(x.name)));
+      const qualifiedOnly = new Set(localAgentsOf(r.roomId).filter((x) => theirs.has(nameKey(x.name))).map((x) => x.id));
+      router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [], ...(qualifiedOnly.size > 0 ? { qualifiedOnly } : {}) });
       return true;
     } },
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), postResult: (r) => guestTap.postResult(r) },
@@ -4206,7 +4229,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const fromPeer = appendingFromPeer;
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
       if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
-      const wake = fromPeer !== undefined ? [] : netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => x.agentRef);
+      // D111: a plain @name here means our agent, so a guest agent of the same name wakes only for @name@<its orcie>.
+      const org = peerStore.peer(peerId)?.name ?? "";
+      const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60));
       roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });

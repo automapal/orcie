@@ -39,6 +39,11 @@ export interface ConversationView {
   readonly sharedWith?: readonly SharedWithView[];
   /** C4, host owner's view of a room only: the other Orcies' agents in it. Never sent to members or viewers. */
   readonly remoteMembers?: readonly RemoteMemberView[];
+  /**
+   * D111, the owner's view of a shared room or a mirror only: this Orcie's own label, as the other Orcies see it. In a room where two
+   * agents share a name, ours are shown with it and `@name@<org>` names the other Orcie's. Never sent to members or viewers.
+   */
+  readonly selfOrg?: string;
 }
 
 /** Longest lastPreview, in characters. */
