@@ -35,6 +35,9 @@ export function Invites({ api, rooms, onSignedOut }: {
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const grants = useGrants("member");
+  // D109: the invite's own join link, for someone who'd rather set a password than use Google. Shown once, kept only here.
+  const [made, setMade] = useState<{ email: string; url: string } | undefined>(undefined);
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
 
   const load = useCallback(async () => {
     try { setInvites(await api.invites()); }
@@ -55,7 +58,11 @@ export function Invites({ api, rooms, onSignedOut }: {
     ev.preventDefault();
     const addr = email.trim();
     if (!addr) return;
-    if (await run(() => api.createInvite({ email: addr, ...grants.body() }))) { setEmail(""); setCreating(false); }
+    let url: string | undefined;
+    if (await run(async () => { url = (await api.createInvite({ email: addr, ...grants.body() })).joinUrl; })) {
+      setEmail(""); setCreating(false); setCopied("");
+      setMade(url ? { email: addr, url } : undefined);
+    }
   }
 
   return (
@@ -63,6 +70,19 @@ export function Invites({ api, rooms, onSignedOut }: {
       <h2>Invites</h2>
       <p className="admin-sub">Invite someone by email. When they sign in with Google using that address they are let in with the choices you make here, without asking. An invite works once and lasts 14 days.</p>
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
+      {made ? (
+        <div className="link-made" data-testid="invite-made">
+          <label htmlFor="invite-join-url"><strong>Invite sent to {made.email}</strong></label>
+          <p className="admin-sub">They can sign in with Google using that address. If they'd rather use a password, send them this link; it works only with that address.</p>
+          <div className="row">
+            <input id="invite-join-url" data-testid="invite-join-url" type="text" readOnly value={made.url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="primary" data-testid="invite-join-copy" onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(made.url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>Copy</button>
+          </div>
+          <p className="admin-sub" data-testid="invite-join-once">This link is shown only now.</p>
+          {copied ? <p className={copied === "ok" ? "admin-ok" : "error"} role="status" data-testid="invite-join-copied">{copied === "ok" ? "Copied." : "Couldn't copy. Select the link and copy it."}</p> : null}
+          <div className="req-options"><button type="button" data-testid="invite-join-done" onClick={() => { setMade(undefined); setCopied(""); }}>Done</button></div>
+        </div>
+      ) : null}
       {creating ? (
         <form className="access-picker" data-testid="invite-form" onSubmit={(e) => void create(e)}>
           <label className="invite-email">Their Google email

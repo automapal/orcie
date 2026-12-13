@@ -5,8 +5,26 @@ import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
+import { PASSWORD_TEXT } from "./Password";
 
 type RoomOpt = { id: string; title: string };
+
+function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
+  const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  return (
+    <div className="link-made" data-testid="person-reset-made">
+      <label><strong>Password reset link</strong>
+        <input data-testid="person-reset-url" type="text" readOnly value={url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
+      </label>
+      <p className="admin-sub" data-testid="person-reset-once">Send it to them yourself. It works once, for 24 hours, and is shown only now. Their sign-ins end when they use it.</p>
+      <div className="req-options">
+        <button type="button" className="primary" data-testid="person-reset-copy" onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>Copy</button>
+        <button type="button" data-testid="person-reset-done" onClick={onDone}>Done</button>
+      </div>
+      {copied ? <p className={copied === "ok" ? "admin-ok" : "error"} role="status" data-testid="person-reset-copied">{copied === "ok" ? "Copied." : "Couldn't copy. Select the link and copy it."}</p> : null}
+    </div>
+  );
+}
 
 /** "#General, #Design · can post". Names come from the room list; an id no longer in it is left out. */
 export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
@@ -58,6 +76,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [editing, setEditing] = useState<string | undefined>(undefined);
   const [saved, setSaved] = useState<string | undefined>(undefined);
+  const [reset, setReset] = useState<{ id: string; url: string } | undefined>(undefined);
 
   const load = useCallback(async () => {
     try { const [p, s] = await Promise.all([api.people(), api.sessions()]); setPeople(p); setSessions(s); }
@@ -69,6 +88,13 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
     setBusy(key); setError(undefined); setConfirming(undefined);
     try { await f(); await load(); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else { setError(refusalText(e)); } }
+    finally { setBusy(undefined); }
+  }
+  // D109: a one-time reset link (24 h) the owner sends to a member who set a password. Shown once, only on that row.
+  async function makeReset(id: string) {
+    setBusy(id); setError(undefined); setReset(undefined);
+    try { setReset({ id, url: await api.createPasswordReset(id) }); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setError(e instanceof ApiError && e.code === "no_password" ? PASSWORD_TEXT["no_password"] : refusalText(e)); }
     finally { setBusy(undefined); }
   }
   const nameOf = (id: string) => people?.find((p) => p.id === id)?.displayName ?? "Someone";
@@ -90,6 +116,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {saved === p.id ? <span className="admin-sub" role="status" data-testid="person-saved">Saved</span> : null}
+                  {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => setReset(undefined)} /> : null}
                   {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} onCancel={() => setEditing(undefined)}
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); void load(); }} /> : null}
@@ -99,6 +126,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
                     {p.state === "approved" ? <button type="button" data-testid="person-edit-access" disabled={busy !== undefined} onClick={() => { setEditing(p.id); setSaved(undefined); setError(undefined); }}>Edit access</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
+                    {p.state !== "pending" && p.email ? <button type="button" data-testid="person-reset" disabled={busy !== undefined} onClick={() => void makeReset(p.id)}>Password reset link</button> : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
                           <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>

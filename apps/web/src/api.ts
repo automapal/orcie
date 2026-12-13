@@ -671,8 +671,11 @@ export class Api {
   async editInvite(id: string, body: InviteEdit): Promise<void> {
     await this.call<unknown>("PUT", `/api/invites/${Api.id(id)}`, body);
   }
-  async createInvite(body: InviteCreate): Promise<Invite> {
-    return this.call<Invite>("POST", "/api/invites", body);
+  /** D109: the answer also carries the invite's own join link (`joinUrl`), shown once; a malformed one is dropped, never shown. */
+  async createInvite(body: InviteCreate): Promise<Invite & { joinUrl?: string }> {
+    const r = await this.call<Invite & { joinUrl?: unknown }>("POST", "/api/invites", body);
+    const { joinUrl, ...rest } = r;
+    return typeof joinUrl === "string" && isJoinUrl(joinUrl) ? { ...rest, joinUrl } : rest;
   }
   async deleteInvite(id: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/invites/${Api.id(id)}`);
