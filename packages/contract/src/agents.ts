@@ -197,7 +197,7 @@ export interface CreateAgentBody {
   /**
    * D114 "Run on this Mac": Claude Code in a tmux session on the owner's Mac, in `folder`, instead of a container. Needs
    * `providerId: "claude"` and no `resources`, `web` or `browser` (400 `host_no_container_options`). Refused with 409
-   * `host_agents_off` while the Settings switch is off, 403 `first_owner_only` for a co-owner, 400 `host_claude_only` for
+   * `host_agents_off` while the Settings switch is off (any owner may hire one), 400 `host_claude_only` for
    * another provider, and 400 with a HostFolderCode as `code` for the folder.
    */
   readonly host?: { readonly folder: string };

@@ -213,13 +213,13 @@ describe("D114: a host agent is woken by the owner's own messages only", () => {
     calls.length = 0;
     owner(room.id, "@Bo your turn"); await router.idle();
     expect(who()).toEqual(["bo"]);
-  });  it("D115: a co-owner's post (their own id, role owner) never wakes a host agent; the first owner's does", async () => {
+  });  it("D115 (owner 2026-12-13: co-owners have full owner permissions): a co-owner's post wakes a host agent too", async () => {
     buildRouter({ ownerWakesOnly: (id: string) => id === "bo" });
     const { room } = world();
     script = ({ agentId }) => `${agentId} here`;
     store.append({ conversationId: room.id, senderId: "p-2", senderName: "Cora (owner)", senderRole: "owner", text: "@Bo and @Cy, hi" });
     router.onMessage(room.id, { senderId: "p-2", senderRole: "owner", text: "@Bo and @Cy, hi" }); await router.idle();
-    expect(who()).toEqual(["cy"]);
+    expect(who().sort()).toEqual(["bo", "cy"]);
     calls.length = 0;
     owner(room.id, "@Bo your turn"); await router.idle();
     expect(who()).toEqual(["bo"]);

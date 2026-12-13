@@ -42,7 +42,7 @@ export interface ExternalMessage {
 }
 export interface ExternalInboxItem {
   readonly conversationId: string;
-  readonly kind: "owner-dm" | "room" | "agent-pair";
+  readonly kind: "owner-dm" | "room" | "agent-pair" | "member-dm";
   readonly title: string;
   /** Unread messages, oldest first, at most EXTERNAL_LIMITS.inboxBatch. */
   readonly messages: readonly ExternalMessage[];

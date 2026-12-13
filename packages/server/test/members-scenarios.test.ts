@@ -72,7 +72,7 @@ describe("scenario 36: a room the agent joins later stays hidden until it is gra
     const later = (await json(await call(w.owner, "POST", "/api/rooms", { title: "Later", agentIds: [] }))).id as string | undefined;
     const room = later ?? w.secret;
     expect((await call(w.owner, "POST", `/api/rooms/${room}/members`, { agentId: "echo" })).status).toBeLessThan(300);
-    const ids = async () => (await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id);
+    const ids = async () => (await json(await call(w.mia, "GET", "/api/conversations"))).conversations.filter((c: any) => c.kind === "room").map((c: any) => c.id);
     expect(await ids()).toEqual([w.open]);
     expect((await call(w.mia, "GET", `/api/conversations/${room}/messages`)).status).toBe(404);
     expect((await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [w.open, room], agents: ["echo"] })).status).toBe(200);

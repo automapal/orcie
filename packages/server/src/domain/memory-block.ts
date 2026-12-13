@@ -62,9 +62,9 @@ export function rankRelated(candidates: readonly JournalMessage[], query: string
  */
 export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[]; /** D93: filled with the lines (conversation and seq) the block shows from other conversations. */ sources?: { conversationId: string; seq: number }[] }): string {
   const parts: string[] = [];
-  const notes = memory.notes(input.agentId);
+  const notes = memory.notes(input.agentId, input.conversationId);
   const since = memory.lastLookedAt(input.agentId, input.conversationId);
-  const changed = (memory.notesUpdatedAt(input.agentId) ?? "") > (since ?? "");
+  const changed = (memory.notesUpdatedAt(input.agentId, input.conversationId) ?? "") > (since ?? "");
   if (notes && (input.sessionIsNew || changed)) parts.push(`Your notes:\n${neutralize(notes.split("\n").map(flatten).join("\n"))}`);
   // Open promises (spec 03.2, 03.8): on every turn until done, overdue ones first, so a due promise is not forgotten.
   const open = [...(input.promises ?? [])].sort((a, b) => Number(b.overdue) - Number(a.overdue)).slice(0, PROMISES_MAX);

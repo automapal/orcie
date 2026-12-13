@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -145,6 +146,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("reply_mode")) db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
   if (!convCols.includes("owner_facing")) db.exec("ALTER TABLE conversations ADD COLUMN owner_facing TEXT"); // D106
   if (!convCols.includes("owner_person")) db.exec("ALTER TABLE conversations ADD COLUMN owner_person TEXT"); // D115: a co-owner's own DM
+  if (!convCols.includes("member_person")) db.exec("ALTER TABLE conversations ADD COLUMN member_person TEXT"); // D116: a member's own DM with a granted agent
+  if (!convCols.includes("relaxed")) db.exec("ALTER TABLE conversations ADD COLUMN relaxed TEXT NOT NULL DEFAULT 'default'"); // D108
   if (!convCols.includes("dm_agent")) db.exec("ALTER TABLE conversations ADD COLUMN dm_agent TEXT");
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
@@ -376,6 +379,25 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const id = `dm-${agentId}-${personId}`;
       q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title, owner_person, dm_agent) VALUES (?,?,?,?,?,?)").run(workspaceId, id, "owner-dm", a.name, personId, agentId);
       return id;
+    },
+    ensureMemberDm(agentId, personId) {
+      const a = q("SELECT name FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId) as { name: string } | undefined;
+      if (!a) return undefined;
+      const id = `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`; // not the person id: a member sees their own DM's id, and ids stay out of what members read
+      q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title, member_person, dm_agent) VALUES (?,?,?,?,?,?)").run(workspaceId, id, "member-dm", a.name, personId, agentId);
+      return id;
+    },
+    relaxedMode(cid) {
+      const r = q("SELECT relaxed FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, cid) as { relaxed: string } | undefined;
+      return r === undefined ? undefined : r.relaxed === "on" ? "on" : r.relaxed === "off" ? "off" : "default";
+    },
+    setRelaxedMode(cid, mode) { return Number(q("UPDATE conversations SET relaxed=? WHERE workspace_id=? AND id=?").run(mode, workspaceId, cid).changes) === 1; },
+    memberDmOf(cid) {
+      const c = q("SELECT member_person, dm_agent FROM conversations WHERE workspace_id=? AND id=? AND kind='member-dm'").get(workspaceId, cid) as { member_person: string; dm_agent: string } | undefined;
+      return c ? { personId: c.member_person, agentId: c.dm_agent } : undefined;
+    },
+    memberDmsOf(personId) {
+      return (q("SELECT id, dm_agent FROM conversations WHERE workspace_id=? AND kind='member-dm' AND member_person=? ORDER BY id").all(workspaceId, personId) as Array<{ id: string; dm_agent: string }>).map((r) => ({ conversationId: r.id, agentId: r.dm_agent }));
     },
     ownerDmsOf(agentId) {
       const first = q("SELECT dm_id FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { dm_id: string } | undefined;
