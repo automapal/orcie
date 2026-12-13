@@ -62,5 +62,30 @@ export interface InviteCreate extends ApproveBody { readonly email: string }
 /** PUT /api/invites/:id: the grants as on create, without `email`; they replace the invite's grants as a whole. 200 returns the {@link Invite}; 409 `invite_not_open` for a used or expired one. */
 export type InviteEdit = ApproveBody;
 
+/**
+ * D113 invite links: POST /api/invite-links {uses 1..25, days 1..30, letInWithoutAsking?, role?, canSend?, rooms?, agents?} (owner, two-step) →
+ * 201 {@link InviteLink} with `url` (the only answer that ever holds the token); GET /api/invite-links → {links} without `url`;
+ * DELETE /api/invite-links/:id → 204. GET /api/join/:token (public) → 200 {orcieName?}, or 404 `link_unknown` for an unknown, used-up,
+ * expired or revoked link. The sign-in start takes `?join=<token>`; the callback lands on `/?join=already_member` or `/?join=link_unknown`.
+ */
+export type InviteLinkStatus = "open" | "used_up" | "expired" | "revoked";
+export interface InviteLink {
+  readonly id: string;
+  readonly uses: number;
+  readonly used: number;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly status: InviteLinkStatus;
+  readonly letInWithoutAsking: boolean;
+  readonly role: "member" | "viewer";
+  readonly canSend: boolean;
+  readonly rooms: readonly string[];
+  readonly agents: readonly string[];
+  /** The create answer only. */
+  readonly url?: string;
+}
+export interface InviteLinksBody { readonly links: readonly InviteLink[] }
+export interface InviteLinkCreate extends Partial<ApproveBody> { readonly uses?: number; readonly days?: number; readonly letInWithoutAsking?: boolean }
+
 /** Errors on the owner routes above. */
-export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "invite_not_open" | "2fa_required";
+export type MemberAccessError = "not_found" | "not_pending" | "bad_email" | "invite_exists" | "bad_grants" | "invite_not_open" | "2fa_required" | "bad_link" | "link_unknown";
