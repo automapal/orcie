@@ -351,7 +351,8 @@ const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/p
 /** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
 const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
-  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT");
+  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT")
+  || (pattern === "/api/safety/host-agents" && method === "PUT"); // D114: the host-agent switch is the first owner's
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -2978,7 +2979,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
           // D88 (owner 2026-12-08): no member room limit; agents that have nothing to add end with NO_REPLY.
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }), ...(isCoOwner(me) ? { coOwner: true } : {}) });
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
           return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
         }

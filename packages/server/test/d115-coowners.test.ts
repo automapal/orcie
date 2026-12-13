@@ -149,12 +149,12 @@ describe("D115 co-owners", () => {
     expect((await local(again, "POST", "/api/2fa/verify", { code: fresh(e.key) })).status).toBe(204);
   });
 
-  it("a co-owner cannot do what only the first owner can: cloud, Google link, vault, relaxed mode, owner invites, the first owner's record", async () => {
+  it("a co-owner cannot do what only the first owner can: cloud, Google link, vault, relaxed mode, the host-agent switch, owner invites, the first owner's record", async () => {
     const w = await world();
     const c = await coOwner(w, "dan@example.com");
     const e = await enrol(c.held);
     const refused = async (m: string, p: string, body?: unknown) => { const r = await local(e.passed, m, p, body); return [r.status, ((await r.json().catch(() => ({}))) as any).code]; };
-    for (const [m, p, b] of [["POST", "/api/cloud/name", { name: "x" }], ["DELETE", "/api/cloud"], ["POST", "/api/auth/google/unlink", {}], ["GET", "/api/vault"], ["PUT", "/api/safety/relaxed", { on: true }], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
+    for (const [m, p, b] of [["POST", "/api/cloud/name", { name: "x" }], ["DELETE", "/api/cloud"], ["POST", "/api/auth/google/unlink", {}], ["GET", "/api/vault"], ["PUT", "/api/safety/relaxed", { on: true }], ["PUT", "/api/safety/host-agents", { on: true }], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
       expect(await refused(m, p, b), `${m} ${p}`).toEqual([403, "first_owner_only"]);
     }
     expect((await refused("PATCH", "/api/people/owner", { state: "disabled" }))[0]).toBe(409); // the first owner's record is not theirs to touch
