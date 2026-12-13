@@ -108,6 +108,8 @@ export interface AgentView {
    * call in a turn, the rest of that turn is handled as untrusted input.
    */
   readonly web: boolean;
+  /** D114: set only on a host agent ("Run on this Mac"). */
+  readonly host?: HostAgentView;
   /**
    * Its own browser (agent-browser B2): a real Chromium with a persistent profile, in a sidecar container of its own. D62: on
    * by default like `web`; owner only (POST or PATCH), never HR. Needs `web` (both mean the open internet): turning it on while `web` is off
@@ -192,6 +194,29 @@ export interface CreateAgentBody {
   readonly web?: boolean;
   /** Defaults to false; true needs `web: true`. */
   readonly browser?: boolean;
+  /**
+   * D114 "Run on this Mac": Claude Code in a tmux session on the owner's Mac, in `folder`, instead of a container. Needs
+   * `providerId: "claude"` and no `resources`, `web` or `browser` (400 `host_no_container_options`). Refused with 409
+   * `host_agents_off` while the Settings switch is off, 403 `first_owner_only` for a co-owner, 400 `host_claude_only` for
+   * another provider, and 400 with a HostFolderCode as `code` for the folder.
+   */
+  readonly host?: { readonly folder: string };
+}
+
+/**
+ * D114: why a host agent's folder is refused. The folder is absolute or starts with `~/` (expanded on the server to the
+ * owner's home); it must exist, be inside the home folder, not be the home folder itself, and not be in Orcie's data folder.
+ */
+export const HOST_FOLDER_CODES = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data"] as const;
+export type HostFolderCode = (typeof HOST_FOLDER_CODES)[number];
+/** D114: a host agent's session. "crashed": it died twice; POST /api/agents/:id/restart starts it again. */
+export type HostSessionState = "running" | "stopped" | "crashed";
+export interface HostAgentView {
+  /** The folder as the server resolved it (absolute). */
+  readonly folder: string;
+  readonly state: HostSessionState;
+  /** True while the Settings switch is off: the agent is listed, greyed out, and takes no turns. */
+  readonly off?: true;
 }
 
 /** POST /api/rooms. Closed body. */

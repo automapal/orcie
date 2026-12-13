@@ -1,6 +1,6 @@
 // D114 host agents (Author: automapal-backend-dev): the folder rule, the tmux bridge against a fake tmux, and the session lifecycle.
 import { describe, expect, it } from "vitest";
-import { BUSY_MARK, createHostSessions, createTmuxBridge, hostFolderRefusal, hostSettings, replyFromTranscript, runHostTurn, sessionName, type HostRunner, type RunResult, type TmuxBridge } from "../src/domain/host-agents.js";
+import { BUSY_MARK, expandHome, createHostSessions, createTmuxBridge, hostFolderRefusal, hostSettings, replyFromTranscript, runHostTurn, sessionName, type HostRunner, type RunResult, type TmuxBridge } from "../src/domain/host-agents.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
 const no: RunResult = { code: 1, stdout: "", stderr: "no" };
@@ -229,5 +229,15 @@ describe("D114 host provider", () => {
     await expect(drain(off.p.runTurn(input()))).rejects.toThrow(HOST_OFF);
     expect(await off.p.checkLogin()).toBe("missing");
     expect(off.f.calls).toEqual([]);
+  });
+});
+
+describe("D114 folder as typed", () => {
+  it("~ and ~/ expand to the home folder; ~user and others are left for the folder rule", () => {
+    expect(expandHome("~/projects/site", "/Users/o")).toBe("/Users/o/projects/site");
+    expect(expandHome("  ~/a ", "/Users/o/")).toBe("/Users/o/a");
+    expect(expandHome("~", "/Users/o")).toBe("/Users/o"); // then refused as folder_is_home
+    expect(expandHome("~other/x", "/Users/o")).toBe("~other/x"); // then refused as folder_not_absolute
+    expect(expandHome("/srv/x", "/Users/o")).toBe("/srv/x");
   });
 });
