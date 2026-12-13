@@ -879,6 +879,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Grants of an invite from a request body (create and edit): role member|viewer (default viewer), canSend, existing rooms, known agents.
   /** D115: only the install's first owner is "the first owner"; a co-owner has role owner too. Every first-owner-only limit asks this, never `role`. */
   const isFirstOwner = (p: { id: string }) => p.id === OWNER_ID;
+  /** D115: how an owner's own message is signed: the first owner is "Owner"; a co-owner says who they are, so a room can tell them apart. */
+  const ownerName = (p: { id: string; displayName: string }) => p.id === OWNER_ID ? "Owner" : `Owner (${p.displayName.slice(0, 40)})`;
   const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
@@ -2962,7 +2964,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (store.conversation(id!)?.archived) return send(res, 409, { error: "this room is archived", code: "archived" });
           const r = store.append({
             // The sender comes from the session, never from the body; a member's message is stored tainted (the store forces it).
-            conversationId: id!, senderId: isOwner ? "owner" : me.id, senderName: isOwner ? "Owner" : memberLabel(me), senderRole: isOwner ? "owner" : "member",
+            conversationId: id!, senderId: isOwner ? "owner" : me.id, senderName: isOwner ? ownerName(me) : memberLabel(me), senderRole: isOwner ? "owner" : "member",
             text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
             ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
             ...(parsed.value.attachmentIds ? { attachmentIds: parsed.value.attachmentIds } : {}),
@@ -3129,14 +3131,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
             const done = requests.answer(rid, a, now);
             if (done === "not_found") return notFound(res);
-            if (done === "already_answered") return send(res, 409, { error: "already_answered" });
+            if (done === "already_answered") return send(res, 409, { error: "already_answered", code: "already_answered", request: requests.get(rid) }); // D115: another owner answered first; show them how it was settled
             // One message from the owner into the request's conversation (its agent's DM if that is gone or archived), tagged by
             // the server; a tainted request's answer is tainted too (05.3). Only the asking agent is woken, whatever the text says.
             const agent = store.agent(r.agentId);
             const conv = store.conversation(r.conversationId);
             const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
             if (target) {
-              store.append({ conversationId: target, senderId: "owner", senderName: "Owner", senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) });
+              store.append({ conversationId: target, senderId: "owner", senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
               router.wakeAgent(r.agentId);
             }
             audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
