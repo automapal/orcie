@@ -29,6 +29,8 @@ interface RowProps {
   c: ConversationView; selected: boolean; pinned: boolean; working: boolean; agent: SidebarAgent | undefined; help?: boolean;
   onSelect: (c: ConversationView) => void;
 }
+/** D116: the member a member DM belongs to, in the owners' view (absent until the server names them). */
+const memberName = (c: ConversationView): string | undefined => { const n = (c as unknown as { member?: { name?: unknown } }).member?.name; return typeof n === "string" && n.length > 0 ? n.slice(0, 60) : undefined; };
 function Row({ c, selected, pinned, working, agent, help = false, onSelect }: RowProps) {
   const preview = (c as { lastPreview?: unknown }).lastPreview;
   // Busy shows on the row whether the agent works in this conversation or anywhere else (an agent's DM row lights up while it
@@ -45,6 +47,7 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect }: Ro
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyWord : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
+        {c.kind === "member-dm" && memberName(c) ? <span className="tag" data-testid="member-dm-tag">{memberName(c)}</span> : null}
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
         {help ? <span className="tag help-tag" data-testid="help-tag" title="Asks for your help in its browser">Needs you</span> : null}
@@ -169,6 +172,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
     ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
     ["section-direct", "Agents", pinFirst(shown.filter((c) => c.kind === "owner-dm" && !isFormer(c)), hrDmId), onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
     ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
+    // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
+    ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? "Agents" : "Member chats", shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
     ...(former.length > 0 ? [["section-former", "Former agents", former, undefined] as [string, string, readonly ConversationView[], undefined]] : []),
   ];
   return (

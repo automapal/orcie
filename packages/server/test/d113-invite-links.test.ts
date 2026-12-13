@@ -212,7 +212,7 @@ describe("D113 invite links", () => {
 
   it("is owner-only and checks its body: bad uses, days, extra fields and unknown rooms are refused", async () => {
     const w = await world();
-    for (const body of [{ uses: 0 }, { uses: 26 }, { days: 31 }, { days: 0 }, { uses: 1.5 }, { letInWithoutAsking: "yes" }, { email: "a@b.c" }, { rooms: ["nope"] }, { agents: ["echo"] }, { role: "admin" }]) {
+    for (const body of [{ uses: 0 }, { uses: 26 }, { days: 31 }, { days: 0 }, { uses: 1.5 }, { letInWithoutAsking: "yes" }, { email: "a@b.c" }, { rooms: ["nope"] }, { agents: ["hr"] }, { agents: ["nobody"] }, { role: "admin" }]) {
       expect((await mkLink(w, body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await mkLink(w, { uses: 25, days: 30 })).status).toBe(201);

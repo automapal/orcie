@@ -13,7 +13,7 @@ import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
-import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
+import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
@@ -22,7 +22,7 @@ export const EXTERNAL_PROVIDER = "external";
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
 /** Idle wake (QA rules): at most this many wakes in a row without an owner message, and this many a day per agent. */
 export const WAKE_LIMITS = { inARow: 3, perDay: 48, quietMs: 30 * 60_000 } as const;
-export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25 } as const;
+export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25, "member-dm": 25 } as const;
 const BATCH = 50;
 
 /** D77: tools whose output is never stored as detail, only a fixed marker and its size. */
@@ -63,7 +63,7 @@ export interface RouterDeps {
   /** C4 guest mirror: a turn there starts and ends (the room link lets one host wake allow only the answers of the turn it started). */
   turnStarted?: ((agentId: string, conversationId: string) => void) | undefined;
   turnEnded?: ((agentId: string, conversationId: string) => void) | undefined;
-  restricted?: ((conversationId: string, agentId: string) => { readonly tools: readonly string[]; readonly tainted?: boolean; readonly refused?: (reason: string) => void } | undefined) | undefined;
+  restricted?: ((conversationId: string, agentId: string) => { readonly tools: readonly string[]; readonly tainted?: boolean; /** D116: a member's own DM turn: it gets the memory block and its own notes, nothing else of an ordinary turn. */ readonly member?: boolean; readonly refused?: (reason: string) => void } | undefined) | undefined;
   audit: AuditLog;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
@@ -91,7 +91,7 @@ export interface RouterDeps {
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
   /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
-  relaxed?: (() => boolean) | undefined;
+  relaxed?: ((conversationId: string) => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -384,7 +384,7 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair" | "member-dm", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -402,6 +402,7 @@ export function createRouter(d: RouterDeps): Router {
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
     const rt = d.restricted?.(conversationId, agentId);
     const allowed = (tool: string) => rt === undefined || rt.tools.includes(tool);
+    const memberTurn = rt?.member === true;
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
     let browserRelease: (() => void) | undefined;
     try {
@@ -432,7 +433,7 @@ export function createRouter(d: RouterDeps): Router {
       // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
       // The conversations its lines come from are collected: a line not reviewed for this agent in its own conversation taints the turn.
       const blockSources: { conversationId: string; seq: number }[] = [];
-      const block = rt !== undefined ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      const block = rt !== undefined && !memberTurn ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
       // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
       // D100: a resumed session gets the messages it never saw, from after its last turn to this batch (another provider's turns,
@@ -446,16 +447,16 @@ export function createRouter(d: RouterDeps): Router {
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
       const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
-      const prompt = rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
+      const prompt = memberTurn ? buildTurnPrompt({ note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
       const ownerOnly = kind === "owner-dm" && !tainted && leftOwnerOnly && unseen.length > 0 && unseen.every((m) => m.senderRole === "owner" && !m.tainted);
       const taintOrgs = () => [...new Set([...orgs, ...agentOrgs(agentId)])];
-      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs,
+      const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}),
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
         // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
-        get relaxed() { return d.relaxed?.() === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
+        get relaxed() { return d.relaxed?.(conversationId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) { refusedGuestTool = true; return { allow: false, reason: "not available in this conversation" }; }
@@ -716,7 +717,7 @@ export function createRouter(d: RouterDeps): Router {
   function wakeUnseen(agentId: string) {
     for (const c of d.store.conversations()) {
       if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
-      if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
+      if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm" || c.kind === "member-dm");
     }
   }
   const scheduler: Scheduler = createScheduler(runTurn, (e, agentId, conversationId) => {
@@ -783,7 +784,7 @@ export function createRouter(d: RouterDeps): Router {
         return;
       }
     }
-    if (m.senderRole === "owner" && kind === "owner-dm") for (const x of d.delivery.members(conversationId)) { stillRunning.delete(x.id); d.delivery.clearWake?.(x.id); capNoticed.delete(x.id); }
+    if ((m.senderRole === "owner" && kind === "owner-dm") || (m.senderRole === "member" && kind === "member-dm")) for (const x of d.delivery.members(conversationId)) { stillRunning.delete(x.id); d.delivery.clearWake?.(x.id); capNoticed.delete(x.id); }
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
     // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
@@ -836,7 +837,7 @@ export function createRouter(d: RouterDeps): Router {
     }
     // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
     if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
-    const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");
+    const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner") || (kind === "member-dm" && m.senderRole === "member");
     // Sequential rooms (U2): a person's message is answered one agent at a time, in member order. Agent messages wake as usual.
     if (kind === "room" && m.senderRole !== "agent" && woken.length > 1 && d.delivery.replyMode(conversationId) === "sequential") {
       const order = members.map((x) => x.id).filter((id) => woken.includes(id));
@@ -877,7 +878,7 @@ export function createRouter(d: RouterDeps): Router {
     resumeAll() {
       for (const c of d.store.conversations()) {
         if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
-        for (const m of d.delivery.members(c.id)) if (d.delivery.unseen(m.id, c.id, 1).length > 0) scheduler.wake(m.id, c.id, c.kind === "owner-dm");
+        for (const m of d.delivery.members(c.id)) if (d.delivery.unseen(m.id, c.id, 1).length > 0) scheduler.wake(m.id, c.id, c.kind === "owner-dm" || c.kind === "member-dm");
       }
     },
     blocked,
@@ -921,7 +922,7 @@ export function createRouter(d: RouterDeps): Router {
         const k = pkey(r.agentId, r.conversationId);
         pending.set(k, [...(pending.get(k) ?? []), r]);
         d.audit.record({ kind: "turn.retry", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: attempt ${r.attempt + 1}` }, d.clock.now());
-        scheduler.wake(r.agentId, r.conversationId, kind === "owner-dm");
+        scheduler.wake(r.agentId, r.conversationId, kind === "owner-dm" || kind === "member-dm");
       }
     },
     wakeIn(conversationId, agentIds) {
@@ -937,7 +938,7 @@ export function createRouter(d: RouterDeps): Router {
       overBudget.delete(agentId);
       for (const c of d.store.conversations()) {
         if (d.wakesFromPeerOnly?.(c.id) === true) continue; // a mirror: only the host's room.msg wakes anyone there (QA on dea83fdb)
-        if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
+        if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm" || c.kind === "member-dm");
       }
     },
     stillWorking(agentId, minutes, conversationId) { const at = d.clock.now().getTime() + minutes * 60_000; if (d.delivery.setWake) d.delivery.setWake(agentId, at, conversationId); else stillRunning.set(agentId, at); },
