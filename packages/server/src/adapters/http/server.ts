@@ -624,7 +624,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
     if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
-    if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id) } };
+    if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
@@ -1288,8 +1288,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D108: whether turns in this conversation run relaxed: the room's own setting, else the whole-Orcie switch. A member DM never does. */
   const relaxedFor = (cid: string): boolean => {
     if (store.conversation(cid)?.kind === "member-dm") return false;
-    const m = store.relaxedMode(cid);
-    return m === "on" ? true : m === "off" ? false : control.relaxedSince() !== undefined;
+    // The whole-Orcie switch is the master (commander, QA): while it is off nothing is relaxed, whatever a chat is set to. With it on, a chat set "off" stays guarded.
+    return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
   };
   const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.

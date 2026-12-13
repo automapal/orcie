@@ -160,23 +160,41 @@ describe("D108 relaxed mode per conversation", () => {
     expect((await sw(false)).status).toBe(200);
     expect((await say(room, "third words", "r3")).relaxed).not.toBe(true);
   });
-  it("a room set on relaxes only that room, and a room set off stays guarded while the switch is on", async () => {
-    const { room, say, mode, sw } = await setup();
+  it("the switch is the master: with it off nothing is relaxed whatever a chat says; with it on, a chat set off stays guarded", async () => {
+    const { e, room, say, mode, sw } = await setup();
     expect((await mode(room, "on")).status).toBe(200);
-    expect((await say(room, "in the room", "r1")).relaxed).toBe(true);
-    expect((await say("dm-echo", "in the dm", "d1")).relaxed).not.toBe(true); // the switch is off and the DM follows it
-    expect((await mode(room, "default")).status).toBe(200);
+    expect((await say(room, "switch off words", "r1")).relaxed).not.toBe(true); // "on" is kept but inactive
+    const view = ((await (await local(e.passed, "GET", `/api/conversations/${room}`)).json()) as any).relaxed;
+    expect(view).toEqual({ mode: "on", effective: false, inactive: true });
     expect((await sw(true)).status).toBe(200);
+    expect((await say(room, "switch on words", "r2")).relaxed).toBe(true); // the kept setting is live again
     expect((await mode(room, "off")).status).toBe(200);
-    expect((await say(room, "guarded room", "r2")).relaxed).not.toBe(true);
-    expect((await say("dm-echo", "relaxed dm", "d2")).relaxed).toBe(true); // other conversations still follow the switch
+    expect((await say(room, "guarded room", "r3")).relaxed).not.toBe(true); // set off, switch on: guarded
+    expect((await say("dm-echo", "relaxed dm", "d2")).relaxed).toBe(true); // other chats follow the switch
+  });
+  it("a relay from a relaxed room starts a guarded turn in a target set off, and the reverse", async () => {
+    const { e, room, say, mode, sw } = await setup();
+    const other = ((await (await local(e.passed, "POST", "/api/agents", { name: "Quill", providerId: "fake", model: "fake-1" })).json()) as any);
+    expect(other.id, JSON.stringify(other)).toBeDefined();
+    const target = ((await (await local(e.passed, "POST", "/api/rooms", { title: "Target", agentIds: ["echo", other.id] })).json()) as any).id as string;
+    expect((await sw(true)).status).toBe(200);
+    expect((await mode(target, "off")).status).toBe(200); // the target is guarded, the sender's room follows the switch (relaxed)
+    const sc = await ctl("POST", "/api/test/script", { replies: [{ text: "relaying", tools: [{ name: "send_message", args: { conversationId: target, text: "@Quill relayed words" } }] }, "got it"] }); expect(sc.status).toBe(200);
+    expect((await local(e.passed, "POST", `/api/conversations/${room}/messages`, { text: "please relay", clientMessageId: "x1" })).status).toBe(201);
+    await srv!.idle();
+    const sender = (await turnsWith("please relay"))[0]; // the first turn is the sender's; a later one is the target room's
+    expect(sender.relaxed).toBe(true); // the sender's turn is relaxed
+    const relayed = (await turnsWith("relayed words"))[0];
+    expect(relayed, "the relay started a turn in the target").toBeDefined();
+    expect(relayed.relaxed).not.toBe(true); // and the target's turn uses the target's value, not the sender's
+    void say;
   });
   it("shows mode and effective value in the owner's view, and audits every change with the old and new value", async () => {
     const { w, e, room, mode } = await setup();
     const v = ((await (await mode(room, "on")).json()) as any);
-    expect(v.relaxed).toEqual({ mode: "on", effective: true });
+    expect(v.relaxed).toEqual({ mode: "on", effective: false, inactive: true });
     const list = (((await (await local(e.passed, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.id === room);
-    expect(list.relaxed).toEqual({ mode: "on", effective: true });
+    expect(list.relaxed).toEqual({ mode: "on", effective: false, inactive: true });
     await mode(room, "off");
     const audits = ((await (await local(e.passed, "GET", "/api/audit")).json()) as any).entries as any[];
     const rows = audits.filter((x) => x.kind === "conversation.relaxed_changed").map((x) => x.detail);
