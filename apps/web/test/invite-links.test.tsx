@@ -156,23 +156,23 @@ describe("the join page (D113)", () => {
     expect(joinTokenOf("/settings")).toBeUndefined();
   });
   it("a working link: the Orcie's name and Sign in with Google carrying the token", async () => {
-    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({ orcieName: "Acme" }) }} token={TOKEN} />);
+    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({ orcieName: "Acme" }), joinWithPassword: vi.fn() }} token={TOKEN} />);
     expect((await screen.findByTestId("join-title")).textContent).toBe("You're invited to Acme");
     const a = screen.getByTestId("join-google") as HTMLAnchorElement;
     expect(a.getAttribute("href")).toBe(`/api/auth/google/start?join=${TOKEN}`);
     expect(a.rel).toBe("noreferrer");
   });
   it("no name: a plain title", async () => {
-    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({}) }} token={TOKEN} />);
+    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({}), joinWithPassword: vi.fn() }} token={TOKEN} />);
     expect((await screen.findByTestId("join-title")).textContent).toBe("You're invited to an Orcie");
   });
   it("unknown, used-up, expired or revoked: one answer, no sign-in button", async () => {
-    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue(undefined) }} token={TOKEN} />);
+    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue(undefined), joinWithPassword: vi.fn() }} token={TOKEN} />);
     expect(await screen.findByTestId("join-unknown")).toBeTruthy();
     expect(screen.queryByTestId("join-google")).toBeNull();
   });
   it("back from Google with already_member: says so above the button", async () => {
-    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({}) }} token={TOKEN} outcome="already_member" />);
+    render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({}), joinWithPassword: vi.fn() }} token={TOKEN} outcome="already_member" />);
     expect((await screen.findByTestId("signin-outcome")).textContent).toContain("You already have access");
   });
 });

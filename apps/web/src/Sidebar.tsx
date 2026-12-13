@@ -1,6 +1,7 @@
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { signedInLine, type AccountView } from "./account";
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
 import { countsTowardOwnerUnread, type AgentStatus, type ConversationView } from "./contract";
@@ -85,12 +86,14 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
   return hit ? [hit, ...items.filter((c) => c.id !== id)] : items;
 }
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
   /** A member, not the owner: the empty sections say nothing about hiring. */
   memberView?: boolean;
+  /** D109: a member changes their own password (404 for a Google-only member, said in the form). */
+  onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined;
   onNewAgent?: () => void; onNewRoom?: () => void; hrDmId?: string | undefined; onSetUpTwoFactor?: (() => void) | undefined;
   /** Owner only: the People and Settings pages. */
   onOpenPage?: ((page: "people" | "settings") => void) | undefined; page?: "people" | "settings" | undefined;
@@ -210,7 +213,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
       </p>
       <div className="sidebar-tools" role="toolbar" aria-label="Workspace tools">
         {pauseControl ?? <span />}
-        <AccountMenu onSignOut={onSignOut} version={version} me={me} switcher={switcher} />
+        <AccountMenu onSignOut={onSignOut} version={version} me={me} switcher={switcher} onChangePassword={onChangePassword} />
       </div>
     </nav>
   );
@@ -232,8 +235,9 @@ function NavRow({ icon, label, testId, current, onClick, hint, ariaLabel, badge,
 }
 
 /** The account button at the bottom of the sidebar: the sidebar theme and Sign out, as named rows in a menu. */
-function AccountMenu({ onSignOut, version, me, switcher }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined; me?: AccountView["me"]; switcher?: SwitcherProps | undefined }) {
+function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { onSignOut?: (() => void) | undefined; version?: AppVersion | undefined; me?: AccountView["me"]; switcher?: SwitcherProps | undefined; onChangePassword?: ((current: string, next: string) => Promise<void>) | undefined }) {
   const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState(false);
   const [held, setHeld] = useState<HeldSession[] | undefined>(undefined);
   const [switchNote, setSwitchNote] = useState<string | undefined>(undefined);
   const [switching, setSwitching] = useState(false);
@@ -261,7 +265,7 @@ function AccountMenu({ onSignOut, version, me, switcher }: { onSignOut?: (() => 
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setPw(false); return; }
     const close = (e: MouseEvent | TouchEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
     // Esc closes the menu and puts focus back on the button, so a keyboard user is where they started.
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); button.current?.focus(); } };
@@ -288,6 +292,8 @@ function AccountMenu({ onSignOut, version, me, switcher }: { onSignOut?: (() => 
             ))}
           </div>
           <div className="themes-name">{THEMES.find((t) => t.id === current)?.name}</div>
+          {onChangePassword ? (pw ? <ChangePassword api={{ changePassword: onChangePassword }} />
+            : <button type="button" data-testid="more-change-password" onClick={() => setPw(true)}><Icon name="person" />Change password</button>) : null}
           {onSignOut ? <button type="button" data-testid="more-sign-out" onClick={() => { setOpen(false); onSignOut(); }}><Icon name="signout" />Sign out</button> : null}
           {version ? <div className="more-version" data-testid="app-version">{versionText(version)}</div> : null}
         </div>
