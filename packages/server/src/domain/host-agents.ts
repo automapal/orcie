@@ -18,6 +18,13 @@ export type FolderRefusal = "folder_not_absolute" | "folder_missing" | "folder_o
  * Paths are compared after resolving symlinks (`realpath`), so a link inside home that points elsewhere is judged by its target.
  * `realpath` returns undefined for a folder that doesn't exist.
  */
+/** The folder as typed: `~` alone or `~/…` is the owner's home; anything else is returned unchanged (and judged by hostFolderRefusal). */
+export function expandHome(folder: string, home: string): string {
+  const f = folder.trim();
+  if (f === "~") return home;
+  return f.startsWith("~/") ? `${home.replace(/\/+$/, "")}/${f.slice(2)}` : f;
+}
+
 export function hostFolderRefusal(folder: string, o: { home: string; dataDir: string; realpath: (p: string) => string | undefined }): FolderRefusal | undefined {
   if (!isAbsolute(folder)) return "folder_not_absolute";
   const real = o.realpath(folder);
