@@ -50,3 +50,35 @@ describe("D108 the router asks per agent", () => {
     expect(seen.every(([, aid]) => aid === a.id)).toBe(true);
   });
 });
+
+// QA: the relaxedFor line itself. Through the real server: the switch is on, and a host agent's turn still runs guarded
+// while an ordinary agent's turn in the same state is relaxed.
+describe("D108 a host agent is never relaxed (through the server)", () => {
+  it("runs the host agent's turn guarded with the switch on, and an ordinary agent's relaxed", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { startServer } = await import("../src/adapters/http/server.js");
+    const { openFileCredentials } = await import("../src/adapters/file-credentials.js");
+    const { ownerSession } = await import("./browser-auth.js");
+    const d = mkdtempSync(join(tmpdir(), "d108hs-")), home = mkdtempSync(join(tmpdir(), "d108home-"));
+    mkdirSync(join(home, "site"), { recursive: true });
+    const normal = new FakeProvider("claude"), host = new FakeProvider("host");
+    const providers = createProviderRegistry(); providers.register(normal); providers.register(host);
+    openFileCredentials(d, "default").put("provider", "claude", "test-login-not-a-secret");
+    const srv = await startServer({ port: 0, dataDir: d, testLogin: true, providers, hrProviderId: "claude", hostHome: home });
+    try {
+      const { cookie, csrf } = await ownerSession(srv.url, d, true);
+      const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+      expect((await call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+      const h = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; dmId: string };
+      const n = await (await call("POST", "/api/agents", { name: "Ada", providerId: "claude" })).json() as { id: string; dmId: string };
+      for (const [a, text] of [[n, "ordinary words"], [h, "host words"]] as const) {
+        expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text, clientMessageId: `m-${a.id}` })).status).toBe(201);
+        await srv.idle();
+      }
+      expect(normal.turns.at(-1)?.relaxed).toBe(true);
+      expect(host.turns.length).toBeGreaterThan(0);
+      expect(host.turns.every((t) => t.relaxed !== true)).toBe(true);
+    } finally { await srv.stop(); rmSync(d, { recursive: true, force: true }); rmSync(home, { recursive: true, force: true }); }
+  });
+});
