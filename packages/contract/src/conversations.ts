@@ -2,7 +2,7 @@
 import type { MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 import type { MessageView } from "./events.js";
 
-export type ConversationKind = "owner-dm" | "room" | "agent-pair";
+export type ConversationKind = "owner-dm" | "room" | "agent-pair" | "member-dm";
 
 export interface ConversationView {
   readonly id: string;
@@ -24,8 +24,12 @@ export interface ConversationView {
   readonly trusted?: boolean;
   /** An archived room is read-only and wakes no agent. Absent means not archived. */
   readonly archived?: boolean;
+  /** D108, the owner's view only: this conversation's relaxed setting and whether it is relaxed now ("default" follows the whole-Orcie switch; a member DM never is). */
+  readonly relaxed?: { readonly mode: "default" | "on" | "off"; readonly effective: boolean; /** Set "on" while the whole-Orcie switch is off: the setting is kept but nothing is relaxed. */ readonly inactive?: true };
   /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
   readonly ownerFacing?: string;
+  /** D116, the owners' view of a member DM only: whose chat it is, by cleaned display name (no email or id). */
+  readonly member?: { readonly name: string };
   /** A member's view of a room only: who can read it, by cleaned display name. No emails, roles, grants or ids. `you` marks the member. */
   readonly people?: readonly { readonly name: string; readonly you?: true }[];
   /**

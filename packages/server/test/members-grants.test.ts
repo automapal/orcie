@@ -39,7 +39,7 @@ async function world(access: { role?: "member" | "viewer"; canSend?: boolean; ro
 describe("L2.3 grants: who can see what (S36)", () => {
   it("a member with no grants sees an empty list and gets 404 for every room", async () => {
     const w = await world({ rooms: "none" });
-    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations).toEqual([]);
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.filter((c: any) => c.kind === "room")).toEqual([]); // D116: the granted agent's DM is not a room
     for (const id of [w.granted, w.hidden]) {
       expect((await call(w.mia, "GET", `/api/conversations/${id}`)).status).toBe(404);
       expect((await call(w.mia, "GET", `/api/conversations/${id}/messages`)).status).toBe(404);
@@ -48,7 +48,7 @@ describe("L2.3 grants: who can see what (S36)", () => {
 
   it("only the granted room is listed and readable; ungranted, unknown and DM ids all give the same 404", async () => {
     const w = await world();
-    const list = (await json(await call(w.mia, "GET", "/api/conversations"))).conversations;
+    const list = (await json(await call(w.mia, "GET", "/api/conversations"))).conversations.filter((c: any) => c.kind === "room");
     expect(list.map((c: any) => c.id)).toEqual([w.granted]);
     expect(list[0].unread).toBe(0);
     expect((await call(w.mia, "GET", `/api/conversations/${w.granted}/messages`)).status).toBe(200);
@@ -58,9 +58,9 @@ describe("L2.3 grants: who can see what (S36)", () => {
     expect(new Set(bodies).size).toBe(1);
   });
 
-  it("an agent grant alone gives nothing, and a DM can never be granted", async () => {
+  it("an agent grant alone gives no room, only that agent's own DM, and an owner DM can never be granted", async () => {
     const w = await world({ rooms: "none", agents: ["echo"] });
-    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations).toEqual([]);
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.kind)).toEqual(["member-dm"]);
     const dm = (await json(await call(w.owner, "GET", "/api/conversations"))).conversations.find((c: any) => c.kind === "owner-dm");
     const r = await call(w.owner, "PUT", `/api/people/${w.mia.id}/access`, { role: "member", canSend: true, rooms: [dm.id], agents: [] });
     expect(r.status).toBe(400);
@@ -229,7 +229,7 @@ describe("owner narrows a signed-in member's rooms (Edit access)", () => {
     expect((await both([w.granted, w.hidden])).status).toBe(200);
     const mia = (cid: string, text: string, id: string) => call(w.mia, "POST", `/api/conversations/${cid}/messages`, { text, clientMessageId: id });
     expect((await mia(w.hidden, "narwhal note", "r1")).status).toBe(201);
-    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id).sort()).toEqual([w.granted, w.hidden].sort());
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.filter((c: any) => c.kind === "room").map((c: any) => c.id).sort()).toEqual([w.granted, w.hidden].sort());
     expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results.length).toBeGreaterThan(0);
     await srv!.idle();
     expect((await both([w.granted])).status).toBe(200);
@@ -238,7 +238,7 @@ describe("owner narrows a signed-in member's rooms (Edit access)", () => {
     const never = await mia("nope", "still here?", "r3");
     expect([gone.status, never.status]).toEqual([404, 404]);
     expect(await gone.text()).toBe(await never.text());
-    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.map((c: any) => c.id)).toEqual([w.granted]);
+    expect((await json(await call(w.mia, "GET", "/api/conversations"))).conversations.filter((c: any) => c.kind === "room").map((c: any) => c.id)).toEqual([w.granted]);
     expect((await call(w.mia, "GET", `/api/conversations/${w.hidden}/messages`)).status).toBe(404);
     expect((await json(await call(w.mia, "GET", "/api/search?q=narwhal"))).results).toEqual([]);
     expect((await mia(w.granted, "kept room", "r4")).status).toBe(201);

@@ -202,12 +202,12 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
 /** D113: an invite link as the owner's list shows it (no token). */
 export interface InviteLinkRow {
   readonly id: string; readonly uses: number; readonly used: number; readonly expiresAt: string; readonly letInWithoutAsking: boolean;
-  readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | undefined; readonly rooms: readonly string[];
+  readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | "owner" | undefined; readonly rooms: readonly string[];
   /** D113 (lead's 402f09b5): the server's word for the link; ended links stay listed 30 days. */
   readonly state?: InviteLinkState | undefined;
 }
 export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
-export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
+export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer" | "owner"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
 export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
 /** The token in a join link: one path segment of URL-safe characters. */
 export function isJoinToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
@@ -238,7 +238,7 @@ export function parseInviteLinks(raw: unknown): InviteLinkRow[] {
     if (typeof uses !== "number" || !Number.isInteger(uses) || uses < 1 || uses > 25) continue;
     if (typeof used !== "number" || !Number.isInteger(used) || used < 0 || used > uses) continue;
     if (typeof exp !== "string" || Number.isNaN(Date.parse(exp))) continue;
-    const role = r["role"] === "member" || r["role"] === "viewer" ? r["role"] : undefined;
+    const role = r["role"] === "member" || r["role"] === "viewer" || r["role"] === "owner" ? r["role"] : undefined;
     const rooms = Array.isArray(r["rooms"]) ? (r["rooms"] as unknown[]).filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
     const st = r["state"];
     const state = st === "active" || st === "used_up" || st === "expired" || st === "revoked" ? st : undefined;
@@ -266,6 +266,16 @@ export function relaxedOf(v: unknown): RelaxedView {
   const o = v as { relaxed?: unknown; since?: unknown } | null | undefined;
   if (!o || o.relaxed !== true) return { relaxed: false };
   return typeof o.since === "string" && !Number.isNaN(Date.parse(o.since)) ? { relaxed: true, since: o.since } : { relaxed: true };
+}
+
+/** D108: a conversation's own relaxed setting as the page may trust it; undefined when not sent (members, an older server). */
+export type RelaxedMode = "default" | "on" | "off";
+export interface RelaxedChat { readonly mode: RelaxedMode; readonly effective: boolean; readonly inactive?: true }
+export function relaxedChatOf(v: unknown): RelaxedChat | undefined {
+  const o = (v as { relaxed?: unknown } | null | undefined)?.relaxed as { mode?: unknown; effective?: unknown; inactive?: unknown } | null | undefined;
+  if (!o || typeof o !== "object" || (o.mode !== "default" && o.mode !== "on" && o.mode !== "off")) return undefined;
+  // Never shown relaxed when the server didn't say so plainly.
+  return { mode: o.mode, effective: o.effective === true, ...(o.inactive === true ? { inactive: true as const } : {}) };
 }
 
 export function normalizeAgent(a: AgentView): AgentView {
@@ -541,6 +551,12 @@ const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m 
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
+/** D116: a member's daily turns with agents: 50 unless the owner sets 1 to 1000. */
+export const DM_CAP_DEFAULT = 50;
+export const DM_CAP_MAX = 1000;
+/** D116: the cap on a people row, if the server sends one. */
+export const dmCapOf = (p: unknown): number | undefined => { const v = (p as { dmCap?: unknown } | null)?.dmCap; return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= DM_CAP_MAX ? v : undefined; };
+
 export class Api {
   private readonly doFetch: typeof fetch;
   private readonly onSignedOut: () => void;
@@ -606,12 +622,15 @@ export class Api {
     const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/version");
     return parseVersion(s);
   }
+  /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
+  firstOwner = false;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
+    this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
@@ -645,6 +664,12 @@ export class Api {
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
+  }
+  /** D116: a member's turns a day across their agent DMs (1..1000), or null for the default. Answers the cap now in force. */
+  async setDmCap(personId: string, perDay: number | null): Promise<number> {
+    if (perDay !== null && (!Number.isInteger(perDay) || perDay < 1 || perDay > DM_CAP_MAX)) throw new Error("invalid cap");
+    const r = await this.call<{ perDay?: unknown }>("PUT", `/api/people/${Api.id(personId)}/dm-cap`, { perDay });
+    return typeof r?.perDay === "number" && Number.isInteger(r.perDay) ? r.perDay : DM_CAP_DEFAULT;
   }
   async setPersonState(personId: string, state: "approved" | "disabled"): Promise<PersonView> {
     if (state !== "approved" && state !== "disabled") throw new Error("invalid state");
@@ -741,6 +766,10 @@ export class Api {
     const url = typeof r?.url === "string" ? r.url : "";
     if (!isResetUrl(url)) throw new ApiError(500, "bad_answer");
     return url;
+  }
+  /** D115: the first owner clears a co-owner's authenticator; their sign-ins end and they set up a new one on their next sign-in. */
+  async resetOwnerTwoFactor(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/members/${Api.id(personId)}/two-factor-reset`, {});
   }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
@@ -1180,6 +1209,11 @@ export class Api {
     return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
   }
   /** D102: relaxed mode, per install, off by default. `undefined` when this server doesn't serve the route (404, 501). */
+  /** D108: first owner only. "on", or "default" while the whole-Orcie switch is on, needs a passed two-step (403 2fa_setup_required). */
+  async setConversationRelaxed(conversationId: string, mode: RelaxedMode): Promise<ConversationView> {
+    if (mode !== "default" && mode !== "on" && mode !== "off") throw new Error("invalid mode");
+    return normalizeConversation(await this.call<ConversationView>("PUT", `/api/conversations/${Api.id(conversationId)}/relaxed`, { mode }));
+  }
   async safety(): Promise<RelaxedView | undefined> {
     try { return relaxedOf(await this.call<unknown>("GET", "/api/safety/relaxed")); }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }

@@ -360,7 +360,7 @@ const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/p
 /** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
 const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
-  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT"); // D114 host agents: every owner (owner, 2026-12-13)
+  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT") || (pattern === "/api/conversations/:id/relaxed" && method === "PUT"); // D114 host agents: every owner (owner, 2026-12-13)
 /** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
 export const HOST_TUNNEL_PREFIX = "/host-model";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
@@ -660,6 +660,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
+    if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
+    if (c.kind === "room" || c.kind === "owner-dm" || c.kind === "agent-pair") c = { ...c, relaxed: { mode: store.relaxedMode(c.id) ?? "default", effective: relaxedFor(c.id), ...(store.relaxedMode(c.id) === "on" && control.relaxedSince() === undefined ? { inactive: true as const } : {}) } };
     if (c.kind !== "room") return c;
     const mirror = roomGuest.view(c.id);
     if (mirror) return { ...c, mirror, ...selfOrgView() };
@@ -935,14 +937,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
     if (g.role === "owner") { people.makeOwner(personId); audit.record({ kind: "owner.created", detail: personId }, clock.now()); }
-    else people.setAccess(personId, { ...g, role: g.role });
+    else setAccessAudited(personId, { ...g, role: g.role });
   };
   const inviteGrants = (b: Record<string, unknown>, canMakeOwner = false): InviteGrants | undefined => {
     const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
     const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
     if ((role !== "member" && role !== "viewer" && !(role === "owner" && canMakeOwner)) || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return undefined;
     if (role === "owner" && (rooms.length > 0 || agentIds.length > 0 || b["canSend"] === true)) return undefined; // an owner's reach is not a grant list
-    if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return undefined;
+    if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => grantableAgent(a))) return undefined;
     return { role, canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds };
   };
   const linkView = (r: ReturnType<typeof inviteLinks.list>[number]) => ({ id: r.id, uses: r.uses, used: r.used, createdAt: r.createdAt, expiresAt: r.expiresAt, state: r.state, letInWithoutAsking: r.letInWithoutAsking, role: r.grants.role, canSend: r.grants.canSend, rooms: r.grants.rooms, agents: r.grants.agents });
@@ -1347,7 +1349,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The one hook the router is given. D104 (owner, 2026-12-09): with this Orcie's own relaxed mode on (D102), a guest agent's
   // turn in a mirror room runs like a home turn (memory block, session, normal tools). Only the local flag is read, at each
   // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
-  const restrictedFor = (cid: string, aid: string) => opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
+  // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
+  /** D108: whether turns in this conversation run relaxed: the room's own setting, else the whole-Orcie switch. A member DM never does. */
+  const relaxedFor = (cid: string): boolean => {
+    if (store.conversation(cid)?.kind === "member-dm") return false;
+    // The whole-Orcie switch is the master (commander, QA): while it is off nothing is relaxed, whatever a chat is set to. With it on, a chat set "off" stays guarded.
+    return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
+  };
+  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
@@ -1361,7 +1370,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: () => control.relaxedSince() !== undefined, reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: (cid) => relaxedFor(cid), reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -1610,9 +1619,38 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // L2.3: what a person may see, read fresh on every call so a revoked grant or a disabled person drops out at once. Only rooms the owner
   // granted by id count (a DM or an agent pair never does, whatever is granted), and an unknown id is the same as an ungranted one.
   const NOBODY: Viewer = { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
+  /** D116: the owner can grant a worker agent; HR (and, with D114, a host agent) can't be shared. */
+  const grantableAgent = (agentId: string) => { const a = store.agents().find((x) => x.id === agentId); return a !== undefined && a.role === "worker"; };
+  const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && people.grants(p.id).agents.includes(agentId) && grantableAgent(agentId);
+  const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of people.grants(p.id).agents) if (grantableAgent(a)) store.ensureMemberDm(a, p.id); };
+  /** D116: every agent a member may DM, granted or taken away, leaves an audit row (and a revoke hides the DM at once: canSee reads the grant fresh). */
+  const setAccessAudited = (personId: string, a: Parameters<typeof people.setAccess>[1]) => {
+    const before = new Set(people.grants(personId).agents);
+    const ok = people.setAccess(personId, a);
+    if (ok) {
+      for (const g of a.agents) if (!before.has(g)) { if (grantableAgent(g)) store.ensureMemberDm(g, personId); audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now()); } // the DM exists as soon as the grant does
+      for (const g of before) if (!a.agents.includes(g)) audit.record({ kind: "member_dm.revoked", detail: `${personId}: ${g}` }, clock.now());
+    }
+    return ok;
+  };
+  /** D116: a grant ends, with an audit row, when the member is disabled or removed or the agent is laid off: every grant of `agentId`, or all of `personId`'s. */
+  const endAgentGrants = (f: { personId?: string; agentId?: string }) => {
+    for (const p of people.list()) {
+      if (p.role === "owner" || (f.personId !== undefined && p.id !== f.personId)) continue;
+      const g = people.grants(p.id);
+      const keep = g.agents.filter((a) => f.agentId !== undefined && a !== f.agentId);
+      if (keep.length === g.agents.length) continue;
+      setAccessAudited(p.id, { role: p.role as "member" | "viewer", canSend: p.canSend, rooms: g.rooms, agents: keep });
+    }
+  };
+  /** D116: "midnight on the server's clock": the local calendar day. */
+  const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const canSee = (p: Person, cid: string): boolean => {
     if (p.role === "owner") return true;
-    if (p.state !== "approved" || !people.grants(p.id).rooms.includes(cid)) return false;
+    if (p.state !== "approved") return false;
+    const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
+    if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId);
+    if (!people.grants(p.id).rooms.includes(cid)) return false;
     return store.conversation(cid)?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
   };
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
@@ -1667,6 +1705,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    */
   const addressableFor = (p: Person, cid: string): string[] => {
     const c = store.conversation(cid);
+    const md = store.memberDmOf(cid); // D116: in their own DM a member addresses that one agent
+    if (md !== undefined) return canPost(p) && canSee(p, cid) ? [md.agentId] : [];
     return c && c.kind === "room" && canPost(p) && canSee(p, cid) ? [...c.memberIds] : [];
   };
 
@@ -1985,7 +2025,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken) || !defaultFake) { req.resume(); return send(res, 401); }
           if (key === "GET /api/test/turns") {
             return send(res, 200, { turns: defaultFake.turns.map((t) => ({
-              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
+              agentId: t.agentId, model: t.model, prompt: t.prompt, system: t.system ?? "", sessionIn: t.sessionRef?.value ?? null, sessionOut: t.sessionOut, toolResults: t.toolResults, restricted: t.restricted === true, relaxed: t.relaxed === true, web: t.web === true, browser: t.browser === true, images: t.images?.length ?? 0,
             })) });
           }
           if (key === "POST /api/test/script") {
@@ -2465,10 +2505,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const person = people.get(id!);
           if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
           if (person.state !== "pending") return send(res, 409, { error: "not_pending", code: "not_pending" });
-          if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => grantableAgent(a))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           people.clearDenial(person.id);
           people.setState(person.id, "approved", clock.now());
-          people.setAccess(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
+          setAccessAudited(person.id, { role: role as "member" | "viewer", canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds });
           reportWidening(session!, person, { state: person.state, canSend: false, rooms: [] }, { state: "approved", canSend: b["canSend"] === true && role === "member", rooms });
           audit.record({ kind: "access.approved", detail: `${person.id}: role ${role}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           publishAccess();
@@ -2520,8 +2560,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const grants = inviteGrants(grantFields, true);
           // D115: an owner link is always single-use and always asks no one but the first owner who made it.
           if (grants?.role === "owner" && (uses !== 1 || b["letInWithoutAsking"] === true)) return send(res, 400, { error: "bad_request", code: "bad_grants" });
-          // Which agents a member may DM is Phase 2 item 3; until it lands a link that names any is refused, not silently ignored.
-          if (!grants || grants.agents.length > 0) return send(res, 400, { error: "bad_request", code: "bad_grants" });
+          if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const made = inviteLinks.create({ uses: uses as number, days: days as number, letInWithoutAsking: b["letInWithoutAsking"] === true, grants }, clock.now());
           audit.record({ kind: "invite.link_created", detail: `${made.row.id}: ${made.row.uses} use(s), ${days} day(s), role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)${made.row.letInWithoutAsking ? ", let in without asking" : ""}` }, clock.now());
           recordSensitive(session!, "invite_created");
@@ -2558,6 +2597,34 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "invite.deleted", detail: id! }, clock.now());
           return send(res, 204);
         }
+        case "PUT /api/conversations/:id/relaxed": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "mode" || (b["mode"] !== "default" && b["mode"] !== "on" && b["mode"] !== "off")) return send(res, 400, { error: "bad_body", code: "bad_body" });
+          const c = store.conversation(id!);
+          if (!c || dmHiddenFrom(session!.person, id!)) return notFound(res);
+          if (c.kind === "member-dm") return send(res, 400, { error: "a member's chat is never relaxed", code: "not_allowed" });
+          const mode = b["mode"] as "default" | "on" | "off", before = store.relaxedMode(id!) ?? "default";
+          // Anything that would make the conversation relaxed needs two-step sign-in set up and passed (D102): "on", or "default" while the switch is on.
+          if ((mode === "on" || (mode === "default" && control.relaxedSince() !== undefined)) && (!twofa.enrolled() || !session!.passed)) {
+            audit.record({ kind: "conversation.relaxed_refused", detail: `${id}: two-step sign-in not set up or not passed` }, clock.now());
+            return send(res, 403, { error: "making a chat relaxed needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
+          store.setRelaxedMode(id!, mode);
+          audit.record({ kind: "conversation.relaxed_changed", detail: `by ${session!.person.id}: ${id}: ${before} -> ${mode}` }, clock.now());
+          const v = store.conversation(id!)!;
+          return send(res, 200, withC4(v));
+        }
+        case "PUT /api/people/:id/dm-cap": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "perDay" || !(b["perDay"] === null || (typeof b["perDay"] === "number" && Number.isInteger(b["perDay"]) && b["perDay"] >= 1 && b["perDay"] <= 1000))) return send(res, 400, { error: "bad_request", code: "bad_cap" });
+          const person = people.get(id!);
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          people.setDmCap(person.id, b["perDay"] as number | null);
+          audit.record({ kind: "member_dm.cap_set", detail: `${person.id}: ${b["perDay"] ?? "default"}` }, clock.now());
+          return send(res, 200, { perDay: people.dmCap(person.id) });
+        }
         case "PUT /api/people/:id/access": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
@@ -2585,7 +2652,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!agentIds.every((a) => known.has(a))) return send(res, 400, { error: "bad_request", detail: "unknown agent" });
           const role = b!["role"] as "member" | "viewer", can = b!["canSend"] === true && role === "member"; // a viewer never sends
           const before = { state: person.state, canSend: person.canSend, rooms: people.grants(person.id).rooms };
-          people.setAccess(person.id, { role, canSend: can, rooms, agents: agentIds });
+          setAccessAudited(person.id, { role, canSend: can, rooms, agents: agentIds });
           reportWidening(session!, person, before, { state: person.state, canSend: can, rooms });
           audit.record({ kind: "person.access", detail: `${person.id}: role ${role}, canSend ${can}, ${rooms.length} room(s), ${agentIds.length} agent(s)` }, clock.now());
           const p = people.get(person.id)!;
@@ -2600,6 +2667,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
           if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           people.setState(person.id, b["state"], clock.now());
+          if (b["state"] === "disabled") endAgentGrants({ personId: person.id });
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
           if (b["state"] === "disabled") cutStreams(sessions.deletePerson(person.id));
@@ -2981,7 +3049,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/conversations": {
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
-          ensureCoOwnerDms(me);
+          ensureCoOwnerDms(me); ensureMemberDms(me);
           return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => !dmHiddenFrom(me, c.id)).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
@@ -3066,9 +3134,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
           // D88 (owner 2026-12-08): no member room limit; agents that have nothing to add end with NO_REPLY.
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          // D116: the member's daily limit of turns in their DMs. Past it the post is stored and no turn starts; the member is told, and every owner's DM of that agent gets one notice per member per day.
+          const md = !isOwner && r.status === "created" ? store.memberDmOf(id!) : undefined;
+          let limitReached = false;
+          if (md !== undefined) {
+            const t = people.takeDmTurn(me.id, localDay(clock.now()));
+            if (!t.ok) {
+              limitReached = true;
+              if (t.notify) {
+                store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", text: "The limit for today is reached" });
+                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
+                audit.record({ kind: "member_dm.limit_reached", detail: `${me.id}: ${md.agentId}` }, clock.now());
+              }
+            }
+          }
+          if (r.status === "created" && !limitReached) router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(limitReached ? { limitReached: true } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);
@@ -3956,6 +4038,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               archive = name;
             }
             if (!store.retire(a.id)) return notFound(res);
+            endAgentGrants({ agentId: a.id });
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.

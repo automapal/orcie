@@ -45,6 +45,11 @@ export interface PeopleStore {
    * allowed and recorded, or the seconds to wait when a limit is used up; a refused post is not recorded.
    */
   takePost(id: string, at: Date, limits: ReadonlyArray<{ max: number; windowMs: number }>): number | undefined;
+  /** D116: the member's daily limit of agent turns in their DMs (counted across them): the owner's setting, or 50. */
+  dmCap(id: string): number;
+  setDmCap(id: string, perDay: number | null): void;
+  /** D116: counts one turn for `day` ("YYYY-MM-DD", the server's local day). `ok` while under the cap; past it, nothing is counted and `notify` is true once for that day. */
+  takeDmTurn(id: string, day: string): { ok: boolean; notify: boolean };
   /** D78 part (b): the pending requests. A denial blocks the same person until `until`; the row stays so the waiting page can say so. */
   denial(id: string, now: Date): number | undefined;
   deny(id: string, until: Date): void;
@@ -84,12 +89,14 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     CREATE TABLE IF NOT EXISTS people_grants (
       workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('room','agent')), target_id TEXT NOT NULL,
       PRIMARY KEY (workspace_id, person_id, kind, target_id));
+    CREATE TABLE IF NOT EXISTS member_dm_turns (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, noticed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, person_id, day));
     CREATE TABLE IF NOT EXISTS member_posts (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS people_denials (workspace_id TEXT NOT NULL, person_id TEXT NOT NULL, until_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, person_id));
     CREATE TABLE IF NOT EXISTS signups (workspace_id TEXT NOT NULL, client TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS signups_by_client ON signups (workspace_id, client, at_ms);
     CREATE INDEX IF NOT EXISTS member_posts_by_person ON member_posts (workspace_id, person_id, at_ms);
   `);
+  try { db.exec("ALTER TABLE people ADD COLUMN dm_cap INTEGER"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN requested_at TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN approved_at TEXT"); } catch { /* already there */ }
   // People approved before this column existed get their 14 days from now, not from the past.
@@ -118,6 +125,16 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
       if (name !== undefined && name.trim()) q("UPDATE people SET display_name=? WHERE workspace_id=? AND id=? AND lower(display_name)='owner'").run(name.trim().slice(0, 60), workspaceId, id);
       if (email !== undefined) q("UPDATE people SET email=? WHERE workspace_id=? AND id=?").run(email, workspaceId, id);
+    },
+    dmCap: (id) => (q("SELECT dm_cap FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id) as { dm_cap: number | null } | undefined)?.dm_cap ?? 50,
+    setDmCap(id, perDay) { q("UPDATE people SET dm_cap=? WHERE workspace_id=? AND id=?").run(perDay, workspaceId, id); },
+    takeDmTurn(id, day) {
+      const cap = this.dmCap(id);
+      q("INSERT OR IGNORE INTO member_dm_turns (workspace_id, person_id, day) VALUES (?,?,?)").run(workspaceId, id, day);
+      const r = q("SELECT n, noticed FROM member_dm_turns WHERE workspace_id=? AND person_id=? AND day=?").get(workspaceId, id, day) as { n: number; noticed: number };
+      if (r.n < cap) { q("UPDATE member_dm_turns SET n=n+1 WHERE workspace_id=? AND person_id=? AND day=?").run(workspaceId, id, day); return { ok: true, notify: false }; }
+      if (r.noticed === 0) { q("UPDATE member_dm_turns SET noticed=1 WHERE workspace_id=? AND person_id=? AND day=?").run(workspaceId, id, day); return { ok: false, notify: true }; }
+      return { ok: false, notify: false };
     },
     takePost(id, at, limits) {
       const now = at.getTime(), longest = Math.max(...limits.map((l) => l.windowMs));

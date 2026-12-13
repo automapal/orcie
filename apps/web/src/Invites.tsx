@@ -3,7 +3,7 @@
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
-import { GrantsPicker, useGrants } from "./GrantsPicker";
+import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
 export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): string {
@@ -22,7 +22,9 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
 
 const WORD: Readonly<Record<InviteRow["status"], string>> = { open: "Open", used: "Used", expired: "Expired" };
 
-export function Invites({ api, rooms, onSignedOut }: {
+export function Invites({ api, rooms, onSignedOut, agents }: {
+  /** D116: agents a member may be let DM. */
+  agents?: readonly GrantAgent[] | undefined;
   api: Api;
   rooms: readonly { id: string; title: string }[];
   onSignedOut: () => void;
@@ -34,7 +36,7 @@ export function Invites({ api, rooms, onSignedOut }: {
   const [creating, setCreating] = useState(false);
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const grants = useGrants("member");
+  const grants = useGrants("member", undefined, { agents: agents !== undefined });
   // D109: the invite's own join link, for someone who'd rather set a password than use Google. Shown once, kept only here.
   const [made, setMade] = useState<{ email: string; url: string } | undefined>(undefined);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
@@ -88,7 +90,7 @@ export function Invites({ api, rooms, onSignedOut }: {
           <label className="invite-email">Their Google email
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>Send invite</button>
             <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>Cancel</button>
