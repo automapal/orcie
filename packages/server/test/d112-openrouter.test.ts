@@ -112,4 +112,12 @@ describe("D112 OpenRouter as a provider (Claude Code behind it)", () => {
     expect(await code(await call("POST", "/api/agents", { name: "Bo", providerId: "openrouter", model: MODEL }))).toEqual([400, "provider_not_signed_in"]);
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
   });
+
+  it("the picker's list is OpenRouter's own: a model from it can be hired, one outside it cannot", async () => {
+    const { or, call } = await boot();
+    or.account = ["meta-llama/llama-3.3-70b-instruct", "openai/gpt-5"];
+    const hire = (model: string) => call("POST", "/api/agents", { name: "Cy", providerId: "openrouter", model });
+    expect((await hire("meta-llama/llama-3.3-70b-instruct")).status).toBe(201);
+    expect(await code(await hire("some/other-model"))).toEqual([400, "model_not_for_provider"]);
+  });
 });

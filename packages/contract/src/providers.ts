@@ -36,6 +36,8 @@ export interface ProviderInfo {
   readonly models: readonly string[];
   /** Models this provider used to offer and now refuses; agents still on one move to the default at start-up. */
   readonly retired?: readonly string[];
+  /** The account's own list is the list (OpenRouter: hundreds of models), not a narrowing of `models`; `models` are then the default and the fallback when the list can't be read. */
+  readonly accountList?: boolean;
 }
 
 /**
@@ -51,7 +53,7 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   // narrowed to what the account offers when that is known.
   // D112: Claude Code against OpenRouter's Anthropic-compatible API, signed in with the owner's OpenRouter key. OpenRouter's own ids;
   // the picker narrows this to OpenRouter's model list when it can be read.
-  openrouter: { name: "OpenRouter", models: ["anthropic/claude-sonnet-4.5", "openai/gpt-5", "google/gemini-2.5-pro", "deepseek/deepseek-chat-v3.1"] },
+  openrouter: { name: "OpenRouter", models: ["anthropic/claude-sonnet-4.5", "openai/gpt-5", "google/gemini-2.5-pro", "deepseek/deepseek-chat-v3.1"], accountList: true },
   gemini: { name: "Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"] },
 };
 
