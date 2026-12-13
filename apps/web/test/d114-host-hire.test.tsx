@@ -25,6 +25,7 @@ describe("D114: Run on this Mac in Hire", () => {
     fireEvent.click(screen.getByTestId("hire-where-host").querySelector("input")!);
     expect(screen.queryByTestId("hire-provider")).toBeNull();
     expect(screen.queryByTestId("hire-size")).toBeNull();
+    expect(screen.queryByTestId("hire-notes")).toBeNull();
     expect(screen.getByTestId("hire-host-warn")).toHaveTextContent("runs as you");
     fireEvent.change(screen.getByTestId("hire-name"), { target: { value: "Site" } });
     fireEvent.change(screen.getByTestId("hire-role"), { target: { value: "Web developer" } });

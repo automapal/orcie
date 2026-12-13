@@ -29,6 +29,7 @@ export function hostHireErrorText(e: unknown): string {
     case "host_claude_only": return "An agent on this Mac runs on Claude only.";
     case "host_no_container_options": return "An agent on this Mac has no size, web access or browser to set.";
     case "name_taken": return "An agent already has that name.";
+    case "provider_not_signed_in": return "Claude isn't signed in on this Orcie. Sign in under Settings → AI providers first.";
     default: return "The hire didn't work. Try again.";
   }
 }
@@ -268,9 +269,10 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder="optional: background it should know from day one (people, projects, how you like things)" onChange={(e) => set("startingMemory", e.target.value)} />
         <span className="counter">{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
       </label>
-      <label>Anything else
+      {/* Notes are for HR to read; a host hire has no HR step, so there is nowhere for them to go. */}
+      {host ? null : <label>Anything else
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
-      </label>
+      </label>}
       <div className="form-actions">
         <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? "Hiring…" : "Hire it on this Mac") : side ? "Send the plan to HR" : "Write the request to HR"}</button>
         {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>}

@@ -29,6 +29,8 @@ export interface OwnServer {
   base(): string;
   /** The server's own data folder (throwaway, removed at teardown). */
   dataDir(): string;
+  /** The server's HOME (throwaway, removed at teardown): D114 host folders must be inside it. */
+  home(): string;
   setup(): Promise<void>;
   teardown(): Promise<void>;
   /** A service-token call (test hooks: /api/test/*). */
@@ -54,6 +56,7 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
   return {
     base,
     dataDir: () => s.dir,
+    home: () => s.home,
     control,
     advance,
     async setup() {
