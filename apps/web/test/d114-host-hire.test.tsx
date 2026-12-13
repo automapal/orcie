@@ -60,7 +60,7 @@ describe("D114: Run on this Mac in Hire", () => {
     for (const c of ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options"])
       expect(hostHireErrorText(new ApiError(400, c))).not.toBe(hostHireErrorText(new Error("x")));
     expect(hostFolderOk("~/a")).toBe(true);
-    expect(hostFolderOk("/Users/x/a")).toBe(true);
+    expect(hostFolderOk("/srv/x/a")).toBe(true);
     for (const bad of ["", "~", "~/", "a/b", "/", "/a\nb"]) expect(hostFolderOk(bad)).toBe(false);
   });
   it("api: posts host hires closed and refuses container options with them", async () => {
@@ -68,13 +68,13 @@ describe("D114: Run on this Mac in Hire", () => {
     const f = (async (url: string, init?: RequestInit) => {
       calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       if (url === "/api/session") return new Response(JSON.stringify({ personId: "owner", displayName: "Owner", role: "owner", firstOwner: true, secondFactorPassed: true, csrfToken: "tok_1" }), { status: 200, headers: { "content-type": "application/json" } });
-      return new Response(JSON.stringify({ id: "site", name: "Site", host: { folder: "/Users/o/projects/site", state: "running" } }), { status: 201, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify({ id: "site", name: "Site", host: { folder: "/srv/o/projects/site", state: "running" } }), { status: 201, headers: { "content-type": "application/json" } });
     }) as unknown as typeof fetch;
     const api = new Api({ fetch: f });
     await api.session();
     const a = await api.createAgent({ name: "Site", providerId: "claude", model: "claude-opus-5-5", host: { folder: "~/projects/site" } });
     expect(calls.at(-1)!.body).toEqual({ name: "Site", providerId: "claude", model: "claude-opus-5-5", host: { folder: "~/projects/site" } });
-    expect(a.host).toEqual({ folder: "/Users/o/projects/site", state: "running" });
+    expect(a.host).toEqual({ folder: "/srv/o/projects/site", state: "running" });
     await expect(api.createAgent({ name: "S", providerId: "codex", host: { folder: "~/a" } })).rejects.toThrow();
     await expect(api.createAgent({ name: "S", providerId: "claude", web: true, host: { folder: "~/a" } })).rejects.toThrow();
     await expect(api.createAgent({ name: "S", providerId: "claude", host: { folder: "" } })).rejects.toThrow();
