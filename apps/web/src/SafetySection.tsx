@@ -14,7 +14,7 @@ export const SAFETY_TEXT = {
   needs2fa: "Turning relaxed mode on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
 } as const;
 
-export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api; onSignedOut: () => void; /** D115: a co-owner sees the state but only the first owner changes it. */ readOnly?: boolean }) {
   const [relaxed, setRelaxed] = useState<boolean | undefined | null>(null); // null: loading; undefined: not served
   const [since, setSince] = useState<string | undefined>(undefined);
   const [confirming, setConfirming] = useState(false);
@@ -54,9 +54,10 @@ export function SafetySection({ api, onSignedOut }: { api: Api; onSignedOut: () 
               <strong>{SAFETY_TEXT.label}</strong>
               <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? `On since ${new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "On") : "Off"}</span>
             </span>
-            <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy}
+            <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy || readOnly}
               onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
           </label>
+          {readOnly ? <p className="admin-sub" data-testid="safety-first-owner">Only the first owner of this Orcie can change this.</p> : null}
           <p className="admin-sub">Off by default. Sign-in, two-step codes, agent containers and accepting other Orcies keep their checks either way.</p>
           {/* D104 (owner): a guest agent's turns in a shared room follow its own Orcie's relaxed mode. */}
           <p className="admin-sub" data-testid="safety-shared">{SAFETY_TEXT.shared}</p>
