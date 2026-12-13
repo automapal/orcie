@@ -883,7 +883,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D115: only the install's first owner is "the first owner"; a co-owner has role owner too. Every first-owner-only limit asks this, never `role`. */
   const isFirstOwner = (p: { id: string }) => p.id === OWNER_ID;
   /** D115: how an owner's own message is signed: the first owner is "Owner"; a co-owner says who they are, so a room can tell them apart. */
-  const ownerName = (p: { id: string; displayName: string }) => p.id === OWNER_ID ? "Owner" : `Owner (${p.displayName.slice(0, 40)})`;
+  /** D115: an owner's name passes the member-name rules (never "owner", "user", "system", an agent, a room or look-alike text); two owners with the same name are told apart by "#2", "#3" in the order they joined. */
+  const ownerLabel = (p: { id: string; displayName: string; email?: string | null }) => {
+    const raw = p.displayName.trim().toLowerCase() === "owner" ? "" : p.displayName;
+    if (!raw && !(p.email ?? "").split("@")[0]) return "Owner"; // nobody has signed in yet: the placeholder is all there is
+    const owners = people.list().filter((o) => o.role === "owner");
+    const taken = [...store.agents().map((a) => a.name), ...store.conversations().map((c) => c.title), ...people.list().filter((o) => o.role !== "owner").map((o) => o.displayName)];
+    const base = sanitizeDisplayName(raw, taken, p.email ?? "").replace(/ \(member\)$/, " (name)");
+    const same = owners.filter((o) => nameKey(sanitizeDisplayName(o.displayName.trim().toLowerCase() === "owner" ? "" : o.displayName, taken, o.email ?? "")) === nameKey(sanitizeDisplayName(raw, taken, p.email ?? "")));
+    const n = same.findIndex((o) => o.id === p.id);
+    return n > 0 ? `${base.slice(0, 34)} #${n + 1}` : base;
+  };
+  const ownerName = (p: { id: string; displayName: string; email?: string | null }) => { const l = ownerLabel(p); return l === "Owner" ? l : `${l} (owner)`; };
+  /** The id an owner's lines carry: the first owner's stays "owner"; a co-owner's is their own, so an agent can tell them apart. */
+  const ownerSenderId = (p: { id: string }) => p.id === OWNER_ID ? "owner" : p.id;
   const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
@@ -1542,19 +1555,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
   const rosterOf = (cid: string): RosterEntry[] => [
-    { id: "owner", name: "Owner", role: "owner" as const },
+    ...people.list().filter((p) => p.role === "owner").map((p) => ({ id: p.id, name: ownerName(p), role: "owner" as const })),
     ...people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
   /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
   const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
   /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
   const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
+  /** D115: old posts of the first owner are stored as "Owner"; every owner line shows its owner's current name. */
+  const ownerNamed = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner") return m.senderName;
+    const o = people.get(m.senderId);
+    return o && o.role === "owner" ? ownerName(o) : m.senderName;
+  };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
-    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid) };
+    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
     if (p.state !== "approved") return NOBODY;
     return {
-      role: "member", canSeeConversation: (cid) => canSee(p, cid),
+      role: "member", canSeeConversation: (cid) => canSee(p, cid), named: ownerNamed,
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
@@ -1575,7 +1594,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
       return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
     });
-    const folk = [{ name: "Owner" }, ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
+    const folk = [...people.list().filter((p) => p.role === "owner").map((p) => ({ name: ownerName(p) })), ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
     return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
   /** D88a: whether a person's messages can wake agents at all: an approved member with can-send (never a viewer). */
@@ -2282,7 +2301,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               if (flow.via === "cloud" && cloudToken?.email !== ownerEmail) { audit.record({ kind: "google.signin_refused", detail: "owner email through the cloud without Google's token" }, clock.now()); return fail("the owner's email through the cloud needs Google's own token", claims.email); }
               const bindSub = flow.via === "cloud" ? cloudToken!.sub : claims.sub;
               if (people.bySub(bindSub)) return fail("another Google account with the owner's email", claims.email);
-              people.setSub(OWNER_ID, bindSub, claims.email);
+              people.setSub(OWNER_ID, bindSub, claims.email, claims.name);
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
@@ -2967,7 +2986,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (store.conversation(id!)?.archived) return send(res, 409, { error: "this room is archived", code: "archived" });
           const r = store.append({
             // The sender comes from the session, never from the body; a member's message is stored tainted (the store forces it).
-            conversationId: id!, senderId: isOwner ? "owner" : me.id, senderName: isOwner ? ownerName(me) : memberLabel(me), senderRole: isOwner ? "owner" : "member",
+            conversationId: id!, senderId: isOwner ? ownerSenderId(me) : me.id, senderName: isOwner ? ownerName(me) : memberLabel(me), senderRole: isOwner ? "owner" : "member",
             text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
             ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
             ...(parsed.value.attachmentIds ? { attachmentIds: parsed.value.attachmentIds } : {}),
@@ -3141,7 +3160,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const conv = store.conversation(r.conversationId);
             const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
             if (target) {
-              store.append({ conversationId: target, senderId: "owner", senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
+              store.append({ conversationId: target, senderId: ownerSenderId(session!.person), senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
               router.wakeAgent(r.agentId);
             }
             audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
