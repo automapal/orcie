@@ -29,6 +29,11 @@ describe("gemini settings and arguments (D103: everything fixed by the runner, n
     expect(a.some((x) => /yolo|skip-permissions/.test(x))).toBe(false);
     expect(a).toEqual(expect.arrayContaining(["-m", "gemini-2.5-pro", "-o", "stream-json", "--allowed-mcp-server-names", "orcie"]));
   });
+  it("resumes a session by its id (measured: --resume <session_id> continues the same session)", () => {
+    const a = geminiArgs({ ...base, sessionId: "6931ff09-cdcf-42f6-b9e6-c42251bd17fe" });
+    expect(a.slice(a.indexOf("--resume"), a.indexOf("--resume") + 2)).toEqual(["--resume", "6931ff09-cdcf-42f6-b9e6-c42251bd17fe"]);
+    expect(geminiArgs(base)).not.toContain("--resume");
+  });
   it("refuses an unapproved model, a bad session or profile, a restricted turn, and a turn without the tunnel", () => {
     expect(() => geminiSettings({ ...base, model: "gpt-6-luna" })).toThrow(/not approved/);
     expect(() => geminiArgs({ ...base, model: "x;rm" })).toThrow();

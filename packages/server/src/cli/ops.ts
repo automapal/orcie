@@ -24,6 +24,8 @@ export interface Settings {
   readonly dockerNamespace?: string;
   /** P1: the Codex agent image, once setup has built it. Only then does the server offer OpenAI (ORCIE_CODEX_IMAGE). */
   readonly codexImage?: string;
+  /** D103: the Gemini agent image, once setup has built it. Only then does the server offer Gemini (ORCIE_GEMINI_IMAGE). */
+  readonly geminiImage?: string;
   /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
   readonly publicHost?: string;
   readonly publicPort?: number;
@@ -66,6 +68,8 @@ export interface Deps {
   /** P1: asks for an OpenAI API key (hidden), checks it with OpenAI and stores it. API keys only (request #7). */
   /** D49: the ChatGPT sign-in by device code; `browser` (the CLI's --browser) uses the callback flow on this machine instead. */
   readonly signInOpenAI?: (browser?: boolean) => Promise<void>;
+  /** D103: the Google sign-in for Gemini: shows the link, asks for the code Google displays, stores the account's tokens. */
+  readonly signInGemini?: () => Promise<void>;
   /** D79: this machine, for starting Orcie's engine (Docker). Absent (tests): nothing is found on disk, and `docker` is run by name. */
   readonly engineEnv?: EngineEnv;
   /** Milliseconds, for the times setup prints. */
@@ -84,6 +88,7 @@ export const DEFAULT_IMAGE = "orcie-agent:1"; // the default agent image as sett
 /** The browser sidecar's image (agent-browser B2), built next to the agent's; used only for agents with their browser on. */
 export const BROWSER_IMAGE = "orcie-browser:1";
 export const CODEX_IMAGE = "orcie-agent-codex:1";
+export const GEMINI_IMAGE = "orcie-agent-gemini:1";
 
 /**
  * D48: images are tagged by build, not by install (`orcie-agent:<tag>`), so installs on one build share them and installs on
@@ -95,10 +100,10 @@ export function imageTag(buildId: string | undefined): string {
   const t = buildId.replace(/\+/g, "-").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 128);
   return /^[A-Za-z0-9_]/.test(t) ? t : `b${t.slice(0, 127)}`;
 }
-export interface Images { readonly agent: string; readonly browser: string; readonly codex: string }
+export interface Images { readonly agent: string; readonly browser: string; readonly codex: string; readonly gemini: string }
 export const imagesFor = (buildId: string | undefined): Images => {
   const t = imageTag(buildId);
-  return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}` };
+  return { agent: `orcie-agent:${t}`, browser: `orcie-browser:${t}`, codex: `orcie-agent-codex:${t}`, gemini: `orcie-agent-gemini:${t}` };
 };
 /** A settings image of ours (any `orcie-agent:` tag) means "this build's"; anything else is the owner's own image, used as is. */
 const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-agent:") ? img.agent : s.image);
@@ -138,11 +143,11 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
  * Builds the agent, browser and Codex images, each labelled with this build. The agent image must build; the browser and
  * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
  */
-async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean; codex: boolean }> {
+async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
   const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
   const img = imagesFor(d.buildId);
   const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
-  if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false }; }
+  if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
   // A failed browser image does not stop setup: agents work without it, and only turning a browser on needs it.
   const b = await d.run("docker", ["build", "-f", "packages/browser/Dockerfile", "-t", img.browser, ...label, "."], { cwd: d.root, inherit: true });
   if (b.code !== 0) d.log("Building the browser image failed (see above). Agents work; an agent's browser will not start until setup builds it.");
@@ -151,7 +156,10 @@ async function buildImages(d: Deps, hadCodex: boolean): Promise<{ agent: boolean
   // Fails closed (lead on aa2d987): a failed rebuild drops the recorded image, so Codex agents never keep running on an older
   // image (same tag) without the hardening added since. OpenAI is offered again once a build succeeds.
   if (c.code !== 0) d.log(`Building the Codex (OpenAI) agent image failed (see above). Claude agents work; OpenAI agents are ${hadCodex ? "no longer" : "not"} offered until setup builds it.`);
-  return { agent: true, codex: c.code === 0 };
+  // D103: the Gemini image, the same way: a failure does not stop setup, and a failed rebuild drops the recorded image.
+  const g = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile.gemini", "-t", img.gemini, ...label, "."], { cwd: d.root, inherit: true });
+  if (g.code !== 0) d.log(`Building the Gemini agent image failed (see above). Other agents work; Gemini agents are ${hadGemini ? "no longer" : "not"} offered until setup builds it.`);
+  return { agent: true, codex: c.code === 0, gemini: g.code === 0 };
 }
 const settingsFile = (d: Deps) => join(d.dataDir, "settings.json");
 const pidFile = (d: Deps) => join(d.dataDir, "server.pid");
@@ -325,14 +333,15 @@ export async function up(d: Deps): Promise<number> {
   // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
   // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
   if (s.mode === "docker" && d.buildId) {
-    const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : [])];
+    const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : []), ...(s.geminiImage ? [img.gemini] : [])];
     const old: string[] = [];
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
     if (old.length) {
       d.log(`The agent images are not from this Orcie (${d.buildId}): ${old.join(", ")}. Rebuilding them (this can take a few minutes)...`);
-      const built = await buildImages(d, s.codexImage !== undefined);
+      const built = await buildImages(d, s.codexImage !== undefined, s.geminiImage !== undefined);
       if (!built.agent) { d.log("Agents can't start on an image from another build. Run `./orcie setup`."); return 1; }
       if (s.codexImage && !built.codex) { const { codexImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
+      if (s.geminiImage && !built.gemini) { const { geminiImage: _dropped, ...rest } = s; s = rest; writeSettings(d, s); }
     }
   }
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
@@ -341,7 +350,7 @@ export async function up(d: Deps): Promise<number> {
   const env: Record<string, string> = {
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
     ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? {
-      ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}),
+      ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}), ...(s.geminiImage ? { ORCIE_GEMINI_IMAGE: img.gemini } : {}),
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
@@ -449,14 +458,17 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
 
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
+  let geminiBuilt = false;
   for (const w of d.prebuilt ? [] : ["@orcie/contract", "@orcie/relay", "@orcie/web", "@orcie/server", ...(mode === "docker" ? ["@orcie/agent"] : [])]) {
     const r = await d.run("npm", ["run", "build", "-w", w], { cwd: d.root });
     if (r.code !== 0) { d.log(`Build failed for ${w}:\n${r.stderr.trim().split("\n").slice(-8).join("\n")}`); return 1; }
   }
   if (mode === "docker") {
-    const built = await buildImages(d, prior?.codexImage !== undefined);
+    const built = await buildImages(d, prior?.codexImage !== undefined, prior?.geminiImage !== undefined);
     if (!built.agent) return 1;
     codexBuilt = built.codex;
+    geminiBuilt = built.gemini;
+    if (geminiBuilt && d.credentials.get("provider", "gemini") === undefined) d.log("Gemini agents are available. Sign in with your Google account in Settings → AI providers, or with `./orcie provider signin gemini`.");
     // OpenAI signs in with the owner's ChatGPT account only (request #7), in a browser on this machine. It can also be done
     // later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
     if (codexBuilt && d.signInOpenAI) {
@@ -468,7 +480,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   }
 
   const next: Settings = {
-    version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}),
+    version: 1, port, mode, image: prior?.image ?? DEFAULT_IMAGE, model: prior?.model ?? "sonnet", ...(codexBuilt ? { codexImage: CODEX_IMAGE } : {}), ...(geminiBuilt ? { geminiImage: GEMINI_IMAGE } : {}),
     ...(mode === "docker" ? { dockerNamespace: prior?.dockerNamespace ?? namespaceFor(d.dataDir) } : {}),
   };
   // A running server keeps the settings it started with: when they change (the Codex image gained or dropped, the port, the
@@ -478,6 +490,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     const why = [
       otherBuild ? `this is a new build (${d.buildId}; running ${before?.build ?? "an unknown build"})` : "",
       next.codexImage !== prior?.codexImage ? (next.codexImage ? "OpenAI (Codex) agents are now available" : "OpenAI (Codex) agents are no longer available") : "",
+      next.geminiImage !== prior?.geminiImage ? (next.geminiImage ? "Gemini agents are now available" : "Gemini agents are no longer available") : "",
       next.port !== prior?.port ? `the port changes to ${next.port}` : "",
       next.mode !== prior?.mode ? `the mode changes to ${next.mode}` : "",
     ].filter(Boolean).join("; ") || "the settings changed";
@@ -509,7 +522,7 @@ export async function signInLink(d: Deps): Promise<string | undefined> {
 // ---------------------------------------------------------------- images
 
 /**
- * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-browser), and keeps this
+ * D48: `images prune` removes Orcie image tags of other builds (orcie-agent, orcie-agent-codex, orcie-agent-gemini, orcie-browser), and keeps this
  * build's. It never forces: Docker refuses to remove an image a container (of any install) still uses, and that is reported.
  * Only the owner runs it; nothing else in Orcie removes images.
  */
@@ -518,7 +531,7 @@ export async function imagesCommand(d: Deps, args: readonly string[]): Promise<n
   const keep = new Set(Object.values(imagesFor(d.buildId)));
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   if (ls.code !== 0) { d.log("Docker isn't reachable."); return 1; }
-  const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(x));
+  const ours = ls.stdout.split("\n").map((x) => x.trim()).filter((x) => /^orcie-(agent|agent-codex|agent-gemini|browser):[A-Za-z0-9_.-]+$/.test(x));
   if (sub === "list" || sub === undefined) {
     for (const i of ours) d.log(`${keep.has(i) ? "this build " : "other      "} ${i}`);
     if (!ours.length) d.log("No Orcie images.");
@@ -592,7 +605,7 @@ export async function uninstall(d: Deps, o: { keyPath?: string } = {}): Promise<
 
   // 2. Images: every Orcie image, whatever build; Docker keeps any a container still uses (never --force).
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}\t{{.Size}}"]);
-  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim().split("\t")).filter(([n]) => /^orcie-(agent|agent-codex|agent-gemini|browser):[A-Za-z0-9_.-]+$/.test(n ?? "")) : [];
   if (images.length) {
     // Each image's build (D47 label), so the owner sees when they remove more than this install's: another install's images
     // that no container uses right now go too, and that install rebuilds them on its next `up`.
@@ -705,7 +718,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
   done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
   const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
-  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|browser)[^\s]*:/.test(n)) : [];
+  const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser)[^\s]*:/.test(n)) : [];
   let removed = 0;
   for (const n of images) if ((await d.run("docker", ["image", "rm", n])).code === 0) removed++;
   if (images.length) done.push(`${removed} of ${images.length} image(s) removed`);
@@ -745,7 +758,18 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
       d.credentials.remove("provider", "openai"); d.log("Removed."); return 0;
     }
   }
-  if (name !== "claude" && name !== "openai") { d.log("Known providers: claude, openai."); return 1; }
+  if (name === "gemini") {
+    if (sub === "signin") {
+      if (!d.signInGemini) { d.log("Gemini sign-in is not available here."); return 1; }
+      try { await d.signInGemini(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
+      d.log("Gemini is signed in with your Google account. Agents can use it once setup has built the Gemini image."); return 0;
+    }
+    if (sub === "remove") {
+      if (!(await d.confirm("Sign out of Google for Gemini? Agents on Gemini will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
+      d.credentials.remove("provider", "gemini"); d.log("Removed."); return 0;
+    }
+  }
+  if (name !== "claude" && name !== "openai" && name !== "gemini") { d.log("Known providers: claude, openai, gemini."); return 1; }
   if (sub === "signin") {
     try { await d.signInClaude(args.includes("--paste")); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
     d.log("Claude is signed in."); return 0;
@@ -754,7 +778,7 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider remove claude|openai");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider remove claude|openai|gemini");
   return 1;
 }
 

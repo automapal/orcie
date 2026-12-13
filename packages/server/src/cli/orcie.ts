@@ -1,5 +1,6 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
+import { createGeminiSignIns } from "../adapters/gemini-login.js";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -151,6 +152,15 @@ const deps: Deps = {
     while (result === undefined) { await new Promise((res) => setTimeout(res, 1000)); if (signIns.status(r.value.id, "cli") === "expired") result = "expired"; }
     signIns.close();
     if (result !== "done") throw new Error(result === "expired" ? "the code expired; run the sign-in again" : "OpenAI did not complete the sign-in; nothing was saved");
+  },
+  // D103: the owner's Google account for Gemini, by pasting the code Google shows (the Gemini CLI's own manual flow).
+  signInGemini: async () => {
+    const signIns = createGeminiSignIns({ credentials });
+    const { url } = signIns.start("cli");
+    console.log(`Sign in with your Google account, in any browser (the link works for 10 minutes):\n${url}\nGoogle then shows a code. Paste it here.`);
+    const code = await askHidden("Code: ");
+    const r = await signIns.complete("cli", code ?? "");
+    if (!r.ok) throw new Error(r.code === "bad_code" ? "that is not a code from Google; run the sign-in again" : r.code === "no_project" ? "Google gave this account no Gemini project; nothing was saved" : "Google did not accept the code; nothing was saved");
   },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,

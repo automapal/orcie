@@ -125,7 +125,7 @@ export async function doctor(d: Deps): Promise<number> {
       if (d.buildId) {
         const img = imagesFor(d.buildId);
         let browserBuilt = false;
-        for (const [name, image, required] of [["Agent image", img.agent, true], ["Browser image", img.browser, false], ...(s.codexImage ? [["Codex (OpenAI) image", img.codex, false] as const] : [])] as const) {
+        for (const [name, image, required] of [["Agent image", img.agent, true], ["Browser image", img.browser, false], ...(s.geminiImage ? [["Gemini image", img.gemini, false] as const] : []), ...(s.codexImage ? [["Codex (OpenAI) image", img.codex, false] as const] : [])] as const) {
           const b = await imageBuild(d, image);
           if (image === img.browser) browserBuilt = b !== undefined;
           if (b === d.buildId) add({ name, level: "ok", detail: image });
