@@ -29,7 +29,8 @@ for (const w of [390, 1280]) {
     await sec.getByTestId("link-new").click();
     await sec.getByTestId("link-create").click();
     await expect(sec.getByTestId("link-url")).toHaveValue(url(baseURL!));
-    expect(created).toEqual({ uses: 1, days: 7, role: "member", canSend: true, rooms: [] });
+    // D116: agents are offered on a link, so the body carries the ticked list (none: empty).
+    expect(created).toEqual({ uses: 1, days: 7, role: "member", canSend: true, rooms: [], agents: [] });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
     await sec.screenshot({ path: test.info().outputPath(`invite-link-made-${w}.png`) });
     for (const id of ["link-copy", "link-done"]) expect((await sec.getByTestId(id).boundingBox())!.height).toBeGreaterThanOrEqual(44);
