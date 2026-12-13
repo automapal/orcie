@@ -59,7 +59,8 @@ export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false,
           {agents.length === 0 ? <p className="admin-sub">No agents to share yet.</p> : agents.map((a) => (
             <label key={a.id}><input type="checkbox" data-testid="access-agent" checked={state.agents.has(a.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, a.id) })} /> {a.name}</label>
           ))}
-          {state.agents.size > 0 ? <p className="req-meta warn" data-testid="access-agent-note">This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.</p> : null}
+          {state.agents.size === 1 ? <p className="req-meta warn" data-testid="access-agent-note">This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.</p>
+            : state.agents.size > 1 ? <p className="req-meta warn" data-testid="access-agent-note">These agents know your chats with them; people you let DM them can ask about them. You can read every chat they have with them.</p> : null}
         </fieldset>
       ) : null}
       {nothing && state.agents.size === 0 ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}

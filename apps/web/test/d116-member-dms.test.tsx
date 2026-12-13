@@ -20,6 +20,9 @@ describe("D116: granting agents", () => {
     fireEvent.click(screen.getAllByTestId("access-agent")[0]!);
     expect(screen.getByTestId("access-agent-note")).toHaveTextContent("people you let DM it can ask about them");
     expect(screen.queryByTestId("access-nothing")).toBeNull();
+    fireEvent.click(screen.getAllByTestId("access-agent")[1]!);
+    expect(screen.getByTestId("access-agent-note")).toHaveTextContent("These agents know your chats with them");
+    fireEvent.click(screen.getAllByTestId("access-agent")[1]!);
     fireEvent.change(screen.getByTestId("invite-email"), { target: { value: "a@x.test" } });
     fireEvent.click(screen.getByTestId("invite-create"));
     await waitFor(() => expect(createInvite).toHaveBeenCalledWith({ email: "a@x.test", role: "member", canSend: true, rooms: [], agents: ["a1"] }));
