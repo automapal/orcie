@@ -6,8 +6,12 @@ import type { ReactNode } from "react";
 export interface GetStartedState {
   /** Undefined when the server did not say (two-factor not offered on this setup). */
   readonly twoFactorEnrolled: boolean | undefined;
-  /** Claude's sign-in (D59); undefined while unknown or when this Orcie doesn't offer Claude. */
+  /** Claude's sign-in (D59); undefined while unknown or when this Orcie doesn't offer Claude. Used only when `providerSignedIn` is unknown. */
   readonly claudeSignedIn?: boolean | undefined;
+  /** Item 5: whether any AI provider is signed in; undefined while unknown or when this Orcie lists none (the fake provider). */
+  readonly providerSignedIn?: boolean | undefined;
+  /** Item 5: the first chat with an agent (not HR): its name, and how far it got. Undefined until there's an agent to talk to. */
+  readonly firstChat?: { readonly agentName: string; readonly stage: FirstChatStage } | undefined;
   /** Agents other than HR. */
   readonly workers: number;
   readonly hasHr: boolean;
@@ -17,9 +21,16 @@ export interface GetStartedState {
   readonly roomsWithMessages: number;
 }
 
+/** none: nothing sent yet; sent: the owner wrote, no answer yet; answered: the agent wrote back after the owner. */
+export type FirstChatStage = "none" | "sent" | "answered";
+
 export interface GetStartedActions {
   readonly onSetUpTwoFactor?: (() => void) | undefined;
   readonly onSignInClaude?: (() => void) | undefined;
+  /** Item 5: Settings → AI providers (any provider). */
+  readonly onOpenProviders?: (() => void) | undefined;
+  /** Item 5: open the DM with the first agent. */
+  readonly onOpenFirstChat?: (() => void) | undefined;
   readonly onHire?: (() => void) | undefined;
   readonly onNewRoom?: (() => void) | undefined;
   readonly onOpenRoom?: (() => void) | undefined;
@@ -28,18 +39,33 @@ export interface GetStartedActions {
 
 interface Step { id: string; title: string; detail: string; done: boolean; action?: { label: string; run: () => void } | undefined }
 
+// Item 5 (owner, Phase 1): the guided first run is provider → first agent → first message → its answer, so those come first and
+// the highlight walks them in that order; two-factor and rooms follow.
 export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
   const steps: Step[] = [];
-  if (s.twoFactorEnrolled !== undefined) {
-    steps.push({ id: "twofa", title: "Protect your account with two-factor", detail: "An authenticator app code on top of your sign-in link.",
-      done: s.twoFactorEnrolled, action: a.onSetUpTwoFactor ? { label: "Set up two-factor", run: a.onSetUpTwoFactor } : undefined });
-  }
-  if (s.claudeSignedIn !== undefined) {
+  if (s.providerSignedIn !== undefined) {
+    steps.push({ id: "provider", title: "Connect an AI provider", detail: "Your agents think with your own Claude, ChatGPT or Gemini plan. Until one is signed in, they can't reply.",
+      done: s.providerSignedIn, action: a.onOpenProviders ? { label: "Choose a provider", run: a.onOpenProviders } : a.onSignInClaude ? { label: "Sign in to Claude", run: a.onSignInClaude } : undefined });
+  } else if (s.claudeSignedIn !== undefined) {
     steps.push({ id: "claude", title: "Sign in to Claude", detail: "Your agents answer with your Claude plan. Until Claude is signed in, they can't reply.",
       done: s.claudeSignedIn, action: a.onSignInClaude ? { label: "Sign in to Claude", run: a.onSignInClaude } : undefined });
   }
   steps.push({ id: "hire", title: "Hire your first agent", detail: s.hasHr ? "Tell HR what you need, for example \"a writer who drafts our blog posts\". HR picks a name and sets it up." : "Add an agent from the sidebar.",
     done: s.workers > 0, action: a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
+  const chat = s.firstChat;
+  const name = chat?.agentName ?? "your agent";
+  const openChat = chat && a.onOpenFirstChat ? a.onOpenFirstChat : undefined;
+  steps.push({ id: "hello", title: `Send ${name} a first message`, detail: "Try \"What can you do for me?\" Your agent remembers what you tell it.",
+    done: chat !== undefined && chat.stage !== "none",
+    action: openChat ? { label: `Message ${name}`, run: openChat } : a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
+  steps.push({ id: "answer", title: `Get ${name}'s answer`,
+    detail: chat?.stage === "sent" ? `${name} is working on it. The answer shows up in your chat, and here it's checked off.` : "Answers usually take a few seconds; longer when the agent uses its tools.",
+    done: chat?.stage === "answered",
+    action: openChat ? { label: chat?.stage === "none" ? `Message ${name}` : "Open the chat", run: openChat } : a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
+  if (s.twoFactorEnrolled !== undefined) {
+    steps.push({ id: "twofa", title: "Protect your account with two-factor", detail: "An authenticator app code on top of your sign-in link.",
+      done: s.twoFactorEnrolled, action: a.onSetUpTwoFactor ? { label: "Set up two-factor", run: a.onSetUpTwoFactor } : undefined });
+  }
   steps.push({ id: "room", title: "Create a room and add agents", detail: "A room is a group chat with several agents. Everyone in it hears every message.",
     done: s.roomsWithAgents > 0, action: a.onNewRoom ? { label: "Create a room", run: a.onNewRoom } : undefined });
   steps.push({ id: "message", title: "Send your first message in a room", detail: "Try \"what can each of you do?\" for all of them, or \"@name, ...\" to ask one.",

@@ -106,14 +106,14 @@ describe("Claude banner (owner only) and Home step", () => {
     const state = { v: false };
     render(<App api={appApi(state)} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
     expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents can't answer.");
-    expect(screen.getByTestId("get-started").querySelector('[data-step="claude"]')).toHaveAttribute("data-done", "false");
+    expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "false");
     fireEvent.click(screen.getByTestId("claude-banner-signin"));
     expect(window.location.pathname).toBe("/settings");
     fireEvent.change(await screen.findByTestId("claude-token"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("claude-token-save"));
     expect(await screen.findByTestId("provider-signout-claude")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("back"));
-    await waitFor(() => expect(screen.getByTestId("get-started").querySelector('[data-step="claude"]')).toHaveAttribute("data-done", "true"));
+    await waitFor(() => expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "true"));
     expect(screen.queryByTestId("claude-banner")).toBeNull();
   });
   it("is never shown to a member, and a member's page doesn't read the providers", async () => {
@@ -124,10 +124,11 @@ describe("Claude banner (owner only) and Home step", () => {
     expect(screen.queryByTestId("claude-banner")).toBeNull();
     expect(api.providers).not.toHaveBeenCalled();
   });
-  it("puts Sign in to Claude right after two-factor, and leaves it out when this Orcie has no Claude", () => {
+  it("puts the provider first (item 5), Claude's own step only when the provider list is unknown, and neither when there's no provider", () => {
     const s = { twoFactorEnrolled: true, workers: 0, hasHr: true, roomsWithAgents: 0, roomsWithMessages: 0 };
-    expect(stepsFor({ ...s, claudeSignedIn: false }, {}).map((x) => x.id)).toEqual(["twofa", "claude", "hire", "room", "message"]);
-    expect(stepsFor(s, {}).map((x) => x.id)).toEqual(["twofa", "hire", "room", "message"]);
+    expect(stepsFor({ ...s, providerSignedIn: false, claudeSignedIn: false }, {}).map((x) => x.id)).toEqual(["provider", "hire", "hello", "answer", "twofa", "room", "message"]);
+    expect(stepsFor({ ...s, claudeSignedIn: false }, {}).map((x) => x.id)).toEqual(["claude", "hire", "hello", "answer", "twofa", "room", "message"]);
+    expect(stepsFor(s, {}).map((x) => x.id)).toEqual(["hire", "hello", "answer", "twofa", "room", "message"]);
   });
   it("two-step set-up started from the card comes back to the card", async () => {
     window.history.replaceState({}, "", "/settings?open=claude");

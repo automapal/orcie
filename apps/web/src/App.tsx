@@ -21,6 +21,7 @@ import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { VmHomeBanner } from "./VmSection";
 import { DoctorHomeBanner } from "./Doctor";
+import { useFirstChatStage } from "./firstChat";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -818,6 +819,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (outbox.current.isFrozen()) goSignedOut();
   }
 
+  // Item 5: the owner's first chat with an agent (not HR), for Get started's first message and answer steps: the worker DM that
+  // has gone furthest, else the first hired worker's.
+  const workerDms = allAgents.filter((a) => agentRole(a) !== "hr" && a.dmId)
+    .map((a) => ({ agent: a, dm: conversations.find((c) => c.id === a.dmId) })).filter((x) => x.dm !== undefined);
+  const firstChat = [...workerDms].sort((x, y) => (y.dm!.lastSeq - x.dm!.lastSeq))[0];
+  const firstChatStage = useFirstChatStage(api, isOwner && firstChat ? { id: firstChat.dm!.id, lastSeq: firstChat.dm!.lastSeq } : undefined);
+
   if (signedOut) {
     return (
       <SignedOut api={api} outcome={signinOutcome} />
@@ -884,6 +892,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const getStarted = {
     twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
     claudeSignedIn,
+    providerSignedIn: providerList.length > 0 ? providerList.some((p) => p.signedIn) : undefined,
+    firstChat: firstChat && firstChatStage ? { agentName: firstChat.agent.name, stage: firstChatStage } : undefined,
     workers: allAgents.filter((a) => agentRole(a) !== "hr").length,
     hasHr: allAgents.some((a) => agentRole(a) === "hr"),
     roomsWithAgents: roomsWithAgents.length,
@@ -1031,7 +1041,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
