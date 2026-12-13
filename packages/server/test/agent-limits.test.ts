@@ -103,6 +103,9 @@ describe("daily limits (spec 06.2)", () => {
     await say(s, "and again");
     const t = await texts(s);
     expect(t.slice(before)).toEqual(["owner:over the limit", "system:echo reached its daily token limit (1,000) for 2026-12-04 and stopped. It continues at 00:00 UTC, or when you raise the limit.", "owner:and again"]);
+    // Commander 3b: the stop carries its code and the agent, for the owner's "Open its limits" button.
+    const stop = ((await get(s, "/api/conversations/dm-echo/messages")).messages as any[]).filter((m) => m.senderRole === "system").at(-1);
+    expect([stop.noticeCode, stop.noticeAgentId]).toEqual(["budget-stop", "echo"]);
     // A raise that stays below today's usage wakes nothing and posts no second notice.
     const used = (await get(s, "/api/agents/echo/limits")).usedTokens as number;
     if (used > 1001) {
