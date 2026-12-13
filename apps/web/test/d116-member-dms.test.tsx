@@ -111,3 +111,15 @@ describe("D116: which agents a member may be let DM", () => {
     ])).toEqual([{ id: "a1", name: "Alvin" }]);
   });
 });
+
+describe("D116: the member's line names one owner or several", () => {
+  it("owners once there are two or more", async () => {
+    const { memberDmOwnersLine } = await import("../src/Sidebar");
+    expect(memberDmOwnersLine(undefined)).toBe("The owner of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(1)).toBe("The owner of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(2)).toBe("The owners of this Orcie can read this chat.");
+    expect(memberDmOwnersLine("2")).toBe("The owner of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(undefined, true)).toBe("The owners of this Orcie can read this chat.");
+    expect(memberDmOwnersLine(undefined, "true")).toBe("The owner of this Orcie can read this chat.");
+  });
+});

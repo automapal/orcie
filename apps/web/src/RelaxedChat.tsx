@@ -11,6 +11,7 @@ export const RELAXED_CHAT_TEXT = {
   inactive: "Set to relaxed. Inactive: relaxed mode is off for this Orcie.",
   guarded: "Always guarded here, whatever relaxed mode is for this Orcie.",
   modes: { default: "Follow this Orcie's setting", on: "Relaxed", off: "Always guarded" } as Record<RelaxedMode, string>,
+  followRelaxes: "Following this Orcie's setting makes this chat relaxed whenever relaxed mode is on for this Orcie.",
   needs2fa: "Making a chat relaxed needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
   firstOwner: "Only the first owner of this Orcie can change this.",
 } as const;
@@ -60,6 +61,7 @@ export function RelaxedChatBar({ relaxed, canChange, onSet, onSignedOut }: {
           ))}
           {asking ? (
             <div className="confirm-card" role="alert" data-testid="chat-relaxed-confirm">
+              {pick === "default" ? <p data-testid="chat-relaxed-confirm-why">{RELAXED_CHAT_TEXT.followRelaxes}</p> : null}
               <p>{SAFETY_TEXT.risk}</p>
               <div className="row">
                 <button type="button" className="danger" data-testid="chat-relaxed-confirm-yes" onClick={() => void save(pick)}>Relax this chat</button>

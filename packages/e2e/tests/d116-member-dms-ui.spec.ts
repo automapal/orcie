@@ -70,6 +70,10 @@ for (const w of [1280, 390]) {
       await row.getByTestId("edit-access-save").click();
       await expect(row.getByTestId("person-saved")).toBeVisible();
       expect(JSON.stringify(await (await request.get("/api/audit?kind=member_dm.")).json())).toMatch(/member_dm\.cap_set[^}]*: 20/);
+      // The People rows carry the cap, so Edit access starts from it.
+      await page.reload();
+      await page.getByTestId("person-row").filter({ hasText: email }).getByTestId("person-edit-access").click();
+      await expect(page.getByTestId("person-row").filter({ hasText: email }).getByTestId("edit-access-dm-cap")).toHaveValue("20");
     });
   });
 }
