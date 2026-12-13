@@ -54,7 +54,7 @@ Open the link in the browser on the computer you're using; the tunnel carries it
 | --- | --- |
 | "No access" with Sign out | This Google account isn't let in on this Orcie. Sign out and use the owner's account, or ask the owner to let you in. |
 | "Couldn't load Orcie" | The server restarted or stopped. Press Try again; on the Mac, run `orcie status`. |
-| "<agent> could not answer: its container isn't running. Restart it, …" | Open the agent's DM and press **Restart** at the top, then send the message again. |
+| "<agent> could not answer: its container isn't running. Restart it, …" | Press **Restart <agent>** under the message (or Restart at the top of the agent's DM), then send the message again. |
 | "Claude isn't signed in" | Settings → AI providers → Sign in. |
 | "<agent> can't use its tools in another Orcie's shared room" | Agents don't use their tools in another Orcie's shared room. Ask it in its DM on its own Orcie. |
 | Anything else | On the Mac, run `orcie doctor` and `orcie logs -n 60`, and send both to the Orcie team. |
