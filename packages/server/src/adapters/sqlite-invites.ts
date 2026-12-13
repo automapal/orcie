@@ -4,18 +4,19 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { InviteStatus } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
 export interface InviteGrants { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }
+export const hashInviteToken = (t: string) => createHash("sha256").update(t).digest("hex");
 export interface InviteRow { id: string; email: string; status: InviteStatus; createdAt: string; expiresAt: string; grants: InviteGrants }
 
 export interface InviteStore {
   /** Undefined when an open invite for this email already exists. */
-  create(email: string, grants: InviteGrants, now: Date): InviteRow | undefined;
+  create(email: string, grants: InviteGrants, now: Date): (InviteRow & { token: string }) | undefined;
   list(now: Date): InviteRow[];
   /** A used invite is kept: its row records which Google account took it, and deleting it would not take the access away. */
   delete(id: string): "deleted" | "used" | "missing";
@@ -29,6 +30,10 @@ export interface InviteStore {
    * email has no open invite (none, used, expired or deleted). The email match is case-insensitive.
    */
   consume(verifiedEmail: string, sub: string, now: Date): InviteGrants | undefined;
+  /** D109: whether the invite's own join link (its token) can still be used. Takes nothing. */
+  tokenUsable(tokenHash: string, now: Date): boolean;
+  /** D109: uses the invite by its token with the email it was made for (case-insensitive); the grants, or undefined (unknown, used, expired, another email). One guarded statement. */
+  consumeToken(tokenHash: string, email: string, now: Date): InviteGrants | undefined;
   close(): void;
 }
 
@@ -44,6 +49,7 @@ export function openSqliteInvites(dataDir: string, workspaceId: string): InviteS
       workspace_id TEXT NOT NULL, id TEXT NOT NULL, email TEXT NOT NULL, grants TEXT NOT NULL,
       created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, used_by_sub TEXT, PRIMARY KEY (workspace_id, id));
   `);
+  try { db.exec("ALTER TABLE invites ADD COLUMN token_hash TEXT"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   type R = { id: string; email: string; grants: string; created_at: string; expires_at: string; used_at: string | null };
   const status = (r: R, now: Date): InviteStatus => (r.used_at ? "used" : Date.parse(r.expires_at) <= now.getTime() ? "expired" : "open");
@@ -55,8 +61,9 @@ export function openSqliteInvites(dataDir: string, workspaceId: string): InviteS
       if (open) return undefined;
       const id = randomUUID();
       const createdAt = now.toISOString(), expiresAt = new Date(now.getTime() + INVITE_TTL_MS).toISOString();
-      q("INSERT INTO invites (workspace_id, id, email, grants, created_at, expires_at) VALUES (?,?,?,?,?,?)").run(workspaceId, id, e, JSON.stringify(grants), createdAt, expiresAt);
-      return { id, email: e, status: "open", createdAt, expiresAt, grants };
+      const token = randomBytes(32).toString("base64url"); // D109: the invite's own join link; only its hash is stored
+      q("INSERT INTO invites (workspace_id, id, email, grants, created_at, expires_at, token_hash) VALUES (?,?,?,?,?,?,?)").run(workspaceId, id, e, JSON.stringify(grants), createdAt, expiresAt, hashInviteToken(token));
+      return { id, email: e, status: "open", createdAt, expiresAt, grants, token };
     },
     list: (now) => (q("SELECT id, email, grants, created_at, expires_at, used_at FROM invites WHERE workspace_id=? ORDER BY created_at DESC").all(workspaceId) as R[]).map((r) => view(r, now)),
     delete(id) {
@@ -74,6 +81,12 @@ export function openSqliteInvites(dataDir: string, workspaceId: string): InviteS
       // one open invite per email, so at most one row matches.
       const r = q("UPDATE invites SET used_at=?, used_by_sub=? WHERE workspace_id=? AND email=? AND used_at IS NULL AND expires_at>? RETURNING grants")
         .get(now.toISOString(), sub, workspaceId, normalizeEmail(verifiedEmail), now.toISOString()) as { grants: string } | undefined;
+      return r ? (JSON.parse(r.grants) as InviteGrants) : undefined;
+    },
+    tokenUsable: (h, now) => !!q("SELECT 1 AS x FROM invites WHERE workspace_id=? AND token_hash=? AND used_at IS NULL AND expires_at>?").get(workspaceId, h, now.toISOString()),
+    consumeToken(h, email, now) {
+      const r = q("UPDATE invites SET used_at=?, used_by_sub=? WHERE workspace_id=? AND token_hash=? AND email=? AND used_at IS NULL AND expires_at>? RETURNING grants")
+        .get(now.toISOString(), "password", workspaceId, h, normalizeEmail(email), now.toISOString()) as { grants: string } | undefined;
       return r ? (JSON.parse(r.grants) as InviteGrants) : undefined;
     },
     close: () => db.close(),

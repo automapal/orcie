@@ -31,7 +31,9 @@ import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
 import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
-import { openSqliteInvites, type InviteGrants } from "../sqlite-invites.js";
+import { hashInviteToken, openSqliteInvites, type InviteGrants } from "../sqlite-invites.js";
+import { dummyHash, hashPassword, passwordRefusal, verifyPassword } from "../password-hash.js";
+import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlite-passwords.js";
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
@@ -335,6 +337,8 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
  */
 export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
+/** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
+const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -657,6 +661,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
+  const passwords = openSqlitePasswords(opts.dataDir, workspaceId);
   const credentials = opts.credentials ?? openFileCredentials(opts.dataDir, workspaceId);
   // Google sign-in (spec 04 section 1). With test login on, and only then, the fake issuer stands in for Google.
   const fakeIdp = opts.testLogin ? createFakeIdp(clock) : undefined;
@@ -1721,7 +1726,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code"))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -1928,14 +1933,125 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${token}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           return send(res, 200, { ok: true });
         }
+        // D109: a member's email and password. Only a person holding an invite token can make one (no token, no account); the password is hashed
+        // with scrypt and never stored, logged or audited. Off the Mac's own loopback a password member needs an authenticator (slice 2), so
+        // until that exists the account is made and the sign-in is refused there, never open with a password alone.
+        case "POST /api/join/:token/password": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const addr = clientAddress(req);
+          if (limited(`joinpw:${addr}`, 10, 3_600_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const email = b["email"].trim();
+          if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
+          const t = hit.params["token"] ?? "";
+          const kind = !TOKEN_SHAPE.test(t) ? undefined : inviteLinks.usable(hashToken(t), clock.now()) ? "link" : invites.tokenUsable(hashInviteToken(t), clock.now()) ? "email" : undefined;
+          if (!kind) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
+          const why = passwordRefusal(b["password"]);
+          if (why) return send(res, 400, { error: why, code: why });
+          const lower = email.toLowerCase();
+          if (people.byEmail(lower) || (opts.ownerEmail?.trim().toLowerCase() === lower)) return send(res, 409, { error: "email_taken", code: "email_taken" });
+          const hashed = await hashPassword(b["password"]);
+          if (people.byEmail(lower)) return send(res, 409, { error: "email_taken", code: "email_taken" }); // another sign-up won the name while this one hashed
+          let grants: InviteGrants | undefined; let linkUse: ReturnType<typeof inviteLinks.take>; let admitted = true;
+          if (kind === "link") {
+            linkUse = inviteLinks.take(hashToken(t), clock.now());
+            if (!linkUse) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
+            admitted = linkUse.uses === 1 || linkUse.letInWithoutAsking;
+            grants = linkUse.grants;
+          } else {
+            grants = invites.consumeToken(hashInviteToken(t), lower, clock.now());
+            if (!grants) { audit.record({ kind: "invite.link_refused", detail: "email_mismatch" }, clock.now()); return send(res, 403, { error: "email_mismatch", code: "email_mismatch" }); }
+          }
+          const giveBack = () => { if (linkUse) inviteLinks.giveBack(linkUse.id); };
+          // A queued joiner (a multi-use link that asks first) is limited like a stranger asking for access on the public address.
+          if (!admitted && isPub(req)) {
+            sweepAccessRequests();
+            if (!people.takeSignup(addr, clock.now(), SIGNUPS_PER_HOUR, 3_600_000)) { giveBack(); return send(res, 429, { error: "rate_limited", code: "rate_limited" }); }
+            if (people.pendingOpen(clock.now()).length >= REQUEST_CAP) { giveBack(); return send(res, 429, { error: "requests_full", code: "requests_full" }); }
+          }
+          let person;
+          try {
+            person = people.create({ displayName: email.split("@")[0]!.slice(0, 60), email: lower, googleSub: null }, clock.now());
+            passwords.set(person.id, hashed, clock.now());
+            if (admitted) { people.setState(person.id, "approved", clock.now()); people.setAccess(person.id, grants!); }
+            else { people.markRequested(person.id, clock.now()); publishAccess(); }
+          } catch (e) { giveBack(); throw e; }
+          audit.record({ kind: linkUse ? "invite.link_used" : "invite.used", detail: `${linkUse ? `${linkUse.id}: ` : ""}${person.id} with a password` }, clock.now());
+          audit.record({ kind: "password.set", detail: person.id }, clock.now());
+          if (admitted) for (const r of grants!.rooms) clearTrust(r, "invite_accepted");
+          if (isPub(req)) return send(res, 201, { state: admitted ? "approved" : "pending", signedIn: false, reason: "second_factor_unavailable" });
+          const sid = randomBytes(32).toString("base64url");
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
+          audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
+          return send(res, 201, { state: admitted ? "approved" : "pending", signedIn: true });
+        }
+        case "POST /api/auth/password": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const addr = clientAddress(req);
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const email = normalizeLogin(b["email"]);
+          if (passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          const person = people.byEmail(email);
+          const stored = person && person.role !== "owner" ? passwords.hashOf(person.id) : undefined;
+          // An unknown email, a member without a password and a wrong password all do the same work and give the same answer.
+          const matches = await verifyPassword(b["password"], stored ?? await dummyHash());
+          if (!person || !stored || !matches) {
+            passwords.fail(email, addr, clock.now());
+            audit.record({ kind: "password.signin_failed", detail: "" }, clock.now());
+            return send(res, 401, { error: "bad_credentials", code: "bad_credentials" });
+          }
+          if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
+          passwords.clearFailures(email);
+          if (isPub(req)) return send(res, 403, { error: "second_factor_unavailable", code: "second_factor_unavailable" });
+          const sid = randomBytes(32).toString("base64url");
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
+          audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
+          return send(res, 200, { state: person.state });
+        }
+        case "POST /api/members/:id/password-reset": {
+          req.resume();
+          const person = people.get(id!);
+          if (!person || person.role === "owner" || !passwords.has(person.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          const token = passwords.createReset(person.id, clock.now());
+          audit.record({ kind: "password.reset_created", detail: person.id }, clock.now());
+          return send(res, 201, { url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/reset/${token}` });
+        }
+        case "GET /api/reset/:token": {
+          req.resume();
+          if (limited(`reset:${clientAddress(req)}`, 30, 60_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          const t = hit.params["token"] ?? "";
+          return RESET_TOKEN_SHAPE.test(t) && passwords.resetUsable(t, clock.now()) ? send(res, 200, {}) : send(res, 404, { error: "link_unknown", code: "link_unknown" });
+        }
+        case "POST /api/reset/:token": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (limited(`resetpw:${clientAddress(req)}`, 10, 3_600_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "password" || typeof b["password"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const t = hit.params["token"] ?? "";
+          if (!RESET_TOKEN_SHAPE.test(t) || !passwords.resetUsable(t, clock.now())) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
+          const why = passwordRefusal(b["password"]);
+          if (why) return send(res, 400, { error: why, code: why });
+          const hashed = await hashPassword(b["password"]);
+          const who = passwords.useReset(t, clock.now());
+          if (!who) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
+          passwords.set(who, hashed, clock.now());
+          cutStreams(sessions.deletePerson(who)); // every sign-in of that member ends
+          audit.record({ kind: "password.reset_used", detail: who }, clock.now());
+          return send(res, 204);
+        }
         // D113: the join page's question: does this link work? Public, rate-limited per address, and the same 404 whatever is wrong with it.
         case "GET /api/join/:token": {
           req.resume();
           if (limited(`join:${clientAddress(req)}`, 30, 60_000, true)) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
           const t = hit.params["token"] ?? "";
-          if (!TOKEN_SHAPE.test(t) || !inviteLinks.usable(hashToken(t), clock.now())) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
+          const kind = !TOKEN_SHAPE.test(t) ? undefined : inviteLinks.usable(hashToken(t), clock.now()) ? "link" : invites.tokenUsable(hashInviteToken(t), clock.now()) ? "email" : undefined;
+          if (!kind) return send(res, 404, { error: "link_unknown", code: "link_unknown" });
           const orcieName = opts.instanceName ?? cloudStore.nameState().active;
-          return send(res, 200, orcieName ? { orcieName } : {});
+          return send(res, 200, { ...(orcieName ? { orcieName } : {}), kind });
         }
         case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
         case "GET /api/auth/google/start":
@@ -1965,8 +2081,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const joinToken = url.searchParams.get("join");
           let joinHash: string | undefined;
           if (joinToken !== null) {
-            if (!TOKEN_SHAPE.test(joinToken) || !inviteLinks.usable(hashToken(joinToken), clock.now())) return redirect("/?join=link_unknown");
-            joinHash = hashToken(joinToken);
+            // An email invite's own token is not a link: the sign-in is the ordinary one and the invite is taken by its email (D78).
+            const emailInvite = TOKEN_SHAPE.test(joinToken) && invites.tokenUsable(hashInviteToken(joinToken), clock.now());
+            if (!emailInvite) {
+              if (!TOKEN_SHAPE.test(joinToken) || !inviteLinks.usable(hashToken(joinToken), clock.now())) return redirect("/?join=link_unknown");
+              joinHash = hashToken(joinToken);
+            }
           }
           // D94: the page's own path comes back after sign-in, if it is a same-site path; anything else lands on "/".
           const { state, flow } = newFlow({ kind: "signin", preHash: hash(pre), redirectUri, returnTo: safeReturn(url.searchParams.get("return")), ...(joinHash ? { joinHash } : {}), ...(cloudFlow ? { via: "cloud" as const } : {}) });
@@ -2195,8 +2315,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!made) return send(res, 409, { error: "invite_exists", code: "invite_exists" });
           audit.record({ kind: "invite.created", detail: `${made.id}: role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)` }, clock.now());
           recordSensitive(session!, "invite_created");
-          const { grants: _g, ...pub } = made;
-          return send(res, 201, pub);
+          const { grants: _g, token: inviteToken, ...pub } = made;
+          return send(res, 201, { ...pub, url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/join/${inviteToken}` }); // D109: the invite's own join link, shown once
         }
         // GAPS 148: replaces the grants of an open invite as a whole. Body: {role?, canSend?, rooms?, agents?} as on create, no email.
         // D113: invite links. The token is in the create answer only; lists carry no `url`, and only a hash is stored.
@@ -4281,6 +4401,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       people.close();
       invites.close();
       inviteLinks.close();
+      passwords.close();
       memory.close();
       delivery.close();
       audit.close();
