@@ -609,11 +609,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const withC4 = (c: ConversationView): ConversationView => {
     if (c.kind !== "room") return c;
     const mirror = roomGuest.view(c.id);
-    if (mirror) return { ...c, mirror, selfOrg: selfOrgLabel() };
+    if (mirror) return { ...c, mirror, ...selfOrgView() };
     const h = roomHost.view(c.id);
     const of = delivery.ownerFacing?.(c.id);
     const t = { ...(delivery.trusted(c.id) ? { trusted: true as const } : {}), ...(of !== undefined ? { ownerFacing: of } : {}) };
-    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, selfOrg: selfOrgLabel() } : { ...c, ...t };
+    return h.sharedWith.length || h.remoteMembers.length ? { ...c, ...t, sharedWith: h.sharedWith, remoteMembers: h.remoteMembers, ...selfOrgView() } : { ...c, ...t };
   };
   let roomLink: RoomLink | undefined; // C4: set right after the peer link is built; a cut can only come after that
   let externalApi: ExternalApi | undefined;
@@ -672,6 +672,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const selfOrgLabel = () => roomLabel(opts.instanceName ?? cloudStore.nameState().active ?? "Orcie", "Orcie");
   // D111: the names `@name@<orcie>` may use for this Orcie: its org label (what the other side shows) and its cloud name.
   const selfOrgs = (): string[] => [...new Set([selfOrgLabel(), cloudStore.nameState().active].filter((x): x is string => typeof x === "string" && x.length > 0))];
+  /** D111: the label peers store for us (the name the pairing sent, or the cloud name); none set, no label (never the "Orcie" fallback). */
+  const selfOrgView = (): { selfOrg?: string } => (opts.instanceName || cloudStore.nameState().active ? { selfOrg: selfOrgLabel() } : {});
   /** D111: this room's local agent members (id and name), for the clash checks. */
   const localAgentsOf = (roomId: string): { id: string; name: string }[] => delivery.members(roomId).map((x) => ({ id: x.id, name: x.name }));
   const wiring = cloudWiring(opts);
