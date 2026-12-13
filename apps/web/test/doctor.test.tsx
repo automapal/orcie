@@ -42,6 +42,11 @@ describe("Doctor in Settings (item 4)", () => {
     expect(fix.querySelector("code")?.textContent).toBe("orcie provider signin claude");
     expect(screen.getByTestId("doctor-summary").textContent).toBe(DOCTOR_TEXT.okCount(1));
   });
+  it("problems and nothing passed: no \"0 other checks\" line", async () => {
+    render(<DoctorSection api={fake([FAIL])} onSignedOut={vi.fn()} />);
+    await screen.findByTestId("doctor-problems");
+    expect(screen.queryByTestId("doctor-summary")).toBeNull();
+  });
   it("the providers button opens AI providers", async () => {
     const open = vi.fn();
     render(<DoctorSection api={fake([FAIL])} onSignedOut={vi.fn()} onOpenProviders={open} />);

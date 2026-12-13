@@ -52,3 +52,26 @@ for (const w of [390, 1280]) {
     await expect(sec.getByTestId("doctor-problems")).toHaveCount(0);
   });
 }
+
+// The real route (backend's GET /api/doctor, contract DoctorCheck): Settings shows every check the server answers, keyed by its
+// stable id, and no data-folder path or port in any of the words.
+test("Doctor in Settings from the real /api/doctor", async ({ page }) => {
+  await signInAsOwner(page.request);
+  const res = await page.request.get("/api/doctor");
+  expect(res.status()).toBe(200);
+  const { checks } = await res.json() as { checks: { id: string; level: string; detail: string; fix?: string }[] };
+  expect(checks.length).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/settings");
+  const sec = page.getByTestId("doctor-section");
+  await expect(sec.getByTestId("doctor-run")).toBeEnabled();
+  if (checks.some((c) => c.level === "ok")) await sec.getByText("Show passed checks").click();
+  const ids = await sec.getByTestId("doctor-check").evaluateAll((els) => els.map((e) => e.getAttribute("data-id")));
+  expect([...ids].sort()).toEqual(checks.map((c) => c.id).sort());
+  for (const c of checks) {
+    const row = sec.locator(`[data-testid=doctor-check][data-id="${c.id}"]`);
+    await expect(row).toHaveAttribute("data-level", c.level);
+    for (const t of [c.detail, c.fix ?? ""]) expect(t).not.toMatch(/\/(Users|home|data|tmp)\/|:\d{4,5}\b/);
+  }
+  await sec.screenshot({ path: test.info().outputPath("doctor-real-1280.png") });
+});
