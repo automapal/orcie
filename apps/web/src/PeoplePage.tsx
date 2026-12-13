@@ -126,7 +126,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
                     {p.state === "approved" ? <button type="button" data-testid="person-edit-access" disabled={busy !== undefined} onClick={() => { setEditing(p.id); setSaved(undefined); setError(undefined); }}>Edit access</button> : null}
                     {p.state === "disabled" ? <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button> : null}
-                    {p.state !== "pending" && p.email ? <button type="button" data-testid="person-reset" disabled={busy !== undefined} onClick={() => void makeReset(p.id)}>Password reset link</button> : null}
+                    {p.state !== "pending" && p.email && !p.googleLinked ? <button type="button" data-testid="person-reset" disabled={busy !== undefined} onClick={() => void makeReset(p.id)}>Password reset link</button> : null}
                     {p.state !== "disabled" ? (confirming === p.id
                       ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
                           <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>

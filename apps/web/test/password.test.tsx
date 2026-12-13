@@ -140,3 +140,30 @@ describe("ChangePassword", () => {
     expect((await screen.findByTestId("change-password-done")).textContent).toContain("other sign-ins have ended");
   });
 });
+
+describe("ChangePassword for a Google-only member", () => {
+  it("404 says there's no password here", async () => {
+    render(<ChangePassword api={{ changePassword: vi.fn().mockRejectedValue(new ApiError(404, "not_found")) }} />);
+    type("change-password-current", "x".repeat(12)); type("change-password-next", GOOD);
+    fireEvent.click(screen.getByTestId("change-password-submit"));
+    expect((await screen.findByTestId("change-password-error")).textContent).toContain("signs in with Google");
+  });
+});
+
+import { Sidebar } from "../src/Sidebar";
+describe("Account menu: Change password (members only)", () => {
+  it("shows for a member and sends current and next", async () => {
+    const onChangePassword = vi.fn().mockResolvedValue(undefined);
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined} memberView onChangePassword={onChangePassword} />);
+    fireEvent.click(screen.getByTestId("tools-more"));
+    fireEvent.click(screen.getByTestId("more-change-password"));
+    type("change-password-current", "old password here"); type("change-password-next", GOOD);
+    fireEvent.click(screen.getByTestId("change-password-submit"));
+    await waitFor(() => expect(onChangePassword).toHaveBeenCalledWith("old password here", GOOD));
+  });
+  it("absent without the handler (the owner)", () => {
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined} />);
+    fireEvent.click(screen.getByTestId("tools-more"));
+    expect(screen.queryByTestId("more-change-password")).toBeNull();
+  });
+});

@@ -17,6 +17,7 @@ export const PASSWORD_TEXT: Readonly<Record<string, string>> = {
   bad_credentials: "That email and password don't match.",
   bad_current: "Your current password isn't right.",
   disabled: "This account has been turned off by the owner of this Orcie.",
+  no_own_password: "This account signs in with Google, so it has no password here.",
   no_password: "This person signs in with Google, so there's no password to reset.",
 };
 const FALLBACK = "That didn't work. Try again.";
@@ -24,6 +25,7 @@ const FALLBACK = "That didn't work. Try again.";
 export function passwordErrorText(e: unknown, context: "join" | "signin" | "reset" | "change" = "join"): string {
   if (!(e instanceof ApiError)) return FALLBACK;
   if (e.code === "bad_credentials" && context === "change") return PASSWORD_TEXT["bad_current"]!;
+  if (context === "change" && e.status === 404) return PASSWORD_TEXT["no_own_password"]!;
   return (e.code && PASSWORD_TEXT[e.code]) ?? (e.status === 429 ? PASSWORD_TEXT["rate_limited"]! : FALLBACK);
 }
 

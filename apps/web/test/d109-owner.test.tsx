@@ -50,7 +50,7 @@ function people(createPasswordReset: ReturnType<typeof vi.fn>, list: PersonView[
 describe("D109: a member's reset link", () => {
   it("the owner's row has none; a member's makes a link shown once on that row", async () => {
     const createPasswordReset = vi.fn(async () => `https://x.example/reset/${T}`);
-    people(createPasswordReset, [person("owner1", { role: "owner" }), person("ann00000")]);
+    people(createPasswordReset, [person("owner1", { role: "owner" }), person("ann00000", { googleLinked: false })]);
     const rows = await screen.findAllByTestId("person-row");
     expect(within(rows[0]!).queryByTestId("person-reset")).toBeNull();
     fireEvent.click(within(rows[1]!).getByTestId("person-reset"));
@@ -60,13 +60,18 @@ describe("D109: a member's reset link", () => {
     expect(screen.queryByTestId("person-reset-made")).toBeNull();
   });
   it("a Google-only member: 409 no_password says so", async () => {
-    people(vi.fn(async () => { throw new ApiError(409, "no_password"); }), [person("bob00000")]);
+    people(vi.fn(async () => { throw new ApiError(409, "no_password"); }), [person("bob00000", { googleLinked: false })]);
     fireEvent.click(await screen.findByTestId("person-reset"));
     expect(await screen.findByTestId("people-error")).toHaveTextContent("signs in with Google");
     expect(screen.queryByTestId("person-reset-made")).toBeNull();
   });
+  it("a Google member's row has no reset button", async () => {
+    people(vi.fn(), [person("dan00000")]);
+    await screen.findAllByTestId("person-row");
+    expect(screen.queryByTestId("person-reset")).toBeNull();
+  });
   it("a waiting person has no reset button", async () => {
-    people(vi.fn(), [person("cat00000", { state: "pending" })]);
+    people(vi.fn(), [person("cat00000", { state: "pending", googleLinked: false })]);
     await screen.findAllByTestId("person-row");
     expect(screen.queryByTestId("person-reset")).toBeNull();
   });
