@@ -5,7 +5,7 @@ import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js"
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
-import { namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
+import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
 import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
@@ -58,6 +58,8 @@ export interface RouterDeps {
   wakesFromPeerOnly?: ((conversationId: string) => boolean) | undefined;
   /** D111: the names this Orcie goes by (org label, cloud name), so `@name@<one of them>` is a local agent. */
   selfOrgs?: (() => readonly string[]) | undefined;
+  /** D111: the other Orcies' agents in a room (name and that Orcie's label), so a post naming one of them names someone. */
+  remoteAgents?: ((conversationId: string) => readonly { name: string; org: string }[]) | undefined;
   /** C4 guest mirror: a turn there starts and ends (the room link lets one host wake allow only the answers of the turn it started). */
   turnStarted?: ((agentId: string, conversationId: string) => void) | undefined;
   turnEnded?: ((agentId: string, conversationId: string) => void) | undefined;
@@ -790,7 +792,12 @@ export function createRouter(d: RouterDeps): Router {
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
     // everyone are unchanged; the others see the post on their next turn. Thread replies keep their own rule below.
-    if (kind === "room" && m.senderRole !== "agent" && m.parentSeq === undefined && t.asked.size === 0) {
+    // D111: a post that names only another Orcie's agent (@name@<orcie>, or a guest's plain @name for its own) named someone, so
+    // it wakes nobody here.
+    const namedRemote = kind === "room" && t.asked.size === 0 && ((d.remoteAgents?.(conversationId) ?? []).some((r) => atOrg(r.name, r.org).test(m.text))
+      || (m.qualifiedOnly !== undefined && members.some((x) => m.qualifiedOnly!.has(x.id) && atPlain(m.text, x.name))));
+    if (namedRemote && m.senderRole !== "agent" && m.parentSeq === undefined) woken = [];
+    else if (kind === "room" && m.senderRole !== "agent" && m.parentSeq === undefined && t.asked.size === 0) {
       const front = d.delivery.ownerFacing ? d.delivery.ownerFacing(conversationId) : undefined;
       woken = front !== undefined ? [front] : d.delivery.ownerFacing ? [] : woken;
     }
