@@ -17,6 +17,8 @@ import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, RESTRICTE
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
+/** D115 names: the first owner's person id (OWNER_ID); a co-owner's posts carry their own id, so first-owner gates check the id, not the role. */
+const FIRST_OWNER_ID = "owner";
 export const EXTERNAL_PROVIDER = "external";
 
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
@@ -112,7 +114,7 @@ export interface Router {
    */
   recover(): void;
   /** Call for every stored message: decides who is woken, applies the loop guard. */
-  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string>; coOwner?: boolean }): void;
+  onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
   post(agentId: string, conversationId: string, text: string, tainted?: boolean, attachmentIds?: readonly string[]): boolean;
@@ -777,7 +779,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string>; /** D115/D114: posted by a co-owner (stored as "owner"); it never wakes a host agent. */ coOwner?: boolean }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string>; }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
@@ -804,7 +806,7 @@ export function createRouter(d: RouterDeps): Router {
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members, { scope });
     let woken = [...t.woken], asked = new Set(t.asked);
     // D114: a post not from the first owner (a member, a guest, an agent or a co-owner) never asks a host agent, so it isn't counted for the reply-to-asker rule below either.
-    const hostOnly = (m.senderRole !== "owner" || m.coOwner === true) && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
+    const hostOnly = (m.senderRole !== "owner" || m.senderId !== FIRST_OWNER_ID) && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
     const tAsked: ReadonlySet<string> = hostOnly ? new Set([...t.asked].filter((id) => !hostOnly(id))) : t.asked;
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
