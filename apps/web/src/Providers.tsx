@@ -204,6 +204,70 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   );
 }
 
+const GEMINI_ERRORS: Readonly<Record<string, string>> = {
+  no_flow: "That sign-in ran out (it lasts ten minutes). Start again.",
+  bad_code: "That code didn't work. Copy it again from Google's page, then paste.",
+  exchange_failed: "Google didn't accept the code. Start again.",
+  no_project: "This Google account has no Gemini Code Assist set up. Open Gemini Code Assist with it once, or use another account.",
+};
+
+/**
+ * D103 (backend-dev-2's shape): Gemini signs in with the owner's Google account by pasting a code. Start gets Google's sign-in
+ * page; the owner signs in there, Google shows a code, and it is pasted here once. The tokens stay on the server.
+ */
+export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSignedIn: () => void; onSignedOut: () => void }) {
+  const [url, setUrl] = useState<string | undefined>(undefined);
+  const field = useRef<HTMLInputElement>(null);
+  const [filled, setFilled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
+  const failed = (e: unknown) => {
+    if (e instanceof SignedOutError) { onSignedOut(); return; }
+    setError(e instanceof ApiError && e.code && GEMINI_ERRORS[e.code] ? GEMINI_ERRORS[e.code] : providerSignInErrorText(e, "Gemini"));
+    if (e instanceof ApiError && (e.code === "no_flow" || e.code === "exchange_failed")) setUrl(undefined);
+  };
+  async function start() {
+    setBusy(true); setError(undefined);
+    try { setUrl(await api.geminiSignInStart()); } catch (e) { failed(e); } finally { setBusy(false); }
+  }
+  async function finish() {
+    const code = field.current?.value ?? "";
+    wipe(); setError(undefined);
+    if (code.trim() === "") return;
+    setBusy(true);
+    try { await api.geminiSignInFinish(code); setUrl(undefined); onSignedIn(); } catch (e) { failed(e); } finally { setBusy(false); }
+  }
+  async function cancel() {
+    wipe(); setUrl(undefined); setError(undefined);
+    try { await api.geminiSignInCancel(); } catch (e) { if (e instanceof SignedOutError) onSignedOut(); }
+  }
+  if (!url) {
+    return (
+      <div className="provider-signin gemini-signin">
+        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Sign in with Google"}</button></div>
+        <p className="admin-sub" data-testid="provider-hint-gemini">Or, on the computer running Orcie, run <code>orcie provider signin gemini</code>.</p>
+        {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="provider-signin gemini-signin" data-testid="gemini-signin-card">
+      <ol>
+        <li><a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">Open Google's sign-in</a> and sign in with the Google account you use for Gemini.</li>
+        <li>Google then shows a code. Copy it and paste it here.</li>
+      </ol>
+      <SecretInput testId="gemini-code" label="Code from Google" inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <div className="row">
+        <button type="button" className="primary" data-testid="gemini-code-save" disabled={busy || !filled} onClick={() => void finish()}>{busy ? "Signing in…" : "Sign in"}</button>
+        <button type="button" data-testid="gemini-signin-cancel" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+      </div>
+      {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
+      <p className="admin-sub">The code works once and runs out after ten minutes. Orcie keeps the sign-in on the computer running Orcie; agents never see it.</p>
+    </div>
+  );
+}
+
 export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
   const [providers, setProviders] = useState<readonly ProviderInfo[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -240,9 +304,9 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : "Signed in") : "Not signed in"}
+                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
                 </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
               </p>
               {p.signedIn && confirming === p.id ? (
                 <div className="provider-confirm" role="alertdialog" aria-label={`Sign out of ${nameOf(p)}?`} data-testid={`provider-signout-ask-${p.id}`}>
@@ -254,6 +318,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
                 </div>
               ) : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
+              {p.id === "gemini" && !p.signedIn ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
