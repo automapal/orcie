@@ -819,6 +819,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (outbox.current.isFrozen()) goSignedOut();
   }
 
+  // The test-only "fake" provider (dev and e2e servers) is no AI provider the owner signed in to: leave it out of the provider
+  // step and the Claude banner, so a fake-mode server reads like a fresh install (release CI on d65e3ab5).
+  const realProviders = providerList.filter((p) => p.id !== "fake");
   // Item 5: the owner's first chat with an agent (not HR), for Get started's first message and answer steps: the worker DM that
   // has gone furthest, else the first hired worker's.
   const workerDms = allAgents.filter((a) => agentRole(a) !== "hr" && a.dmId)
@@ -892,7 +895,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const getStarted = {
     twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
     claudeSignedIn,
-    providerSignedIn: providerList.length > 0 ? providerList.some((p) => p.signedIn) : undefined,
+    providerSignedIn: realProviders.length > 0 ? realProviders.some((p) => p.signedIn) : undefined,
     firstChat: firstChat && firstChatStage ? { agentName: firstChat.agent.name, stage: firstChatStage } : undefined,
     workers: allAgents.filter((a) => agentRole(a) !== "hr").length,
     hasHr: allAgents.some((a) => agentRole(a) === "hr"),
@@ -991,7 +994,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   function signInClaude() { setClaudeOpen(true); openPage("settings"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
-  const otherProviderIn = providerList.some((p) => p.id !== "claude" && p.signedIn);
+  const otherProviderIn = realProviders.some((p) => p.id !== "claude" && p.signedIn);
   const agentsOnClaude = allAgents.some((a) => a.kind !== "external" && (a.providerId ?? "claude") === "claude");
   const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
