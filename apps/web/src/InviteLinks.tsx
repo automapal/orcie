@@ -42,6 +42,9 @@ export function linkState(l: InviteLinkRow, now = Date.now()): LinkState {
 }
 const STATE_WORD: Readonly<Record<LinkState, string>> = { active: "Active", used_up: "Used up", expired: "Expired", revoked: "Revoked" };
 
+/** Commander on 14c10984: "0 rooms" read like a mistake. */
+export function roomsWord(n: number): string { return n === 0 ? "no rooms yet" : n === 1 ? "1 room" : `${n} rooms`; }
+
 export function usesLine(l: Pick<InviteLinkRow, "uses" | "used">): string {
   return l.uses === 1 ? (l.used ? "Single-use, used" : "Single-use") : `${l.used} of ${l.uses} used`;
 }
@@ -142,7 +145,7 @@ export function InviteLinks({ api, rooms, onSignedOut }: { api: Api; rooms: read
                 <div className="admin-main">
                   <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
                   <span className="admin-sub"><span data-testid="link-state">{STATE_WORD[st]}</span>{st === "active" ? ` · expires ${until(l.expiresAt)}` : ""}
-                    {` · ${l.role === "viewer" ? "read only" : "read and send"}, ${l.rooms.length === 1 ? "1 room" : `${l.rooms.length} rooms`}`}
+                    {` · ${l.role === "viewer" ? "read only" : "read and send"}, ${roomsWord(l.rooms.length)}`}
                     {l.uses > 1 ? (l.letInWithoutAsking ? " · no asking" : " · you let each in") : ""}</span>
                 </div>
                 {st === "active" ? (

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { InviteLinks, LINK_TEXT, linkState, usesLine } from "../src/InviteLinks";
+import { InviteLinks, LINK_TEXT, linkState, roomsWord, usesLine } from "../src/InviteLinks";
 import { JoinPage, joinTokenOf } from "../src/SignedOut";
 import { ApiError, isJoinUrl, parseInviteLinks, type Api, type InviteLinkRow } from "../src/api";
 
@@ -38,6 +38,7 @@ describe("invite links: parsing (D113)", () => {
     expect(linkState({ ...ROW, expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe("expired");
     expect(linkState({ ...ROW, revoked: true })).toBe("revoked");
     expect(usesLine(ROW)).toBe("Single-use");
+    expect([0, 1, 3].map(roomsWord)).toEqual(["no rooms yet", "1 room", "3 rooms"]);
     expect(usesLine({ uses: 10, used: 3 })).toBe("3 of 10 used");
   });
 });
