@@ -541,6 +541,12 @@ const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m 
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
+/** D116: a member's daily turns with agents: 50 unless the owner sets 1 to 1000. */
+export const DM_CAP_DEFAULT = 50;
+export const DM_CAP_MAX = 1000;
+/** D116: the cap on a people row, if the server sends one. */
+export const dmCapOf = (p: unknown): number | undefined => { const v = (p as { dmCap?: unknown } | null)?.dmCap; return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= DM_CAP_MAX ? v : undefined; };
+
 export class Api {
   private readonly doFetch: typeof fetch;
   private readonly onSignedOut: () => void;
@@ -648,6 +654,12 @@ export class Api {
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
+  }
+  /** D116: a member's turns a day across their agent DMs (1..1000), or null for the default. Answers the cap now in force. */
+  async setDmCap(personId: string, perDay: number | null): Promise<number> {
+    if (perDay !== null && (!Number.isInteger(perDay) || perDay < 1 || perDay > DM_CAP_MAX)) throw new Error("invalid cap");
+    const r = await this.call<{ perDay?: unknown }>("PUT", `/api/people/${Api.id(personId)}/dm-cap`, { perDay });
+    return typeof r?.perDay === "number" && Number.isInteger(r.perDay) ? r.perDay : DM_CAP_DEFAULT;
   }
   async setPersonState(personId: string, state: "approved" | "disabled"): Promise<PersonView> {
     if (state !== "approved" && state !== "disabled") throw new Error("invalid state");

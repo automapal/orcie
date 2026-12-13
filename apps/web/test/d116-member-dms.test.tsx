@@ -38,6 +38,47 @@ describe("D116: granting agents", () => {
   });
 });
 
+describe("D116: the daily cap on Edit access", () => {
+  const member = (extra: Record<string, unknown> = {}) => ({ id: "m1", displayName: "Ann", email: "ann@x.test", state: "approved", role: "member", canSend: true, createdAt: when(0), googleLinked: true, grants: { rooms: [], agents: ["a2"] }, ...extra }) as unknown as PersonView;
+  const open = async (p: PersonView, setDmCap = vi.fn(async (_id: string, n: number | null) => n ?? 50)) => {
+    const setAccess = vi.fn(async () => undefined);
+    render(<PeoplePage api={{ people: vi.fn(async () => [p]), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), setAccess, setDmCap } as unknown as Api} onSignedOut={() => undefined} rooms={[]} agents={agents} />);
+    fireEvent.click(await screen.findByTestId("person-edit-access"));
+    return { form: screen.getByTestId("edit-access-form"), setAccess, setDmCap };
+  };
+  it("shows only with an agent ticked; empty means the default and sends nothing", async () => {
+    const { form, setAccess, setDmCap } = await open(member());
+    const cap = within(form).getByTestId("edit-access-dm-cap") as HTMLInputElement;
+    expect(cap.value).toBe("");
+    expect(cap.placeholder).toBe("50");
+    fireEvent.click(within(form).getByTestId("edit-access-save"));
+    await waitFor(() => expect(setAccess).toHaveBeenCalled());
+    expect(setDmCap).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId("person-edit-access"));
+    fireEvent.click(within(screen.getByTestId("edit-access-form")).getAllByTestId("access-agent")[1]!);
+    expect(screen.queryByTestId("edit-access-dm-cap")).toBeNull();
+  });
+  it("a bad number blocks Save; a good one is sent after the access", async () => {
+    const { form, setAccess, setDmCap } = await open(member());
+    const cap = within(form).getByTestId("edit-access-dm-cap");
+    fireEvent.change(cap, { target: { value: "0" } });
+    expect(within(form).getByTestId("edit-access-dm-cap-note")).toHaveTextContent("whole number from 1 to 1000");
+    expect(within(form).getByTestId("edit-access-save")).toBeDisabled();
+    fireEvent.change(cap, { target: { value: "20" } });
+    fireEvent.click(within(form).getByTestId("edit-access-save"));
+    await waitFor(() => expect(setDmCap).toHaveBeenCalledWith("m1", 20));
+    expect(setAccess.mock.invocationCallOrder[0]!).toBeLessThan(setDmCap.mock.invocationCallOrder[0]!);
+  });
+  it("starts from the row's cap when the server sends one; clearing it goes back to the default", async () => {
+    const { form, setDmCap } = await open(member({ dmCap: 12 }));
+    const cap = within(form).getByTestId("edit-access-dm-cap") as HTMLInputElement;
+    expect(cap.value).toBe("12");
+    fireEvent.change(cap, { target: { value: "" } });
+    fireEvent.click(within(form).getByTestId("edit-access-save"));
+    await waitFor(() => expect(setDmCap).toHaveBeenCalledWith("m1", null));
+  });
+});
+
 describe("D116: member DMs in the sidebar", () => {
   const conv = (id: string, kind: string, title: string, extra: Record<string, unknown> = {}) => ({ id, kind, title, unread: 0, ...extra }) as unknown as ConversationView;
   it("a member sees their DMs under Agents", () => {

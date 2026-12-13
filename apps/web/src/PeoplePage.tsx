@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, SignedOutError, type Api } from "./api";
+import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
@@ -35,12 +35,20 @@ export function scopeLine(p: PersonView, rooms: readonly RoomOpt[]): string {
 function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: PersonView; api: Api; rooms: readonly RoomOpt[]; agents?: readonly GrantAgent[] | undefined; onDone: () => void; onCancel: () => void; onError: (e: unknown) => void }) {
   const grants = useGrants("viewer", { choice: p.role === "member" && p.canSend ? "member" : "viewer", rooms: p.grants?.rooms ?? [], agents: p.grants?.agents ?? [] }, { agents: agents !== undefined });
   const [saving, setSaving] = useState(false);
+  // D116: the member's turns a day with agents. Empty means the default; shown once an agent is ticked.
+  const capNow = dmCapOf(p);
+  const [cap, setCap] = useState(capNow === undefined ? "" : String(capNow));
+  const capN = cap.trim() === "" ? null : Number(cap.trim());
+  const capBad = capN !== null && (!Number.isInteger(capN) || capN < 1 || capN > DM_CAP_MAX);
+  const showCap = agents !== undefined && grants.state.agents.size > 0 && grants.state.choice !== "owner";
   async function save() {
+    if (showCap && capBad) return;
     setSaving(true);
     try {
       const b = grants.body();
       // A member who can read but not post stays a member when the owner leaves them read only.
       await api.setAccess(p.id, { role: b.role === "member" || p.role === "member" ? "member" : "viewer", canSend: b.canSend === true, rooms: b.rooms ?? [], ...(b.agents ? { agents: b.agents } : {}) });
+      if (showCap && capN !== (capNow ?? null)) await api.setDmCap(p.id, capN);
       onDone();
     } catch (e) { onError(e); } finally { setSaving(false); }
   }
@@ -48,8 +56,16 @@ function EditAccess({ p, api, rooms, agents, onDone, onCancel, onError }: { p: P
     <div className="access-picker" data-testid="edit-access-form">
       {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">Saving makes {p.displayName} a member with only what you tick here. Their sign-ins end and their authenticator is cleared.</p> : null}
       <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} agents={agents} />
+      {showCap ? (
+        <label className="access-cap">Turns a day with agents
+          <input type="number" inputMode="numeric" min={1} max={DM_CAP_MAX} step={1} data-testid="edit-access-dm-cap" value={cap} placeholder={String(DM_CAP_DEFAULT)}
+            aria-invalid={capBad} onChange={(e) => setCap(e.target.value)} />
+          <span className="hint" data-testid="edit-access-dm-cap-note">{capBad ? `Use a whole number from 1 to ${DM_CAP_MAX}, or leave it empty for ${DM_CAP_DEFAULT}.`
+            : `Across all their agent chats, per day. Past it their messages are kept but get no answer until tomorrow. Empty means ${DM_CAP_DEFAULT}.`}</span>
+        </label>
+      ) : null}
       <div className="req-options">
-        <button type="button" className="primary" data-testid="edit-access-save" disabled={saving} onClick={() => void save()}>Save</button>
+        <button type="button" className="primary" data-testid="edit-access-save" disabled={saving || (showCap && capBad)} onClick={() => void save()}>Save</button>
         <button type="button" data-testid="edit-access-cancel" disabled={saving} onClick={onCancel}>Cancel</button>
       </div>
     </div>
@@ -62,6 +78,7 @@ const STATE_WORD: Readonly<Record<PersonView["state"], string>> = { pending: "Wa
 function refusalText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "owner_record") return "The owner's own account can't be changed here.";
+    if (e.code === "bad_cap") return `Turns a day must be a whole number from 1 to ${DM_CAP_MAX}.`;
     if (e.code === "not_found" || e.status === 404) return "That person or sign-in no longer exists.";
     if (e.status === 403) return "You are not allowed to do that.";
   }
