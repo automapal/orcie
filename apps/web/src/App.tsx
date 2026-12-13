@@ -20,6 +20,7 @@ import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { VmHomeBanner } from "./VmSection";
+import { DoctorHomeBanner } from "./Doctor";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -970,6 +971,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     window.history.pushState({}, "", formatLocation({ kind: p }));
     setLocation({ kind: p });
   }
+  // Doctor (item 4): a provider check's button goes to Settings and brings AI providers into view once the page is there.
+  function openProviders() {
+    openPage("settings");
+    let tries = 0;
+    const go = () => { const el = document.querySelector<HTMLElement>("[data-testid=providers-section]"); if (el) el.scrollIntoView({ block: "start" }); else if (++tries < 20) requestAnimationFrame(go); };
+    requestAnimationFrame(go);
+  }
   function signInClaude() { setClaudeOpen(true); openPage("settings"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   const showClaudeBanner = isOwner && claudeSignedIn === false && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
@@ -1023,7 +1031,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}

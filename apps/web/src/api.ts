@@ -179,6 +179,26 @@ function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
 /** Length as the server counts it: characters (code points), not UTF-16 units. */
 export function profileLength(s: string): number { return [...s].length; }
 
+/** One `orcie doctor` check (same shape as the CLI's DoctorCheck), plus the button the web can offer for it. */
+export interface DoctorCheck {
+  /** Stable (providers, agents, disk, …); `name` is display text only. Falls back to the name if a server leaves it out. */
+  readonly id: string;
+  readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string | undefined;
+  readonly action?: "providers" | "restart-agents" | undefined; readonly agentIds?: readonly string[] | undefined;
+}
+export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DoctorCheck[] = [];
+  for (const r of raw as Record<string, unknown>[]) {
+    if (!r || typeof r !== "object" || typeof r["name"] !== "string" || typeof r["detail"] !== "string") continue;
+    const level = r["level"]; if (level !== "ok" && level !== "warn" && level !== "fail") continue;
+    const action = r["action"] === "providers" || r["action"] === "restart-agents" ? r["action"] : undefined;
+    const ids = Array.isArray(r["agentIds"]) ? (r["agentIds"] as unknown[]).filter((x): x is string => typeof x === "string") : undefined;
+    out.push({ id: typeof r["id"] === "string" && r["id"] ? r["id"] : r["name"], name: r["name"], level, detail: r["detail"], fix: typeof r["fix"] === "string" ? r["fix"] : undefined, action, agentIds: ids });
+  }
+  return out;
+}
+
 /** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
 /** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
 export interface ProviderSwitchView { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
@@ -1050,6 +1070,11 @@ export class Api {
    *  turning it off never does. Sending the current state is a no-op. */
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
+  }
+  /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */
+  async doctor(): Promise<DoctorCheck[] | undefined> {
+    try { const v = await this.call<{ checks?: unknown }>("GET", "/api/doctor"); return parseDoctorChecks(v?.checks); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
   /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
    *  shows "Owner"). `undefined` when not served. */
