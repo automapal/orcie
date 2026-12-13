@@ -202,12 +202,12 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
 /** D113: an invite link as the owner's list shows it (no token). */
 export interface InviteLinkRow {
   readonly id: string; readonly uses: number; readonly used: number; readonly expiresAt: string; readonly letInWithoutAsking: boolean;
-  readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | undefined; readonly rooms: readonly string[];
+  readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | "owner" | undefined; readonly rooms: readonly string[];
   /** D113 (lead's 402f09b5): the server's word for the link; ended links stay listed 30 days. */
   readonly state?: InviteLinkState | undefined;
 }
 export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
-export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
+export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer" | "owner"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
 export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
 /** The token in a join link: one path segment of URL-safe characters. */
 export function isJoinToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
@@ -225,7 +225,7 @@ export function parseInviteLinks(raw: unknown): InviteLinkRow[] {
     if (typeof uses !== "number" || !Number.isInteger(uses) || uses < 1 || uses > 25) continue;
     if (typeof used !== "number" || !Number.isInteger(used) || used < 0 || used > uses) continue;
     if (typeof exp !== "string" || Number.isNaN(Date.parse(exp))) continue;
-    const role = r["role"] === "member" || r["role"] === "viewer" ? r["role"] : undefined;
+    const role = r["role"] === "member" || r["role"] === "viewer" || r["role"] === "owner" ? r["role"] : undefined;
     const rooms = Array.isArray(r["rooms"]) ? (r["rooms"] as unknown[]).filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
     const st = r["state"];
     const state = st === "active" || st === "used_up" || st === "expired" || st === "revoked" ? st : undefined;
@@ -591,12 +591,15 @@ export class Api {
     const s = await this.call<{ version?: unknown; build?: unknown }>("GET", "/api/version");
     return parseVersion(s);
   }
+  /** D115: the last GET /api/session was the first owner's (only they make co-owners). A co-owner's session reads false. */
+  firstOwner = false;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
+    this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     return s;
   }
   async twoFactorStatus(): Promise<TwoFactorStatus> {
