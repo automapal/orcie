@@ -670,10 +670,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // The name other Orcies see on this one's room lines: the owner's instance name, else the active cloud name (two linked Orcies would otherwise
   // both read "Orcie" and refuse each other's lines as own_org), else "Orcie".
   const selfOrgLabel = () => roomLabel(opts.instanceName ?? cloudStore.nameState().active ?? "Orcie", "Orcie");
-  // D111: the names `@name@<orcie>` may use for this Orcie: its org label (what the other side shows) and its cloud name.
-  const selfOrgs = (): string[] => [...new Set([selfOrgLabel(), cloudStore.nameState().active].filter((x): x is string => typeof x === "string" && x.length > 0))];
-  /** D111: the label peers store for us (the name the pairing sent, or the cloud name); none set, no label (never the "Orcie" fallback). */
-  const selfOrgView = (): { selfOrg?: string } => (opts.instanceName || cloudStore.nameState().active ? { selfOrg: selfOrgLabel() } : {});
+  // D111: the name every pairing is sent (bind and pairing code), and the label a peer stores for it (cleanPeerName, so a bare "Orcie"
+  // is held as "Orcie (peer)"). That stored label is what peers see beside our agents and type in `@name@<orcie>`.
+  const pairingName = (): string => (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax);
+  // The names `@name@<orcie>` may use for this Orcie: the label peers hold, the name sent, our room label and the cloud name.
+  const selfOrgs = (): string[] => [...new Set([cleanPeerName(pairingName()).slice(0, 60), pairingName(), selfOrgLabel(), cloudStore.nameState().active].filter((x): x is string => typeof x === "string" && x.length > 0))];
+  /** D111: the label peers store for us (from the name our pairings are sent); with no instance name set there is none to show. */
+  const selfOrgView = (): { selfOrg?: string } => (opts.instanceName ? { selfOrg: cleanPeerName(pairingName()).slice(0, 60) } : {});
   /** D111: this room's local agent members (id and name), for the clash checks. */
   const localAgentsOf = (roomId: string): { id: string; name: string }[] => delivery.members(roomId).map((x) => ({ id: x.id, name: x.name }));
   const wiring = cloudWiring(opts);
@@ -4082,7 +4085,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
   c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
 
-  peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: (opts.instanceName ?? "Orcie").slice(0, PEER_LIMITS.nameMax), store: peerStore, audit, clock,
+  peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth) } } : {}),
     onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
