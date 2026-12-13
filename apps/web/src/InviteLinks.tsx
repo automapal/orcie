@@ -5,7 +5,7 @@
 // owner ticked "Let them in without asking"; a single-use link counts as the owner's approval (server rule).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
-import { GrantsPicker, useGrants } from "./GrantsPicker";
+import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
 
 export const LINK_DAYS = [1, 3, 7, 14, 30] as const;
@@ -49,7 +49,7 @@ export function usesLine(l: Pick<InviteLinkRow, "uses" | "used">): string {
   return l.uses === 1 ? (l.used ? "Single-use, used" : "Single-use") : `${l.used} of ${l.uses} used`;
 }
 
-export function InviteLinks({ api, rooms, onSignedOut }: { api: Api; rooms: readonly { id: string; title: string }[]; onSignedOut: () => void }) {
+export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; rooms: readonly { id: string; title: string }[]; onSignedOut: () => void; agents?: readonly GrantAgent[] | undefined }) {
   const [links, setLinks] = useState<readonly InviteLinkRow[] | undefined | null>(null); // null: loading; undefined: not served
   const [error, setError] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
@@ -61,7 +61,7 @@ export function InviteLinks({ api, rooms, onSignedOut }: { api: Api; rooms: read
   const [copy, setCopy] = useState<"" | "ok" | "failed">("");
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const grants = useGrants("member");
+  const grants = useGrants("member", undefined, { agents: agents !== undefined });
   // D115: an owner link is single-use only (the server refuses more).
   const multi = several && grants.state.choice !== "owner";
   const linkField = useRef<HTMLInputElement>(null);
@@ -131,7 +131,7 @@ export function InviteLinks({ api, rooms, onSignedOut }: { api: Api; rooms: read
               {LINK_DAYS.map((d) => <option key={d} value={d}>{d === 1 ? "1 day" : `${d} days`}</option>)}
             </select>
           </label>
-          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} />
+          <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="link-create" disabled={busy || (multi && !(uses >= 2 && uses <= LINK_MAX_USES))}>Make the link</button>
             <button type="button" data-testid="link-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>Cancel</button>

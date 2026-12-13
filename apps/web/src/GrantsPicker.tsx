@@ -7,20 +7,26 @@ import type { ApproveBody } from "./contract";
 export type GrantChoice = "viewer" | "member" | "owner";
 type Named = { id: string; title?: string; name?: string };
 
-export interface GrantsState { choice: GrantChoice; rooms: ReadonlySet<string> }
+export interface GrantsState { choice: GrantChoice; rooms: ReadonlySet<string>; agents: ReadonlySet<string> }
+/** D116: the agents a member may DM. HR is never offered (the server refuses it). */
+export type GrantAgent = { id: string; name: string };
 
 /** `initial` is what is ticked first: read only for an approval, "read and send" for an invite (the owner invites someone to talk). Rooms always start empty. */
-export function useGrants(initial: GrantChoice = "viewer", from?: { choice: GrantChoice; rooms: readonly string[] }): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
-  const [state, set] = useState<GrantsState>({ choice: from?.choice ?? initial, rooms: new Set(from?.rooms ?? []) });
+export function useGrants(initial: GrantChoice = "viewer", from?: { choice: GrantChoice; rooms: readonly string[]; agents?: readonly string[] }, opts: { agents?: boolean } = {}): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
+  const [state, set] = useState<GrantsState>({ choice: from?.choice ?? initial, rooms: new Set(from?.rooms ?? []), agents: new Set(from?.agents ?? []) });
   // An owner's reach is not a grant list: no rooms or canSend go with it (the server refuses them).
-  const body = (): ApproveBody => (state.choice === "owner" ? { role: "owner", rooms: [] } : { role: state.choice, ...(state.choice === "member" ? { canSend: true } : {}), rooms: [...state.rooms] });
+  // D116: `agents` goes only where the picker offers agents; left out, the server keeps what was granted.
+  const body = (): ApproveBody => (state.choice === "owner" ? { role: "owner", rooms: [] }
+    : { role: state.choice, ...(state.choice === "member" ? { canSend: true } : {}), rooms: [...state.rooms], ...(opts.agents ? { agents: [...state.agents] } : {}) });
   return { state, set, body };
 }
 
 const toggle = (set: ReadonlySet<string>, id: string): ReadonlySet<string> => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); return n; };
 
-export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false }: {
+export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false, agents }: {
   name: string;
+  /** D116: agents to offer for a DM; leave out to offer none. */
+  agents?: readonly GrantAgent[] | undefined;
   /** D115: offer "Co-owner" (the first owner, on an invite or a link). */
   allowOwner?: boolean;
   rooms: readonly { id: string; title: string }[];
@@ -43,7 +49,16 @@ export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false 
           <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
         ))}
       </fieldset>
-      {nothing ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}
+      {agents ? (
+        <fieldset>
+          <legend>Agents they can message</legend>
+          {agents.length === 0 ? <p className="admin-sub">No agents to share yet.</p> : agents.map((a) => (
+            <label key={a.id}><input type="checkbox" data-testid="access-agent" checked={state.agents.has(a.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, a.id) })} /> {a.name}</label>
+          ))}
+          {state.agents.size > 0 ? <p className="req-meta warn" data-testid="access-agent-note">This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.</p> : null}
+        </fieldset>
+      ) : null}
+      {nothing && state.agents.size === 0 ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}
       </>}
     </>
   );
