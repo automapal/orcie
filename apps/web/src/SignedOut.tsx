@@ -20,11 +20,14 @@ const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
 export type { Outcome as SigninOutcomeCode };
 export function takeSigninOutcome(): Outcome | undefined {
   const params = new URLSearchParams(window.location.search);
-  const code = params.get("signin");
-  if (code === null) return undefined;
-  params.delete("signin");
+  // D113 (backend-dev-2's ad11ca3f): a refused invite link lands on /?join=already_member or /?join=link_unknown.
+  const key = params.has("signin") ? "signin" : params.has("join") ? "join" : undefined;
+  if (!key) return undefined;
+  const code = params.get(key)!;
+  params.delete(key);
   const rest = params.toString();
   window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
+  if (key === "join") return code === "already_member" || code === "link_unknown" ? code : "link_unknown";
   return Object.prototype.hasOwnProperty.call(OUTCOME_TEXT, code) ? (code as Outcome) : "failed";
 }
 

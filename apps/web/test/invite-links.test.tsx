@@ -2,7 +2,7 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { InviteLinks, LINK_TEXT, linkState, roomsWord, usesLine } from "../src/InviteLinks";
-import { JoinPage, joinTokenOf } from "../src/SignedOut";
+import { JoinPage, joinTokenOf, SignedOut, takeSigninOutcome } from "../src/SignedOut";
 import { Api as ApiClient, ApiError, isJoinUrl, parseInviteLinks, type Api, type InviteLinkRow } from "../src/api";
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUv";
@@ -174,5 +174,22 @@ describe("the join page (D113)", () => {
   it("back from Google with already_member: says so above the button", async () => {
     render(<JoinPage api={{ joinInfo: vi.fn().mockResolvedValue({}) }} token={TOKEN} outcome="already_member" />);
     expect((await screen.findByTestId("signin-outcome")).textContent).toContain("You already have access");
+  });
+});
+
+describe("back from Google after a refused link (backend's ?join= codes)", () => {
+  it("reads ?join=already_member and ?join=link_unknown, cleans the address, and an odd code reads as link_unknown", () => {
+    for (const [q, want] of [["already_member", "already_member"], ["link_unknown", "link_unknown"], ["weird", "link_unknown"]] as const) {
+      window.history.replaceState({}, "", `/?join=${q}&x=1`);
+      expect(takeSigninOutcome()).toBe(want);
+      expect(window.location.search).toBe("?x=1");
+    }
+    window.history.replaceState({}, "", "/");
+    expect(takeSigninOutcome()).toBeUndefined();
+  });
+  it("the signed-out page says it", async () => {
+    const api = { authMethods: vi.fn().mockResolvedValue({ google: true }) } as unknown as Api;
+    render(<SignedOut api={api} outcome="link_unknown" />);
+    expect(screen.getByTestId("signin-outcome").textContent).toContain("That invite link doesn't work any more");
   });
 });

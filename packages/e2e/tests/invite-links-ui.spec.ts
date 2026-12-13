@@ -56,3 +56,30 @@ for (const w of [390, 1280]) {
     await expect(page.getByTestId("join-google")).toHaveCount(0);
   });
 }
+
+// The real routes (backend-dev-2's D113 server): the page makes a link, the link opens the join page signed out, and Revoke
+// turns it into the one "doesn't work" answer.
+test("invite link from People to /join on the real routes", async ({ page, browser, baseURL }) => {
+  await signInAsOwner(page.request);
+  await page.goto("/people");
+  const sec = page.getByTestId("invite-links");
+  await sec.getByTestId("link-new").click();
+  await sec.getByTestId("link-create").click();
+  const link = await sec.getByTestId("link-url").inputValue();
+  expect(link).toMatch(/\/join\/[A-Za-z0-9_-]{16,128}$/);
+  const path = new URL(link).pathname;
+  await sec.getByTestId("link-done").click();
+  await expect(sec.getByTestId("link-row").first()).toHaveAttribute("data-state", "active");
+  expect(await page.evaluate((p) => document.documentElement.outerHTML.includes(p.split("/").pop()!), path)).toBe(false);
+  const stranger = await browser.newContext({ baseURL });
+  const join = await stranger.newPage();
+  await join.goto(path);
+  await expect(join.getByTestId("join-title")).toBeVisible();
+  await expect(join.getByTestId("join-google")).toHaveAttribute("href", `/api/auth/google/start?join=${path.split("/").pop()}`);
+  await sec.getByTestId("link-revoke").first().click();
+  await sec.getByTestId("link-revoke-confirm").click();
+  await expect(sec.getByTestId("link-row").first()).toHaveAttribute("data-state", "revoked");
+  await join.reload();
+  await expect(join.getByTestId("join-unknown")).toBeVisible();
+  await stranger.close();
+});
