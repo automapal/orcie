@@ -46,9 +46,9 @@ function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorC
   const label = actionLabel(c);
   return (
     <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
-      <span className="doctor-mark" aria-hidden="true">{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
+      <span className="doctor-mark" role="img" aria-label={c.level === "ok" ? "Passed" : c.level === "warn" ? "Warning" : "Failed"}>{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
       <span className="doctor-body">
-        <b>{c.name}</b><span className="sr-only">{c.level === "ok" ? ": passed" : c.level === "warn" ? ": warning" : ": failed"}</span>
+        <b>{c.name}</b>
         <small data-testid="doctor-detail">{withCode(c.detail)}</small>
         {c.level !== "ok" && c.fix ? <small className="doctor-fix" data-testid="doctor-fix">Fix: {withCode(c.fix)}</small> : null}
       </span>
