@@ -47,6 +47,9 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   // gpt-5.5 is refused for Codex on a ChatGPT login; the ChatGPT /codex/models list for the owner offers gpt-6-luna and
   // gpt-5.6-luna (not gpt-6-sol, the CLI default). The server narrows this list to what the signed-in account offers (D68).
   openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"] },
+  // D103: runs the Gemini CLI, signed in with the owner's Google account ("Login with Google"). Models the pinned CLI (0.73.0) knows;
+  // narrowed to what the account offers when that is known.
+  gemini: { name: "Gemini", models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"] },
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];
@@ -75,6 +78,10 @@ export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources
  *   "done": signed in; GET /api/providers then shows the provider with kind "chatgpt". "expired": the code ran out (after
  *   `expiresAt`). "denied": OpenAI refused it. 404 for a flow id that isn't this session's (another device's included).
  * DELETE /api/providers/:id/signin/:flow -> 204 cancels this session's flow; 404 otherwise.
+ * Gemini (D103) signs in with the owner's Google account by pasting a code, not by device code: POST /api/providers/gemini/signin
+ * -> 200 {url}: the owner opens it, signs in, and Google shows a code. PUT /api/providers/gemini/signin {code} -> 204 once signed in
+ * (GET /api/providers then shows kind "google"); 400 {code: "no_flow" | "bad_code" | "exchange_failed" | "no_project"} otherwise.
+ * One flow per session, ten minutes; DELETE /api/providers/gemini/signin cancels it. The tokens never leave the server.
  * DELETE /api/providers/:id/signin -> 204 cancels this session's own waiting flow without its id (after a reload or a closed
  *   tab, so the owner isn't locked out by 409 until the code expires); 404 if this session has none. Never another session's.
  * DELETE /api/providers/:id -> 204 signs out: the sign-in is deleted; agents keep their records, and their turns are refused
