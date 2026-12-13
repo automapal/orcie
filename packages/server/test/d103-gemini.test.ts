@@ -102,6 +102,33 @@ describe("D103 Gemini as a third provider", () => {
     expect(claude.turns.at(-1)!.prompt).not.toContain("<history>");
   });
 
+  it("D103 + D102 (c): in relaxed mode a Gemini agent gets its browser (sidecar, tools, note, a relaxed turn); turned off, the sidecar goes at once (mutation: gemini missing from RELAXED_BROWSER_PROVIDERS)", async () => {
+    const { gemini, runtime, call, ada, say, sw } = await boot({ browser: true, twofa: true });
+    const removed: string[] = [];
+    const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
+    r.removeBrowser = async (id) => { removed.push(id); };
+    r.startBrowser = async () => {}; // the sidecar "starts" and takes the (empty) hold, so the turn gets the browser tools
+    r.browserControl = async () => ({ held: false });
+    expect((await sw({ providerId: "gemini", model: "gemini-2.5-pro" })).status).toBe(202);
+    await srv!.idle();
+    await say("browse?"); await srv!.idle();
+    expect(gemini.turns.at(-1)!.browser).not.toBe(true);
+    expect(gemini.turns.at(-1)!.relaxed).not.toBe(true);
+    expect(runtime.specs.get(ada.id)?.browser).toBeUndefined();
+    expect((await call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    await say("browse now?"); await srv!.idle();
+    expect(gemini.turns.at(-1)).toMatchObject({ browser: true, relaxed: true });
+    expect(gemini.turns.at(-1)!.system).toContain("You have your own web browser");
+    expect(runtime.specs.get(ada.id)?.browser).toBeDefined(); // its container is made with the browser socket
+    removed.length = 0;
+    expect((await call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    expect(removed).toContain(ada.id);
+    await say("and now?"); await srv!.idle();
+    expect(gemini.turns.at(-1)!.browser).not.toBe(true);
+    expect(gemini.turns.at(-1)!.relaxed).not.toBe(true);
+    expect(await code(await call("POST", `/api/agents/${ada.id}/browser/restart`, {}))).toEqual([409, "browser_off"]);
+  });
+
   it("a Gemini agent gets no vault tools and no browser, whatever the owner granted (default deny by provider)", async () => {
     const { gemini, call, ada, say, sw, agentNow, runtime } = await boot({ browser: true });
     expect((await sw({ providerId: "gemini", model: "gemini-2.5-pro" })).status).toBe(202);

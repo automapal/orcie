@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 import { CODEX_EXEC_TOOL } from "./codex.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -17,7 +17,22 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0
  * not the vault tools (the server refuses them for this provider as well), no browser, no web. Default deny.
  */
 export const GEMINI_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
-export const geminiToolAllowed = (tool: string, _web = false, _browser = false) => GEMINI_ALLOWED_TOOLS.includes(tool);
+/**
+ * D102 relaxed mode, as for Codex (row D103: "D102 applies as it does to Codex"): the vault tools, and with web and browser on the
+ * browser tools (the same named list as Claude's, never a prefix) and request_browser_help. The server still decides every call.
+ */
+export const geminiToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => GEMINI_ALLOWED_TOOLS.includes(tool)
+  || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))));
+const cliName = (t: string) => t.replace(/^mcp__([A-Za-z0-9-]+)__/, "mcp_$1_");
+/** The tool names the CLI is told about for a turn (tools.core): ours, and in relaxed mode the vault and, with a browser, its tools. */
+export function geminiCoreTools(input: { relaxed?: boolean | undefined; web?: boolean | undefined; browser?: boolean | undefined }): string[] {
+  const out = [...GEMINI_ALLOWED_TOOLS];
+  if (input.relaxed === true) {
+    out.push(...VAULT_TOOL_NAMES);
+    if (input.web === true && input.browser === true) out.push(BROWSER_HELP_TOOL, ...BROWSER_TOOLS);
+  }
+  return [...new Set(out)].map(cliName);
+}
 /** The models the pinned CLI knows (the server narrows this to what the signed-in account offers). */
 export const GEMINI_MODELS: readonly string[] = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview", "gemini-3-flash-preview"];
 
@@ -56,9 +71,11 @@ export function geminiSettings(input: RunInput, opts: GeminiOpts = {}): Record<s
   return {
     // An allowlist: only our MCP tools (the platform's, and exec), so no shell, no file tools, no web, no memory, no sub-agents,
     // and the model is not even told about the vault or the browser (measured: with core set, the model is offered exactly these).
-    tools: { core: GEMINI_CORE_TOOLS },
+    tools: { core: geminiCoreTools(input) },
     hooks: opts.hookCommand ? geminiHooks(opts.hookCommand) : GEMINI_HOOKS, hooksConfig: { enabled: true }, security: { auth: { selectedType: GEMINI_AUTH_TYPE }, folderTrust: { enabled: false } },
-    mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true } },
+    mcpServers: { orcie: { command: NODE_BIN, args: [opts.mcpPath ?? MCP_SERVER_PATH], env, trust: true },
+      // D102 (c), as for Codex: the browser through the pipe to the sidecar's socket, only in relaxed mode with web and browser on.
+      ...(input.relaxed === true && input.web === true && input.browser === true ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH], trust: true } } : {}) },
     privacy: { usageStatisticsEnabled: false },
     telemetry: { enabled: false },
   };

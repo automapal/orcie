@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GEMINI_ALLOWED_TOOLS, GEMINI_CORE_TOOLS, GEMINI_MODELS, geminiArgs, geminiEnv, geminiSettings, geminiToolAllowed, parseGeminiLine, writeGeminiHome } from "../src/gemini.js";
-import { VAULT_TOOL_NAMES, type RunInput } from "../src/claude.js";
+import { BROWSER_TOOLS, VAULT_TOOL_NAMES, isBrowserTool, type RunInput } from "../src/claude.js";
 
 const access = { root: "http://127.0.0.1:7000/model", key: "turnkey" };
 const base: RunInput = { prompt: "secret prompt", model: "gemini-2.5-pro", modelAccess: access, tools: { url: "http://127.0.0.1:7000/tool", token: "tooltoken" } };
@@ -61,6 +61,24 @@ describe("tool rule (D103: no vault tools, no browser, no web, default deny)", (
     for (const v of VAULT_TOOL_NAMES) expect(geminiToolAllowed(v)).toBe(false);
     for (const t of ["Bash", "Write", "WebFetch", "mcp__orcie__browser_navigate", "run_shell_command"]) expect(geminiToolAllowed(t, true, true)).toBe(false);
     expect(GEMINI_ALLOWED_TOOLS.every((t) => t.startsWith("mcp__orcie__"))).toBe(true);
+  });
+});
+
+describe("relaxed mode (D102, as for Codex)", () => {
+  it("adds the vault tools, and with web and browser the browser tools and help, to the rule and to what the CLI is told; never off", () => {
+    expect(geminiToolAllowed("mcp__orcie__vault_get", false, false, true)).toBe(true);
+    expect(geminiToolAllowed("mcp__orcie__vault_get", true, true, false)).toBe(false);
+    for (const t of BROWSER_TOOLS) { expect(geminiToolAllowed(t, true, true, true)).toBe(true); expect(geminiToolAllowed(t, true, true, false)).toBe(false); expect(geminiToolAllowed(t, false, true, true)).toBe(false); }
+    const off = geminiSettings(base) as any;
+    expect(off.mcpServers.browser).toBeUndefined();
+    expect(off.tools.core.some((t: string) => /vault|browser/.test(t))).toBe(false);
+    const on = geminiSettings({ ...base, relaxed: true, web: true, browser: true }) as any;
+    expect(on.mcpServers.browser).toMatchObject({ command: process.execPath, args: ["/app/dist/browser-pipe.js"] });
+    expect(on.tools.core).toEqual(expect.arrayContaining(["mcp_orcie_vault_get", "mcp_orcie_request_browser_help", ...BROWSER_TOOLS.map((t) => t.replace(/^mcp__([A-Za-z0-9-]+)__/, "mcp_$1_"))]));
+    const noBrowser = geminiSettings({ ...base, relaxed: true }) as any;
+    expect(noBrowser.mcpServers.browser).toBeUndefined();
+    expect(noBrowser.tools.core).toContain("mcp_orcie_vault_get");
+    expect(noBrowser.tools.core.some((t: string) => t.startsWith("mcp_browser_"))).toBe(false);
   });
 });
 
