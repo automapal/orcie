@@ -103,7 +103,7 @@ describe("GET /api/doctor", () => {
     expect(body.checks.find((c) => c.id === "disk")?.detail).toMatch(/GB free for the data folder$/);
   });
 
-  it("an agent whose container didn't start gets the restart button with its id; a restart that works clears it", async () => {
+  it("an agent whose container didn't start gets the restart button with its id; a restart that works clears it on the very next run", async () => {
     const s = await login({ as: "owner" });
     const h = await fetch(`${srv.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: JSON.stringify({ name: "Pia", providerId: "fake", profile: { role: "Writer" } }) });
     const id = (await h.json() as { id: string }).id;
@@ -113,8 +113,7 @@ describe("GET /api/doctor", () => {
     expect(agents).toMatchObject({ level: "fail", action: "restart-agents", agentIds: [id] });
     failFor = undefined;
     expect((await fetch(`${srv.url}/api/agents/${id}/restart`, { method: "POST", headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, body: "{}" })).status).toBe(200);
-    expect((await (await doctor(s.cookie)).json() as DoctorBody).checks.find((c) => c.id === "agents")?.level).toBe("fail"); // the 10 s cache
-    await advance(10_001);
+    // QA on 88524de9: "Run again" right after the fix shows it; only the disk and log reads are cached.
     agents = (await (await doctor(s.cookie)).json() as DoctorBody).checks.find((c) => c.id === "agents");
     expect(agents?.level).toBe("ok");
   });

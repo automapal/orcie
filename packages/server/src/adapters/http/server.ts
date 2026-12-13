@@ -947,19 +947,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publishAgent(a.id);
     return send(res, 202, { agent: agentView(a) });
   };
-  // GET /api/doctor (domain/doctor.ts): asked only when the owner opens the panel, kept DOCTOR_CACHE_MS so refreshes don't keep
-  // asking the disk. Names and counts only: no path, host name, address or port.
-  let doctorCache: { at: number; body: DoctorBody } | undefined;
+  // GET /api/doctor (domain/doctor.ts): asked only when the owner opens the panel. Names and counts only: no path, host name,
+  // address or port. Only the disk and log reads are kept DOCTOR_CACHE_MS; everything a sign-in, a sign-out or a Restart changes
+  // (providers, the agents, their last start) is read on every request, so "Run again" right after a fix shows it (QA on 88524de9).
+  let diskCache: { at: number; diskFreeBytes: number | undefined; logBytes: number | undefined } | undefined;
   const doctorFacts = async (): Promise<DoctorFacts> => {
     const agents = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
     const nameOf = (pid: string) => PROVIDERS[pid]?.name ?? pid;
     const inUse = [...new Set(agents.map((a) => a.providerId))];
     const signedIn = [...new Set([...credentials.list("provider"), ...inUse.filter((p) => !signedOut.has(p))])].filter((p) => p !== "fake").map(nameOf);
     const failed = new Set(starts?.failed() ?? []);
-    let diskFreeBytes: number | undefined;
-    try { const st = await statfs(opts.dataDir); diskFreeBytes = Number(st.bavail) * Number(st.bsize); } catch { /* can't tell: no row */ }
-    let logBytes: number | undefined;
-    try { logBytes = (await stat(join(opts.dataDir, "server.log"))).size; } catch { /* no log yet */ }
+    const now = clock.now().getTime();
+    if (!diskCache || now - diskCache.at >= DOCTOR_CACHE_MS) {
+      let diskFreeBytes: number | undefined;
+      try { const st = await statfs(opts.dataDir); diskFreeBytes = Number(st.bavail) * Number(st.bsize); } catch { /* can't tell: no row */ }
+      let logBytes: number | undefined;
+      try { logBytes = (await stat(join(opts.dataDir, "server.log"))).size; } catch { /* no log yet */ }
+      diskCache = { at: now, diskFreeBytes, logBytes };
+    }
+    const { diskFreeBytes, logBytes } = diskCache;
     return {
       containers: !!opts.containers,
       signedIn,
@@ -3180,11 +3186,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { agentIds: external.deny(a.id) });
         }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
-        case "GET /api/doctor": {
-          const now = clock.now().getTime();
-          if (!doctorCache || now - doctorCache.at >= DOCTOR_CACHE_MS) doctorCache = { at: now, body: { checks: doctorChecks(await doctorFacts()) } };
-          return send(res, 200, doctorCache.body);
-        }
+        case "GET /api/doctor": return send(res, 200, { checks: doctorChecks(await doctorFacts()) } satisfies DoctorBody);
         case "GET /api/models": {
           // Per account: the built-in list narrowed to what the signed-in account offers (OpenAI's ChatGPT list), when known.
           const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => {
