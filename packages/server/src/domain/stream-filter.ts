@@ -20,7 +20,7 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
  * A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5), and an owner-only
  * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers), and a notice's agent id is dropped.
  */
-export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
+export function messageForViewer<M extends { readonly senderName?: string; readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
   const nm = viewer.named && typeof (m as any).senderRole === "string" ? viewer.named(m as any) : undefined;
   if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
   if (viewer.role === "owner") return m;
