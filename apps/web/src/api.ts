@@ -268,6 +268,16 @@ export function relaxedOf(v: unknown): RelaxedView {
   return typeof o.since === "string" && !Number.isNaN(Date.parse(o.since)) ? { relaxed: true, since: o.since } : { relaxed: true };
 }
 
+/** D108: a conversation's own relaxed setting as the page may trust it; undefined when not sent (members, an older server). */
+export type RelaxedMode = "default" | "on" | "off";
+export interface RelaxedChat { readonly mode: RelaxedMode; readonly effective: boolean; readonly inactive?: true }
+export function relaxedChatOf(v: unknown): RelaxedChat | undefined {
+  const o = (v as { relaxed?: unknown } | null | undefined)?.relaxed as { mode?: unknown; effective?: unknown; inactive?: unknown } | null | undefined;
+  if (!o || typeof o !== "object" || (o.mode !== "default" && o.mode !== "on" && o.mode !== "off")) return undefined;
+  // Never shown relaxed when the server didn't say so plainly.
+  return { mode: o.mode, effective: o.effective === true, ...(o.inactive === true ? { inactive: true as const } : {}) };
+}
+
 export function normalizeAgent(a: AgentView): AgentView {
   const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -1199,6 +1209,11 @@ export class Api {
     return normalizeAgent(await this.call<AgentView>("PUT", `/api/agents/${Api.id(agentId)}/sudo`, confirm ? { on, confirm: true } : { on }));
   }
   /** D102: relaxed mode, per install, off by default. `undefined` when this server doesn't serve the route (404, 501). */
+  /** D108: first owner only. "on", or "default" while the whole-Orcie switch is on, needs a passed two-step (403 2fa_setup_required). */
+  async setConversationRelaxed(conversationId: string, mode: RelaxedMode): Promise<ConversationView> {
+    if (mode !== "default" && mode !== "on" && mode !== "off") throw new Error("invalid mode");
+    return normalizeConversation(await this.call<ConversationView>("PUT", `/api/conversations/${Api.id(conversationId)}/relaxed`, { mode }));
+  }
   async safety(): Promise<RelaxedView | undefined> {
     try { return relaxedOf(await this.call<unknown>("GET", "/api/safety/relaxed")); }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }

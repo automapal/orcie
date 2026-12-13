@@ -2,7 +2,7 @@ import { reloadInto, type SwitcherProps } from "./sessions";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Api, ApiError, SignedOutError, type AppVersion, type ProviderSwitchView } from "./api";
+import { Api, ApiError, SignedOutError, relaxedChatOf, type AppVersion, type ProviderSwitchView } from "./api";
 import type { SessionBody } from "./contract";
 import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
@@ -23,6 +23,7 @@ import { VmHomeBanner } from "./VmSection";
 import { DoctorHomeBanner } from "./Doctor";
 import { useFirstChatStage } from "./firstChat";
 import { grantableAgents } from "./GrantsPicker";
+import { RelaxedChatBar } from "./RelaxedChat";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -1146,6 +1147,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
+            {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={api.firstOwner === true}
+              onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? `A member's chat with ${selected.title}${memberNameOf(selected) ? ` (${memberNameOf(selected)})` : ""}. Every owner can read it.`
               : "The owner of this Orcie can read this chat."}</p> : null}
