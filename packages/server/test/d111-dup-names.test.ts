@@ -52,6 +52,16 @@ describe("D111 guestWake (host side)", () => {
     expect(guestWake("@HR do it", [ghr, gx], ["Bob"], "Globex")).toEqual(["g-hr", "g-x"]);
     expect(guestWake("hello all", [ghr, gx], ["HR"], "Globex")).toEqual(["g-hr", "g-x"]);
   });
+  it("an agent's post wakes only the guest agents it names", () => {
+    const gal = { id: "g-al", name: "Alvin" };
+    expect(guestWake("echo: done", [gal, gx], ["Alvin"], "Bravo", "agent")).toEqual([]);
+    expect(guestWake("@Alvin done", [gal, gx], ["Alvin"], "Bravo", "agent")).toEqual([]);
+    expect(guestWake("@Alvin@Bravo done", [gal, gx], ["Alvin"], "Bravo", "agent")).toEqual(["g-al"]);
+    expect(guestWake("@Xavier done", [gal, gx], ["Alvin"], "Bravo", "agent")).toEqual(["g-x"]);
+    expect(guestWake("@here done", [gal, gx], ["Alvin"], "Bravo", "agent")).toEqual(["g-al", "g-x"]);
+    // a person's post still wakes every guest agent but the clashing plain one
+    expect(guestWake("echo: done", [gal, gx], ["Alvin"], "Bravo")).toEqual(["g-al", "g-x"]);
+  });
   it("the notice line", () => {
     expect(clashNotice("HR", "Globex")).toBe("Two agents are named HR. @HR means yours; use @HR@Globex for theirs.");
   });
