@@ -200,6 +200,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-body hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .post-plain { white-space: pre-wrap; }
 .post-notice { margin: 2px 0; color: var(--muted); font-style: italic; }
+.notice-action { min-height: 32px; padding: 0; font-size: 13px; }
+@media (max-width: 640px) { .notice-action { min-height: 44px; } }
 .from-system { grid-template-columns: 44px 1fr; }
 .post-tainted { font-size: 11px; color: #b7791f; }
 .post-files { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1488,3 +1490,14 @@ select:disabled { opacity: .55; cursor: default; }
 .doctor-passed summary::-webkit-details-marker { display: none; }
 .doctor-passed summary::before { content: "▸"; display: inline-block; transition: transform .15s; }
 .doctor-passed[open] summary::before { transform: rotate(90deg); }
+
+/* D113: invite links. */
+.link-made { border: 1px solid var(--accent); border-radius: 8px; padding: 12px 14px; margin: 8px 0 12px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.link-made .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.link-made input[type="text"] { flex: 1 1 240px; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; min-height: 44px; }
+.link-made button, .invite-links .req-options button, .invite-links [data-testid="link-new"] { min-height: 44px; }
+.link-count { width: 4.5em; min-height: 36px; }
+.link-days select { min-height: 44px; }
+.link-auto { display: block; margin-top: 6px; }
+.join-page .google-signin { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; }
+.join-name { overflow-wrap: anywhere; }

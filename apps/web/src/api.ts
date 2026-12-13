@@ -199,6 +199,41 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
   return out;
 }
 
+/** D113: an invite link as the owner's list shows it (no token). */
+export interface InviteLinkRow {
+  readonly id: string; readonly uses: number; readonly used: number; readonly expiresAt: string; readonly letInWithoutAsking: boolean;
+  readonly revoked?: boolean | undefined; readonly role?: "member" | "viewer" | undefined; readonly rooms: readonly string[];
+  /** D113 (lead's 402f09b5): the server's word for the link; ended links stay listed 30 days. */
+  readonly state?: InviteLinkState | undefined;
+}
+export type InviteLinkState = "active" | "used_up" | "expired" | "revoked";
+export interface InviteLinkCreate { readonly uses: number; readonly days: number; readonly letInWithoutAsking?: boolean; readonly role?: "member" | "viewer"; readonly canSend?: boolean; readonly rooms?: readonly string[] }
+export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
+/** The token in a join link: one path segment of URL-safe characters. */
+export function isJoinToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
+/** A link the owner may copy: http(s), path exactly /join/<token>, nothing after it. */
+export function isJoinUrl(u: string): boolean {
+  try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") && !x.search && !x.hash && !x.username && !x.password && /^\/join\/[A-Za-z0-9_-]{16,128}$/.test(x.pathname); }
+  catch { return false; }
+}
+export function parseInviteLinks(raw: unknown): InviteLinkRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: InviteLinkRow[] = [];
+  for (const r of raw as Record<string, unknown>[]) {
+    if (!r || typeof r !== "object" || typeof r["id"] !== "string" || !isValidId(r["id"])) continue;
+    const uses = r["uses"]; const used = r["used"]; const exp = r["expiresAt"];
+    if (typeof uses !== "number" || !Number.isInteger(uses) || uses < 1 || uses > 25) continue;
+    if (typeof used !== "number" || !Number.isInteger(used) || used < 0 || used > uses) continue;
+    if (typeof exp !== "string" || Number.isNaN(Date.parse(exp))) continue;
+    const role = r["role"] === "member" || r["role"] === "viewer" ? r["role"] : undefined;
+    const rooms = Array.isArray(r["rooms"]) ? (r["rooms"] as unknown[]).filter((x): x is string => typeof x === "string" && isValidId(x)) : [];
+    const st = r["state"];
+    const state = st === "active" || st === "used_up" || st === "expired" || st === "revoked" ? st : undefined;
+    out.push({ id: r["id"], uses, used, expiresAt: exp, letInWithoutAsking: r["letInWithoutAsking"] === true, revoked: r["revoked"] === true ? true : undefined, role, rooms, state });
+  }
+  return out;
+}
+
 /** Fill what an older server may leave out, and keep only well-formed ids in workingIn. */
 /** D100: a move to another provider while it runs (backend-dev's contract: 202, then agent events until it lands). */
 export interface ProviderSwitchView { readonly providerId: string; readonly model: string; readonly startedAt: string; readonly stage: "waiting" | "restarting" }
@@ -628,6 +663,29 @@ export class Api {
   }
   async deleteInvite(id: string): Promise<void> {
     await this.call<unknown>("DELETE", `/api/invites/${Api.id(id)}`);
+  }
+  /** D113: invite links (owner, two-step). Rows with a bad id, count or time are dropped; a list answer never holds a token. */
+  async inviteLinks(): Promise<readonly InviteLinkRow[] | undefined> {
+    try { const r = await this.call<{ links?: unknown }>("GET", "/api/invite-links"); return parseInviteLinks(r?.links); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** D113: make a link. Only this answer ever holds the token (in `url`); it isn't kept anywhere on this side. */
+  async createInviteLink(body: InviteLinkCreate): Promise<InviteLinkCreated> {
+    const r = await this.call<Record<string, unknown>>("POST", "/api/invite-links", body);
+    const row = parseInviteLinks([r])[0];
+    const url = typeof r?.["url"] === "string" ? r["url"] : "";
+    if (!row || !isJoinUrl(url)) throw new ApiError(500, "bad_answer");
+    return { ...row, url };
+  }
+  async revokeInviteLink(id: string): Promise<void> { await this.call<unknown>("DELETE", `/api/invite-links/${Api.id(id)}`); }
+  /** D113, no sign-in: what the join page may say about this Orcie. `undefined` for an unknown, used-up, expired or revoked link (404 link_unknown). */
+  async joinInfo(token: string): Promise<{ orcieName?: string } | undefined> {
+    if (!isJoinToken(token)) return undefined;
+    try {
+      const r = await this.call<{ orcieName?: unknown }>("GET", `/api/join/${token}`);
+      const name = typeof r?.orcieName === "string" ? r.orcieName.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").trim().slice(0, 60) : "";
+      return name ? { orcieName: name } : {};
+    } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }
   /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
   async accessRequests(): Promise<AccessRequestsBody> {

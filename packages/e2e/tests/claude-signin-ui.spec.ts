@@ -37,7 +37,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     await page.goto(`${srv.base()}/`);
     await expect(page.getByTestId("claude-banner")).toContainText("Claude isn't signed in, so your agents can't answer.");
     await expect(page.getByTestId("claude-banner-phone")).toBeHidden();
-    await expect(page.locator('[data-testid="gs-step"][data-step="claude"]')).toHaveAttribute("data-done", "false");
+    await expect(page.locator('[data-testid="gs-step"][data-step="provider"]')).toHaveAttribute("data-done", "false");
     await page.screenshot({ path: test.info().outputPath("claude-banner-1280.png"), fullPage: true });
 
     await page.getByTestId("claude-banner-signin").click();
@@ -65,7 +65,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     expect(await leaks(page, lines)).toEqual(none);
 
     await page.getByTestId("open-home").click(); // in-app navigation: no reload
-    await expect(page.locator('[data-testid="gs-step"][data-step="claude"]')).toHaveAttribute("data-done", "true");
+    await expect(page.locator('[data-testid="gs-step"][data-step="provider"]')).toHaveAttribute("data-done", "true");
     await expect(page.getByTestId("claude-banner")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath("claude-signed-in-1280.png"), fullPage: true });
   });

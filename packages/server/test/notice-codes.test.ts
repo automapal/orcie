@@ -66,4 +66,14 @@ describe("commander 3b: failed-turn notices carry a code and the agent", () => {
     expect(JSON.stringify(seen)).not.toContain(w.ada.id);
     expect(seen.some((m) => "noticeAgentId" in m)).toBe(false);
   });
+
+  it("the e2e script route takes the two new failures (frontend's walk scripts them)", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-notice-"));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true }); // the server's own fake provider, as in the e2e
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    for (const fail of ["container_down", "provider_limit"]) {
+      const r = await fetch(`${srv!.url}/api/test/script`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ replies: [{ fail }] }) });
+      expect([fail, r.status]).toEqual([fail, 200]);
+    }
+  });
 });

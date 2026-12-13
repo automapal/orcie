@@ -32,6 +32,11 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/auth/google/start", access: "public" },
   { method: "GET", pattern: "/api/auth/google/callback", access: "public" },
   { method: "GET", pattern: "/api/auth/cloud/callback", access: "public" },
+  /** D113: invite links (owner, two-step like /api/invites). The join answer is public: it says only whether a link works and the Orcie's name. */
+  { method: "GET", pattern: "/api/invite-links", access: "owner" },
+  { method: "POST", pattern: "/api/invite-links", access: "owner" },
+  { method: "DELETE", pattern: "/api/invite-links/:id", access: "owner" },
+  { method: "GET", pattern: "/api/join/:token", access: "public" },
   /** D75/D79: Orcie's own Colima VM (system-vm.ts). Owner; PUT needs two-step sign-in. Never on the public address (PUBLIC_DENY). */
   { method: "GET", pattern: "/api/system/vm", access: "owner" },
   { method: "PUT", pattern: "/api/system/vm", access: "owner" },

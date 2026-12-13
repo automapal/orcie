@@ -4,7 +4,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { AppProps } from "./App";
 import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
-import { SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
+import { JoinPage, joinTokenOf, SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
 
 // Bundle ruling (2026-12-06): the sign-in screens are the small first download; the app itself loads only once there is a
 // session, so a signed-out phone on the public address does not fetch it at all.
@@ -88,6 +88,8 @@ export function Root(props: AppProps) {
         setScreen(s.secondFactorEnrolled ? { kind: "verify" } : { kind: "enroll", required: true });
         return;
       }
+      // D113: already signed in on a /join address: the link isn't needed (the server answers already_member to a use); go home.
+      if (joinTokenOf()) window.history.replaceState({}, "", "/");
       setScreen({ kind: "app", enrolled: s.secondFactorEnrolled === true });
       // GET /api/2fa answering at all means this server has two-factor; only then is set-up offered.
       api.twoFactorStatus().then((t) => setScreen((cur) => (cur.kind === "app"
@@ -107,7 +109,7 @@ export function Root(props: AppProps) {
 
   switch (screen.kind) {
     case "loading": return loading;
-    case "signedOut": return <SignedOut api={api} outcome={outcome} />;
+    case "signedOut": { const join = joinTokenOf(); return join ? <JoinPage api={api} token={join} outcome={outcome} /> : <SignedOut api={api} outcome={outcome} />; }
     case "busy": return <TooBusy kind="limit" onRetry={() => void check()} />;
     case "waiting": return <WaitingScreen state={screen.state} onRecheck={() => void check()} onSignOut={() => { void api.logout().catch(() => null).then((next) => { if (next) { reloadInto(); return; } setGeneration((g) => g + 1); setScreen({ kind: "signedOut" }); }); }} />;
     case "verify": return <VerifyScreen api={api} onPassed={restart} onSignedOut={toSignedOut} />;

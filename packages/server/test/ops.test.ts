@@ -332,6 +332,24 @@ describe("setup and Gemini (D103)", () => {
     expect(bad.logs.at(-1)).toMatch(/Sign-in failed: Google did not accept the code/);
     expect(bad.deps.credentials.get("provider", "gemini")).toBeUndefined();
   });
+  it("D112: `provider signin openrouter` asks for the key through the dependency (never argv) and reports it; a refused key says so; `remove` signs out after a yes", async () => {
+    const w = world({ signInOpenRouter: async () => { w.deps.credentials.put("provider", "openrouter", "k"); } });
+    expect(await providerCommand(w.deps, ["signin", "openrouter"])).toBe(0);
+    expect(w.logs.at(-1)).toMatch(/OpenRouter is signed in/);
+    w.deps = { ...w.deps, confirm: async () => true };
+    expect(await providerCommand(w.deps, ["remove", "openrouter"])).toBe(0);
+    expect(w.deps.credentials.get("provider", "openrouter")).toBeUndefined();
+    const bad = world({ signInOpenRouter: async () => { throw new Error("that is not an OpenRouter key; nothing was saved"); } });
+    expect(await providerCommand(bad.deps, ["signin", "openrouter"])).toBe(1);
+    expect(bad.logs.at(-1)).toMatch(/Sign-in failed: that is not an OpenRouter key/);
+    expect(bad.deps.credentials.get("provider", "openrouter")).toBeUndefined();
+    expect(await providerCommand(world().deps, ["signin", "openrouter"])).toBe(1);
+    const keep = world({ signInOpenRouter: async () => undefined }); keep.deps.credentials.put("provider", "openrouter", "k");
+    keep.deps = { ...keep.deps, confirm: async () => false };
+    expect(await providerCommand(keep.deps, ["remove", "openrouter"])).toBe(0);
+    expect(keep.logs.at(-1)).toBe("Nothing changed.");
+    expect(keep.deps.credentials.get("provider", "openrouter")).toBe("k"); // declined: still signed in
+  });
 });
 
 describe("setup and OpenAI (P1)", () => {

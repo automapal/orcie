@@ -70,6 +70,8 @@ export interface Deps {
   readonly signInOpenAI?: (browser?: boolean) => Promise<void>;
   /** D103: the Google sign-in for Gemini: shows the link, asks for the code Google displays, stores the account's tokens. */
   readonly signInGemini?: () => Promise<void>;
+  /** D112: asks for the OpenRouter key (never from the command line) and stores it. */
+  readonly signInOpenRouter?: () => Promise<void>;
   /** D79: this machine, for starting Orcie's engine (Docker). Absent (tests): nothing is found on disk, and `docker` is run by name. */
   readonly engineEnv?: EngineEnv;
   /** Milliseconds, for the times setup prints. */
@@ -769,7 +771,18 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
       d.credentials.remove("provider", "gemini"); d.log("Removed."); return 0;
     }
   }
-  if (name !== "claude" && name !== "openai" && name !== "gemini") { d.log("Known providers: claude, openai, gemini."); return 1; }
+  if (name === "openrouter") {
+    if (sub === "signin") {
+      if (!d.signInOpenRouter) { d.log("OpenRouter sign-in is not available here."); return 1; }
+      try { await d.signInOpenRouter(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
+      d.log("OpenRouter is signed in. Agents can use it now (they run Claude Code in the Claude image)."); return 0;
+    }
+    if (sub === "remove") {
+      if (!(await d.confirm("Remove the OpenRouter key? Agents on OpenRouter will stop answering until you add one again.", false))) { d.log("Nothing changed."); return 0; }
+      d.credentials.remove("provider", "openrouter"); d.log("Removed."); return 0;
+    }
+  }
+  if (name !== "claude" && name !== "openai" && name !== "gemini") { d.log("Known providers: claude, openai, gemini, openrouter."); return 1; }
   if (sub === "signin") {
     try { await d.signInClaude(args.includes("--paste")); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
     d.log("Claude is signed in."); return 0;
@@ -778,7 +791,7 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider remove claude|openai|gemini");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider signin openrouter | provider remove claude|openai|gemini|openrouter");
   return 1;
 }
 

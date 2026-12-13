@@ -1,3 +1,4 @@
+import type { NoticeAction } from "./noticeActions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageItem } from "./MessageItem";
 import { buildTimeline } from "./timeline";
@@ -29,6 +30,9 @@ export interface MessagePaneProps {
   onDiscard?: ((clientId: string) => void) | undefined;
   /** Owner only (L3): tool calls by the seq of the reply they led to. */
   callsByReply?: ReadonlyMap<number, readonly ActivityEntry[]> | undefined;
+  /** Owner only: what a failed turn's notice offers (see noticeActions.ts), and agent names for its label. */
+  onNoticeAction?: ((a: NoticeAction) => void) | undefined;
+  agentName?: ((agentId: string) => string | undefined) | undefined;
 }
 
 /** The conversation's message list (spec 08 section 1.1): runs, day headings, the New line, and scroll behaviour. */
@@ -113,7 +117,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label="New messages"><span>New</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} ownOrg={props.ownOrg?.(e.message)} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onNoticeAction={props.onNoticeAction} agentName={props.agentName} ownOrg={props.ownOrg?.(e.message)} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>

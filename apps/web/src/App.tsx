@@ -21,6 +21,7 @@ import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { VmHomeBanner } from "./VmSection";
 import { DoctorHomeBanner } from "./Doctor";
+import { useFirstChatStage } from "./firstChat";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -836,6 +837,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (outbox.current.isFrozen()) goSignedOut();
   }
 
+  // The test-only "fake" provider (dev and e2e servers) is no AI provider the owner signed in to: leave it out of the provider
+  // step and the Claude banner, so a fake-mode server reads like a fresh install (release CI on d65e3ab5).
+  const realProviders = providerList.filter((p) => p.id !== "fake");
+  // Item 5: the owner's first chat with an agent (not HR), for Get started's first message and answer steps: the worker DM that
+  // has gone furthest, else the first hired worker's.
+  const workerDms = allAgents.filter((a) => agentRole(a) !== "hr" && a.dmId)
+    .map((a) => ({ agent: a, dm: conversations.find((c) => c.id === a.dmId) })).filter((x) => x.dm !== undefined);
+  const firstChat = [...workerDms].sort((x, y) => (y.dm!.lastSeq - x.dm!.lastSeq))[0];
+  const firstChatStage = useFirstChatStage(api, isOwner && firstChat ? { id: firstChat.dm!.id, lastSeq: firstChat.dm!.lastSeq } : undefined);
+
   if (signedOut) {
     return (
       <SignedOut api={api} outcome={signinOutcome} />
@@ -902,6 +913,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const getStarted = {
     twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
     claudeSignedIn,
+    providerSignedIn: realProviders.length > 0 ? realProviders.some((p) => p.signedIn) : undefined,
+    firstChat: firstChat && firstChatStage ? { agentName: firstChat.agent.name, stage: firstChatStage } : undefined,
     workers: allAgents.filter((a) => agentRole(a) !== "hr").length,
     hasHr: allAgents.some((a) => agentRole(a) === "hr"),
     roomsWithAgents: roomsWithAgents.length,
@@ -998,10 +1011,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   function signInClaude() { setClaudeOpen(true); openPage("settings"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
-  const showClaudeBanner = isOwner && claudeSignedIn === false && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
+  const otherProviderIn = realProviders.some((p) => p.id !== "claude" && p.signedIn);
+  const agentsOnClaude = allAgents.some((a) => a.kind !== "external" && (a.providerId ?? "claude") === "claude");
+  const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>Claude isn't signed in, so your agents can't answer.</span>
+      <span>{otherProviderIn ? "Claude isn't signed in, so your agents on Claude can't answer." : "Claude isn't signed in, so your agents can't answer."}</span>
       <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
     </p>
   );
@@ -1049,7 +1065,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
           </section>
         ) : null}
-        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
@@ -1118,6 +1134,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
+              onNoticeAction={isOwner ? (a) => {
+                if (a.kind === "settings") { openPage("settings"); return; }
+                if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name ?? "The agent"; void restartAgent(a.agentId).then(() => setFlash(`${n} is restarting. Send the message again when it's back.`), () => setFlash(`${n} couldn't be restarted. Is Docker running?`)); return; }
+                const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? `${ag.name} has no DM here.` : "That agent isn't on this Orcie any more.");
+              } : undefined}
+              agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? "Nothing has been posted in this shared room yet." : !isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />

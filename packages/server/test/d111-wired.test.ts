@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const clock = { now: () => new Date(Date.parse("2026-12-04T12:00:00Z")) };
 const j = (r: Response) => r.json() as Promise<any>;
-async function instance(name: string) {
+async function instance(name?: string, cloudName?: string) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d111-")); dirs.push(dir);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  if (cloudName) { const c = openSqliteCloud(dir); c.setNameState({ ...c.nameState(), active: cloudName }); c.close(); }
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, ...(name !== undefined ? { instanceName: name } : {}), peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
   servers.push(srv);
   const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -79,5 +81,51 @@ describe("D111 duplicate names in a shared room", () => {
     expect(await ourReplies()).toBe(before);
     send("p2", `@${ours.name}@Alpha from beta`);
     await until(async () => (await ourReplies()) === before + 1);
+  });
+  it("no instance name (a cloud name only): no selfOrg, the label a peer holds (\"Orcie (peer)\") still names ours; selfOrg on a mirror; the hint on a local add", async () => {
+    const a = await instance(undefined, "acmecloud"), b = await instance("Beta");
+    const { aToB, bToA } = await pair(a, b);
+    const ours = a.srv.store.agents()[0]!;
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Plan", agentIds: [ours.id] }))).id as string;
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    // The guest's mirror: it shows our label as the guest stores it, and its own selfOrg.
+    const mirrorOf = async () => ((await b.get("/api/conversations")).conversations as any[]).find((c) => c.mirror);
+    await until(async () => !!(await mirrorOf()));
+    expect((await mirrorOf()).mirror.hostOrg).toBe("Orcie (peer)");
+    expect((await mirrorOf()).selfOrg).toBe("Beta");
+    // Our shared room's view: no instance name, so no selfOrg (never the bare fallback).
+    const view = await a.get(`/api/conversations/${rid}`);
+    expect(view.sharedWith).toHaveLength(1);
+    expect("selfOrg" in view).toBe(false);
+    // A same-named guest agent makes our Kim qualified-only for the guest's posts; the label the guest holds for us reaches it.
+    // (Kim is not the room's front agent, so a post that asks nobody would not wake it either. The fake agents echo each other's
+    // @mentions, so counts only grow.)
+    const kim = (await j(await a.call("POST", "/api/agents", { name: "Kim", providerId: "fake" }))).id as string;
+    expect((await a.call("POST", `/api/rooms/${rid}/members`, { agentId: kim })).status).toBe(200);
+    const link = b.srv.roomsForTest!.link();
+    link.sendAgents(bToA, rid, { add: [{ agentId: "twin", displayName: "Kim" }] });
+    const msgs = async () => ((await a.get(`/api/conversations/${rid}/messages`)).messages ?? []) as any[];
+    await until(async () => (await msgs()).some((m) => /^Two agents are named Kim/.test(m.text)));
+    const kimReplies = async () => (await msgs()).filter((m) => m.senderId === kim).length;
+    const settle = async () => { await a.srv.idle(); await new Promise((x) => setTimeout(x, 200)); await a.srv.idle(); };
+    await settle();
+    const before = await kimReplies();
+    b.srv.peers.sendFrame(bToA, "room.post", { roomId: rid, postId: "q0", text: "@Kim yours" });
+    await until(async () => (await msgs()).some((m) => m.text === "@Kim yours"));
+    await settle();
+    expect(await kimReplies()).toBe(before);
+    b.srv.peers.sendFrame(bToA, "room.post", { roomId: rid, postId: "q1", text: "@Kim@Orcie (peer) over to you" });
+    await until(async () => (await kimReplies()) > before);
+    await settle();
+    const mid = await kimReplies();
+    b.srv.peers.sendFrame(bToA, "room.post", { roomId: rid, postId: "q2", text: "@Kim@Orcie and you" });
+    await until(async () => (await kimReplies()) > mid);
+    // A guest agent "Zed" is in the room; adding our own Zed posts the hint naming the guest's Orcie.
+    link.sendAgents(bToA, rid, { add: [{ agentId: "zed", displayName: "Zed" }] });
+    await until(async () => (await msgs()).some((m) => m.text === "Zed (Beta) joined the room."));
+    const zed = (await j(await a.call("POST", "/api/agents", { name: "Zed", providerId: "fake" }))).id as string;
+    expect((await a.call("POST", `/api/rooms/${rid}/members`, { agentId: zed })).status).toBe(200);
+    await until(async () => (await msgs()).some((m) => m.text === "Two agents are named Zed. @Zed means yours; use @Zed@Beta for theirs."));
+    expect((await msgs()).filter((m) => /named Zed/.test(m.text)).map((m) => [m.senderRole, m.tainted])).toEqual([["system", true]]);
   });
 });
