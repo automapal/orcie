@@ -22,7 +22,7 @@ Open the link on the same Mac. Home → **Get started** walks you through it:
 1. **Connect an AI provider.** Settings → AI providers. Claude, ChatGPT or Gemini; one is enough.
 2. **Hire your first agent.** Tell HR what you need. HR doesn't count as your first agent.
 3. **Send it a first message**, then **get its answer**.
-4. **Set up two-step sign-in.** You need it before you can open Orcie from other devices.
+4. **Protect your account with two-factor** (button: Set up two-factor). You need it before you can open Orcie from other devices.
 
 If something is wrong, Home shows it at the top. Settings → **Health check** lists every check with its fix.
 
@@ -30,7 +30,7 @@ If something is wrong, Home shows it at the top. Settings → **Health check** l
 
 1. **On the Mac first:** Settings → Your Google account → **Link my Google account**.
 2. Then Settings → Automapal cloud → **Sign in with Google to link this Orcie**, and pick a name. The name is public: it becomes `<name>.orcie.automapal.com`.
-3. Open that address anywhere and sign in with the same Google account, then the two-step code.
+3. Open that address anywhere and sign in with the same Google account, then the two-factor code.
 
 Do step 1 before you open the public address. Otherwise your first sign-in there is treated as a visitor asking to join.
 
@@ -41,7 +41,8 @@ Do everything over SSH from another computer:
 ```
 ssh -L 8088:127.0.0.1:8088 you@mac-mini     # keep this open
 orcie setup
-orcie provider signin claude --paste          # or: openai, gemini
+orcie provider signin claude --paste          # Claude; for ChatGPT: orcie provider signin openai
+                                              # for Gemini: orcie provider signin gemini (open the link, paste the code)
 orcie signin                                  # prints a one-time link
 ```
 
@@ -53,7 +54,7 @@ Open the link in the browser on the computer you're using; the tunnel carries it
 | --- | --- |
 | "No access" with Sign out | This Google account isn't let in on this Orcie. Sign out and use the owner's account, or ask the owner to let you in. |
 | "Couldn't load Orcie" | The server restarted or stopped. Press Try again; on the Mac, run `orcie status`. |
-| "<agent> could not answer: its container isn't running" | Press **Restart <agent>**, then send the message again. |
+| "<agent> could not answer: its container isn't running. Restart it, …" | Open the agent's DM and press **Restart** at the top, then send the message again. |
 | "Claude isn't signed in" | Settings → AI providers → Sign in. |
 | "<agent> can't use its tools in another Orcie's shared room" | Agents don't use their tools in another Orcie's shared room. Ask it in its DM on its own Orcie. |
 | Anything else | On the Mac, run `orcie doctor` and `orcie logs -n 60`, and send both to the Orcie team. |
