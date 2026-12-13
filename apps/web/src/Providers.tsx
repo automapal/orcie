@@ -305,7 +305,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
+                  {p.notSetUp ? "Not set up" : p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
                 </span>
                 {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
               </p>
@@ -318,9 +318,10 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
                   </div>
                 </div>
               ) : null}
+              {p.notSetUp ? <p className="hint" data-testid={`provider-setup-${p.id}`}>{nameOf(p)} agents aren't set up on this Orcie yet. On the Mac, run <code>orcie setup</code> to add them.</p> : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
-              {p.id === "gemini" && !p.signedIn ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
-              {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
+              {p.id === "gemini" && !p.signedIn && !p.notSetUp ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
+              {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn && !p.notSetUp ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
         </ul>
