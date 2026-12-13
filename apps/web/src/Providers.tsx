@@ -7,14 +7,15 @@
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo } from "./api";
-import { CLAUDE_TOKEN_HINT, isClaudeToken, normalizeClaudeToken } from "./contract";
+import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
 const CHATGPT_PROVIDERS = new Set(["openai"]);
 const POLL_MS = 3000;
-const nameOf = (p: ProviderInfo) => NAMES[p.id] ?? p.label;
+// The server's label can be the bare id ("gemini"); the shared provider list (the one Hire uses) has the display name.
+const nameOf = (p: ProviderInfo) => NAMES[p.id] ?? PROVIDERS[p.id]?.name ?? p.label;
 
 /** The contract's hint, without its Markdown backticks: the page shows plain text. */
 const TOKEN_HINT = CLAUDE_TOKEN_HINT.replace(/`/g, "");

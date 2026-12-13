@@ -65,3 +65,12 @@ describe("Gemini sign-in with Google (D103)", () => {
     await expect(api.geminiSignInStart()).rejects.toThrow();
   });
 });
+
+describe("Gemini's name (commander's nit on f84033cb)", () => {
+  it("Settings shows 'Gemini', not the server's bare id label", async () => {
+    const { ProvidersSection } = await import("../src/Providers");
+    const api = { providers: vi.fn(async () => [{ id: "gemini", label: "gemini", signedIn: false }]) } as unknown as Api;
+    render(<ProvidersSection api={api} onSignedOut={vi.fn()} />);
+    expect((await screen.findByTestId("provider-gemini")).querySelector("strong")?.textContent).toBe("Gemini");
+  });
+});

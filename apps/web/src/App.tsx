@@ -31,6 +31,7 @@ import { Icon } from "./Icons";
 import { ActivityFeed } from "./ActivityFeed";
 import { groupByReply } from "./ToolCalls";
 import type { ActivityEntry } from "./contract";
+import { PROVIDERS } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
@@ -1061,7 +1062,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
-              providerOff={isOwner && openAgent && openAgent.kind !== "external" ? providerList.find((p) => p.id === (openAgent.providerId ?? "claude") && !p.signedIn)?.label : undefined}
+              providerOff={isOwner && openAgent && openAgent.kind !== "external" ? (() => { const p = providerList.find((x) => x.id === (openAgent.providerId ?? "claude") && !x.signedIn); return p ? PROVIDERS[p.id]?.name ?? p.label : undefined; })() : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
               onStop={() => void stopWorking()} stopping={stopping} members={headerMembers}
