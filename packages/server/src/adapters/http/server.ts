@@ -843,6 +843,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: serverKey,
   });
+  // D109: a password member has an authenticator of their own, in rows keyed `<workspace>:pw:<id>` (not the `:member:` rows D83 dropped).
+  // One rule says who needs it: a password sign-in on any address but the Mac's own loopback. Option B (a password alone) changes only this.
+  const passwordNeedsSecondFactor = (req: IncomingMessage) => isPub(req);
+  const memberStores = new Map<string, { store: ReturnType<typeof openSqliteTwoFactor>; tf: ReturnType<typeof createTwoFactor> }>();
+  const memberTwofa = (personId: string, label: string) => {
+    let m = memberStores.get(personId);
+    if (!m) {
+      const store = openSqliteTwoFactor(opts.dataDir, `${workspaceId}:pw:${personId}`);
+      m = { store, tf: createTwoFactor({ store, clock, audit, alwaysRequired: true, key: serverKey, label }) };
+      memberStores.set(personId, m);
+    }
+    return m.tf;
+  };
+  /** The two-step state the 2FA routes act on: the owner's, or a password member's own; anyone else has none. */
+  const twoOf = (person: { id: string; role: string; email?: string | null }) =>
+    person.role === "owner" ? twofa : passwords.has(person.id) ? memberTwofa(person.id, person.email ?? person.id) : undefined;
   // D83 (owner decision): only the owner uses an authenticator. Members and invitees sign in with Google alone; no member has a secret,
   // an enrolment step or a code, and the /api/2fa routes are the owner's only.
   // D78 part (b): who may ask, how many wait, how long a request or a denial lasts.
@@ -1691,13 +1707,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // conversation list; every other route looks like it does not exist.
       // D109: a password member's session off the Mac's loopback is held until the second factor passes (slice 2 adds enrolment).
       if (session && pub && session.person.role !== "owner" && !session.passed && passwords.has(session.person.id)
-        && !(hit && (hit.policy.pattern === "/api/session" || hit.policy.pattern === "/api/session/logout" || hit.policy.access === "public"))) {
+        && !(hit && (hit.policy.pattern === "/api/session" || hit.policy.pattern === "/api/session/logout" || hit.policy.pattern.startsWith("/api/2fa") || hit.policy.access === "public"))) {
         req.resume(); return send(res, 403, { error: "second_factor_required", code: "second_factor_required" });
       }
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
         const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
-          && !hit.policy.pattern.startsWith("/api/2fa")));
+          && (!hit.policy.pattern.startsWith("/api/2fa") || passwords.has(session.person.id))));
         if (!open) {
           if (session.person.state === "pending") {
             req.resume();
@@ -1746,7 +1762,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (id !== undefined && !isValidId(id)) return notFound(res);
 
       // D83: the two-step handlers act on the owner's store only. Besides the member gate above, they refuse anyone else themselves.
-      if (hit.policy.pattern.startsWith("/api/2fa") && session && session.person.role !== "owner") { req.resume(); return notFound(res); }
+      const tf = session ? twoOf(session.person) : undefined;
+      if (hit.policy.pattern.startsWith("/api/2fa") && session && !tf) { req.resume(); return notFound(res); }
+      const memberTf = session !== undefined && session.person.role !== "owner";
 
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
@@ -1993,12 +2011,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // A queued joiner gets a pending session, as a Google joiner does (D109); it opens nothing until the owner lets them in.
           // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
           // the gate below keeps every password session from the member routes.
-          if (isPub(req) && admitted) return send(res, 201, { state: "approved", signedIn: false, reason: "second_factor_unavailable" });
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !isPub(req), person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req), person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true });
+          return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true, ...(passwordNeedsSecondFactor(req) ? { secondFactor: "enrol" } : {}) });
         }
         case "POST /api/auth/password": {
           const body = await readJson(req);
@@ -2018,12 +2035,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
           passwords.clearFailures(email);
-          if (isPub(req)) return send(res, 403, { error: "second_factor_unavailable", code: "second_factor_unavailable" });
+          const needs = passwordNeedsSecondFactor(req);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, 200, { state: person.state });
+          return send(res, 200, { state: person.state, ...(needs ? { secondFactor: memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
         }
         case "POST /api/members/:id/password-reset": {
           req.resume();
@@ -2697,12 +2714,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = people.get(session!.person.id) ?? session!.person;
           const isOwner = me.role === "owner";
           // 2FA: the owner's always once enrolled (spec 04 section 2). Members sign in with Google alone (D83).
-          const required = isOwner ? twofa.required() : false;
+          const mine = twoOf(me);
+          const required = isOwner ? twofa.required() : !!mine && passwordNeedsSecondFactor(req);
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
           const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
-            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : false,
+            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
             ...(status ? { status } : {}),
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
@@ -2718,13 +2736,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           return send(res, 200, body);
         }
-        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
+        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: tf!.recoveryCodesLeft() });
         case "POST /api/2fa/enroll": {
           const body = await readJson(req);
           const obj = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
           if (!obj) return twofaRefuse(res, "bad_code");
           const keys = Object.keys(obj);
-          if (!pub) {
+          if (memberTf) {
+            // A password member enrols at their first sign-in; they hold no machine to print a setup code at.
+            if (keys.length > 0) return twofaRefuse(res, "bad_code");
+            if (limited(`enrol:${clientAddress(req)}`, 10, 10 * 60_000, true)) return send(res, 429, { error: "too_many_attempts", code: "too_many_attempts", retryAfter: 600 });
+          } else if (!pub) {
             // On this computer's own page no code is needed, as before.
             if (keys.length > 0) return twofaRefuse(res, "bad_code");
           } else {
@@ -2743,8 +2765,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             setupCode = undefined; // single use
             audit.record({ kind: "2fa.setup_code_used", detail: "public address" }, clock.now());
           }
-          const r = twofa.enroll();
-          if (r.ok && pub) enrollingSession = session!.key;
+          const r = tf!.enroll();
+          if (r.ok && pub && !memberTf) enrollingSession = session!.key;
           return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
         }
         case "POST /api/2fa/confirm":
@@ -2755,18 +2777,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (key === "POST /api/2fa/confirm") {
             const b = value as Record<string, unknown> | undefined;
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
-            if (pub && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
-            const r = twofa.confirm(code, scopes);
+            if (pub && !memberTf && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
+            const r = tf!.confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
-            enrollingSession = undefined;
+            if (!memberTf) enrollingSession = undefined;
             const kept = rotate(req, res, session!.key, true, session!.person.id);
-            sessions.deleteOthers(kept, false); // enrolling signs out every other session
+            if (memberTf) cutStreams(sessions.deletePersonExcept(session!.person.id, kept)); // enrolling signs out the member's other sessions
+            else sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
-          const r = twofa.verify(value, scopes);
+          const r = tf!.verify(value, scopes);
           if (!r.ok) return twofaRefuse(res, r.refusal);
           const kept = rotate(req, res, session!.key, true, session!.person.id);
-          sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
+          if (!memberTf) sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
         }
         case "POST /api/2fa/setup-code": {
@@ -4430,6 +4453,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      for (const m of memberStores.values()) m.store.close();
       vault?.close();
       external.close();
       people.close();
