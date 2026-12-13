@@ -52,7 +52,9 @@ import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
-import { cpus, totalmem } from "node:os";
+import { cpus, homedir, totalmem } from "node:os";
+import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
+import { HOST_PROVIDER } from "../host-provider.js";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
@@ -234,6 +236,8 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
+  /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
+  readonly hostHome?: string;
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -353,6 +357,14 @@ const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
   pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
   || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT")
   || (pattern === "/api/safety/host-agents" && method === "PUT"); // D114: the host-agent switch is the first owner's
+/** D114: the folder refusals in words (the web shows its own sentence per code). */
+const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
+  folder_not_absolute: "the folder must be a full path, or start with ~/",
+  folder_missing: "that folder doesn't exist",
+  folder_outside_home: "the folder must be inside your home folder",
+  folder_is_home: "the folder can't be your whole home folder; pick a folder inside it",
+  folder_in_data: "the folder can't be in Orcie's data folder",
+};
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -1213,11 +1225,40 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const bs = a ? browserStatusOf(a) : undefined;
     if (bs) store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId), browserStatus: bs });
   };
+  /**
+   * D114 "Run on this Mac": the first owner's own hire only (HR's tool never sends `host`), while the switch is on. The folder is
+   * expanded (~/), resolved and checked by the row's rule; the agent is stored with the host provider and its folder, and has no
+   * container. Its session starts on its first turn.
+   */
+  const hireHostAgent = async (res: ServerResponse, by: Person, v: import("@orcie/contract").CreateAgentBody & { host: { folder: string } }) => {
+    if (isCoOwner(by)) return send(res, 403, { error: "only the first owner may hire a host agent", code: "first_owner_only" }); // also checked before parsing
+    if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
+    const home = opts.hostHome ?? homedir();
+    const folder = expandHome(v.host.folder, home);
+    const realpath = (p: string) => { try { return statSync(p).isDirectory() ? realpathSync(p) : undefined; } catch { return undefined; } };
+    const why = hostFolderRefusal(folder, { home, dataDir: opts.dataDir, realpath });
+    if (why) return send(res, 400, { error: HOST_FOLDER_TEXT[why], code: why });
+    const offered = await providers.models("claude");
+    const model = v.model ?? offered[0] ?? defaultModel("claude") ?? "sonnet";
+    const wrongModel = checkModelFor("claude", model, listsWith("claude", offered));
+    if (wrongModel) return send(res, 400, wrongModel);
+    if (!(await providerSignedIn("claude"))) return send(res, 400, providerNotSignedIn("claude"));
+    if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(v.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+    const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+    if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
+    const created = store.createAgent({ name: v.name, providerId: HOST_PROVIDER, model, web: false, browser: false, ...(v.profile ? { profile: v.profile } : {}) });
+    control.setHostFolder(created.id, realpath(folder) ?? folder);
+    audit.record({ kind: "agent.hired_host", agentId: created.id, detail: "a host agent (Run on this Mac)" }, clock.now());
+    return send(res, 201, agentView(created));
+  };
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
     const bs = browserStatusOf(a);
-    const view0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
+    // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", state: opts.hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
@@ -3638,8 +3679,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize);
+          // D114: a host agent is the first owner's alone; said before the body is judged, so a co-owner learns nothing else.
+          if (isCoOwner(session!.person) && typeof body.value === "object" && body.value !== null && "host" in body.value) return send(res, 403, { error: "only the first owner may hire a host agent", code: "first_owner_only" });
+          const parsed = parseCreateAgent(body.value, hireableProviderIds(), hostSize, { allowHost: true });
           if (!parsed.ok) return send(res, 400, refusal(parsed));
+          if (parsed.value.host) return hireHostAgent(res, session!.person, { ...parsed.value, host: parsed.value.host });
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           // P0: a model of the chosen provider's, and a provider the owner has signed in to.
           const offered = await providers.models(parsed.value.providerId);

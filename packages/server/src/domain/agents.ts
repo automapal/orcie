@@ -26,10 +26,23 @@ export const isReservedAgentName = (name: string): boolean => {
   return RESERVED_AGENT_NAMES.includes(k) || RESERVED_AGENT_NAMES.includes(k.replace(/ /g, ""));
 };
 
-export function parseCreateAgent(raw: unknown, providerIds: readonly string[], host: HostResources): Parsed<CreateAgentBody> {
-  const o = closedObject(raw, ["name", "providerId", "model", "resources", "profile", "web", "browser"]);
+/**
+ * `allowHost` (D114): only the owner's own POST /api/agents may send `host` ("Run on this Mac"); HR's hire tool never does, so for
+ * it `host` is an unknown field and refused.
+ */
+export function parseCreateAgent(raw: unknown, providerIds: readonly string[], host: HostResources, o2: { allowHost?: boolean } = {}): Parsed<CreateAgentBody> {
+  const o = closedObject(raw, ["name", "providerId", "model", "resources", "profile", "web", "browser", ...(o2.allowHost === true ? ["host"] : [])]);
   if (typeof o === "string") return { ok: false, error: o };
   const { name, providerId, model, resources, web, browser } = o;
+  let hostFolder: string | undefined;
+  if (o["host"] !== undefined) {
+    const h = closedObject(o["host"], ["folder"]);
+    if (typeof h === "string") return { ok: false, error: `host: ${h}` };
+    if (typeof h["folder"] !== "string" || h["folder"].length < 1 || h["folder"].length > 1024 || /[\0-\x1f]/.test(h["folder"])) return { ok: false, error: "host.folder must be a path of 1 to 1024 characters", code: "folder_not_absolute" };
+    if (providerId !== "claude") return { ok: false, error: "a host agent runs Claude Code: providerId must be claude", code: "host_claude_only" };
+    if (resources !== undefined || web !== undefined || browser !== undefined) return { ok: false, error: "a host agent has no container: send no resources, web or browser", code: "host_no_container_options" };
+    hostFolder = h["folder"];
+  }
   if (web !== undefined && typeof web !== "boolean") return { ok: false, error: "web must be true or false" };
   if (browser !== undefined && typeof browser !== "boolean") return { ok: false, error: "browser must be true or false" };
   if (browser === true && web === false) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
@@ -45,7 +58,7 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
     if (!r.ok) return { ok: false, error: r.error };
     checked = r.value;
   }
-  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}), ...(profile ? { profile: profile.value } : {}), ...(web !== undefined ? { web } : {}), ...(browser !== undefined ? { browser } : {}) } };
+  return { ok: true, value: { name, providerId, ...(model !== undefined ? { model } : {}), ...(checked ? { resources: checked } : {}), ...(profile ? { profile: profile.value } : {}), ...(web !== undefined ? { web } : {}), ...(browser !== undefined ? { browser } : {}), ...(hostFolder !== undefined ? { host: { folder: hostFolder } } : {}) } };
 }
 
 /** PATCH /api/agents/:id: closed body, `profile` and/or `web`. */
