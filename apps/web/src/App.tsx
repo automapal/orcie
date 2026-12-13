@@ -1081,6 +1081,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined}
+              onNoticeAction={isOwner ? (a) => {
+                if (a.kind === "settings") { openPage("settings"); return; }
+                if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name ?? "The agent"; void restartAgent(a.agentId).then(() => setFlash(`${n} is restarting. Send the message again when it's back.`), () => setFlash(`${n} couldn't be restarted. Is Docker running?`)); return; }
+                const dm = allAgents.find((x) => x.id === a.agentId)?.dmId; if (dm) openDm(dm);
+              } : undefined}
+              agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
                 ? (selected.mirror ? "Nothing has been posted in this shared room yet." : !isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
                 : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />

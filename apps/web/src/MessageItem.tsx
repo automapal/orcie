@@ -1,3 +1,4 @@
+import { noticeAction, noticeActionLabel, type NoticeAction } from "./noticeActions";
 import { useEffect, useRef, useState } from "react";
 import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
@@ -38,8 +39,11 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, onNoticeAction, agentName }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
+  /** Owner only: the one thing to do about a failed turn's notice (Settings, Restart, the agent's DM). */
+  onNoticeAction?: ((a: NoticeAction) => void) | undefined;
+  agentName?: ((agentId: string) => string | undefined) | undefined;
   /** Owner only (L3): the tool calls behind this reply. */
   calls?: readonly ActivityEntry[] | undefined;
 }) {
@@ -47,6 +51,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const system = m.senderRole === "system";
+  const action = system ? noticeAction(m as { noticeCode?: string; noticeAgentId?: unknown }, isOwner) : undefined;
   const replies = m.replyCount ?? 0;
   const time = shortTime(m.createdAt);
 
@@ -64,7 +69,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
     const outside = (e: Event) => { if (!(e.target instanceof Node && row.current?.contains(e.target))) close(); };
     window.addEventListener("scroll", close, true);
     document.addEventListener("touchstart", outside, true);
-    return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
+  return () => { window.removeEventListener("scroll", close, true); document.removeEventListener("touchstart", outside, true); };
   }, [touchOpen]);
   useEffect(() => () => { if (press.current) clearTimeout(press.current); }, []);
 
@@ -87,7 +92,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
           </div>
         ) : null}
         {system
-          ? <p className="post-notice">{systemText(m, isOwner)}</p>
+          ? <><p className="post-notice">{systemText(m, isOwner)}</p>
+            {action && onNoticeAction ? <button type="button" className="link notice-action" data-testid="notice-action" data-kind={action.kind}
+              onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {!showHeader && isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
         {m.attachments.length > 0 ? (
