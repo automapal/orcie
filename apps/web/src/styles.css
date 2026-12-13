@@ -1501,3 +1501,11 @@ select:disabled { opacity: .55; cursor: default; }
 .link-auto { display: block; margin-top: 6px; }
 .join-page .google-signin { display: inline-flex; align-items: center; min-height: 44px; box-sizing: border-box; }
 .join-name { overflow-wrap: anywhere; }
+/* D109: email and password forms on the signed-out pages. 16px inputs so phones don't zoom; 44px targets. */
+.password-form { display: flex; flex-direction: column; gap: 8px; }
+.password-form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.password-form input { font-size: 16px; min-height: 44px; box-sizing: border-box; padding: 8px 10px; width: 100%; }
+.password-form .admin-sub { margin: 0; }
+.password-form button[type="submit"] { min-height: 44px; align-self: flex-start; }
+.password-signin summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
+.reset-page .primary-link { display: inline-flex; align-items: center; min-height: 44px; }

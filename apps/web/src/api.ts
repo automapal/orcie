@@ -211,6 +211,19 @@ export interface InviteLinkCreate { readonly uses: number; readonly days: number
 export interface InviteLinkCreated extends InviteLinkRow { readonly url: string }
 /** The token in a join link: one path segment of URL-safe characters. */
 export function isJoinToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
+/** D109: a reset link's token, and the link the owner copies (http(s), path exactly `/reset/<token>`, nothing else). */
+export function isResetToken(t: string): boolean { return /^[A-Za-z0-9_-]{16,128}$/.test(t); }
+export function isResetUrl(u: string): boolean {
+  try {
+    const x = new URL(u);
+    return (x.protocol === "https:" || x.protocol === "http:") && !x.username && !x.password && !x.search && !x.hash && /^\/reset\/[A-Za-z0-9_-]{16,128}$/.test(x.pathname);
+  } catch { return false; }
+}
+export type JoinInfo = { orcieName?: string; kind?: "link" | "email" };
+export type PasswordJoinResult = { state: "approved" | "pending"; signedIn: boolean };
+/** D109: what each password refusal says. */
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 256;
 /** A link the owner may copy: http(s), path exactly /join/<token>, nothing after it. */
 export function isJoinUrl(u: string): boolean {
   try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") && !x.search && !x.hash && !x.username && !x.password && /^\/join\/[A-Za-z0-9_-]{16,128}$/.test(x.pathname); }
@@ -679,13 +692,54 @@ export class Api {
   }
   async revokeInviteLink(id: string): Promise<void> { await this.call<unknown>("DELETE", `/api/invite-links/${Api.id(id)}`); }
   /** D113, no sign-in: what the join page may say about this Orcie. `undefined` for an unknown, used-up, expired or revoked link (404 link_unknown). */
-  async joinInfo(token: string): Promise<{ orcieName?: string } | undefined> {
+  async joinInfo(token: string): Promise<JoinInfo | undefined> {
     if (!isJoinToken(token)) return undefined;
     try {
-      const r = await this.call<{ orcieName?: unknown }>("GET", `/api/join/${token}`);
+      const r = await this.call<{ orcieName?: unknown; kind?: unknown }>("GET", `/api/join/${token}`);
       const name = typeof r?.orcieName === "string" ? r.orcieName.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").trim().slice(0, 60) : "";
-      return name ? { orcieName: name } : {};
+      // D109: an email invite's own token ("email") must be joined with the invited address; a link ("link") takes any email.
+      const kind = r?.kind === "email" || r?.kind === "link" ? r.kind : undefined;
+      return { ...(name ? { orcieName: name } : {}), ...(kind ? { kind } : {}) };
     } catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
+  }
+  /** D109: a public POST with a secret in the body and no session yet (no CSRF token). A 401 here is a refusal, not a signed-out session. */
+  private async publicPost(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+    const res = await this.doFetch(path, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(body) });
+    if (!res.ok) { const r = await refusal(res); throw new ApiError(res.status, r.code, undefined, r.retryAfter); }
+    if (res.status === 204) return { status: 204, body: {} };
+    const b = (await res.json().catch(() => ({}))) as unknown;
+    return { status: res.status, body: typeof b === "object" && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : {} };
+  }
+  /** D109: set an email and password on an invite (link or email invite). 201 approved, 202 queued; `signedIn` false off the Mac until slice 2. */
+  async joinWithPassword(token: string, email: string, password: string): Promise<PasswordJoinResult> {
+    if (!isJoinToken(token)) throw new ApiError(404, "link_unknown");
+    const r = await this.publicPost(`/api/join/${token}/password`, { email, password });
+    return { state: r.status === 202 || r.body["state"] === "pending" ? "pending" : "approved", signedIn: r.body["signedIn"] === true };
+  }
+  /** D109: sign in with email and password. 401 bad_credentials, 429 rate_limited, 403 second_factor_unavailable or disabled. */
+  async signInWithPassword(email: string, password: string): Promise<void> {
+    await this.publicPost("/api/auth/password", { email, password });
+  }
+  /** D109: whether a reset link still works (no sign-in). */
+  async resetUsable(token: string): Promise<boolean> {
+    if (!isResetToken(token)) return false;
+    try { await this.call<unknown>("GET", `/api/reset/${token}`); return true; }
+    catch (e) { if (e instanceof ApiError && e.status === 404) return false; throw e; }
+  }
+  async resetPassword(token: string, password: string): Promise<void> {
+    if (!isResetToken(token)) throw new ApiError(404, "link_unknown");
+    await this.publicPost(`/api/reset/${token}`, { password });
+  }
+  /** D109: the owner makes a one-time reset link for a password member (24 h). 409 no_password for a Google-only member. */
+  async createPasswordReset(personId: string): Promise<string> {
+    const r = await this.call<{ url?: unknown }>("POST", `/api/members/${Api.id(personId)}/password-reset`, {});
+    const url = typeof r?.url === "string" ? r.url : "";
+    if (!isResetUrl(url)) throw new ApiError(500, "bad_answer");
+    return url;
+  }
+  /** D109: a password member changes their own password; their other sign-ins end. */
+  async changePassword(current: string, next: string): Promise<void> {
+    await this.call<unknown>("PUT", "/api/me/password", { current, next });
   }
   /** D78: people waiting to be let in (owner, two-step). Items with a malformed id, name or time are dropped. */
   async accessRequests(): Promise<AccessRequestsBody> {

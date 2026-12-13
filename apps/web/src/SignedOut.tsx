@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { isJoinToken, type Api } from "./api";
+import { isJoinToken, type Api, type JoinInfo } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
 import { Logo } from "./Icons";
+import { PasswordJoinForm, PasswordSignIn } from "./Password";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
 type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full" | "link_unknown" | "already_member";
@@ -48,7 +49,7 @@ const SIGNIN_COMMAND = "orcie signin";
 const SIGNIN_COMMAND_FOLDER = "./orcie signin";
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
-export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | undefined }) {
+export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
   const [google, setGoogle] = useState(false);
   const [copied, setCopied] = useState<"" | "brew" | "folder">("");
   const kind = signedOutKind();
@@ -61,6 +62,7 @@ export function SignedOut({ api, outcome }: { api: Api; outcome?: Outcome | unde
       {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p>
         : <p className="so-lead">{kind === "first" ? "Orcie runs your team of AI agents on your own computer. Sign in to meet them." : kind === "by-hand" ? "Your agents keep working while you're away." : "This happens after a long time away, or when the sign-in was ended from another device. Your agents and messages are all still here."}</p>}
       {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">Sign in with Google</a></p> : null}
+      {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} /> : null}
       <div className="so-card">
         <h2>{google ? "Are you the owner? Use a sign-in link" : "Get a sign-in link"}</h2>
         <ol className="so-steps">
@@ -141,8 +143,8 @@ export function joinTokenOf(pathname: string = window.location.pathname): string
 
 /** D113: what someone who opened an invite link sees before signing in. The token goes to the server's Google start only; the
  *  page shows nothing about the owner beyond the Orcie's name, and nothing about who else is in. */
-export function JoinPage({ api, token, outcome }: { api: Pick<Api, "joinInfo">; token: string; outcome?: Outcome | undefined }) {
-  const [info, setInfo] = useState<{ orcieName?: string } | undefined | null>(null); // null: loading; undefined: not a working link
+export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "joinInfo" | "joinWithPassword">; token: string; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
+  const [info, setInfo] = useState<JoinInfo | undefined | null>(null); // null: loading; undefined: not a working link
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.joinInfo(token)).then((v) => { if (live) setInfo(v); }, () => { if (live) setInfo(undefined); });
@@ -162,6 +164,7 @@ export function JoinPage({ api, token, outcome }: { api: Pick<Api, "joinInfo">; 
           <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Sign in with your Google account to join. The owner chose what you can see and do here.</p>
           <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>Sign in with Google</a></p>
           <p className="admin-sub" data-testid="join-note">Some invites ask the owner to let you in first; you'll see a waiting page until they do.</p>
+          {onSignedIn ? <PasswordJoinForm api={api} token={token} kind={info.kind} onSignedIn={onSignedIn} /> : null}
         </>}
     </main>
   );
