@@ -88,7 +88,7 @@ export function Invites({ api, rooms, onSignedOut }: {
           <label className="invite-email">Their Google email
             <input type="email" data-testid="invite-email" value={email} maxLength={320} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
           </label>
-          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} />
+          <GrantsPicker name="invite" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} />
           <div className="req-options">
             <button type="submit" className="primary" data-testid="invite-create" disabled={busy || email.trim() === ""}>Send invite</button>
             <button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>Cancel</button>

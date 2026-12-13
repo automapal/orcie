@@ -46,6 +46,7 @@ function EditAccess({ p, api, rooms, onDone, onCancel, onError }: { p: PersonVie
   }
   return (
     <div className="access-picker" data-testid="edit-access-form">
+      {p.role === "owner" ? <p className="req-meta warn" data-testid="edit-access-demote-note">Saving makes {p.displayName} a member with only what you tick here. Their sign-ins end and their authenticator is cleared.</p> : null}
       <GrantsPicker name={`edit-${p.id}`} rooms={rooms} state={grants.state} onChange={grants.set} />
       <div className="req-options">
         <button type="button" className="primary" data-testid="edit-access-save" disabled={saving} onClick={() => void save()}>Save</button>
@@ -112,7 +113,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
             {people.map((p) => (
               <li key={p.id} className="admin-row" data-testid="person-row" data-state={p.state}>
                 <div className={editing === p.id ? "admin-main editing" : "admin-main"}>
-                  <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag">Owner</span> : null}</span>
+                  <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{p.id === "owner" ? "Owner" : "Co-owner"}</span> : null}</span>
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {saved === p.id ? <span className="admin-sub" role="status" data-testid="person-saved">Saved</span> : null}
@@ -120,6 +121,23 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); void load(); }} /> : null}
                 </div>
+                {p.role === "owner" && p.id !== "owner" && api.firstOwner && editing !== p.id ? (
+                  // D115: only the first owner manages a co-owner: make them a member (Edit access), clear their authenticator, or turn them off.
+                  <div className="admin-actions">
+                    <button type="button" data-testid="person-demote" disabled={busy !== undefined} onClick={() => { setEditing(p.id); setSaved(undefined); setError(undefined); }}>Make a member…</button>
+                    {confirming === `2fa:${p.id}`
+                      ? <span className="admin-confirm"><span>Clear {p.displayName}'s authenticator? Their sign-ins end, and they set up a new one next time.</span>
+                          <button type="button" className="danger" data-testid="person-2fa-reset-confirm" onClick={() => void act(p.id, () => api.resetOwnerTwoFactor(p.id))}>Clear</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                      : <button type="button" data-testid="person-2fa-reset" disabled={busy !== undefined} onClick={() => setConfirming(`2fa:${p.id}`)}>Reset authenticator…</button>}
+                    {p.state !== "disabled" ? (confirming === p.id
+                      ? <span className="admin-confirm"><span>Turn off {p.displayName}? Their sign-ins end now.</span>
+                          <button type="button" className="danger" data-testid="person-disable-confirm" onClick={() => void act(p.id, () => api.setPersonState(p.id, "disabled"))}>Turn off</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
+                      : <button type="button" data-testid="person-disable" disabled={busy !== undefined} onClick={() => setConfirming(p.id)}>Turn off</button>)
+                      : <button type="button" data-testid="person-approve" disabled={busy !== undefined} onClick={() => void act(p.id, () => api.setPersonState(p.id, "approved"))}>Turn back on</button>}
+                  </div>
+                ) : null}
                 {p.role !== "owner" && editing !== p.id ? (
                   <div className="admin-actions">
                     {p.state === "pending" && !p.deniedUntil ? <button type="button" data-testid="person-answer" onClick={onOpenNeeds}>Answer on Needs you</button> : null}
