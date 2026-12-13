@@ -142,6 +142,13 @@ describe("Claude banner (owner only) and Home step", () => {
     await waitFor(() => expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "true"));
     expect(screen.queryByTestId("claude-banner")).toBeNull();
   });
+  it("release CI on d65e3ab5: the test-only fake provider counts as no provider (banner as on a fresh install, provider step open)", async () => {
+    const fake = { id: "fake", label: "Fake", signedIn: true };
+    const agent = { id: "echo", name: "echo", kind: "container", providerId: "fake", dmId: "dm-echo", profile: {}, org: {} };
+    render(<App api={appApi({ v: false }, "owner", { others: [fake], agents: [agent] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents can't answer.");
+    expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "false");
+  });
   it("two-step set-up started from the card comes back to the card", async () => {
     window.history.replaceState({}, "", "/settings?open=claude");
     render(<App api={appApi({ v: false })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
