@@ -180,10 +180,12 @@ describe("D114 one host turn", () => {
     expect(await runHostTurn(s.d, "ag", "hello", 10_000)).toEqual({ ok: true, text: "New answer." });
     expect(s.typed).toEqual(["hello"]);
   });
-  it("a busy session gets nothing typed in (the batch waits)", async () => {
+  it("a busy session gets nothing typed in: it waits for idle, then gives up (the batch waits for the next wake)", async () => {
     const s = scripted([`x (${BUSY_MARK})`], [said("no")]);
-    expect(await runHostTurn(s.d, "ag", "hello", 10_000)).toEqual({ ok: false, reason: "busy" });
+    expect(await runHostTurn({ ...s.d, waitIdleMs: 1_000 }, "ag", "hello", 10_000)).toEqual({ ok: false, reason: "busy" });
     expect(s.typed).toEqual([]);
+    const later = scripted([`x (${BUSY_MARK})`, `x (${BUSY_MARK})`, "> ", "> ", "> ", "> "], [said("now")]);
+    expect(await runHostTurn({ ...later.d, waitIdleMs: 10_000 }, "ag", "hello", 10_000)).toEqual({ ok: true, text: "now" });
   });
   it("a turn that never ends is interrupted at the timeout; a dead session is not_running; a failed type is type_failed", async () => {
     const s = scripted(["> ", `x (${BUSY_MARK})`], undefined);
@@ -191,5 +193,41 @@ describe("D114 one host turn", () => {
     expect(s.interrupted()).toBe(1);
     expect(await runHostTurn(scripted(["> "], undefined, { alive: false }).d, "ag", "x", 1_000)).toEqual({ ok: false, reason: "not_running" });
     expect(await runHostTurn(scripted(["> "], undefined, { typeOk: false }).d, "ag", "x", 1_000)).toEqual({ ok: false, reason: "type_failed" });
+  });
+});
+
+import { createHostProvider, HOST_OFF } from "../src/adapters/host-provider.js";
+import { RESTRICTED_UNSUPPORTED } from "../src/domain/turns.js";
+
+describe("D114 host provider", () => {
+  const mk = (on = true) => {
+    const f = fakeTmux(); const bridge = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
+    let transcript = ""; const fresh: string[] = [];
+    const sessions = createHostSessions({ bridge: { ...bridge, start: async (...a) => { const ok = await bridge.start(...a); f.screens.set("orcie-ag", ["> "]); return ok; } }, launch: () => ({ folder: "/p", command: ["claude"], env: {} }), audit: () => undefined });
+    // the agent answers as soon as the prompt is typed
+    const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
+    let t = 0;
+    const p = createHostProvider({ sessions, enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => transcript, sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
+    return { p, f, fresh };
+  };
+  const drain = async (it: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of it) out.push(e); return out; };
+  const input = (o: Record<string, unknown> = {}) => ({ agentId: "ag", sessionRef: undefined, prompt: "hello", model: "sonnet", ...o });
+  it("starts the session, writes the settings fresh, and posts the reply from the transcript", async () => {
+    const { p, f, fresh } = mk();
+    expect(await drain(p.runTurn(input()))).toEqual([{ type: "text", text: "re: hello" }]);
+    expect(f.sessions.has("orcie-ag")).toBe(true);
+    expect(fresh).toEqual(["ag"]);
+    const second = p.runTurn(input({ prompt: "again" }));
+    expect(await drain(second)).toEqual([{ type: "text", text: "re: again" }]);
+    expect(await second.session).toEqual({ providerId: "host", value: "orcie-ag" });
+  });
+  it("refuses a restricted turn (tainted, or a guest turn) before anything runs, and every turn while the switch is off", async () => {
+    const r = mk();
+    await expect(drain(r.p.runTurn(input({ restricted: true })))).rejects.toThrow(RESTRICTED_UNSUPPORTED);
+    expect(r.f.calls).toEqual([]); // nothing reached tmux
+    const off = mk(false);
+    await expect(drain(off.p.runTurn(input()))).rejects.toThrow(HOST_OFF);
+    expect(await off.p.checkLogin()).toBe("missing");
+    expect(off.f.calls).toEqual([]);
   });
 });

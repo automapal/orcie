@@ -56,6 +56,11 @@ export interface RouterDeps {
    * stored there, including our own agents' replies, wakes nobody here, so two guest agents can't start a local chain.
    */
   wakesFromPeerOnly?: ((conversationId: string) => boolean) | undefined;
+  /**
+   * D114: agents that only the owner's own messages wake (host agents on the Mac). Members', peers' and other agents' posts never
+   * start their turn; their own reminders and wakes still do (those don't come through onMessage).
+   */
+  ownerWakesOnly?: ((agentId: string) => boolean) | undefined;
   /** D111: the names this Orcie goes by (org label, cloud name), so `@name@<one of them>` is a local agent. */
   selfOrgs?: (() => readonly string[]) | undefined;
   /** D111: the other Orcies' agents in a room (name and that Orcie's label), so a post naming one of them names someone. */
@@ -783,12 +788,15 @@ export function createRouter(d: RouterDeps): Router {
       const waiting = pairAsker.get(conversationId);
       if (m.direct === true) pairAsker.set(conversationId, m.senderId);
       else pairAsker.delete(conversationId);
-      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
+      for (const x of members) if (x.id !== m.senderId && d.ownerWakesOnly?.(x.id) !== true) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
     const scope: OrgScope = { self: d.selfOrgs?.() ?? [], ...(m.qualifiedOnly ? { qualifiedOnly: m.qualifiedOnly } : {}) };
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members, { scope });
     let woken = [...t.woken], asked = new Set(t.asked);
+    // D114: a post not from the owner never asks a host agent, so it isn't counted for the reply-to-asker rule below either.
+    const hostOnly = m.senderRole !== "owner" && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
+    const tAsked: ReadonlySet<string> = hostOnly ? new Set([...t.asked].filter((id) => !hostOnly(id))) : t.asked;
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
     // everyone are unchanged; the others see the post on their next turn. Thread replies keep their own rule below.
@@ -818,13 +826,15 @@ export function createRouter(d: RouterDeps): Router {
       const byAsker = askedBy.get(conversationId) ?? new Map<string, string>();
       const asker = byAsker.get(m.senderId);
       byAsker.delete(m.senderId);
-      for (const id of t.asked) if (id !== m.senderId) byAsker.set(id, m.senderId);
+      for (const id of tAsked) if (id !== m.senderId) byAsker.set(id, m.senderId);
       askedBy.set(conversationId, byAsker);
       if (asker !== undefined && asker !== m.senderId && members.some((x) => x.id === asker)) {
         if (!woken.includes(asker)) woken.push(asker);
         asked.add(asker);
       }
     }
+    // D114: a host agent is woken by the owner's own messages only.
+    if (hostOnly) { woken = woken.filter((id) => !hostOnly(id)); asked = new Set([...asked].filter((id) => !hostOnly(id))); }
     // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
     if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner");

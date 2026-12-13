@@ -220,6 +220,8 @@ export interface HostTurnDeps {
   sleep(ms: number): Promise<void>;
   now(): number;
   pollMs?: number;
+  /** How long to wait for the session to be idle before typing the batch in (default 2 min). */
+  waitIdleMs?: number;
 }
 
 /**
@@ -230,7 +232,14 @@ export interface HostTurnDeps {
 export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: string, timeoutMs: number): Promise<HostTurnResult> {
   const poll = d.pollMs ?? 1000;
   if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
-  if (!(await d.bridge.idle(agentId, Math.min(poll, 1500)))) return { ok: false, reason: "busy" };
+  // The batch is typed in only once the session is idle (a fresh session is still starting, or the owner is typing in it):
+  // wait for that, up to `waitIdleMs`; still busy then, the batch waits for the next wake.
+  const idleBy = d.now() + (d.waitIdleMs ?? 120_000);
+  while (!(await d.bridge.idle(agentId, Math.min(poll, 1500)))) {
+    if (d.now() >= idleBy) return { ok: false, reason: "busy" };
+    if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
+    await d.sleep(poll);
+  }
   const from = d.transcript(agentId).split("\n").length - 1;
   if (!(await d.bridge.type(agentId, prompt))) return { ok: false, reason: "type_failed" };
   const end = d.now() + timeoutMs;
