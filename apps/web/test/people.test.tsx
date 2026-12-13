@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Api } from "../src/api";
+import { Api, ApiError } from "../src/api";
 import { PeoplePage } from "../src/PeoplePage";
 import { parseLocation, formatLocation } from "../src/routes";
 import { SettingsPage } from "../src/SettingsPage";
@@ -140,6 +140,18 @@ describe("SettingsPage", () => {
     expect(api.completeGoogleLink).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe("");
     expect(screen.getByTestId("google-unlink")).toBeInTheDocument();
+  });
+  it("D110: a link refused for a member's or a blocked Google account says why", async () => {
+    for (const [code, words] of [["google_account_is_member", "is a member of this Orcie"], ["google_account_disabled", "is blocked on this Orcie"]] as const) {
+      const api = {
+        authMethods: vi.fn(async () => ({ google: true })),
+        people: vi.fn(async () => [person("owner", { role: "owner", googleLinked: false })]),
+        completeGoogleLink: vi.fn(async () => { throw new ApiError(400, code); }),
+      } as unknown as Api;
+      const { unmount } = render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending />);
+      expect(await screen.findByTestId("settings-note")).toHaveTextContent(words);
+      unmount();
+    }
   });
 });
 
