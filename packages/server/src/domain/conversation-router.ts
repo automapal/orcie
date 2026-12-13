@@ -169,7 +169,7 @@ export interface Router {
   /** Wakes agents a limit stopped once the limit no longer applies (a new UTC day). Call on a timer. */
   tick(): void;
   /** Idle wake: the agent asked (still_working) to be woken in `minutes`; the caller has checked the turn is clean and in the owner DM. */
-  stillWorking(agentId: string, minutes: number): void;
+  stillWorking(agentId: string, minutes: number, conversationId?: string): void;
   /** External agents (spec 07.5): the remote client says it is working in a conversation, or stopped. */
   externalWorking(agentId: string, conversationId: string, on: boolean): void;
   /** What stops the agent now: its own pause, or a daily limit (every agent, D42). */
@@ -223,8 +223,15 @@ export function createRouter(d: RouterDeps): Router {
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
   const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false, agentId?: string) => {
     const recent = perTurn ? (d.delivery.noticesSinceLastPost?.(conversationId) ?? d.delivery.recentNotices(conversationId, 10)) : d.delivery.recentNotices(conversationId, 10);
-    if (recent.includes(text)) return; // one notice per condition, not one per attempt
-    d.store.append({ conversationId, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode, ...(agentId ? { noticeAgentId: agentId } : {}) } : {}) });
+    // D115: an owner notice about an agent (container down, provider limits, caps) goes to every owner's DM with it, not only the first owner's.
+    const first = d.store.agents().find((a) => a.dmId === conversationId);
+    const targets = first ? d.store.ownerDmsOf(first.id).map((x) => x.conversationId) : [conversationId];
+    if (!targets.includes(conversationId)) targets.unshift(conversationId);
+    for (const c of targets) {
+      const seen = c === conversationId ? recent : perTurn ? (d.delivery.noticesSinceLastPost?.(c) ?? d.delivery.recentNotices(c, 10)) : d.delivery.recentNotices(c, 10);
+      if (seen.includes(text)) continue; // one notice per condition, not one per attempt
+      d.store.append({ conversationId: c, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode, ...(agentId ? { noticeAgentId: agentId } : {}) } : {}) });
+    }
   };
 
   // Retries after a restart (G4). The first turn that runs for an agent and conversation takes the oldest row left there.
@@ -247,25 +254,27 @@ export function createRouter(d: RouterDeps): Router {
   const lastWakeScan = { at: 0 };
   const capNoticed = new Set<string>();
   /** Idle wake (QA rules 1-5): returns false and does nothing unless every condition holds. A wake is a system line in the agent's own DM. */
-  function tryWake(agentId: string, trigger: "still_running" | "open_row"): boolean {
+  function tryWake(agentId: string, trigger: "still_running" | "open_row", dmIn?: string): boolean {
     const agent = d.store.agent(agentId);
-    const stats = agent ? d.delivery.wakeStats?.(agent.dmId, agentId, `${d.clock.now().toISOString().slice(0, 10)}T00:00:00.000Z`) : undefined;
-    if (!agent || !stats || agent.role === undefined) return false;
+    // D115: a wake returns to the owner DM it was asked in (a co-owner's own DM), if that DM still belongs to this agent.
+    const dm = agent && dmIn !== undefined && d.store.ownerDmsOf(agentId).some((x) => x.conversationId === dmIn) ? dmIn : agent?.dmId;
+    const stats = agent && dm ? d.delivery.wakeStats?.(dm, agentId, `${d.clock.now().toISOString().slice(0, 10)}T00:00:00.000Z`) : undefined;
+    if (!agent || !dm || !stats || agent.role === undefined) return false;
     if (d.control?.paused() || held.has(agentId) || switching.has(agentId) || blocked(agentId) !== undefined || d.providerSignedOut?.(agentId)) return false;
-    if (!d.delivery.members(agent.dmId).some((m) => m.id === agentId) || running.has(agentId)) return false;
+    if (!d.delivery.members(dm!).some((m) => m.id === agentId) || running.has(agentId)) return false;
     if (stats.sinceOwner >= WAKE_LIMITS.inARow || stats.today >= WAKE_LIMITS.perDay) {
       // Said once, not on every later check; an owner message clears it.
-      if (!capNoticed.has(agentId)) { capNoticed.add(agentId); notice(agent.dmId, `${agent.name} was woken ${stats.sinceOwner >= WAKE_LIMITS.inARow ? `${WAKE_LIMITS.inARow} times` : "the most it can today"} without a reply from you, so automatic wake-ups have stopped. Write to it to continue.`); }
+      if (!capNoticed.has(agentId)) { capNoticed.add(agentId); notice(dm!, `${agent.name} was woken ${stats.sinceOwner >= WAKE_LIMITS.inARow ? `${WAKE_LIMITS.inARow} times` : "the most it can today"} without a reply from you, so automatic wake-ups have stopped. Write to it to continue.`); }
       return false;
     }
-    if (d.delivery.trailingAgentRun(agent.dmId) >= LOOP_LIMITS["owner-dm"] - 1) return false;
+    if (d.delivery.trailingAgentRun(dm!) >= LOOP_LIMITS["owner-dm"] - 1) return false;
     if (stats.lastAgentTainted) return false; // a wake never makes the work cleaner than it was; an owner message is what clears taint
-    if (d.delivery.unseen(agentId, agent.dmId, 1).length > 0) return false; // something real is already waiting
-    d.store.append({ conversationId: agent.dmId, senderId: "wake", senderName: "System", senderRole: "system", text: trigger === "still_running"
+    if (d.delivery.unseen(agentId, dm!, 1).length > 0) return false; // something real is already waiting
+    d.store.append({ conversationId: dm!, senderId: "wake", senderName: "System", senderRole: "system", text: trigger === "still_running"
       ? `Wake-up: your last reply said work was still running. Check it and tell the owner what happened, or reply NO_REPLY if there is nothing new.`
       : `Wake-up: you have open promises and this chat has been quiet. Work on the next one and tell the owner, or reply NO_REPLY if there is nothing to do.` });
-    d.audit.record({ kind: "agent.wake", agentId, conversationId: agent.dmId, detail: trigger }, d.clock.now());
-    scheduler.wake(agentId, agent.dmId, true);
+    d.audit.record({ kind: "agent.wake", agentId, conversationId: dm!, detail: trigger }, d.clock.now());
+    scheduler.wake(agentId, dm!, true);
     return true;
   }
   const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
@@ -941,7 +950,7 @@ export function createRouter(d: RouterDeps): Router {
         if (d.delivery.members(c.id).some((m) => m.id === agentId) && d.delivery.unseen(agentId, c.id, 1).length > 0) scheduler.wake(agentId, c.id, c.kind === "owner-dm");
       }
     },
-    stillWorking(agentId, minutes) { const at = d.clock.now().getTime() + minutes * 60_000; if (d.delivery.setWake) d.delivery.setWake(agentId, at); else stillRunning.set(agentId, at); },
+    stillWorking(agentId, minutes, conversationId) { const at = d.clock.now().getTime() + minutes * 60_000; if (d.delivery.setWake) d.delivery.setWake(agentId, at, conversationId); else stillRunning.set(agentId, at); },
     tick() {
       const nowMs = d.clock.now().getTime();
       for (const [id, at] of [...stillRunning]) if (nowMs >= at) { stillRunning.delete(id); tryWake(id, "still_running"); }
@@ -949,7 +958,7 @@ export function createRouter(d: RouterDeps): Router {
       for (const w of d.delivery.wakesDue?.(nowMs) ?? []) {
         d.delivery.clearWake?.(w.agentId);
         if (nowMs - w.dueAtMs > 24 * 3600_000) { const ag = d.store.agent(w.agentId); if (ag) notice(ag.dmId, `${ag.name} asked to be woken to check on its work, but the server was away for more than a day, so it was not woken. Write to it to continue.`); continue; }
-        tryWake(w.agentId, "still_running");
+        tryWake(w.agentId, "still_running", w.conversationId);
       }
       if (nowMs - lastWakeScan.at >= 60_000 && d.reminders) {
         lastWakeScan.at = nowMs;
@@ -989,10 +998,13 @@ export function createRouter(d: RouterDeps): Router {
     remind(r) {
       const agent = d.store.agent(r.agentId);
       const now = d.clock.now();
-      if (!agent || !d.delivery.members(agent.dmId).some((m) => m.id === agent.id)) { d.reminders?.endReminder(r.id, "cancelled", now); return; }
+      // D115: back to the owner DM it was booked in (a co-owner's), else the first owner's.
+      const booked = d.reminders?.reminderConversation(r.id);
+      const dm = agent && booked !== undefined && d.store.ownerDmsOf(agent.id).some((x) => x.conversationId === booked) ? booked : agent?.dmId;
+      if (!agent || !dm || !d.delivery.members(dm).some((m) => m.id === agent.id)) { d.reminders?.endReminder(r.id, "cancelled", now); return; }
       if (!d.reminders?.endReminder(r.id, "fired", now)) return; // cancelled meanwhile, or already fired
-      d.store.append({ conversationId: agent.dmId, senderId: "reminder", senderName: "Reminder", senderRole: "system", text: `Reminder for ${agent.name}: ${r.note}` });
-      scheduler.wake(agent.id, agent.dmId, true);
+      d.store.append({ conversationId: dm, senderId: "reminder", senderName: "Reminder", senderRole: "system", text: `Reminder for ${agent.name}: ${r.note}` });
+      scheduler.wake(agent.id, dm, true);
     },
   };
 }

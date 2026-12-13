@@ -54,6 +54,7 @@ describe("the real cloud client on an install", () => {
 /** Every startServer option production (main.ts) leaves unset, with why. A new option that only tests pass fails the test
  *  below until it is added here on purpose (QA's audit; the cloud client and the relay were both missed this way). */
 const UNSET_IN_PRODUCTION: Record<string, string> = {
+  passwordSecondFactor: "D109 option B: a password-only member needs no second factor, so production leaves it off; D115 co-owners will switch it on",
   defaultAgent: "HR comes from hrProviderId (ORCIE_HR=1, set by `orcie up`); this older way to seed an agent is for tests",
   hostResources: "defaults to this machine's own CPUs and memory",
   sessionIdleMs: "defaults to 14 days (spec 04)",

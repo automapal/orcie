@@ -94,7 +94,7 @@ import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, pa
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
-import { openSqliteAudit } from "../sqlite-audit.js";
+import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
@@ -180,6 +180,8 @@ export interface ServerOptions {
   readonly relay?: { readonly url: string; readonly tunnelHost?: string; readonly ca?: string | Buffer };
   /** Owner 2FA is required even before enrolling (ORCIE_REQUIRE_2FA=1); public mode always requires it (spec 04 section 2). */
   readonly require2fa?: boolean;
+  /** D109 option B (owner): a member who signs in with only a password needs no second factor, so this is off. D115 co-owners will turn it on for them. */
+  readonly passwordSecondFactor?: boolean;
   /** Where the server key file is (default: the platform's config folder); `serverKey` (base64) replaces the file. */
   readonly serverKeyPath?: string;
   /** Tests only: how long the owner's post in a mirror waits for the host's answer (D105; default 10 s), read at each post. */
@@ -346,6 +348,10 @@ export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/ap
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
+/** D115: routes only the first owner may call: the cloud link and name, the Google account the owner is bound to, the vault, relaxed mode. Vault, relaxed mode and host agents wait on the owner's answer. */
+const FIRST_OWNER_ONLY = (method: string, pattern: string) =>
+  pattern === "/api/cloud" || pattern.startsWith("/api/cloud/") || pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink"
+  || pattern === "/api/vault" || pattern.startsWith("/api/vault/") || (pattern === "/api/safety/relaxed" && method === "PUT");
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
 export const C1_FRESH_CLAIM_MS = 60_000;
@@ -845,6 +851,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: serverKey,
   });
+  // D109: a password member has an authenticator of their own, in rows keyed `<workspace>:pw:<id>` (not the `:member:` rows D83 dropped).
+  // One rule says who needs it. The owner chose option B: a password alone is enough, so it is off (`passwordSecondFactor`); the machinery stays for D115 co-owners.
+  const passwordNeedsSecondFactor = (req: IncomingMessage, person: { id: string; role: string }) => person.id !== OWNER_ID && (person.role === "owner" || (opts.passwordSecondFactor === true && isPub(req)));
+  const memberStores = new Map<string, { store: ReturnType<typeof openSqliteTwoFactor>; tf: ReturnType<typeof createTwoFactor> }>();
+  const memberTwofa = (personId: string, label: string) => {
+    let m = memberStores.get(personId);
+    if (!m) {
+      const store = openSqliteTwoFactor(opts.dataDir, `${workspaceId}:pw:${personId}`);
+      m = { store, tf: createTwoFactor({ store, clock, audit, alwaysRequired: true, key: serverKey, label }) };
+      memberStores.set(personId, m);
+    }
+    return m.tf;
+  };
+  /** The two-step state the 2FA routes act on: the owner's, or a password member's own; anyone else has none. */
+  const twoOf = (person: { id: string; role: string; email?: string | null }) =>
+    person.id === OWNER_ID ? twofa
+      : person.role === "owner" || (opts.passwordSecondFactor === true && passwords.has(person.id)) ? memberTwofa(person.id, person.email ?? person.id) : undefined;
   // D83 (owner decision): only the owner uses an authenticator. Members and invitees sign in with Google alone; no member has a secret,
   // an enrolment step or a code, and the /api/2fa routes are the owner's only.
   // D78 part (b): who may ask, how many wait, how long a request or a denial lasts.
@@ -856,10 +879,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * from was made in the last 24 hours on a device that had never signed in before (lead's rule, never by IP address).
    */
   // Grants of an invite from a request body (create and edit): role member|viewer (default viewer), canSend, existing rooms, known agents.
-  const inviteGrants = (b: Record<string, unknown>): InviteGrants | undefined => {
+  /** D115: only the install's first owner is "the first owner"; a co-owner has role owner too. Every first-owner-only limit asks this, never `role`. */
+  const isFirstOwner = (p: { id: string }) => p.id === OWNER_ID;
+  /** D115: how an owner's own message is signed: the first owner is "Owner"; a co-owner says who they are, so a room can tell them apart. */
+  const ownerName = (p: { id: string; displayName: string }) => p.id === OWNER_ID ? "Owner" : `Owner (${p.displayName.slice(0, 40)})`;
+  const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
+  /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
+  const applyGrants = (personId: string, g: InviteGrants) => {
+    if (g.role === "owner") { people.makeOwner(personId); audit.record({ kind: "owner.created", detail: personId }, clock.now()); }
+    else people.setAccess(personId, { ...g, role: g.role });
+  };
+  const inviteGrants = (b: Record<string, unknown>, canMakeOwner = false): InviteGrants | undefined => {
     const strs = (v: unknown): string[] | undefined => v === undefined ? [] : (Array.isArray(v) && v.length <= 500 && v.every((x) => typeof x === "string" && x.length > 0 && x.length <= 100) ? [...new Set(v as string[])] : undefined);
     const role = b["role"] ?? "viewer", rooms = strs(b["rooms"]), agentIds = strs(b["agents"]);
-    if ((role !== "member" && role !== "viewer") || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return undefined;
+    if ((role !== "member" && role !== "viewer" && !(role === "owner" && canMakeOwner)) || (b["canSend"] !== undefined && typeof b["canSend"] !== "boolean") || !rooms || !agentIds) return undefined;
+    if (role === "owner" && (rooms.length > 0 || agentIds.length > 0 || b["canSend"] === true)) return undefined; // an owner's reach is not a grant list
     if (!rooms.every((r) => store.conversation(r)?.kind === "room") || !agentIds.every((a) => store.agents().some((x) => x.id === a))) return undefined;
     return { role, canSend: b["canSend"] === true && role === "member", rooms, agents: agentIds };
   };
@@ -1149,7 +1183,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     post: (agentId, cid, text, tainted, fileId) => router.post(agentId, cid, text, tainted, [fileId]),
   });
   const toolsFor = createToolHandlers(memory, clock, (agentId, conversationId, text, tainted) => router.post(agentId, conversationId, text, tainted), hiring, reminders, browserHelp, requestTools, vaultTools,
-    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes) => router.stillWorking(agentId, minutes),
+    agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes, conversationId) => router.stillWorking(agentId, minutes, conversationId),
     createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
       blocked: (a) => { const b = router.blocked(a); return control.paused() ? "everything is paused" : b === "paused" ? "you are paused" : b === "tokens" ? "your daily token limit is reached" : b === "actions" ? "your daily action limit is reached" : undefined; },
       noteOwner: (a, text) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", text }); } }));
@@ -1169,7 +1203,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
     const bs = browserStatusOf(a);
-    const view = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    const view0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
+    // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
+    const actor = auditActor.getStore();
+    const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
     const disk = a.providerId === EXTERNAL_PROVIDER ? undefined : opts.containers?.diskInfo?.(a.id);
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
@@ -1507,9 +1544,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     { id: "owner", name: "Owner", role: "owner" as const },
     ...people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => ({ id: p.id, name: memberLabel(p), role: (p.role === "viewer" ? "viewer" : "member") as "member" | "viewer" })),
   ];
+  /** D115: neither owner sees the other's direct messages (the first owner's is `dm-<agent>`, a co-owner's `dm-<agent>-<id>`). */
+  const dmHiddenFrom = (p: { id: string }, cid: string) => { const o = store.dmOwnerOf(cid); return o !== undefined && o !== p.id; };
+  /** A co-owner's own DM with every agent, made when they need it (the list is read, or a message is posted). */
+  const ensureCoOwnerDms = (p: Person) => { if (isCoOwner(p)) for (const a of store.agents()) store.ensureCoOwnerDm(a.id, p.id); };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
-    if (p.role === "owner") return OWNER_VIEWER;
+    if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid) };
     if (p.state !== "approved") return NOBODY;
     return {
       role: "member", canSeeConversation: (cid) => canSee(p, cid),
@@ -1681,6 +1722,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
+      if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
@@ -1691,11 +1733,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // People who are not the owner (spec 04 sections 1 and 3, L2.2). Pending: only their session, sign-out and the public
       // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
       // conversation list; every other route looks like it does not exist.
-      // D109 (owner, option B): a member who signs in with only a password needs no second factor, on any address; their sessions are passed.
+      // D109/D115: a session that still owes a second factor (a co-owner's, on every address including the Mac; a password member's
+      // when option A is on) reaches only its own session, sign-out and the 2FA routes. First owner: the gates below.
+      if (session && !session.passed && session.person.id !== OWNER_ID
+        && (session.person.role === "owner" || (pub && opts.passwordSecondFactor === true && passwords.has(session.person.id)))
+        && !(hit && (hit.policy.pattern === "/api/session" || hit.policy.pattern === "/api/session/logout" || hit.policy.pattern.startsWith("/api/2fa") || hit.policy.access === "public"))) {
+        req.resume(); return send(res, 403, { error: "second_factor_required", code: "second_factor_required" });
+      }
+      // D115: what only the install's first owner may do. A co-owner is refused here, before the handler.
+      if (session && isCoOwner(session.person) && hit && FIRST_OWNER_ONLY(method, hit.policy.pattern)) {
+        req.resume(); audit.record({ kind: "owner.refused", detail: `${method} ${hit.policy.pattern}` }, clock.now());
+        return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+      }
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
         const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
-          && !hit.policy.pattern.startsWith("/api/2fa")));
+          && (!hit.policy.pattern.startsWith("/api/2fa") || passwords.has(session.person.id))));
         if (!open) {
           if (session.person.state === "pending") {
             req.resume();
@@ -1711,7 +1764,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
       }
       // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
-      if (pub && session && session.person.role === "owner") {
+      if (pub && session && session.person.id === OWNER_ID) {
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
@@ -1719,7 +1772,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!twofa.enrolled() && !before2fa && !setupRoute) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
         if (!session.passed && !before2fa && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
-      if (session && session.person.role === "owner" && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
+      if (session && session.person.id === OWNER_ID && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
         return send(res, 403, { error: "2fa_required" });
       }
@@ -1742,9 +1795,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const key = `${method} ${hit.policy.pattern}`;
       const id = hit.params["id"];
       if (id !== undefined && !isValidId(id)) return notFound(res);
+      // D115: an owner's direct message is theirs alone; another owner's looks like it does not exist.
+      if (session && session.person.role === "owner" && id !== undefined && hit.policy.pattern.startsWith("/api/conversations/") && dmHiddenFrom(session.person, id)) { req.resume(); return notFound(res); }
 
       // D83: the two-step handlers act on the owner's store only. Besides the member gate above, they refuse anyone else themselves.
-      if (hit.policy.pattern.startsWith("/api/2fa") && session && session.person.role !== "owner") { req.resume(); return notFound(res); }
+      const tf = session ? twoOf(session.person) : undefined;
+      if (hit.policy.pattern.startsWith("/api/2fa") && session && !tf) { req.resume(); return notFound(res); }
+      const memberTf = session !== undefined && session.person.id !== OWNER_ID;
 
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
@@ -1982,7 +2039,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           try {
             person = people.create({ displayName: email.split("@")[0]!.slice(0, 60), email: lower, googleSub: null }, clock.now());
             passwords.set(person.id, hashed, clock.now());
-            if (admitted) { people.setState(person.id, "approved", clock.now()); people.setAccess(person.id, grants!); }
+            if (admitted) { people.setState(person.id, "approved", clock.now()); applyGrants(person.id, grants!); }
             else { people.markRequested(person.id, clock.now()); publishAccess(); }
           } catch (e) { giveBack(); throw e; }
           audit.record({ kind: linkUse ? "invite.link_used" : "invite.used", detail: `${linkUse ? `${linkUse.id}: ` : ""}${person.id} with a password` }, clock.now());
@@ -1992,10 +2049,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
           // the gate below keeps every password session from the member routes.
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !passwordNeedsSecondFactor(req, people.get(person.id)!), person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true });
+          return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true, ...(passwordNeedsSecondFactor(req, people.get(person.id)!) ? { secondFactor: "enrol" } : {}) });
         }
         case "POST /api/auth/password": {
           const body = await readJson(req);
@@ -2005,7 +2062,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const email = normalizeLogin(b["email"]);
           if (passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
           const person = people.byEmail(email);
-          const stored = person && person.role !== "owner" ? passwords.hashOf(person.id) : undefined;
+          const stored = person && person.id !== OWNER_ID ? passwords.hashOf(person.id) : undefined;
           // An unknown email, a member without a password and a wrong password all do the same work and give the same answer.
           const matches = await verifyPassword(b["password"], stored ?? await dummyHash());
           if (!person || !stored || !matches) {
@@ -2015,17 +2072,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
           passwords.clearFailures(email);
+          const needs = passwordNeedsSecondFactor(req, person);
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, 200, { state: person.state });
+          return send(res, 200, { state: person.state, ...(needs ? { secondFactor: memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
         }
         case "POST /api/members/:id/password-reset": {
           req.resume();
           const person = people.get(id!);
-          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!person || person.id === OWNER_ID) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           if (!passwords.has(person.id)) return send(res, 409, { error: "no_password", code: "no_password" });
+          // D115: the first owner's reset of a co-owner also clears their authenticator, so one someone else enrolled is evicted.
+          if (isCoOwner(person)) { memberTwofa(person.id, person.email ?? person.id).reset(); cutStreams(sessions.deletePerson(person.id)); audit.record({ kind: "owner.two_factor_reset", detail: person.id }, clock.now()); }
           const token = passwords.createReset(person.id, clock.now());
           audit.record({ kind: "password.reset_created", detail: person.id }, clock.now());
           return send(res, 201, { url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/reset/${token}` });
@@ -2034,7 +2095,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const me = session!.person;
-          if (me.role === "owner" || !passwords.has(me.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (me.id === OWNER_ID || !passwords.has(me.id)) return send(res, 404, { error: "not_found", code: "not_found" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "current,next" || typeof b["current"] !== "string" || typeof b["next"] !== "string" || b["current"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
           const addr = clientAddress(req);
           const key = normalizeLogin(me.email ?? me.id);
@@ -2046,6 +2107,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           passwords.clearFailures(key);
           cutStreams(sessions.deletePersonExcept(me.id, session!.key));
           audit.record({ kind: "password.changed", detail: me.id }, clock.now());
+          return send(res, 204);
+        }
+        case "POST /api/members/:id/two-factor-reset": {
+          req.resume();
+          const person = people.get(id!);
+          if (!person || !isCoOwner(person)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          memberTwofa(person.id, person.email ?? person.id).reset();
+          cutStreams(sessions.deletePerson(person.id));
+          audit.record({ kind: "owner.two_factor_reset", detail: person.id }, clock.now());
           return send(res, 204);
         }
         case "GET /api/reset/:token": {
@@ -2226,7 +2297,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 try {
                   person = people.create({ displayName: claims.name, email: claims.email, googleSub: claims.sub }, clock.now());
                   people.setState(person.id, "approved", clock.now());
-                  people.setAccess(person.id, invite);
+                  applyGrants(person.id, invite);
                 } catch (e) { if (linkUse) inviteLinks.giveBack(linkUse.id); throw e; }
                 audit.record({ kind: linkUse ? "invite.link_used" : "invite.used", detail: linkUse ? `${linkUse.id}: ${person.id}` : person.id }, clock.now());
                 for (const r of invite.rooms) clearTrust(r, "invite_accepted"); // a new voice in those rooms ends the owner's trust of them
@@ -2335,7 +2406,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["email", "role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const email = typeof b["email"] === "string" ? b["email"].trim() : "";
           if (email.length > 254 || !/^[^\s@<>"',;:()\[\]\\]+@[^\s@<>"',;:()\[\]\\]+\.[^\s@<>"',;:()\[\]\\]+$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_email" });
-          const grants = inviteGrants(b);
+          if (b["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          const grants = inviteGrants(b, true);
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const owner = people.get(OWNER_ID);
           if (owner && owner.email.toLowerCase() === email.toLowerCase()) return send(res, 400, { error: "bad_request", code: "bad_email" });
@@ -2356,7 +2428,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const int = (v: unknown, max: number) => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max;
           if (!int(uses, LINK_USES_MAX) || !int(days, LINK_DAYS_MAX) || (b["letInWithoutAsking"] !== undefined && typeof b["letInWithoutAsking"] !== "boolean")) return send(res, 400, { error: "bad_request", code: "bad_link" });
           const { uses: _u, days: _d, letInWithoutAsking: _l, ...grantFields } = b;
-          const grants = inviteGrants(grantFields);
+          if (grantFields["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          const grants = inviteGrants(grantFields, true);
+          // D115: an owner link is always single-use and always asks no one but the first owner who made it.
+          if (grants?.role === "owner" && (uses !== 1 || b["letInWithoutAsking"] === true)) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           // Which agents a member may DM is Phase 2 item 3; until it lands a link that names any is refused, not silently ignored.
           if (!grants || grants.agents.length > 0) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const made = inviteLinks.create({ uses: uses as number, days: days as number, letInWithoutAsking: b["letInWithoutAsking"] === true, grants }, clock.now());
@@ -2376,7 +2451,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !["role", "canSend", "rooms", "agents"].includes(k))) return send(res, 400, { error: "bad_request", code: "bad_grants" });
-          const grants = inviteGrants(b);
+          if (b["role"] === "owner" && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          const grants = inviteGrants(b, true);
           if (!grants) return send(res, 400, { error: "bad_request", code: "bad_grants" });
           const done = invites.update(id!, grants, clock.now());
           if (done === "missing") return send(res, 404, { error: "not_found", code: "not_found" });
@@ -2406,7 +2482,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
-          if (person.role === "owner") return send(res, 409, { error: "owner_record" });
+          if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
+          if (isCoOwner(person)) {
+            // D115: only the first owner can demote a co-owner; it ends their sessions and drops their authenticator.
+            if (!isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+            if (!people.demoteOwner(person.id)) return send(res, 409, { error: "owner_record" });
+            memberTwofa(person.id, person.email ?? person.id).reset();
+            cutStreams(sessions.deletePerson(person.id));
+            audit.record({ kind: "owner.demoted", detail: person.id }, clock.now());
+          }
           const rooms = strs(b!["rooms"])!, agentIds = b!["agents"] === undefined ? people.grants(person.id).agents : strs(b!["agents"])!;
           if (!rooms.every((r) => store.conversation(r)?.kind === "room")) return send(res, 400, { error: "bad_request", detail: "rooms must be existing rooms (a DM can never be granted)" });
           const known = new Set(store.agents().map((a) => a.id));
@@ -2425,7 +2509,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "state" || (b["state"] !== "approved" && b["state"] !== "disabled")) return send(res, 400, { error: "bad_request" });
           const person = people.get(id!);
           if (!person) return send(res, 404, { error: "not_found" });
-          if (person.role === "owner") return send(res, 409, { error: "owner_record" });
+          if (person.id === OWNER_ID) return send(res, 409, { error: "owner_record" });
+          if (isCoOwner(person) && !isFirstOwner(session!.person)) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
           people.setState(person.id, b["state"], clock.now());
           audit.record({ kind: "person.state", detail: `${person.id}: ${person.state} -> ${b["state"]}` }, clock.now());
           { const g = people.grants(person.id).rooms; reportWidening(session!, person, { state: person.state, canSend: person.canSend, rooms: g }, { state: b["state"], canSend: person.canSend, rooms: g }); }
@@ -2434,14 +2519,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt, ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null });
         }
         case "GET /api/sessions":
-          return send(res, 200, { sessions: sessions.list().map((r) => ({
+          return send(res, 200, { sessions: sessions.list().filter((r) => !isCoOwner(session!.person) || r.personId === session!.person.id).map((r) => ({
             id: r.publicId, personId: r.personId, createdAt: new Date(r.created).toISOString(), lastUsedAt: new Date(r.last).toISOString(),
             current: r.keyHash === session!.key, secondFactorPassed: r.passed,
           })) });
         case "POST /api/sessions/:id/revoke": {
           req.resume();
           const r = /^[A-Za-z0-9_-]{16,64}$/.test(id!) ? sessions.byPublicId(id!) : undefined;
-          if (!r) return send(res, 404, { error: "not_found" });
+          if (!r || (isCoOwner(session!.person) && r.personId !== session!.person.id)) return send(res, 404, { error: "not_found" }); // a co-owner ends only their own
           sessions.delete(r.keyHash);
           cutStreams([r.keyHash]);
           audit.record({ kind: "session.revoked", detail: r.personId }, clock.now());
@@ -2693,13 +2778,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = people.get(session!.person.id) ?? session!.person;
           const isOwner = me.role === "owner";
           // 2FA: the owner's always once enrolled (spec 04 section 2). Members sign in with Google alone (D83).
-          const required = isOwner ? twofa.required() : false;
+          const mine = twoOf(me);
+          const required = me.id === OWNER_ID ? twofa.required() : me.role === "owner" ? true : !!mine && passwordNeedsSecondFactor(req, me);
           const deniedUntil = !isOwner && me.state === "pending" ? people.denial(me.id, clock.now()) : undefined;
           const status: MemberStatus | undefined = isOwner ? undefined : deniedUntil ? "denied" : me.state !== "approved" ? "pending" : "approved";
           const body: SessionBody = {
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
-            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: isOwner ? twofa.enrolled() : false,
+            secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
+            ...(me.id === OWNER_ID ? { firstOwner: true } : {}),
             ...(status ? { status } : {}),
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
@@ -2714,13 +2801,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           };
           return send(res, 200, body);
         }
-        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: twofa.recoveryCodesLeft() });
+        case "GET /api/2fa": return send(res, 200, { recoveryCodesLeft: tf!.recoveryCodesLeft() });
         case "POST /api/2fa/enroll": {
           const body = await readJson(req);
           const obj = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
           if (!obj) return twofaRefuse(res, "bad_code");
           const keys = Object.keys(obj);
-          if (!pub) {
+          if (memberTf) {
+            // A password member enrols at their first sign-in; they hold no machine to print a setup code at.
+            if (keys.length > 0) return twofaRefuse(res, "bad_code");
+            if (limited(`enrol:${clientAddress(req)}`, 10, 10 * 60_000, true)) return send(res, 429, { error: "too_many_attempts", code: "too_many_attempts", retryAfter: 600 });
+          } else if (!pub) {
             // On this computer's own page no code is needed, as before.
             if (keys.length > 0) return twofaRefuse(res, "bad_code");
           } else {
@@ -2739,8 +2830,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             setupCode = undefined; // single use
             audit.record({ kind: "2fa.setup_code_used", detail: "public address" }, clock.now());
           }
-          const r = twofa.enroll();
-          if (r.ok && pub) enrollingSession = session!.key;
+          const r = tf!.enroll();
+          if (r.ok && pub && !memberTf) enrollingSession = session!.key;
           return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
         }
         case "POST /api/2fa/confirm":
@@ -2751,18 +2842,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (key === "POST /api/2fa/confirm") {
             const b = value as Record<string, unknown> | undefined;
             const code = b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).join() === "code" ? b["code"] : undefined;
-            if (pub && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
-            const r = twofa.confirm(code, scopes);
+            if (pub && !memberTf && enrollingSession !== session!.key) return send(res, 403, { error: "setup_code_required", code: "setup_code_required" });
+            const r = tf!.confirm(code, scopes);
             if (!r.ok) return twofaRefuse(res, r.refusal);
-            enrollingSession = undefined;
+            if (!memberTf) enrollingSession = undefined;
             const kept = rotate(req, res, session!.key, true, session!.person.id);
-            sessions.deleteOthers(kept, false); // enrolling signs out every other session
+            if (memberTf) cutStreams(sessions.deletePersonExcept(session!.person.id, kept)); // enrolling signs out the member's other sessions
+            else sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
-          const r = twofa.verify(value, scopes);
+          const r = tf!.verify(value, scopes);
           if (!r.ok) return twofaRefuse(res, r.refusal);
           const kept = rotate(req, res, session!.key, true, session!.person.id);
-          sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
+          if (!memberTf) sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
         }
         case "POST /api/2fa/setup-code": {
@@ -2801,7 +2893,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/conversations": {
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
+          ensureCoOwnerDms(me);
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => !dmHiddenFrom(me, c.id)).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
@@ -2873,7 +2966,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (store.conversation(id!)?.archived) return send(res, 409, { error: "this room is archived", code: "archived" });
           const r = store.append({
             // The sender comes from the session, never from the body; a member's message is stored tainted (the store forces it).
-            conversationId: id!, senderId: isOwner ? "owner" : me.id, senderName: isOwner ? "Owner" : memberLabel(me), senderRole: isOwner ? "owner" : "member",
+            conversationId: id!, senderId: isOwner ? "owner" : me.id, senderName: isOwner ? ownerName(me) : memberLabel(me), senderRole: isOwner ? "owner" : "member",
             text: parsed.value.text, clientMessageId: parsed.value.clientMessageId,
             ...(parsed.value.parentSeq !== undefined ? { parentSeq: parsed.value.parentSeq } : {}),
             ...(parsed.value.attachmentIds ? { attachmentIds: parsed.value.attachmentIds } : {}),
@@ -3040,14 +3133,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
             const done = requests.answer(rid, a, now);
             if (done === "not_found") return notFound(res);
-            if (done === "already_answered") return send(res, 409, { error: "already_answered" });
+            if (done === "already_answered") return send(res, 409, { error: "already_answered", code: "already_answered", request: requests.get(rid) }); // D115: another owner answered first; show them how it was settled
             // One message from the owner into the request's conversation (its agent's DM if that is gone or archived), tagged by
             // the server; a tainted request's answer is tainted too (05.3). Only the asking agent is woken, whatever the text says.
             const agent = store.agent(r.agentId);
             const conv = store.conversation(r.conversationId);
             const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
             if (target) {
-              store.append({ conversationId: target, senderId: "owner", senderName: "Owner", senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) });
+              store.append({ conversationId: target, senderId: "owner", senderName: ownerName(session!.person), senderRole: "owner", text: answerMessage(r, a), ...(r.tainted ? { tainted: true } : {}) }); // D115: a co-owner's answer says who gave it
               router.wakeAgent(r.agentId);
             }
             audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${rid} ${r.kind}${r.kind === "approval" && "option" in a ? (a.option === 0 ? " approved" : " denied") : ""}` }, now);
@@ -4009,7 +4102,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/files/:id": {
           const f = store.file(id!);
           const v = reqViewer();
-          if (!f || (v.role !== "owner" && !v.canSeeConversation(f.conversationId))) return notFound(res);
+          if (!f || (v.role !== "owner" ? !v.canSeeConversation(f.conversationId) : !!v.hides?.(f.conversationId))) return notFound(res);
           const body = fileDisk.open(f.id);
           if (!body) return notFound(res);
           res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
@@ -4034,7 +4127,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return send(res, 400, { error: "bad_query" });
           const only = url.searchParams.get("conversationId") ?? undefined;
           const v = reqViewer();
-          const canSee = (cid: string) => v.role === "owner" || v.canSeeConversation(cid);
+          const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) : v.canSeeConversation(cid);
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
           return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
         }
@@ -4446,6 +4539,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sessionStore.close();
       sessions.close();
       twofaStore.close();
+      for (const m of memberStores.values()) m.store.close();
       vault?.close();
       external.close();
       people.close();
