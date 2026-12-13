@@ -96,3 +96,15 @@ describe("D116: member DMs in the sidebar", () => {
     expect(screen.queryByTestId("section-member-chats")).toBeNull();
   });
 });
+
+describe("D116: which agents a member may be let DM", () => {
+  it("leaves out HR and host agents", async () => {
+    const { grantableAgents } = await import("../src/GrantsPicker");
+    expect(grantableAgents([
+      { id: "hr", name: "HR", role: "hr", providerId: "claude" },
+      { id: "a1", name: "Alvin", role: "worker", providerId: "claude" },
+      { id: "h1", name: "Site", role: "worker", providerId: "host", host: { folder: "/srv/a", state: "running" } },
+      { id: "h2", name: "Odd", providerId: "claude", host: { folder: "/srv/b", state: "stopped" } },
+    ])).toEqual([{ id: "a1", name: "Alvin" }]);
+  });
+});

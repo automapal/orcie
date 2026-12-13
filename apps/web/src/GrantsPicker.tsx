@@ -12,6 +12,10 @@ export interface GrantsState { choice: GrantChoice; rooms: ReadonlySet<string>; 
 export type GrantAgent = { id: string; name: string };
 
 /** `initial` is what is ticked first: read only for an approval, "read and send" for an invite (the owner invites someone to talk). Rooms always start empty. */
+/** D116: the agents a member may be let DM: workers only, never HR or a host agent (D114: it runs as the owner on the Mac). */
+export const grantableAgents = (all: readonly { id: string; name: string; role?: string; providerId?: string; host?: unknown }[]): GrantAgent[] =>
+  all.filter((a) => a.role !== "hr" && a.providerId !== "host" && a.host === undefined).map((a) => ({ id: a.id, name: a.name }));
+
 export function useGrants(initial: GrantChoice = "viewer", from?: { choice: GrantChoice; rooms: readonly string[]; agents?: readonly string[] }, opts: { agents?: boolean } = {}): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
   const [state, set] = useState<GrantsState>({ choice: from?.choice ?? initial, rooms: new Set(from?.rooms ?? []), agents: new Set(from?.agents ?? []) });
   // An owner's reach is not a grant list: no rooms or canSend go with it (the server refuses them).
