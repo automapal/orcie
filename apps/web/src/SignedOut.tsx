@@ -1,27 +1,33 @@
 import { useEffect, useState } from "react";
-import type { Api } from "./api";
+import { isJoinToken, type Api } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
 import { Logo } from "./Icons";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
-type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full";
+type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full" | "link_unknown" | "already_member";
 const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
   failed: "Signing in with Google didn't work.",
   cloud_unreachable: "Signing in with Google didn't work: the Automapal cloud may be unreachable, so try again in a few minutes.",
   rate_limited: "Too many sign-in attempts. Try again later.",
   requests_full: "Too many requests to use this Orcie are waiting. Try again later.",
   disabled: "This account has been turned off by the owner of this Orcie.",
+  // D113: after "Sign in with Google" on a /join link.
+  link_unknown: "That invite link doesn't work any more: it was used up, expired or revoked. Ask whoever sent it for a new one.",
+  already_member: "You already have access to this Orcie, so the invite link wasn't used. Sign in as usual.",
 };
 
 /** Read the fixed `?signin=` code a failed Google callback adds, then take it out of the address so a reload doesn't repeat it. */
 export type { Outcome as SigninOutcomeCode };
 export function takeSigninOutcome(): Outcome | undefined {
   const params = new URLSearchParams(window.location.search);
-  const code = params.get("signin");
-  if (code === null) return undefined;
-  params.delete("signin");
+  // D113 (backend-dev-2's ad11ca3f): a refused invite link lands on /?join=already_member or /?join=link_unknown.
+  const key = params.has("signin") ? "signin" : params.has("join") ? "join" : undefined;
+  if (!key) return undefined;
+  const code = params.get(key)!;
+  params.delete(key);
   const rest = params.toString();
   window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
+  if (key === "join") return code === "already_member" || code === "link_unknown" ? code : "link_unknown";
   return Object.prototype.hasOwnProperty.call(OUTCOME_TEXT, code) ? (code as Outcome) : "failed";
 }
 
@@ -125,4 +131,38 @@ function retryText(seconds: number): string {
   if (hours < 36) return `in ${Math.max(1, hours)} hour${hours === 1 ? "" : "s"}`;
   const days = Math.round(seconds / 86_400);
   return `in ${days} days`;
+}
+
+/** D113: the token in a `/join/<token>` address, or undefined. */
+export function joinTokenOf(pathname: string = window.location.pathname): string | undefined {
+  const m = /^\/join\/([^/]+)\/?$/.exec(pathname);
+  return m && isJoinToken(m[1]!) ? m[1] : undefined;
+}
+
+/** D113: what someone who opened an invite link sees before signing in. The token goes to the server's Google start only; the
+ *  page shows nothing about the owner beyond the Orcie's name, and nothing about who else is in. */
+export function JoinPage({ api, token, outcome }: { api: Pick<Api, "joinInfo">; token: string; outcome?: Outcome | undefined }) {
+  const [info, setInfo] = useState<{ orcieName?: string } | undefined | null>(null); // null: loading; undefined: not a working link
+  useEffect(() => {
+    let live = true;
+    Promise.resolve().then(() => api.joinInfo(token)).then((v) => { if (live) setInfo(v); }, () => { if (live) setInfo(undefined); });
+    return () => { live = false; };
+  }, [api, token]);
+  const name = info?.orcieName;
+  return (
+    <main className="signed-out join-page" data-testid="join-page">
+      <p className="so-brand"><Logo />Orcie</p>
+      {info === null ? <p className="so-lead" data-testid="join-loading">Checking your invite…</p>
+        : info === undefined ? <>
+          <h1>This invite link doesn't work</h1>
+          <p className="so-lead" data-testid="join-unknown">It may have been used up, expired or been revoked. Ask whoever sent it for a new one.</p>
+        </> : <>
+          <h1 data-testid="join-title">{name ? <>You're invited to <span className="join-name">{name}</span></> : "You're invited to an Orcie"}</h1>
+          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p> : null}
+          <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Sign in with your Google account to join. The owner chose what you can see and do here.</p>
+          <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>Sign in with Google</a></p>
+          <p className="admin-sub" data-testid="join-note">Some invites ask the owner to let you in first; you'll see a waiting page until they do.</p>
+        </>}
+    </main>
+  );
 }

@@ -3,6 +3,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
 import { Invites } from "./Invites";
+import { InviteLinks } from "./InviteLinks";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 
 type RoomOpt = { id: string; title: string };
@@ -109,6 +110,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
             ))}
           </ul>
           <Invites api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} />
+          <InviteLinks api={api} rooms={rooms ?? []} onSignedOut={onSignedOut} />
           <h2>Sign-ins</h2>
           <p className="admin-sub page-lead">Every browser or device that is signed in right now. End one you don't recognise: it is signed out within seconds.</p>
           <ul className="admin-list">
