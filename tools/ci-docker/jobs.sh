@@ -162,6 +162,11 @@ docker build -q -f packages/agent/Dockerfile.codex -t orcie-agent-codex:ci . >/d
 packages/agent/test/codex-image-check.sh orcie-agent-codex:ci
 packages/agent/test/dev-tools-check.sh orcie-agent-codex:ci
 
+step "gemini-image (D103: builds; uid 1000 can't change the hook, its script, Gemini or PATH; the real CLI runs a turn against a mock API)"
+docker build -q -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:ci . >/dev/null
+packages/agent/test/gemini-image-check.sh orcie-agent-gemini:ci
+packages/agent/test/dev-tools-check.sh orcie-agent-gemini:ci
+
 step "claude-image (builds; the developer tools run as uid 1000)"
 docker build -q -f packages/agent/Dockerfile -t orcie-agent-claude:ci . >/dev/null
 packages/agent/test/dev-tools-check.sh orcie-agent-claude:ci
