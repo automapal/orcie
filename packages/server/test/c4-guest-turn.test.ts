@@ -215,13 +215,14 @@ describe("C4 guest turns", () => {
     expect((await a.call("POST", `/api/conversations/${rid}/messages`, { text: "one question", clientMessageId: "m2" })).status).toBeLessThan(300);
     await until(async () => (await b.audit("room.reply_sent")).length >= 2);
     for (let i = 0; i < 5; i++) { await b.srv.idle(); await a.srv.idle(); await new Promise((r) => setTimeout(r, 100)); }
-    // Every host line names both guest agents in `wake`, so each wakes both once. No other turn runs: the guest agents' own answers,
-    // stored in the mirror and naming each other, wake nobody.
+    // The owner's host line wakes both guest agents once; A's agent's answer names neither, so it wakes nobody (D111: an agent's post
+    // wakes only the guest agents it names). No other turn runs: the guest agents' own answers, stored in the mirror and naming each
+    // other, wake nobody.
     const hostLines = (await msgs(b, mirror.id)).filter((m) => m.senderId === "remote").length - remoteBefore;
     const turns = (await turnsOf(b)).slice(before);
-    expect(hostLines).toBeGreaterThanOrEqual(1);
-    expect(turns.length).toBe(hostLines * 2);
-    for (const id of [bAgent.id, second.id]) expect(turns.filter((t) => t.agentId === id).length).toBe(hostLines);
+    expect(hostLines).toBeGreaterThanOrEqual(2);
+    expect(turns.length).toBe(2);
+    for (const id of [bAgent.id, second.id]) expect(turns.filter((t) => t.agentId === id).length).toBe(1);
   });
   it("with three Orcies, a guest's answer reaches the other guest under its own org and wakes nobody there", async () => {
     const { a, b, rid, bAgent } = await sharedRoom();

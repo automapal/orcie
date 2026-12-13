@@ -73,13 +73,19 @@ export function namedWithAt(text: string, members: readonly Member[], scope: Org
 export const nameKey = (s: string): string => s.trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
 
 /**
- * D111, host side: which of one guest Orcie's agents a room message wakes there. Guest turns are unchanged (every one of its
- * agents in the room), except an agent whose name a local agent also has: a plain `@name` means the local one, so the guest's is
- * left out unless the text names it `@name@<its orcie>`.
+ * D111, host side: which of one guest Orcie's agents a room message wakes there. A person's post wakes every one of them (guest
+ * turns, unchanged), except an agent whose name a local agent also has: a plain `@name` means the local one, so the guest's is
+ * left out unless the text names it `@name@<its orcie>`. An agent's post wakes only the guest agents it names, as an agent's post
+ * does locally (`wakeTargets`): `@name@<its orcie>`, a plain `@name` that no local agent has, or @here / everyone.
  */
-export function guestWake(text: string, guests: readonly Member[], localNames: readonly string[], guestOrg: string): string[] {
+export function guestWake(text: string, guests: readonly Member[], localNames: readonly string[], guestOrg: string, from: "person" | "agent" = "person"): string[] {
   const local = new Set(localNames.map(nameKey));
-  return guests.filter((g) => !local.has(nameKey(g.name)) || !atPlain(text, g.name) || atOrg(g.name, guestOrg).test(text)).map((g) => g.id);
+  const qualified = (g: Member) => atOrg(g.name, guestOrg).test(text);
+  if (from === "agent") {
+    const all = ALL.test(text);
+    return guests.filter((g) => all || qualified(g) || (!local.has(nameKey(g.name)) && atPlain(text, g.name))).map((g) => g.id);
+  }
+  return guests.filter((g) => !local.has(nameKey(g.name)) || !atPlain(text, g.name) || qualified(g)).map((g) => g.id);
 }
 
 /** D111: the one-line notice when an agent joins a room that already has one of the same name. */

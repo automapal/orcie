@@ -4229,9 +4229,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const fromPeer = appendingFromPeer;
     for (const peerId of netRooms.sharedWith(m.conversationId, clock.now())) {
       if (peerId === fromPeer) continue; // never echoed back to the Orcie that sent it
-      // D111: a plain @name here means our agent, so a guest agent of the same name wakes only for @name@<its orcie>.
+      // D111: a plain @name here means our agent, so a guest agent of the same name wakes only for @name@<its orcie>. Our agent's
+      // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
-      const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60));
+      const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
       roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
