@@ -13,7 +13,7 @@ import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
-  type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
+  type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
@@ -273,6 +273,14 @@ export function relaxedOf(v: unknown): RelaxedView {
   return typeof o.since === "string" && !Number.isNaN(Date.parse(o.since)) ? { relaxed: true, since: o.since } : { relaxed: true };
 }
 
+/** D114: a host agent's session as the page may trust it; undefined for a container agent or a bad answer. */
+export function hostOf(v: unknown): HostAgentView | undefined {
+  const o = v as { folder?: unknown; state?: unknown; off?: unknown } | null | undefined;
+  if (!o || typeof o !== "object" || typeof o.folder !== "string" || o.folder === "") return undefined;
+  const state = o.state === "running" || o.state === "crashed" ? o.state : "stopped";
+  return { folder: o.folder, state, ...(o.off === true ? { off: true as const } : {}) };
+}
+
 export function normalizeAgent(a: AgentView): AgentView {
   const p = (a as { profile?: Partial<AgentProfile> }).profile ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -292,6 +300,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
     providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
+    host: hostOf((a as { host?: unknown }).host),
   } as AgentView;
 }
 
@@ -993,6 +1002,13 @@ export class Api {
     if (body.profile !== undefined) {
       const profile = closedProfile(body.profile);
       if (Object.keys(profile).length > 0) closed["profile"] = profile;
+    }
+    if (body.host !== undefined) {
+      // D114: Claude on the owner's Mac. The server checks the folder (and expands ~/); here only its shape.
+      const folder = body.host.folder;
+      if (typeof folder !== "string" || folder.trim() === "" || folder.length > 1024 || /[\0\n\r]/.test(folder)) throw new Error("invalid folder");
+      if (body.providerId !== "claude" || body.resources !== undefined || body.web === true || body.browser === true) throw new Error("invalid host hire");
+      closed["host"] = { folder: folder.trim() };
     }
     return normalizeAgent(await this.call<AgentView>("POST", "/api/agents", closed));
   }
