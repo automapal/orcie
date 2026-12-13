@@ -20,6 +20,7 @@ import { AuditPage } from "./AuditPage";
 import { RemindersPage } from "./RemindersPage";
 import { PauseBanner, PauseButton } from "./PauseControls";
 import { VmHomeBanner } from "./VmSection";
+import { DoctorHomeBanner } from "./Doctor";
 import { HireForm } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -969,6 +970,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     window.history.pushState({}, "", formatLocation({ kind: p }));
     setLocation({ kind: p });
   }
+  // Doctor (item 4): a provider check's button goes to Settings and brings AI providers into view once the page is there.
+  function openProviders() {
+    openPage("settings");
+    let tries = 0;
+    const go = () => { const el = document.querySelector<HTMLElement>("[data-testid=providers-section]"); if (el) el.scrollIntoView({ block: "start" }); else if (++tries < 20) requestAnimationFrame(go); };
+    requestAnimationFrame(go);
+  }
   function signInClaude() { setClaudeOpen(true); openPage("settings"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   const showClaudeBanner = isOwner && claudeSignedIn === false && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
@@ -1016,6 +1024,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
         {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
+        {panel === "none" && location.kind === "home" && isOwner ? <DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} /> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">

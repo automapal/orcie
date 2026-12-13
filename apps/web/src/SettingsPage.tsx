@@ -8,6 +8,7 @@ import { AgentsSudoSection } from "./AgentsSudoSection";
 import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { SharedNameSection } from "./SharedNameSection";
+import { DoctorSection } from "./Doctor";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 
 function errorText(e: unknown): string {
@@ -63,6 +64,12 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     el.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
   }
 
+  function toProviders() {
+    const el = document.querySelector<HTMLElement>("[data-testid=providers-section]");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    el?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }
+
   async function unlink() {
     setBusy(true); setNote(undefined);
     try { await api.unlinkGoogle(); setNote({ ok: true, text: "Your Google account is no longer linked." }); await load(); }
@@ -85,6 +92,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
           {account.cloud ? <p data-testid="settings-cloud">{breakAtDots(cloudLine(account.cloud) ?? "")}</p> : null}
         </div>
       </> : null}
+      <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />
       <h2>Your Google account</h2>
       {google === undefined ? <p>Loading…</p> : linked
         ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>

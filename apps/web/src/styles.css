@@ -1464,3 +1464,17 @@ select:disabled { opacity: .55; cursor: default; }
 .shared-name .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .shared-name input { flex: 1 1 220px; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: var(--bg); color: var(--fg); }
 .shared-name button { min-height: 44px; }
+
+/* Item 4: the doctor checks in Settings and on Home. */
+.doctor-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.doctor-check { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.doctor-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: var(--ok-bg, #e6f4ea); color: var(--ok, #1e7e34); }
+.doctor-check.warn .doctor-mark { background: #fff4d6; color: #8a5a00; }
+.doctor-check.fail .doctor-mark { background: #fde8e6; color: var(--bad, #c0392b); }
+.doctor-body { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.doctor-body small { display: block; }
+.doctor-fix { font-weight: 500; }
+.doctor-check .gs-action { min-height: 44px; }
+.doctor-home { margin: 12px 16px 0; }
+.doctor-home.fail { border-color: var(--bad, #c0392b); }
+.doctor-passed summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
