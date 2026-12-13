@@ -160,7 +160,7 @@ describe("D116 members DM the agents the owner shares", () => {
   it("owners see whose chat a member DM is, by cleaned name and nothing else; a member's own view has no member field", async () => {
     const w = await world();
     const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
-    expect(await dmsOf(a.who)).toHaveLength(1); // the DM is made when the member first lists their chats
+    // The DM exists as soon as the grant does: the owners see it before the member has loaded anything.
     const seen = (((await (await local(w.owner, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.kind === "member-dm");
     expect(seen.member).toEqual({ name: "kim" });
     expect(JSON.stringify(seen)).not.toContain("example.com");
@@ -203,5 +203,34 @@ describe("D116 members DM the agents the owner shares", () => {
     expect((await local(w.owner, "POST", "/api/agents/echo/layoff", { confirm: "echo" })).status).toBe(200);
     expect(await grantsOf(b.id)).toEqual([]);
     expect((await dmsOf(b.who))).toHaveLength(0);
+  });
+});
+
+describe("D116 the daily limit of turns", () => {
+  it("stops the turn past the cap, keeps the post, tells the member and each owner once, and counts across the member's DMs", async () => {
+    const w = await world();
+    const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
+    expect((await local(w.owner, "PUT", `/api/people/${a.id}/dm-cap`, { perDay: 2 })).status).toBe(200);
+    const dm = (await dmsOf(a.who))[0].id;
+    const post = async (text: string) => { const r = await local(a.who, "POST", `/api/conversations/${dm}/messages`, { text, clientMessageId: `c-${text.replace(/ /g, "-")}` }); await srv!.idle(); return r; };
+    expect((await (await post("turn one")).json() as any).limitReached).toBeUndefined();
+    expect((await (await post("turn two")).json() as any).limitReached).toBeUndefined();
+    const third = await post("turn three");
+    expect(third.status).toBe(201);
+    expect(((await third.json()) as any).limitReached).toBe(true);
+    await post("turn four");
+    const mine = ((await (await local(a.who, "GET", `/api/conversations/${dm}/messages`)).json()) as any).messages as any[];
+    expect(mine.filter((m) => m.senderRole === "agent")).toHaveLength(2); // two turns ran, the third and fourth posts started none
+    expect(mine.some((m) => m.text === "turn three")).toBe(true); // the post is stored
+    expect(mine.filter((m) => m.text === "The limit for today is reached")).toHaveLength(1);
+    const ownerDm = ((await (await local(w.owner, "GET", "/api/conversations/dm-echo/messages")).json()) as any).messages as any[];
+    expect(ownerDm.filter((m) => /reached today's limit of 2 turns/.test(m.text))).toHaveLength(1); // one notice per member per day
+  });
+  it("only an owner sets it, within 1 to 1000, and the default is 50", async () => {
+    const w = await world();
+    const a = await memberVia(w, "kim@example.com", { agents: ["echo"] });
+    for (const body of [{ perDay: 0 }, { perDay: 1001 }, { perDay: 1.5 }, { perDay: "9" }, {}, { perDay: 5, x: 1 }]) expect((await local(w.owner, "PUT", `/api/people/${a.id}/dm-cap`, body)).status, JSON.stringify(body)).toBe(400);
+    expect((await local(a.who, "PUT", `/api/people/${a.id}/dm-cap`, { perDay: 999 })).status).toBeGreaterThanOrEqual(400);
+    expect(((await (await local(w.owner, "PUT", `/api/people/${a.id}/dm-cap`, { perDay: null })).json()) as any).perDay).toBe(50);
   });
 });

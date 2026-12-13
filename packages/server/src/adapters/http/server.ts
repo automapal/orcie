@@ -1284,7 +1284,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // turn in a mirror room runs like a home turn (memory block, session, normal tools). Only the local flag is read, at each
   // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
   // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
-  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: [] as string[], tainted: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
+  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && control.relaxedSince() !== undefined ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
@@ -1556,7 +1556,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const before = new Set(people.grants(personId).agents);
     const ok = people.setAccess(personId, a);
     if (ok) {
-      for (const g of a.agents) if (!before.has(g)) audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now());
+      for (const g of a.agents) if (!before.has(g)) { if (grantableAgent(g)) store.ensureMemberDm(g, personId); audit.record({ kind: "member_dm.granted", detail: `${personId}: ${g}` }, clock.now()); } // the DM exists as soon as the grant does
       for (const g of before) if (!a.agents.includes(g)) audit.record({ kind: "member_dm.revoked", detail: `${personId}: ${g}` }, clock.now());
     }
     return ok;
@@ -1571,6 +1571,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       setAccessAudited(p.id, { role: p.role as "member" | "viewer", canSend: p.canSend, rooms: g.rooms, agents: keep });
     }
   };
+  /** D116: "midnight on the server's clock": the local calendar day. */
+  const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const canSee = (p: Person, cid: string): boolean => {
     if (p.role === "owner") return true;
     if (p.state !== "approved") return false;
@@ -2517,6 +2519,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "invite.deleted", detail: id! }, clock.now());
           return send(res, 204);
         }
+        case "PUT /api/people/:id/dm-cap": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "perDay" || !(b["perDay"] === null || (typeof b["perDay"] === "number" && Number.isInteger(b["perDay"]) && b["perDay"] >= 1 && b["perDay"] <= 1000))) return send(res, 400, { error: "bad_request", code: "bad_cap" });
+          const person = people.get(id!);
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          people.setDmCap(person.id, b["perDay"] as number | null);
+          audit.record({ kind: "member_dm.cap_set", detail: `${person.id}: ${b["perDay"] ?? "default"}` }, clock.now());
+          return send(res, 200, { perDay: people.dmCap(person.id) });
+        }
         case "PUT /api/people/:id/access": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
@@ -3026,9 +3038,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (r.status === "bad-attachment") return send(res, 400, { error: "an attachment is not an unused upload of this conversation", code: "bad_attachment" });
           // A reply in a thread wakes the agents too (owner: "after I reply thread, its not working"); the answer goes in the thread.
           // D88 (owner 2026-12-08): no member room limit; agents that have nothing to add end with NO_REPLY.
-          if (r.status === "created") router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
+          // D116: the member's daily limit of turns in their DMs. Past it the post is stored and no turn starts; the member is told, and every owner's DM of that agent gets one notice per member per day.
+          const md = !isOwner && r.status === "created" ? store.memberDmOf(id!) : undefined;
+          let limitReached = false;
+          if (md !== undefined) {
+            const t = people.takeDmTurn(me.id, localDay(clock.now()));
+            if (!t.ok) {
+              limitReached = true;
+              if (t.notify) {
+                store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", text: "The limit for today is reached" });
+                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
+                audit.record({ kind: "member_dm.limit_reached", detail: `${me.id}: ${md.agentId}` }, clock.now());
+              }
+            }
+          }
+          if (r.status === "created" && !limitReached) router.onMessage(id!, { senderId: r.message.senderId, senderRole: isOwner ? "owner" : "member", text: parsed.value.text, ...(r.thread ? { parentSeq: r.thread.parentSeq } : {}), ...(isOwner ? {} : { addressable: addressableFor(me, id!) }) });
           if (r.status === "created" && !isOwner) audit.record({ kind: "member.posted", detail: `${me.id} in ${id}` }, clock.now());
-          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}) });
+          return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message), ...(r.thread ? { thread: r.thread } : {}), ...(limitReached ? { limitReached: true } : {}) });
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);

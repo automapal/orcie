@@ -279,6 +279,8 @@ export type ToolHandler = (name: string, args: unknown, io?: FileIO) => Promise<
 /** What a tool call runs in: who and where are fixed by the turn; taint is decided by the server from what the turn was given (D30). */
 export interface ToolContext {
   readonly agentId: string;
+  /** D116: set by the router for a turn in a member's own DM: only remember, recall and read_room run, all kept to that member (the store scopes them). */
+  readonly memberDm?: boolean;
   readonly conversationId: string;
   /** Read at each call: the router sets it mid-turn after the first web call (agent-browser B1). */
   tainted: boolean;
@@ -520,11 +522,13 @@ export interface MemoryStore {
   conversationIds(agentId: string, turnConversationId?: string): string[];
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
   dmOf(agentId: string, turnConversationId?: string): string | undefined;
-  notes(agentId: string): string;
+  /** D116: in a turn in a member's own DM, the agent's home notes followed by that member's notes; otherwise the home notes. */
+  notes(agentId: string, turnConversationId?: string): string;
   /** When the notes last changed (ISO), if ever. */
-  notesUpdatedAt(agentId: string): string | undefined;
+  notesUpdatedAt(agentId: string, turnConversationId?: string): string | undefined;
   /** Appends one note; returns false when the agent is unknown or the note is empty. */
-  remember(agentId: string, text: string, at: Date): boolean;
+  /** D116: in a member's DM turn the note goes into that member's own notes, never the agent's home notes. */
+  remember(agentId: string, text: string, at: Date, turnConversationId?: string): boolean;
   /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
   recall(agentId: string, query: string, limit: number, turnConversationId?: string): { notes: string[]; messages: JournalMessage[] };
   /** Recent messages of one conversation, only when the agent takes part in it. */

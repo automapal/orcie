@@ -75,6 +75,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/people/:id", access: "owner" },
   /** L2.3: role (member or viewer), can-send, and the rooms and agents a member is granted. The owner's record is never changed. */
   { method: "PUT", pattern: "/api/people/:id/access", access: "owner" },
+  /** D116: the owner sets how many agent turns a member may use in their DMs per day ({perDay: 1 to 1000}, or null for the default of 50). */
+  { method: "PUT", pattern: "/api/people/:id/dm-cap", access: "owner" },
   /** D78 part (b): people waiting for approval; approve (grants default to nothing) or deny (blocks the account for 7 days). */
   { method: "GET", pattern: "/api/people/requests", access: "owner" },
   { method: "POST", pattern: "/api/people/:id/approve", access: "owner" },

@@ -13,7 +13,7 @@ export const LINK_MAX_USES = 25;
 
 export const LINK_TEXT = {
   title: "Invite links",
-  lead: "A link anyone can use to join, without knowing their email first. They sign in with Google. You choose how many people may use it, for how long, and what they can do.",
+  lead: "A link anyone can use to join, without knowing their email first. They sign in with Google or set an email and password. You choose how many people may use it, for how long, and what they can do.",
   once: "Copy it now: you won't see this link again. Anyone who has it can use it until it's used up, expires or you revoke it.",
   copied: "Copied.",
   copyFailed: "Couldn't copy. Select the link and copy it yourself.",

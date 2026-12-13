@@ -149,3 +149,58 @@ describe("D116 a member's DM turn is always restricted", () => {
     expect(msgs.filter((x) => x.senderRole === "agent").every((x) => x.tainted === true)).toBe(true);
   });
 });
+
+const dmIdOf = async (who: Who) => (((await (await local(who, "GET", "/api/conversations")).json()) as any).conversations as any[]).find((c) => c.kind === "member-dm").id as string;
+const say = async (who: Who, cid: string, text: string, id: string, replies: unknown[]) => {
+  await ctl("POST", "/api/test/script", { replies });
+  expect((await local(who, "POST", `/api/conversations/${cid}/messages`, { text, clientMessageId: id })).status).toBe(201);
+  await srv!.idle();
+};
+const lastTurn = async (needle: string) => (((await (await ctl("GET", "/api/test/turns")).json()) as any).turns as any[]).filter((x) => String(x.prompt).includes(needle)).pop();
+
+describe("D116 a member's DM turn: own memory, owner context, nothing else", () => {
+  it("remember writes that member's notes only; the owner's and another member's turns never see them", async () => {
+    const w = await world();
+    const a = await memberVia(w.owner, "kim@example.com", { agents: ["echo"] }), b = await memberVia(w.owner, "lee@example.com", { agents: ["echo"] });
+    const dmA = await dmIdOf(a), dmB = await dmIdOf(b);
+    await say(a, dmA, "hello", "a1", [{ text: "ok", tools: [{ name: "remember", args: { text: "kim prefers blue zebra paint" } }] }]);
+    const t1 = await lastTurn("hello");
+    expect(t1.toolResults.some((r: any) => r.name === "remember" && r.ok)).toBe(true); // the tool ran in a tainted member turn
+    await say(b, dmB, "what do you know about paint", "b1", [{ text: "x", tools: [{ name: "recall", args: { query: "zebra paint" } }] }]);
+    const tb = await lastTurn("what do you know about paint");
+    expect(JSON.stringify(tb.toolResults)).not.toContain("zebra"); // lee's turn: no kim notes, no kim DM
+    expect(tb.prompt).not.toContain("zebra");
+    await say(w.owner, "dm-echo", "owner asks about paint", "o1", [{ text: "x", tools: [{ name: "recall", args: { query: "zebra paint" } }] }]);
+    const to = await lastTurn("owner asks about paint");
+    expect(JSON.stringify(to.toolResults)).not.toContain("zebra"); // the owner's turn: not the member's notes, not the member's DM
+    expect(to.prompt).not.toContain("zebra");
+    const ta = await (async () => { await say(a, dmA, "again", "a2", [{ text: "x", tools: [{ name: "recall", args: { query: "zebra paint" } }] }]); return lastTurn("again"); })();
+    expect(JSON.stringify(ta.toolResults)).toContain("zebra"); // kim's own turn does
+  });
+
+  it("a member's turn reads the owner's DM when no co-owner exists, and none while one does", async () => {
+    const w = await world();
+    await say(w.owner, "dm-echo", "the launch codeword is pelican", "o0", [{ text: "noted" }]);
+    const a = await memberVia(w.owner, "kim@example.com", { agents: ["echo"] });
+    const dmA = await dmIdOf(a);
+    await say(a, dmA, "what is the codeword", "a1", [{ text: "x", tools: [{ name: "recall", args: { query: "codeword pelican" } }] }]);
+    const t1 = await lastTurn("what is the codeword");
+    expect(JSON.stringify(t1.toolResults) + t1.prompt).toContain("pelican"); // option B: the full D93 context
+    await (async () => { const made = await local(w.owner, "POST", "/api/invite-links", { role: "owner" }); const url = ((await made.json()) as any).url as string; const j = await localPost(`/api/join/${tokenOf(url)}/password`, { email: "max@example.com", password: PW }); expect(j.status).toBe(201); })();
+    await say(a, dmA, "and now the codeword", "a2", [{ text: "x", tools: [{ name: "recall", args: { query: "codeword pelican" } }] }]);
+    const t2 = await lastTurn("and now the codeword");
+    expect(JSON.stringify(t2.toolResults)).not.toContain("pelican"); // a co-owner exists: no owner's DM
+    expect(t2.prompt).not.toContain("pelican");
+  });
+
+  it("read_room of another member's DM, and send_message, are refused in a member's turn", async () => {
+    const w = await world();
+    const a = await memberVia(w.owner, "kim@example.com", { agents: ["echo"] }), b = await memberVia(w.owner, "lee@example.com", { agents: ["echo"] });
+    const dmA = await dmIdOf(a), dmB = await dmIdOf(b);
+    await say(a, dmA, "kim private words", "a1", [{ text: "ok" }]);
+    await say(b, dmB, "peek", "b1", [{ text: "x", tools: [{ name: "read_room", args: { conversationId: dmA } }, { name: "send_message", args: { to: "owner", text: "hi" } }] }]);
+    const tb = await lastTurn("peek");
+    expect(JSON.stringify(tb.toolResults)).not.toContain("kim private words");
+    expect(tb.toolResults.filter((r: any) => r.ok)).toEqual([]);
+  });
+});
