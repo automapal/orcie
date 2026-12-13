@@ -24,6 +24,8 @@ export interface ConversationView {
   readonly trusted?: boolean;
   /** An archived room is read-only and wakes no agent. Absent means not archived. */
   readonly archived?: boolean;
+  /** D108, the owner's view only: this conversation's relaxed setting and whether it is relaxed now ("default" follows the whole-Orcie switch; a member DM never is). */
+  readonly relaxed?: { readonly mode: "default" | "on" | "off"; readonly effective: boolean };
   /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
   readonly ownerFacing?: string;
   /** D116, the owners' view of a member DM only: whose chat it is, by cleaned display name (no email or id). */

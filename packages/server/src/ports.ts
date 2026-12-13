@@ -130,6 +130,9 @@ export interface Store {
   dmOwnerOf(conversationId: string): string | undefined;
   /** D116: a member's own DM with an agent they were granted, made when first needed. Undefined for an unknown or retired agent. */
   ensureMemberDm(agentId: string, personId: string): string | undefined;
+  /** D108: a conversation's own relaxed setting; "default" follows the whole-Orcie switch. Undefined for an unknown conversation. */
+  relaxedMode(conversationId: string): "default" | "on" | "off" | undefined;
+  setRelaxedMode(conversationId: string, mode: "default" | "on" | "off"): boolean;
   /** D116: who a member DM belongs to and which agent is on the other side; undefined for any other conversation. */
   memberDmOf(conversationId: string): { personId: string; agentId: string } | undefined;
   /** D116: every member DM of one member (all agents). */
