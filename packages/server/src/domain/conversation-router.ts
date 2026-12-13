@@ -96,7 +96,7 @@ export interface RouterDeps {
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
   /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
-  relaxed?: ((conversationId: string) => boolean) | undefined;
+  relaxed?: ((conversationId: string, agentId: string) => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -461,7 +461,7 @@ export function createRouter(d: RouterDeps): Router {
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}),
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
         // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
-        get relaxed() { return d.relaxed?.(conversationId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
+        get relaxed() { return d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) { refusedGuestTool = true; return { allow: false, reason: "not available in this conversation" }; }
