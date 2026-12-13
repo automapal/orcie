@@ -1684,6 +1684,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // People who are not the owner (spec 04 sections 1 and 3, L2.2). Pending: only their session, sign-out and the public
       // routes. Approved members: no grants exist before L2.3, so the event stream (filtered to nothing) and an empty
       // conversation list; every other route looks like it does not exist.
+      // D109: a password member's session off the Mac's loopback is held until the second factor passes (slice 2 adds enrolment).
+      if (session && pub && session.person.role !== "owner" && !session.passed && passwords.has(session.person.id)
+        && !(hit && (hit.policy.pattern === "/api/session" || hit.policy.pattern === "/api/session/logout" || hit.policy.access === "public"))) {
+        req.resume(); return send(res, 403, { error: "second_factor_required", code: "second_factor_required" });
+      }
       if (session && session.person.role !== "owner") {
         const pat = hit?.policy.pattern;
         const open = !!hit && (hit.policy.access === "public" || hit.policy.access === "health" || (hit.policy.access === "session"
@@ -1980,12 +1985,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: linkUse ? "invite.link_used" : "invite.used", detail: `${linkUse ? `${linkUse.id}: ` : ""}${person.id} with a password` }, clock.now());
           audit.record({ kind: "password.set", detail: person.id }, clock.now());
           if (admitted) for (const r of grants!.rooms) clearTrust(r, "invite_accepted");
-          if (isPub(req)) return send(res, 201, { state: admitted ? "approved" : "pending", signedIn: false, reason: "second_factor_unavailable" });
+          // A queued joiner gets a pending session, as a Google joiner does (D109); it opens nothing until the owner lets them in.
+          // On the public address no session is passed: a password member's second factor comes in slice 2, and until then
+          // the gate below keeps every password session from the member routes.
+          if (isPub(req) && admitted) return send(res, 201, { state: "approved", signedIn: false, reason: "second_factor_unavailable" });
           const sid = randomBytes(32).toString("base64url");
-          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), true, person.id);
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !isPub(req), person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, 201, { state: admitted ? "approved" : "pending", signedIn: true });
+          return send(res, admitted ? 201 : 202, { state: admitted ? "approved" : "pending", signedIn: true });
         }
         case "POST /api/auth/password": {
           const body = await readJson(req);
@@ -2015,10 +2023,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/members/:id/password-reset": {
           req.resume();
           const person = people.get(id!);
-          if (!person || person.role === "owner" || !passwords.has(person.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!person || person.role === "owner") return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!passwords.has(person.id)) return send(res, 409, { error: "no_password", code: "no_password" });
           const token = passwords.createReset(person.id, clock.now());
           audit.record({ kind: "password.reset_created", detail: person.id }, clock.now());
           return send(res, 201, { url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/reset/${token}` });
+        }
+        case "PUT /api/me/password": {
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          const me = session!.person;
+          if (me.role === "owner" || !passwords.has(me.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "current,next" || typeof b["current"] !== "string" || typeof b["next"] !== "string" || b["current"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const addr = clientAddress(req);
+          const key = normalizeLogin(me.email ?? me.id);
+          if (passwords.locked(key, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          if (!(await verifyPassword(b["current"], passwords.hashOf(me.id)!))) { passwords.fail(key, addr, clock.now()); return send(res, 401, { error: "bad_credentials", code: "bad_credentials" }); }
+          const refusal = passwordRefusal(b["next"]);
+          if (refusal) return send(res, 400, { error: refusal, code: refusal });
+          passwords.set(me.id, await hashPassword(b["next"]), clock.now());
+          passwords.clearFailures(key);
+          cutStreams(sessions.deletePersonExcept(me.id, session!.key));
+          audit.record({ kind: "password.changed", detail: me.id }, clock.now());
+          return send(res, 204);
         }
         case "GET /api/reset/:token": {
           req.resume();
@@ -2316,7 +2343,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "invite.created", detail: `${made.id}: role ${grants.role}, ${grants.rooms.length} room(s), ${grants.agents.length} agent(s)` }, clock.now());
           recordSensitive(session!, "invite_created");
           const { grants: _g, token: inviteToken, ...pub } = made;
-          return send(res, 201, { ...pub, url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/join/${inviteToken}` }); // D109: the invite's own join link, shown once
+          return send(res, 201, { ...pub, joinUrl: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/join/${inviteToken}` }); // D109: the invite's own join link, shown once
         }
         // GAPS 148: replaces the grants of an open invite as a whole. Body: {role?, canSend?, rooms?, agents?} as on create, no email.
         // D113: invite links. The token is in the create answer only; lists carry no `url`, and only a hash is stored.

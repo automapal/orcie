@@ -41,6 +41,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/join/:token/password", access: "public" },
   { method: "POST", pattern: "/api/auth/password", access: "public" },
   { method: "POST", pattern: "/api/members/:id/password-reset", access: "owner" },
+  { method: "PUT", pattern: "/api/me/password", access: "session" },
   { method: "GET", pattern: "/api/reset/:token", access: "public" },
   { method: "POST", pattern: "/api/reset/:token", access: "public" },
   /** D75/D79: Orcie's own Colima VM (system-vm.ts). Owner; PUT needs two-step sign-in. Never on the public address (PUBLIC_DENY). */
