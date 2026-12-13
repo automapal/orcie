@@ -774,12 +774,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (inHrChat && panel === "none") setPanel("hire");
     else if (inHrChat && panel === "hire") setPlanHidden(false);
   }, [hirePlan, inHrChat, panel]);
-  // D114: "Run on this Mac" shows in the plan only for the first owner, while host agents are on (read when the plan opens).
+  // D114: "Run on this Mac" shows in the plan for any owner (a4a1c94b), while host agents are on (read when the plan opens).
   const [hostOn, setHostOn] = useState(false);
   useEffect(() => {
-    if (panel !== "hire" || !isOwner || !api.firstOwner) { setHostOn(false); return; }
+    if (panel !== "hire" || !isOwner) { setHostOn(false); return; }
     let live = true;
-    api.hostAgents().then((v) => { if (live) setHostOn(v?.on === true); }, () => { if (live) setHostOn(false); });
+    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) setHostOn(v?.on === true); }, () => { if (live) setHostOn(false); });
     return () => { live = false; };
   }, [panel, isOwner, api]);
   // The owner hires a host agent directly (HR's hire tool never makes one), then its org place, then opens its DM.
@@ -1124,7 +1124,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
-        {panel === "none" && passwordsOpen && isOwner && api.firstOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")}
+        {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={() => openPage("settings")}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
         {panel === "none" && unknown ? (
           <section className="admin unknown-page" aria-label="Not found">
@@ -1169,7 +1169,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
-            {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={api.firstOwner === true}
+            {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? `A member's chat with ${selected.title}${memberNameOf(selected) ? ` (${memberNameOf(selected)})` : ""}. Every owner can read it.`

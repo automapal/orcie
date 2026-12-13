@@ -76,7 +76,7 @@ export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] 
 const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut }: {
-  /** D114: set only for the first owner while host agents are on. Hires straight away; resolves once the agent exists. */
+  /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
   onHireHost?: ((h: HostHire) => Promise<void>) | undefined;
   onSignedOut?: (() => void) | undefined;
   /** HR's latest proposed plan (propose_plan). Each new one fills the fields HR gave; the owner can still edit them all. */

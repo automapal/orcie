@@ -1,5 +1,5 @@
 // D114: host agents. Claude Code in a tmux session on the owner's own Mac, in a folder the owner picks, with no container: it
-// runs as the owner. One switch per install, off by default, first owner only; turning it on needs two-step and asks once
+// runs as the owner. One switch per install, off by default, any owner (D115); turning it on needs two-step and asks once
 // with the warning; turning it off ends every host session.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
