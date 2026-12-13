@@ -715,13 +715,13 @@ export class Api {
     const b = (await res.json().catch(() => ({}))) as unknown;
     return { status: res.status, body: typeof b === "object" && b !== null && !Array.isArray(b) ? (b as Record<string, unknown>) : {} };
   }
-  /** D109: set an email and password on an invite (link or email invite). 201 approved, 202 queued; `signedIn` false off the Mac until slice 2. */
+  /** D109: set an email and password on an invite (link or email invite). 201 approved, 202 queued with a pending session; signed in either way (option B). */
   async joinWithPassword(token: string, email: string, password: string): Promise<PasswordJoinResult> {
     if (!isJoinToken(token)) throw new ApiError(404, "link_unknown");
     const r = await this.publicPost(`/api/join/${token}/password`, { email, password });
     return { state: r.status === 202 || r.body["state"] === "pending" ? "pending" : "approved", signedIn: r.body["signedIn"] === true };
   }
-  /** D109: sign in with email and password. 401 bad_credentials, 429 rate_limited, 403 second_factor_unavailable or disabled. */
+  /** D109: sign in with email and password (option B: a full session on every address). 401 bad_credentials, 429 rate_limited, 403 disabled. */
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
   }

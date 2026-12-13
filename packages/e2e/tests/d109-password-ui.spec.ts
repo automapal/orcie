@@ -60,6 +60,11 @@ for (const w of [390, 1280]) {
     const reset = new URL(await row.getByTestId("person-reset-url").inputValue()).pathname;
     expect(reset).toMatch(/^\/reset\/[A-Za-z0-9_-]{16,128}$/);
     expect(await noOverflow(page)).toBe(0);
+    // The link field spans the row (commander's check: it was ~170px and cut the link off).
+    const field = (await row.getByTestId("person-reset-url").boundingBox())!, rowBox = (await row.boundingBox())!;
+    expect(field.width).toBeGreaterThan(rowBox.width * 0.8);
+    expect(field.height).toBeLessThan(60);
+    await row.screenshot({ path: test.info().outputPath(`person-reset-${w}.png`) });
     await row.getByTestId("person-reset-done").click();
     await expect(row.getByTestId("person-reset-url")).toHaveCount(0);
 

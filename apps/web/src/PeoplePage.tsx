@@ -12,9 +12,9 @@ type RoomOpt = { id: string; title: string };
 function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   return (
-    <div className="link-made" data-testid="person-reset-made">
+    <div className="link-made person-reset-made" data-testid="person-reset-made">
       <label><strong>Password reset link</strong>
-        <input data-testid="person-reset-url" type="text" readOnly value={url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
+        <input className="person-reset-url" data-testid="person-reset-url" type="text" readOnly value={url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
       </label>
       <p className="admin-sub" data-testid="person-reset-once">Send it to them yourself. It works once, for 24 hours, and is shown only now. Their sign-ins end when they use it.</p>
       <div className="req-options">
@@ -103,7 +103,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
   return (
     <section className="admin" data-testid="people-page" aria-label="People">
       <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}People</h1>
-      <p className="admin-sub page-lead">Who can use this Orcie. People other than you sign in with Google. They see nothing until you approve them here, and you can turn anyone off at any time.</p>
+      <p className="admin-sub page-lead">Who can use this Orcie. People other than you sign in with Google or with an email and password. They see nothing until you approve them here, and you can turn anyone off at any time.</p>
       {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
       {people === undefined ? <p>Loading…</p> : (
         <>
@@ -116,7 +116,6 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
                   {saved === p.id ? <span className="admin-sub" role="status" data-testid="person-saved">Saved</span> : null}
-                  {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => setReset(undefined)} /> : null}
                   {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} onCancel={() => setEditing(undefined)}
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
                       onDone={() => { setEditing(undefined); setSaved(p.id); void load(); }} /> : null}
@@ -134,6 +133,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms }: { a
                       : <button type="button" data-testid="person-disable" disabled={busy !== undefined} onClick={() => setConfirming(p.id)}>Turn off</button>) : null}
                   </div>
                 ) : null}
+                {reset?.id === p.id ? <ResetLink url={reset.url} onDone={() => setReset(undefined)} /> : null}
               </li>
             ))}
           </ul>

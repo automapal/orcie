@@ -161,7 +161,7 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
         </> : <>
           <h1 data-testid="join-title">{name ? <>You're invited to <span className="join-name">{name}</span></> : "You're invited to an Orcie"}</h1>
           {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p> : null}
-          <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Sign in with your Google account to join. The owner chose what you can see and do here.</p>
+          <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Join with your Google account, or with an email and password below. The owner chose what you can see and do here.</p>
           <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>Sign in with Google</a></p>
           <p className="admin-sub" data-testid="join-note">Some invites ask the owner to let you in first; you'll see a waiting page until they do.</p>
           {onSignedIn ? <PasswordJoinForm api={api} token={token} kind={info.kind} onSignedIn={onSignedIn} /> : null}

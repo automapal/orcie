@@ -68,7 +68,7 @@ export function Invites({ api, rooms, onSignedOut }: {
   return (
     <section className="invites" data-testid="invites" aria-label="Invites">
       <h2>Invites</h2>
-      <p className="admin-sub">Invite someone by email. When they sign in with Google using that address they are let in with the choices you make here, without asking. An invite works once and lasts 14 days.</p>
+      <p className="admin-sub">Invite someone by email. When they sign in with Google using that address, or set a password with the link shown after you send it, they are let in with the choices you make here, without asking. An invite works once and lasts 14 days.</p>
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
       {made ? (
         <div className="link-made" data-testid="invite-made">

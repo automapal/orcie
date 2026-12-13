@@ -1,6 +1,7 @@
 // D109: email and password for members who joined by invite (row 0e040372). Nothing here is kept in browser storage; the
 // password lives only in the input until it is sent, and the fields are cleared after every answer that isn't a form error.
 import { useEffect, useState, type FormEvent } from "react";
+import { Logo } from "./Icons";
 import { ApiError, isResetToken, PASSWORD_MAX, PASSWORD_MIN, type Api } from "./api";
 
 export const PASSWORD_TEXT: Readonly<Record<string, string>> = {
@@ -144,6 +145,7 @@ export function ResetPage({ api, token }: { api: Pick<Api, "resetUsable" | "rese
   };
   return (
     <main className="signed-out reset-page" data-testid="reset-page">
+      <p className="so-brand"><Logo />Orcie</p>
       {usable === null ? <p className="so-lead" data-testid="reset-loading">Checking your link…</p>
         : done ? <>
           <h1>Password changed</h1>

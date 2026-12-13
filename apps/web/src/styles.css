@@ -1513,3 +1513,8 @@ select:disabled { opacity: .55; cursor: default; }
 .password-form .error, .signed-out .error { color: var(--bad, #c0392b); }
 .signed-out .so-card + .so-card { margin-top: 12px; }
 .more-menu .password-form { padding: 8px 12px; }
+/* The reset link spans the member's row (commander's 1280/390 check). */
+.admin-row > .person-reset-made { flex: 1 1 100%; margin: 4px 0 0; }
+.person-reset-made label { display: flex; flex-direction: column; gap: 6px; }
+.link-made.person-reset-made input.person-reset-url { flex: none; width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; min-height: 44px; }
+.person-reset-made button { min-height: 44px; }
