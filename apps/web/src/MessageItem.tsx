@@ -39,8 +39,10 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, onNoticeAction, agentName }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
+  /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
+  ownOrg?: string | undefined;
   /** Owner only: the one thing to do about a failed turn's notice (Settings, Restart, the agent's DM). */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
@@ -84,7 +86,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
         {showHeader && !system ? (
           <div className="post-head">
             <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
-            {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : null}
+            {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : ownOrg ? <span className="post-org" data-testid="post-own-org"> · {ownOrg}</span> : null}
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {ROLE_WORD[m.senderRole] && !m.senderOrg ? <span className="post-role" data-testid="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>

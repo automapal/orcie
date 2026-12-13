@@ -1,6 +1,10 @@
 // @-mention autocomplete (design §7). The inserted name is plain text that the server's router
 // already understands; nothing here decides who gets addressed.
-export interface Mentionable { readonly id: string; readonly name: string; readonly role?: string | undefined }
+export interface Mentionable {
+  readonly id: string; readonly name: string; readonly role?: string | undefined;
+  /** What goes after the @ when picked, if not the name (D111: `name@<org>` for another Orcie's agent of a clashing name). */
+  readonly insert?: string | undefined;
+}
 export interface MentionQuery { readonly start: number; readonly query: string }
 
 /** The "@word" that ends at the caret, if the @ starts the text or follows whitespace. */
