@@ -189,12 +189,14 @@ export function upstreamHeaders(client: unknown, credential: string): Record<str
  */
 export interface ModelRules {
   /** The provider segment of /model/<provider>/… this agent may use. */
-  provider: "anthropic" | "openai";
+  provider: "anthropic" | "openai" | "gemini";
   allowed(method: string, path: string): boolean;
   headerRefusal(clientHeaders: Record<string, unknown> | undefined): string | undefined;
-  bodyRefusal(hired: string, raw: ArrayBuffer, webAllowed: boolean): string | undefined;
+  bodyRefusal(hired: string, raw: ArrayBuffer, webAllowed: boolean, path: string): string | undefined;
   /** After the checks pass: the body as sent upstream, if the provider's rules change it (none for Anthropic). */
-  rewrite?(raw: ArrayBuffer): ArrayBuffer;
+  rewrite?(raw: ArrayBuffer, path: string, credential: string): ArrayBuffer;
+  /** The answer's bytes as passed on, when the provider's call is made in another shape than the container's (Gemini: Code Assist's wrapper). */
+  transformResponse?(path: string): TransformStream<Uint8Array, Uint8Array>;
   /** The upstream URL and headers for this stored credential, or a reason it can't be used. */
   upstream(path: string, clientHeaders: unknown, credential: string): { url: string; headers: Record<string, string> } | { refused: string };
 }
@@ -285,7 +287,7 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
   };
   // Not an id our agent service makes: there is no call to answer (its /modelresponse route would not match); audit it.
   if (!/^[0-9a-f]{24}$/.test(l.id)) { d.audit?.(d.agentId, "refused: a model_request with a malformed id"); return; }
-  if (l.provider !== d.rules.provider) return refuse(403, `this agent's provider is ${d.rules.provider === "anthropic" ? "Anthropic" : "OpenAI"}`);
+  if (l.provider !== d.rules.provider) return refuse(403, `this agent's provider is ${({ anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" })[d.rules.provider]}`);
   if (!d.rules.allowed(l.method, l.path)) return refuse(403, `${l.method} ${l.path.split("?")[0]?.slice(0, 80)} is not allowed through the platform`);
   if (typeof l.length === "number" && l.length > MODEL_BODY_MAX) return refuse(413, "request too large");
   const hdr = d.rules.headerRefusal(typeof l.headers === "object" && l.headers !== null ? l.headers as Record<string, unknown> : undefined);
@@ -308,9 +310,9 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
       if (!b.ok) { await b.body?.cancel(); return refuse(502, "the request body could not be read"); }
       body = await readCapped(b, MODEL_BODY_MAX);
       if (!body) return refuse(413, "request too large");
-      const why = d.rules.bodyRefusal(d.hiredModel, body, d.webAllowed());
+      const why = d.rules.bodyRefusal(d.hiredModel, body, d.webAllowed(), l.path);
       if (why) return refuse(403, why);
-      if (d.rules.rewrite) body = d.rules.rewrite(body);
+      if (d.rules.rewrite) body = d.rules.rewrite(body, l.path, credential);
       if (d.maxTokens !== undefined) body = capOutput(body, d.maxTokens);
     }
     let up: Response;
@@ -329,7 +331,8 @@ export async function proxyModelCall(d: ModelProxyDeps, l: ModelCallLine, signal
     remember(up.status);
     // The answer's bytes are counted as they pass (counts and times only): a call that hangs shows whether upstream went quiet or kept sending.
     let bytes = 0, firstByteMs: number | undefined, lastByteMs: number | undefined;
-    const counted = up.body ? up.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(c, ctl) { bytes += c.byteLength; const t = Date.now() - started; firstByteMs ??= t; lastByteMs = t; ctl.enqueue(c); } })) : null;
+    const shaped = up.body && up.ok && d.rules.transformResponse ? up.body.pipeThrough(d.rules.transformResponse(l.path)) : up.body;
+    const counted = shaped ? shaped.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(c, ctl) { bytes += c.byteLength; const t = Date.now() - started; firstByteMs ??= t; lastByteMs = t; ctl.enqueue(c); } })) : null;
     await reply(up.status, up.headers.get("content-type") ?? "application/json", counted);
     note(signal.aborted ? "failed" : "done", { status: up.status, headersMs, retryAfter, bytes, ...(firstByteMs !== undefined ? { firstByteMs } : {}), ...(lastByteMs !== undefined ? { lastByteMs } : {}) });
   } finally {
