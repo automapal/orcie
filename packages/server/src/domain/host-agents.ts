@@ -162,3 +162,91 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
     known: () => [...st.keys()],
   };
 }
+
+// ---------------------------------------------------------------- the turn
+
+/**
+ * The per-turn settings file passed with `--settings` (row D114: written fresh and read-only before every turn, in Orcie's data
+ * folder, never in the agent's working folder). The same hooks as a container agent's managed settings (D39, D69): every tool
+ * call asks Orcie first, and a non-zero exit blocks it. On the host these are a guard against mistakes, not a wall: the agent runs
+ * as the owner and could edit the file.
+ */
+export function hostSettings(o: { node: string; preHook: string; postHook: string }): Record<string, unknown> {
+  const clean = "/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH -u DYLD_INSERT_LIBRARIES";
+  const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
+  return {
+    env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" },
+    hooks: {
+      PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${q(o.node)} ${q(o.preHook)} || exit 2`, timeout: 30 }] }],
+      PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command: `${clean} ${q(o.node)} ${q(o.postHook)}`, timeout: 10 }] }],
+    },
+  };
+}
+
+/**
+ * The reply of a turn from Claude Code's transcript (JSON lines, in the agent's own config folder inside Orcie's data): the text of
+ * the assistant entries after the last entry of the owner's prompt, lines from `fromLine` on. Tool calls and tool results are left
+ * out; a line that doesn't parse is skipped. Undefined: no assistant text yet.
+ */
+export function replyFromTranscript(jsonl: string, fromLine = 0): string | undefined {
+  const lines = jsonl.split("\n").slice(fromLine);
+  const texts: string[] = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let e: { type?: unknown; message?: { role?: unknown; content?: unknown } };
+    try { e = JSON.parse(line); } catch { continue; }
+    if (e.type === "user") {
+      // A user entry that is only tool results belongs to the turn; a real prompt starts a new one.
+      const c = e.message?.content;
+      const onlyResults = Array.isArray(c) && c.length > 0 && c.every((x) => (x as { type?: unknown })?.type === "tool_result");
+      if (!onlyResults) texts.length = 0;
+      continue;
+    }
+    if (e.type !== "assistant" || e.message?.role !== "assistant") continue;
+    const c = e.message.content;
+    if (typeof c === "string") { texts.push(c); continue; }
+    if (Array.isArray(c)) for (const x of c) if ((x as { type?: unknown })?.type === "text" && typeof (x as { text?: unknown }).text === "string") texts.push((x as { text: string }).text);
+  }
+  const out = texts.map((t) => t.trim()).filter(Boolean).join("\n\n");
+  return out || undefined;
+}
+
+export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "busy" | "type_failed" | "timeout" | "no_reply" };
+
+export interface HostTurnDeps {
+  bridge: TmuxBridge;
+  /** The agent's transcript as it is now ("" when none yet), and how many lines it has. */
+  transcript(agentId: string): string;
+  sleep(ms: number): Promise<void>;
+  now(): number;
+  pollMs?: number;
+}
+
+/**
+ * One turn: only when the session is idle (the next batch waits, D114), type the prompt in, wait for Claude Code to start and then
+ * be idle again, and read the reply from the transcript lines written since. `timeoutMs` bounds the whole turn; on a timeout the
+ * running turn is interrupted.
+ */
+export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: string, timeoutMs: number): Promise<HostTurnResult> {
+  const poll = d.pollMs ?? 1000;
+  if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
+  if (!(await d.bridge.idle(agentId, Math.min(poll, 1500)))) return { ok: false, reason: "busy" };
+  const from = d.transcript(agentId).split("\n").length - 1;
+  if (!(await d.bridge.type(agentId, prompt))) return { ok: false, reason: "type_failed" };
+  const end = d.now() + timeoutMs;
+  let started = false;
+  while (d.now() < end) {
+    await d.sleep(poll);
+    if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
+    const scr = await d.bridge.screen(agentId, 60);
+    if (scr.includes(BUSY_MARK)) { started = true; continue; }
+    // Idle again: done once it ran, or once the transcript shows an answer (a very short turn may never show the mark).
+    const reply = replyFromTranscript(d.transcript(agentId), from);
+    if ((started || reply !== undefined) && (await d.bridge.idle(agentId, Math.min(poll, 1500)))) {
+      const r = replyFromTranscript(d.transcript(agentId), from);
+      return r !== undefined ? { ok: true, text: r } : { ok: false, reason: "no_reply" };
+    }
+  }
+  await d.bridge.interrupt(agentId);
+  return { ok: false, reason: "timeout" };
+}

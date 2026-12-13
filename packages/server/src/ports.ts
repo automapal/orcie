@@ -176,6 +176,10 @@ export interface ControlStore {
   relaxedSince(): string | undefined;
   /** True when it changed. */
   setRelaxed(on: boolean, now: Date): boolean;
+  /** D114: when the host-agents switch was turned on, or undefined while it is off (the default). */
+  hostAgentsSince?(): string | undefined;
+  /** D114: turns the host-agents switch on or off; false when it was already so. */
+  setHostAgents?(on: boolean, now: Date): boolean;
   /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
   roomName(): string | undefined;
   setRoomName(name: string | undefined): void;

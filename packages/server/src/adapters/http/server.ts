@@ -230,6 +230,8 @@ export interface ServerOptions {
    * lists them as `setup: "missing"`, so Settings says how to add them instead of leaving them out.
    */
   readonly notSetUp?: readonly string[];
+  /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
+  readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -3093,6 +3095,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
           audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
           return send(res, 200, { name: control.roomName() ?? null });
+        }
+        // D114 host agents (owner, 2026-12-13; off by default): agents that run Claude Code in a tmux session on this Mac, outside
+        // any container. On needs a passed two-step sign-in; on and off are audited; off ends every host session.
+        case "GET /api/safety/host-agents": { const since = control.hostAgentsSince?.(); return send(res, 200, since ? { on: true, since } : { on: false }); }
+        case "PUT /api/safety/host-agents": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown> | null;
+          if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
+          if (!control.setHostAgents) return send(res, 404, { error: "not_found" });
+          if (b["on"] && (!twofa.enrolled() || !session!.passed)) {
+            audit.record({ kind: "safety.host_agents_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
+            return send(res, 403, { error: "turning host agents on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
+          }
+          if (control.setHostAgents(b["on"], clock.now())) {
+            audit.record({ kind: b["on"] ? "safety.host_agents_on" : "safety.host_agents_off", detail: `by ${session!.person.role}` }, clock.now());
+            if (!b["on"]) for (const id of opts.hostSessions?.known() ?? []) await opts.hostSessions!.stop(id).catch(() => undefined);
+          }
+          const since = control.hostAgentsSince?.();
+          return send(res, 200, since ? { on: true, since } : { on: false });
         }
         case "GET /api/safety/relaxed": { const since = control.relaxedSince(); return send(res, 200, since ? { relaxed: true, since } : { relaxed: false }); }
         case "PUT /api/safety/relaxed": {

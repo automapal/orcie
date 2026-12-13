@@ -1,6 +1,6 @@
 // D114 host agents (Author: automapal-backend-dev): the folder rule, the tmux bridge against a fake tmux, and the session lifecycle.
 import { describe, expect, it } from "vitest";
-import { BUSY_MARK, createHostSessions, createTmuxBridge, hostFolderRefusal, sessionName, type HostRunner, type RunResult } from "../src/domain/host-agents.js";
+import { BUSY_MARK, createHostSessions, createTmuxBridge, hostFolderRefusal, hostSettings, replyFromTranscript, runHostTurn, sessionName, type HostRunner, type RunResult, type TmuxBridge } from "../src/domain/host-agents.js";
 
 const ok = (stdout = ""): RunResult => ({ code: 0, stdout, stderr: "" });
 const no: RunResult = { code: 1, stdout: "", stderr: "no" };
@@ -129,5 +129,67 @@ describe("D114 session lifecycle", () => {
     expect(live.f.calls.some((c) => c[1] === "new-session")).toBe(false);
     const none = mk(false);
     expect(await none.s.start("ag")).toBe("crashed");
+  });
+});
+
+const J = (o: unknown) => JSON.stringify(o);
+const user = (text: string) => J({ type: "user", message: { role: "user", content: text } });
+const said = (text: string) => J({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
+const tool = J({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } });
+const result = J({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "a b" }] } });
+
+describe("D114 reply from the transcript", () => {
+  it("is the assistant text after the last prompt, across tool calls, without tool calls or results", () => {
+    const t = [user("old"), said("old answer"), user("do it"), said("Looking."), tool, result, said("Done: a, b."), "not json"].join("\n");
+    expect(replyFromTranscript(t)).toBe("Looking.\n\nDone: a, b.");
+  });
+  it("reads only from the given line, and is undefined when there is no assistant text yet", () => {
+    const t = [user("one"), said("first"), user("two")].join("\n");
+    expect(replyFromTranscript(t, 2)).toBeUndefined();
+    expect(replyFromTranscript(t + "\n" + said("second"), 2)).toBe("second");
+    expect(replyFromTranscript("")).toBeUndefined();
+  });
+});
+
+describe("D114 per-turn settings", () => {
+  it("has the container agent's hooks: every tool asks first and a failure blocks; paths are quoted", () => {
+    const s = hostSettings({ node: "/opt/homebrew/bin/node", preHook: "/Users/o/Library/Orcie's/pre.js", postHook: "/d/post.js" }) as any;
+    expect(s.hooks.PreToolUse[0].matcher).toBe("*");
+    expect(s.hooks.PreToolUse[0].hooks[0].command).toMatch(/^\/usr\/bin\/env -u NODE_OPTIONS .*-u DYLD_INSERT_LIBRARIES '\/opt\/homebrew\/bin\/node' '\/Users\/o\/Library\/Orcie'\\''s\/pre\.js' \|\| exit 2$/);
+    expect(s.hooks.PostToolUse[0].hooks[0].command).not.toMatch(/exit 2/);
+  });
+});
+
+describe("D114 one host turn", () => {
+  /** A scripted session: each look at the screen takes the next entry; the transcript grows when the prompt is typed. */
+  function scripted(screens: string[], answer: string[] | undefined, o: { alive?: boolean; typeOk?: boolean } = {}) {
+    let transcript = [user("earlier"), said("earlier answer")].join("\n") + "\n";
+    const typed: string[] = []; let interrupted = 0; let i = 0; let t = 0;
+    const bridge: TmuxBridge = {
+      alive: async () => o.alive !== false, start: async () => true, stop: async () => undefined,
+      type: async (_id, text) => { typed.push(text); if (o.typeOk === false) return false; transcript += user(text) + "\n"; if (answer) transcript += answer.join("\n") + "\n"; return true; },
+      screen: async () => screens[Math.min(i++, screens.length - 1)] ?? "",
+      interrupt: async () => { interrupted++; },
+      idle: async () => { const s = screens[Math.min(i, screens.length - 1)] ?? ""; i++; return !s.includes(BUSY_MARK); },
+    };
+    const d = { bridge, transcript: () => transcript, sleep: async (ms: number) => { t += ms; }, now: () => t, pollMs: 100 };
+    return { d, typed, interrupted: () => interrupted };
+  }
+  it("types the prompt in when idle, waits through the busy screen, and returns the new answer only", async () => {
+    const s = scripted(["> ", `working (${BUSY_MARK})`, `working (${BUSY_MARK})`, "> ", "> "], [said("New answer.")]);
+    expect(await runHostTurn(s.d, "ag", "hello", 10_000)).toEqual({ ok: true, text: "New answer." });
+    expect(s.typed).toEqual(["hello"]);
+  });
+  it("a busy session gets nothing typed in (the batch waits)", async () => {
+    const s = scripted([`x (${BUSY_MARK})`], [said("no")]);
+    expect(await runHostTurn(s.d, "ag", "hello", 10_000)).toEqual({ ok: false, reason: "busy" });
+    expect(s.typed).toEqual([]);
+  });
+  it("a turn that never ends is interrupted at the timeout; a dead session is not_running; a failed type is type_failed", async () => {
+    const s = scripted(["> ", `x (${BUSY_MARK})`], undefined);
+    expect(await runHostTurn(s.d, "ag", "hello", 1_000)).toEqual({ ok: false, reason: "timeout" });
+    expect(s.interrupted()).toBe(1);
+    expect(await runHostTurn(scripted(["> "], undefined, { alive: false }).d, "ag", "x", 1_000)).toEqual({ ok: false, reason: "not_running" });
+    expect(await runHostTurn(scripted(["> "], undefined, { typeOk: false }).d, "ag", "x", 1_000)).toEqual({ ok: false, reason: "type_failed" });
   });
 });
