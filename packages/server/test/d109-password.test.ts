@@ -1,4 +1,5 @@
 // D109: members sign in with an email and password. Only a holder of an invite token can make an account.
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
@@ -50,14 +51,14 @@ const local = (who: Who, method: string, path: string, body?: unknown) => fetch(
 
 let nowMs = Date.now();
 const DAY = 86_400_000;
-async function world() {
+async function world(passwordSecondFactor = false) {
   nowMs = Date.now();
   const fake = createFakeIdp({ now: () => new Date(nowMs) });
   const asked = new Map<string, { clientId: string; redirectUri: string; nonce: string; codeChallenge: string }>();
   const idp: IdentityProvider = { ...fake, authorizeUrl: (p) => { asked.set(p.state, p); return fake.authorizeUrl(p); } };
   const c = openFileCredentials(dir, "default");
   c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
-  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, ownerEmail: "Boss@Example.com", clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
+  srv = await startServer({ port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), publicHost: HOST, publicPort: 0, googleIdp: idp, ownerEmail: "Boss@Example.com", ...(passwordSecondFactor ? { passwordSecondFactor: true } : {}), clock: { now: () => new Date(nowMs) }, sessionIdleMs: 400 * DAY, sessionMaxMs: 400 * DAY });
   const signIn = async (sub: string, email: string, ip = "192.0.2.10", verified = true, join?: string, between?: () => Promise<void>) => {
     const st = await pub("GET", `/api/auth/google/start${join ? `?join=${join}` : ""}`, [["CF-Connecting-IP", ip]]);
     const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("__Host-orcie_pre=")) ?? "").split(";")[0]!;
@@ -153,18 +154,33 @@ describe("D109 email and password", () => {
     expect((await w.requests()).requests.map((x: any) => x.email)).toEqual(["eve@example.com"]);
   });
 
-  it("a password member signs in with the password alone, on the public address and on the Mac's loopback (owner's option B)", async () => {
+  it("option B (the default): a password signs in with the password alone on the public address and on the Mac", async () => {
     const w = await world();
     const t = tokenOf((await mkLink(w, { uses: 2, letInWithoutAsking: true })).url);
     const made = await joinPw(t, "fay@example.com");
-    expect([made.status, json(made).signedIn]).toEqual([201, true]);
+    expect([made.status, json(made).signedIn, json(made).secondFactor]).toEqual([201, true, undefined]);
     expect((await view(cookieOf(made))).status).toBe("approved");
     const on = await post("/api/auth/password", { email: "fay@example.com", password: PW });
-    expect(on.status).toBe(200);
-    expect((await view(cookieOf(on))).status).toBe("approved");
+    expect([on.status, json(on).secondFactor]).toEqual([200, undefined]);
     expect((await pub("GET", "/api/conversations", [["Cookie", cookieOf(on)]])).status).toBe(200);
     expect((await localPost("/api/auth/password", { email: "fay@example.com", password: PW })).status).toBe(200);
-    const j = await joinPwLocal(tokenOf((await mkLink(w, {})).url), "gus@example.com");
+  });
+
+  it("on the Mac's loopback a password signs in at once; on the public address it only opens the second-factor step (enrol, then verify)", async () => {
+    const w = await world(true);
+    const t = tokenOf((await mkLink(w, { uses: 2, letInWithoutAsking: true })).url);
+    const made = await joinPw(t, "fay@example.com");
+    expect([made.status, json(made).signedIn, json(made).secondFactor]).toEqual([201, true, "enrol"]);
+    expect(cookieOf(made)).not.toBe("");
+    const on = await post("/api/auth/password", { email: "fay@example.com", password: PW });
+    expect([on.status, json(on).secondFactor]).toEqual([200, "enrol"]);
+    const loc = await localPost("/api/auth/password", { email: "fay@example.com", password: PW });
+    expect([loc.status, (await loc.json() as any).secondFactor]).toEqual([200, undefined]);
+    const cookie = (loc.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    expect(((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as any).status).toBe("approved");
+    // The loopback join signs in at once too.
+    const t2 = tokenOf((await mkLink(w, {})).url);
+    const j = await joinPwLocal(t2, "gus@example.com");
     expect([j.status, (await j.json() as any).signedIn]).toEqual([201, true]);
   });
 
@@ -269,4 +285,93 @@ describe("D109 email and password", () => {
     expect((await auditKinds(w)).map((e) => e.kind)).toContain("password.changed");
   });
 
+  it("a password member's session made on the public address cannot use member routes (no authenticator yet), even after being let in", async () => {
+    const w = await world(true);
+    const t = tokenOf((await mkLink(w, { uses: 2 })).url);
+    const r = await joinPw(t, "quin@example.com");
+    const cookie = cookieOf(r);
+    const quin = (await w.people()).find((p) => p.email === "quin@example.com");
+    expect((await local(w.owner, "POST", `/api/people/${quin.id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBeLessThan(300);
+    const get = (path: string) => pub("GET", path, [["Cookie", cookie]]);
+    expect((await get("/api/conversations")).status).toBe(403);
+    expect(json(await get("/api/conversations")).code).toBe("second_factor_required");
+  });
+
+  // ---- slice 2: the member's own authenticator ----
+  const stepNow = () => Math.floor(nowMs / 30_000);
+  const fresh = (key: Buffer) => { nowMs += 31_000; return codeAt(key, stepNow()); }; // the next 30-second code; a used step is never taken twice
+  const view = async (cookie: string) => json(await pub("GET", "/api/session", [["Cookie", cookie]]));
+  const mpost = async (cookie: string, path: string, body: unknown, ip = "192.0.2.10") => pub("POST", path, [["Cookie", cookie], ["Origin", ORIGIN], ["x-csrf-token", (await view(cookie)).csrfToken], ["content-type", "application/json"], ["CF-Connecting-IP", ip]], JSON.stringify(body));
+  const mget = (cookie: string, path: string) => pub("GET", path, [["Cookie", cookie]]);
+  async function enrolled(w: W, email: string) {
+    const t = tokenOf((await mkLink(w, { letInWithoutAsking: true })).url);
+    let cookie = cookieOf(await joinPw(t, email));
+    expect((await mget(cookie, "/api/conversations")).status).toBe(403); // held until the second factor
+    const en = json(await mpost(cookie, "/api/2fa/enroll", {}));
+    const key = base32Decode(en.secret);
+    const conf = await mpost(cookie, "/api/2fa/confirm", { code: codeAt(key, stepNow()) });
+    expect(conf.status).toBe(200);
+    cookie = cookieOf(conf);
+    return { key, cookie, codes: json(conf).recoveryCodes as string[], t };
+  }
+
+  it("off the Mac a password member enrols an authenticator at first sign-in, and the session opens only after the code", async () => {
+    const w = await world(true);
+    const m = await enrolled(w, "rex@example.com");
+    expect((await mget(m.cookie, "/api/conversations")).status).toBe(200);
+    expect(m.codes).toHaveLength(10);
+    const v = await view(m.cookie);
+    expect([v.secondFactorRequired, v.secondFactorPassed, v.secondFactorEnrolled]).toEqual([true, true, true]);
+    // A fresh password sign-in is held again, and a wrong code does not open it.
+    const si = await post("/api/auth/password", { email: "rex@example.com", password: PW });
+    expect(json(si).secondFactor).toBe("verify");
+    const c2 = cookieOf(si);
+    expect((await mget(c2, "/api/conversations")).status).toBe(403);
+    expect((await mpost(c2, "/api/2fa/verify", { code: "000000" })).status).toBe(400);
+    expect((await mget(c2, "/api/conversations")).status).toBe(403);
+    const ok = await mpost(c2, "/api/2fa/verify", { code: fresh(m.key) });
+    expect(ok.status).toBe(204);
+    expect((await mget(cookieOf(ok), "/api/conversations")).status).toBe(200);
+    // A recovery code works once.
+    const c3 = cookieOf(await post("/api/auth/password", { email: "rex@example.com", password: PW }));
+    expect((await mpost(c3, "/api/2fa/verify", { recoveryCode: m.codes[0] })).status).toBe(204);
+    const c4 = cookieOf(await post("/api/auth/password", { email: "rex@example.com", password: PW }));
+    expect((await mpost(c4, "/api/2fa/verify", { recoveryCode: m.codes[0] })).status).toBe(400);
+  });
+
+  it("a member's authenticator is their own: it does not open the owner's, a Google member has none, and the owner's routes stay shut to a member", async () => {
+    const w = await world(true);
+    const a = await enrolled(w, "sol@example.com");
+    const b = await enrolled(w, "tia@example.com");
+    const c4 = cookieOf(await post("/api/auth/password", { email: "tia@example.com", password: PW }));
+    expect((await mpost(c4, "/api/2fa/verify", { code: fresh(a.key) })).status).toBe(400); // sol's code is not tia's
+    expect((await mpost(c4, "/api/2fa/verify", { code: fresh(b.key) })).status).toBe(204);
+    await w.signIn("sub-uma", "uma@example.com");
+    const g = await w.signIn("sub-vic", "vic@example.com");
+    expect((await mget(cookieOf(g), "/api/2fa")).status).not.toBe(200); // D83: Google members have no two-step
+    expect((await mget(a.cookie, "/api/people")).status).toBe(404);
+  });
+
+  it("five wrong codes lock that member's second step for 15 minutes, and a member's lock does not touch another member's", async () => {
+    const w = await world(true);
+    const a = await enrolled(w, "wes@example.com");
+    const b = await enrolled(w, "xia@example.com");
+    const ca = cookieOf(await post("/api/auth/password", { email: "wes@example.com", password: PW }));
+    for (let i = 0; i < 5; i++) expect((await mpost(ca, "/api/2fa/verify", { code: "111111" }, `192.0.2.${80 + i}`)).status).toBe(400);
+    expect((await mpost(ca, "/api/2fa/verify", { code: fresh(a.key) }, "192.0.2.99")).status).toBe(429); // locked, even for the right code
+    const cb = cookieOf(await post("/api/auth/password", { email: "xia@example.com", password: PW }, "192.0.2.150"));
+    expect((await mpost(cb, "/api/2fa/verify", { code: fresh(b.key) }, "192.0.2.150")).status).toBe(204);
+  });
+
+  it("an owner reset keeps the member's authenticator and ends their sessions; the new password still needs the code", async () => {
+    const w = await world(true);
+    const m = await enrolled(w, "yan@example.com");
+    const yan = (await w.people()).find((p) => p.email === "yan@example.com");
+    const rt = (((await (await local(w.owner, "POST", `/api/members/${yan.id}/password-reset`, {})).json()) as any).url as string).split("/reset/")[1]!;
+    expect((await post(`/api/reset/${rt}`, { password: "a brand new password" })).status).toBe(204);
+    expect((await mget(m.cookie, "/api/conversations")).status).toBe(401);
+    const si = await post("/api/auth/password", { email: "yan@example.com", password: "a brand new password" });
+    expect(json(si).secondFactor).toBe("verify"); // still enrolled
+    expect((await mpost(cookieOf(si), "/api/2fa/verify", { code: fresh(m.key) })).status).toBe(204);
+  });
 });

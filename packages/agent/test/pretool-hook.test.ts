@@ -22,9 +22,10 @@ function service(reply: (body: any) => { status?: number; json?: unknown; hang?:
     }).listen(0, "127.0.0.1", () => resolve((srv!.address() as AddressInfo).port));
   });
 }
+// 5 s by default: under a loaded release run, spawning node and reaching the service took longer than 300 ms (c8cdb57).
 function run(stdin: string, env: Record<string, string>): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [HOOK], { env: { PATH: process.env["PATH"] ?? "", ORCIE_HOOK_TIMEOUT_MS: "300", ...env } });
+    const p = spawn(process.execPath, [HOOK], { env: { PATH: process.env["PATH"] ?? "", ORCIE_HOOK_TIMEOUT_MS: "5000", ...env } });
     let out = "", err = "";
     p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
     p.on("close", (code) => resolve({ code, out, err }));
@@ -52,7 +53,7 @@ describe("PreToolUse hook (D37 rule 1): allows only on an explicit allow", () =>
   });
   it("blocks (exit 2) on a timeout, an error status, an unreachable service, a wrong token or a malformed reply", async () => {
     const hang = await service(() => ({ hang: true }));
-    expect((await run(call, { AGENT_PORT: String(hang), ORCIE_HOOK_TOKEN: "turn-token" })).code).toBe(2);
+    expect((await run(call, { AGENT_PORT: String(hang), ORCIE_HOOK_TOKEN: "turn-token", ORCIE_HOOK_TIMEOUT_MS: "300" })).code).toBe(2); // only the hang test needs the short timeout
     await new Promise<void>((r) => srv!.close(() => r())); srv = undefined;
     const err = await service(() => ({ status: 500 }));
     expect((await run(call, { AGENT_PORT: String(err), ORCIE_HOOK_TOKEN: "turn-token" })).code).toBe(2);

@@ -122,6 +122,12 @@ export interface Store {
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
+  /** D115: a co-owner's own direct message with an agent (`dm-<agent>-<person>`), made on first need. Returns its id. */
+  ensureCoOwnerDm(agentId: string, personId: string): string | undefined;
+  /** D115: every owner-DM of this agent: the first owner's (`agent.dmId`) and each co-owner's, as `{conversationId, personId}`. */
+  ownerDmsOf(agentId: string): Array<{ conversationId: string; personId: string }>;
+  /** D115: whose direct message this is (the first owner is "owner"); undefined for rooms and agent pairs. */
+  dmOwnerOf(conversationId: string): string | undefined;
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
@@ -186,7 +192,10 @@ export interface ControlStore {
 
 /** Reminders and promises (spec 03.3-03.4, U7). `agentId` on an end call limits it to that agent's own (agent tools). */
 export interface ReminderStore {
-  addReminder(agentId: string, note: string, dueAt: Date, now: Date): ReminderView | "limit";
+  /** D115: `conversationId` is the owner DM the reminder was booked in, so it fires back there. */
+  addReminder(agentId: string, note: string, dueAt: Date, now: Date, conversationId?: string): ReminderView | "limit";
+  /** D115: the owner DM a reminder was booked in, if one was recorded. */
+  reminderConversation(id: string): string | undefined;
   reminder(id: string): ReminderView | undefined;
   /** Pending ones by due time, or with `all` every state, newest first; at most 500. */
   reminders(q: { agentId?: string | undefined; all?: boolean }): ReminderView[];
@@ -501,20 +510,20 @@ export interface JournalMessage {
 
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */
 export interface MemoryStore {
-  /** Conversations the agent takes part in: its own DM and the rooms it is a member of. */
-  conversationIds(agentId: string): string[];
+  /** Conversations the agent takes part in: its own DM and the rooms it is a member of. D115: in a turn in a co-owner's DM it is that DM and the rooms, never the first owner's DM (and in the first owner's turns, never a co-owner's). */
+  conversationIds(agentId: string, turnConversationId?: string): string[];
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
-  dmOf(agentId: string): string | undefined;
+  dmOf(agentId: string, turnConversationId?: string): string | undefined;
   notes(agentId: string): string;
   /** When the notes last changed (ISO), if ever. */
   notesUpdatedAt(agentId: string): string | undefined;
   /** Appends one note; returns false when the agent is unknown or the note is empty. */
   remember(agentId: string, text: string, at: Date): boolean;
   /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
-  recall(agentId: string, query: string, limit: number): { notes: string[]; messages: JournalMessage[] };
+  recall(agentId: string, query: string, limit: number, turnConversationId?: string): { notes: string[]; messages: JournalMessage[] };
   /** Recent messages of one conversation, only when the agent takes part in it. */
   /** The newest `limit` messages, oldest first; with `before`, only those with a lower seq (paging back, wake cap). */
-  readRoom(agentId: string, conversationId: string, limit: number, before?: number): JournalMessage[] | undefined;
+  readRoom(agentId: string, conversationId: string, limit: number, before?: number, turnConversationId?: string): JournalMessage[] | undefined;
   /** Journal messages of the agent's other conversations, newest first. */
   others(agentId: string, exceptConversationId: string, limit: number): JournalMessage[];
   /** When the agent last took a turn in this conversation (ISO), set by `touch`. */
@@ -564,9 +573,9 @@ export interface DeliveryStore {
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
   /** Pending still_working wakes, kept in the database so a restart does not lose them. */
-  setWake?(agentId: string, dueAtMs: number): void;
+  setWake?(agentId: string, dueAtMs: number, conversationId?: string): void;
   clearWake?(agentId: string): void;
-  wakesDue?(nowMs: number): Array<{ agentId: string; dueAtMs: number }>;
+  wakesDue?(nowMs: number): Array<{ agentId: string; dueAtMs: number; conversationId?: string }>;
   wakeStats?(conversationId: string, agentId: string, dayStart: string): { sinceOwner: number; today: number; lastAt: string | undefined; lastAgentTainted: boolean };
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;

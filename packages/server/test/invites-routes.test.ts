@@ -52,7 +52,7 @@ describe("invite routes (D78 part (c))", () => {
     for (const bad of [{ email: "nope" }, { email: "" }, {}, { email: "a@x.org", extra: 1 }, { email: "a b@x.org" }, { email: "<a>@x.org" }, { email: "a@x.org".padStart(300, "a") }]) {
       expect((await call("POST", "/api/invites", bad)).status, JSON.stringify(bad)).toBe(400);
     }
-    expect((await call("POST", "/api/invites", { email: "a@x.org", role: "owner" })).status).toBe(400);
+    expect((await call("POST", "/api/invites", { email: "a@x.org", role: "admin" })).status).toBe(400);
     expect((await call("POST", "/api/invites", { email: "a@x.org", rooms: ["no-such-room"] })).status).toBe(400);
     expect((await call("POST", "/api/invites", { email: "a@x.org", agents: ["no-such-agent"] })).status).toBe(400);
     expect((await call("POST", "/api/invites", { email: "a@x.org", canSend: "yes" })).status).toBe(400);
@@ -149,7 +149,7 @@ describe("invite routes (D78 part (c))", () => {
   it("PUT checks the grants like create: bad role, unknown keys (email included), missing rooms and agents, bad canSend", async () => {
     const { call } = await owner();
     const inv = (await (await call("POST", "/api/invites", { email: "b@x.org" })).json()) as any;
-    for (const bad of [{ role: "owner" }, { email: "c@x.org" }, { extra: 1 }, { rooms: ["no-such-room"] }, { agents: ["no-such-agent"] }, { canSend: "yes" }, [], "x"]) {
+    for (const bad of [{ role: "admin" }, { email: "c@x.org" }, { extra: 1 }, { rooms: ["no-such-room"] }, { agents: ["no-such-agent"] }, { canSend: "yes" }, [], "x"]) {
       const r = await call("PUT", `/api/invites/${inv.id}`, bad);
       expect([JSON.stringify(bad), r.status, ((await r.json()) as any).code]).toEqual([JSON.stringify(bad), 400, "bad_grants"]);
     }
