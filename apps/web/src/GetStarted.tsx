@@ -61,7 +61,8 @@ export function stepsFor(s: GetStartedState, a: GetStartedActions): Step[] {
   steps.push({ id: "answer", title: `Get ${name}'s answer`,
     detail: chat?.stage === "sent" ? `${name} is working on it. The answer shows up in your chat, and here it's checked off.` : "Answers usually take a few seconds; longer when the agent uses its tools.",
     done: chat?.stage === "answered",
-    action: openChat ? { label: chat?.stage === "none" ? `Message ${name}` : "Open the chat", run: openChat } : a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
+    // Commander on 44743cb9: not the same "Message <agent>" as the step before.
+    action: openChat ? { label: `Open ${name}`, run: openChat } : a.onHire ? { label: "Ask HR to hire", run: a.onHire } : undefined });
   if (s.twoFactorEnrolled !== undefined) {
     steps.push({ id: "twofa", title: "Protect your account with two-factor", detail: "An authenticator app code on top of your sign-in link.",
       done: s.twoFactorEnrolled, action: a.onSetUpTwoFactor ? { label: "Set up two-factor", run: a.onSetUpTwoFactor } : undefined });

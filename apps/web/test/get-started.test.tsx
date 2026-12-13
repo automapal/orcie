@@ -44,13 +44,14 @@ describe("get started (U12)", () => {
     expect(step("hello")).toHaveTextContent("Send Ada a first message");
     expect(screen.getByTestId("gs-hello")).toHaveClass("primary");
     expect(screen.getByTestId("gs-hello")).toHaveTextContent("Message Ada");
+    expect(screen.getByTestId("gs-answer")).toHaveTextContent("Open Ada");
     fireEvent.click(screen.getByTestId("gs-hello"));
     expect(onOpenFirstChat).toHaveBeenCalledTimes(1);
     rerender(<GetStarted state={{ ...fresh, providerSignedIn: true, workers: 1, firstChat: { agentName: "Ada", stage: "sent" } }} actions={actions} />);
     expect(step("hello")).toHaveAttribute("data-done", "true");
     expect(step("answer")).toHaveTextContent("Ada is working on it");
     expect(screen.getByTestId("gs-answer")).toHaveClass("primary");
-    expect(screen.getByTestId("gs-answer")).toHaveTextContent("Open the chat");
+    expect(screen.getByTestId("gs-answer")).toHaveTextContent("Open Ada");
     rerender(<GetStarted state={{ ...fresh, providerSignedIn: true, workers: 1, firstChat: { agentName: "Ada", stage: "answered" } }} actions={actions} />);
     expect(step("answer")).toHaveAttribute("data-done", "true");
     expect(step("twofa")).toHaveClass("next");
