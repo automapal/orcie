@@ -89,6 +89,7 @@ type W = Awaited<ReturnType<typeof world>>;
 const mkLink = async (w: W, body: Record<string, unknown> = {}) => (await (await local(w.owner, "POST", "/api/invite-links", body)).json()) as any;
 const tokenOf = (url: string) => url.split("/join/")[1]!;
 const PW = "correct horse battery";
+const view = async (cookie: string) => json(await pub("GET", "/api/session", [["Cookie", cookie]]));
 const post = async (path: string, body: unknown, ip = "192.0.2.10") => { const r = await pub("POST", path, [["Origin", ORIGIN], ["content-type", "application/json"], ["CF-Connecting-IP", ip]], JSON.stringify(body)); if (process.env.DBG) console.log(path, r.status, r.body); return r; };
 const localPost = (path: string, body: unknown) => fetch(`${srv!.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const joinPw = (t: string, email: string, password = PW, ip?: string) => post(`/api/join/${t}/password`, { email, password }, ip);
@@ -152,23 +153,18 @@ describe("D109 email and password", () => {
     expect((await w.requests()).requests.map((x: any) => x.email)).toEqual(["eve@example.com"]);
   });
 
-  it("on the public address a password sign-in is refused until the member has an authenticator (second_factor_unavailable); on the Mac's loopback it signs in", async () => {
+  it("a password member signs in with the password alone, on the public address and on the Mac's loopback (owner's option B)", async () => {
     const w = await world();
     const t = tokenOf((await mkLink(w, { uses: 2, letInWithoutAsking: true })).url);
     const made = await joinPw(t, "fay@example.com");
-    expect([made.status, json(made).signedIn, json(made).reason]).toEqual([201, false, "second_factor_unavailable"]);
-    expect(cookieOf(made)).toBe("");
+    expect([made.status, json(made).signedIn]).toEqual([201, true]);
+    expect((await view(cookieOf(made))).status).toBe("approved");
     const on = await post("/api/auth/password", { email: "fay@example.com", password: PW });
-    expect([on.status, json(on).code]).toEqual([403, "second_factor_unavailable"]);
-    expect(cookieOf(on)).toBe("");
-    const loc = await localPost("/api/auth/password", { email: "fay@example.com", password: PW });
-    expect(loc.status).toBe(200);
-    const cookie = (loc.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
-    const me = await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json() as any;
-    expect(me.status).toBe("approved");
-    // The loopback join signs in at once too.
-    const t2 = tokenOf((await mkLink(w, {})).url);
-    const j = await joinPwLocal(t2, "gus@example.com");
+    expect(on.status).toBe(200);
+    expect((await view(cookieOf(on))).status).toBe("approved");
+    expect((await pub("GET", "/api/conversations", [["Cookie", cookieOf(on)]])).status).toBe(200);
+    expect((await localPost("/api/auth/password", { email: "fay@example.com", password: PW })).status).toBe(200);
+    const j = await joinPwLocal(tokenOf((await mkLink(w, {})).url), "gus@example.com");
     expect([j.status, (await j.json() as any).signedIn]).toEqual([201, true]);
   });
 
@@ -273,15 +269,4 @@ describe("D109 email and password", () => {
     expect((await auditKinds(w)).map((e) => e.kind)).toContain("password.changed");
   });
 
-  it("a password member's session made on the public address cannot use member routes (no authenticator yet), even after being let in", async () => {
-    const w = await world();
-    const t = tokenOf((await mkLink(w, { uses: 2 })).url);
-    const r = await joinPw(t, "quin@example.com");
-    const cookie = cookieOf(r);
-    const quin = (await w.people()).find((p) => p.email === "quin@example.com");
-    expect((await local(w.owner, "POST", `/api/people/${quin.id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBeLessThan(300);
-    const get = (path: string) => pub("GET", path, [["Cookie", cookie]]);
-    expect((await get("/api/conversations")).status).toBe(403);
-    expect(json(await get("/api/conversations")).code).toBe("second_factor_required");
-  });
 });
