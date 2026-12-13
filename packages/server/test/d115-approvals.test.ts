@@ -144,4 +144,21 @@ describe("D115 an approval or a question goes to every owner and the first answe
     const dm = ((await (await local(w.owner, "GET", "/api/conversations/dm-echo/messages")).json()) as any).messages as any[];
     expect(dm.filter((m) => m.senderRole === "owner" && /Which colour|answer/i.test(m.text) && m.text !== "ask me")).toHaveLength(1); // one answer, not two
   });
+
+  it("a co-owner's answer is stored with their own id and their name, not \"owner\"", async () => {
+    const w = await world();
+    const c = await coOwner(w, "max@example.com");
+    const e = await enrol(c.held);
+    await local(e.passed, "GET", "/api/conversations");
+    await ctl("POST", "/api/test/script", { replies: [{ text: "asking", tools: [{ name: "ask_owner", args: { kind: "decision", title: "Which colour?", options: ["Red", "Blue"], urgency: "high" } }] }] });
+    expect((await local(w.owner, "POST", "/api/conversations/dm-echo/messages", { text: "ask me", clientMessageId: "q1" })).status).toBe(201);
+    await srv!.idle();
+    const [req] = ((await (await local(e.passed, "GET", "/api/requests")).json()) as any).requests as any[];
+    expect((await local(e.passed, "POST", `/api/requests/${req.id}/answer`, { option: 1 })).status).toBe(200);
+    await srv!.idle();
+    const dm = ((await (await local(w.owner, "GET", "/api/conversations/dm-echo/messages")).json()) as any).messages as any[];
+    const ans = dm.find((m) => m.senderRole === "owner" && m.text !== "ask me");
+    expect(ans.senderId).toBe(c.id);
+    expect(ans.senderName).toBe("max (owner)");
+  });
 });

@@ -5,9 +5,10 @@ import { noticeVisibleToMembers, OWNER_ONLY_EVENT_TYPES, type NoticeCode } from 
  * they share one with (spec 01, web-ui design §8 and §9). Members arrive with L2; the filter is in place before them.
  */
 export type Viewer =
-  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean }
+  | { readonly role: "owner"; /** D115: another owner's direct message is not this owner's to see. */ hides?(conversationId: string): boolean; /** D115: an owner line shows the owner's current name, looked up from senderId. */ named?(m: { senderId: string; senderRole: string; senderName: string }): string }
   | {
       readonly role: "member";
+      named?(m: { senderId: string; senderRole: string; senderName: string }): string;
       canSeeConversation(conversationId: string): boolean;
       /** True when the agent is in a conversation this member can see. */
       sharesAgent(agentId: string): boolean;
@@ -19,7 +20,9 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
  * A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5), and an owner-only
  * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers), and a notice's agent id is dropped.
  */
-export function messageForViewer<M extends { readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
+export function messageForViewer<M extends { readonly senderName?: string; readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
+  const nm = viewer.named && typeof (m as any).senderRole === "string" ? viewer.named(m as any) : undefined;
+  if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
   if (viewer.role === "owner") return m;
   const { tainted: _drop, noticeAgentId: _agent, ...rest } = m;
   return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;
@@ -28,7 +31,10 @@ export function messageForViewer<M extends { readonly tainted?: boolean; readonl
 /** The event as written to this viewer's stream, or undefined when canSend refuses it. */
 export function eventForViewer(viewer: Viewer, event: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!canSend(viewer, event)) return undefined;
-  if (viewer.role === "owner") return event;
+  if (viewer.role === "owner") {
+    const om = event["message"];
+    return event["type"] === "message" && viewer.named && typeof om === "object" && om !== null ? { ...event, message: messageForViewer(viewer, om as { senderName?: string }) } : event; // D115: old owner lines show the current name here too
+  }
   // `unread` is the owner's own read state: a member's copy of a conversation event carries 0, as their lists and rooms do.
   if (event["type"] === "conversation") return "unread" in event ? { ...event, unread: 0 } : event;
   if (event["type"] !== "message") return event;
