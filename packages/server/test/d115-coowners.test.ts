@@ -236,3 +236,21 @@ describe("D115 per-owner direct messages", () => {
     expect(agents.every((a) => a.dmId.endsWith(`-${c.id}`))).toBe(true);
   });
 });
+
+describe("D115 the router writes owner notices to every owner", () => {
+  const dmOf = (c: { id: string }, agent: string) => `dm-${agent}-${c.id}`;
+  it("an owner notice about an agent (its daily limit reached) lands in every owner's DM with it, once each", async () => {
+    const w = await world();
+    const c = await coOwner(w, "kay@example.com");
+    const e = await enrol(c.held);
+    await local(e.passed, "GET", "/api/conversations");
+    const coDm = dmOf(c, "echo");
+    expect((await local(w.owner, "PUT", "/api/agents/echo/limits", { dailyTokens: 1000 })).status).toBe(200);
+    for (let i = 0; i < 6; i++) { await local(w.owner, "POST", "/api/conversations/dm-echo/messages", { text: `burn ${i} ${"x".repeat(200)}`, clientMessageId: `b${i}` }); await srv!.idle(); }
+    await local(w.owner, "POST", "/api/conversations/dm-echo/messages", { text: "over the limit", clientMessageId: "b-over" });
+    await srv!.idle();
+    const sys = async (who: Who, cid: string) => (((await (await local(who, "GET", `/api/conversations/${cid}/messages`)).json()) as any).messages as any[]).filter((m) => m.senderRole === "system" && /daily token limit/.test(m.text));
+    expect(await sys(w.owner, "dm-echo")).toHaveLength(1);
+    expect(await sys(e.passed, coDm)).toHaveLength(1);
+  });
+});

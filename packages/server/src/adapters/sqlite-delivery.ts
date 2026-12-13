@@ -16,6 +16,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     CREATE TABLE IF NOT EXISTS wake_requests (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, due_at_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
   `);
   const q = (sql: string) => db.prepare(sql);
+  if (!(db.prepare("PRAGMA table_info(wake_requests)").all() as Array<{ name: string }>).some((c) => c.name === "conversation_id")) db.exec("ALTER TABLE wake_requests ADD COLUMN conversation_id TEXT"); // D115: the owner DM a still_working wake returns to
   type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null };
   // The files table belongs to the store; it may not exist yet in a delivery-only test database.
   const filesOf = (c: string, seq: number): Array<{ id: string; name: string; size: number; contentType: string }> => {
@@ -127,9 +128,9 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
       return n;
     },
-    setWake(a, at) { q("INSERT INTO wake_requests (workspace_id, agent_id, due_at_ms) VALUES (?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET due_at_ms=excluded.due_at_ms").run(workspaceId, a, at); },
+    setWake(a, at, conversationId) { q("INSERT INTO wake_requests (workspace_id, agent_id, due_at_ms, conversation_id) VALUES (?,?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET due_at_ms=excluded.due_at_ms, conversation_id=excluded.conversation_id").run(workspaceId, a, at, conversationId ?? null); },
     clearWake(a) { q("DELETE FROM wake_requests WHERE workspace_id=? AND agent_id=?").run(workspaceId, a); },
-    wakesDue(now) { return (q("SELECT agent_id, due_at_ms FROM wake_requests WHERE workspace_id=? AND due_at_ms<=?").all(workspaceId, now) as Array<{ agent_id: string; due_at_ms: number }>).map((r) => ({ agentId: r.agent_id, dueAtMs: r.due_at_ms })); },
+    wakesDue(now) { return (q("SELECT agent_id, due_at_ms, conversation_id FROM wake_requests WHERE workspace_id=? AND due_at_ms<=?").all(workspaceId, now) as Array<{ agent_id: string; due_at_ms: number; conversation_id: string | null }>).map((r) => ({ agentId: r.agent_id, dueAtMs: r.due_at_ms, ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) })); },
     wakeStats(c, agentId, dayStart) {
       const rows = q("SELECT sender_id, sender_role, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 200").all(workspaceId, c) as Array<{ sender_id: string; sender_role: string; created_at: string; tainted: number }>;
       let sinceOwner = 0, today = 0, ownerSeen = false, lastAgentTainted = false, agentSeen = false;

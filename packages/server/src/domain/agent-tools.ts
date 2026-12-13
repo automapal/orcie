@@ -86,7 +86,7 @@ export function agentPairResolver(store: Pick<Store, "agents" | "ensurePair">, e
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number) => void, taskTools?: TaskTools): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && ctx.relaxed !== true && GATED.has(name)) throw new Error("not available while handling untrusted input");
@@ -153,7 +153,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         if (!reminders) throw new Error("unknown tool");
         const a = obj(args, ["in", "at", "note"]);
         const now = clock.now();
-        const r = reminders.addReminder(ctx.agentId, text(a["note"], "note", REMINDER_LIMITS.note), reminderDue(a, now), now);
+        const r = reminders.addReminder(ctx.agentId, text(a["note"], "note", REMINDER_LIMITS.note), reminderDue(a, now), now, memory.dmOf(ctx.agentId, ctx.conversationId) === ctx.conversationId ? ctx.conversationId : undefined); // D115: it fires back in the owner DM it was booked in
         if (r === "limit") throw new Error(`you already have ${REMINDER_LIMITS.pendingPerAgent} pending reminders; cancel one first`);
         return `reminder ${r.id} set for ${r.dueAt}`;
       }
@@ -164,7 +164,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const m = a["minutes"];
         if (typeof m !== "number" || !Number.isInteger(m) || m < 5 || m > 120) throw new Error("minutes must be a whole number from 5 to 120");
         if (ctx.tainted || memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
-        stillWorking(ctx.agentId, m);
+        stillWorking(ctx.agentId, m, ctx.conversationId);
         return `ok, you will be woken in about ${m} minutes unless the owner writes first`;
       }
       case "list_reminders": {

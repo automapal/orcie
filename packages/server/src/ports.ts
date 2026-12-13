@@ -192,7 +192,10 @@ export interface ControlStore {
 
 /** Reminders and promises (spec 03.3-03.4, U7). `agentId` on an end call limits it to that agent's own (agent tools). */
 export interface ReminderStore {
-  addReminder(agentId: string, note: string, dueAt: Date, now: Date): ReminderView | "limit";
+  /** D115: `conversationId` is the owner DM the reminder was booked in, so it fires back there. */
+  addReminder(agentId: string, note: string, dueAt: Date, now: Date, conversationId?: string): ReminderView | "limit";
+  /** D115: the owner DM a reminder was booked in, if one was recorded. */
+  reminderConversation(id: string): string | undefined;
   reminder(id: string): ReminderView | undefined;
   /** Pending ones by due time, or with `all` every state, newest first; at most 500. */
   reminders(q: { agentId?: string | undefined; all?: boolean }): ReminderView[];
@@ -570,9 +573,9 @@ export interface DeliveryStore {
   noticesSinceLastPost?(conversationId: string): string[];
   /** Idle wake: wake lines (sender "wake") since the last owner message and since `dayStart`, the time of the last message, and whether the last agent message was tainted. */
   /** Pending still_working wakes, kept in the database so a restart does not lose them. */
-  setWake?(agentId: string, dueAtMs: number): void;
+  setWake?(agentId: string, dueAtMs: number, conversationId?: string): void;
   clearWake?(agentId: string): void;
-  wakesDue?(nowMs: number): Array<{ agentId: string; dueAtMs: number }>;
+  wakesDue?(nowMs: number): Array<{ agentId: string; dueAtMs: number; conversationId?: string }>;
   wakeStats?(conversationId: string, agentId: string, dayStart: string): { sinceOwner: number; today: number; lastAt: string | undefined; lastAgentTainted: boolean };
   /** Consecutive agent messages at the end of the conversation with no person in between; system notices neither count nor reset. */
   trailingAgentRun(conversationId: string): number;
