@@ -19,7 +19,6 @@ describe("Gemini sign-in with Google (D103)", () => {
     fireEvent.click(screen.getByTestId("gemini-code-save"));
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(api.geminiSignInFinish).toHaveBeenCalledWith("  4/0AbCd-code  ");
-    expect((screen.queryByTestId("gemini-code") as HTMLInputElement | null)?.value ?? "").toBe("");
   });
   it.each([
     ["bad_code", "That code didn't work. Copy it again from Google's page, then paste.", true],
@@ -34,6 +33,8 @@ describe("Gemini sign-in with Google (D103)", () => {
     paste("x"); fireEvent.click(screen.getByTestId("gemini-code-save"));
     expect((await screen.findByTestId("gemini-signin-error")).textContent).toBe(text);
     expect(screen.queryByTestId("gemini-signin-card") !== null).toBe(staysOpen);
+    // QA on f3d6aa56: the pasted code is gone from the field once sent, also when the card stays open for another try.
+    if (staysOpen) expect((screen.getByTestId("gemini-code") as HTMLInputElement).value).toBe("");
   });
   it("Cancel drops the flow on the server and goes back to Start", async () => {
     const api = fake();
