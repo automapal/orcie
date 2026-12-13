@@ -750,15 +750,13 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
       const owner = people.get(OWNER_ID)!;
       // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
       if (owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) return await undo("owner_linked_elsewhere", "another Google account");
-      // D110: a member's account is refused with why; the owner's own pending or denied request with it is taken over below.
-      const link = ownerLinkCheck(t.value.sub);
-      if ("code" in link) return await undo(link.code, link.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
+      // D110: bound first, so a refusal (a member's or a blocked person's account) undoes the registration before it is kept.
+      const bound = bindOwnerTo(t.value.sub, t.value.email, "cloud connect");
+      if (!bound.ok) return await undo(bound.code, bound.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
       cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
       void cloud.refreshKeys();
       // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
       if (owner.googleSub && owner.googleSub !== t.value.sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
-      takeOverRequest(link.takeOver, "cloud connect");
-      people.setSub(OWNER_ID, t.value.sub, t.value.email);
       cloudStore.setAccountEmail(t.value.email);
       audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
       audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
@@ -856,21 +854,17 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
     if (gone.length) publishAccess();
   };
   /**
-   * D110: whether the owner may link the Google account `sub`. Another person's record with it is refused with the reason, except a
-   * pending or denied access request: that is the owner's own earlier visit (they signed in on the public address before linking),
-   * so `takeOver` names it, and `takeOverRequest` removes it, with its sessions, right before the owner is bound.
+   * D110: binds the owner to Google account `sub` (people.bindOwner: one transaction, refused while anyone else holds it). The
+   * owner's own pending or denied request with it is removed there; here its sessions and streams end and the takeover is audited.
    */
-  const ownerLinkCheck = (sub: string): { code: "google_account_is_member" | "google_account_disabled" } | { takeOver?: string } => {
-    const other = people.bySub(sub);
-    if (!other || other.id === OWNER_ID) return {};
-    if (other.state === "pending" && other.role !== "owner") return { takeOver: other.id };
-    return { code: other.state === "disabled" ? "google_account_disabled" : "google_account_is_member" };
-  };
-  const takeOverRequest = (id: string | undefined, path: string) => {
-    if (!id || !people.removeRequest(id)) return;
-    cutStreams(sessions.deletePerson(id));
-    audit.record({ kind: "owner.took_over_request", detail: `${id}, by ${path}` }, clock.now());
-    publishAccess();
+  const bindOwnerTo = (sub: string, email: string, path: string) => {
+    const r = people.bindOwner(sub, email);
+    if (r.ok && r.tookOver) {
+      cutStreams(sessions.deletePerson(r.tookOver));
+      audit.record({ kind: "owner.took_over_request", detail: `${r.tookOver}, by ${path}` }, clock.now());
+      publishAccess();
+    }
+    return r;
   };
   /** P0: a provider the owner has signed in to on this server (fails closed: unknown or not signed in is false). */
   // A provider counts as signed in only if its agents can also start here: with containers, it needs its image (P1). Never a
@@ -2026,10 +2020,8 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
           for (const f of flows.values()) if (f.kind === "link" && f.sessionKey === session!.key && f.result && !f.done && clock.now().getTime() - f.created <= FLOW_MS) match = f;
           if (!match) { audit.record({ kind: "google.link_refused", detail: "no finished link flow for this session" }, clock.now()); return send(res, 404, { error: "not_found" }); }
           match.done = true;
-          const link = ownerLinkCheck(match.result!.sub);
-          if ("code" in link) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: connectErrorText(link.code), code: link.code }); }
-          takeOverRequest(link.takeOver, "google link");
-          people.setSub(OWNER_ID, match.result!.sub, match.result!.email);
+          const bound = bindOwnerTo(match.result!.sub, match.result!.email, "google link");
+          if (!bound.ok) { audit.record({ kind: "google.link_refused", detail: "that Google account belongs to another person" }, clock.now()); return send(res, 400, { error: connectErrorText(bound.code), code: bound.code }); }
           audit.record({ kind: "google.linked", detail: "owner" }, clock.now());
           return send(res, 204);
         }

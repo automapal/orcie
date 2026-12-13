@@ -14,7 +14,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; sender_org?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; sender_org?: string | null;
 };
 
 /** A plain-text window of at most SEARCH_LIMITS.snippetMax characters around the first matching word, and [start, end) offsets of
@@ -71,6 +71,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "tainted")) db.exec("ALTER TABLE messages ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0");
   // P0: platform notices carry a code (MessageView.noticeCode); older rows have none.
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "notice_code")) db.exec("ALTER TABLE messages ADD COLUMN notice_code TEXT");
+  // Commander item 3b: the agent a notice is about (owner views only). Older rows have none.
+  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "notice_agent_id")) db.exec("ALTER TABLE messages ADD COLUMN notice_agent_id TEXT");
   // C4: another Orcie's label on a message that came over a pairing (stamped from the pairing record by the server, never a client).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "sender_org")) db.exec("ALTER TABLE messages ADD COLUMN sender_org TEXT");
   // D91 clear rule: the pairing a peer line came over, and the peer ids that tainted an agent's line (JSON array). Older rows have neither.
@@ -167,6 +169,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.client_message_id !== null ? { clientMessageId: r.client_message_id } : {}),
     ...(r.tainted ? { tainted: true } : {}), // owner views only: the HTTP layer and the stream filter drop it for anyone else
     ...(r.notice_code && r.sender_role === "system" ? { noticeCode: r.notice_code as NoticeCode } : {}),
+    ...(r.notice_code && r.notice_agent_id && r.sender_role === "system" ? { noticeAgentId: r.notice_agent_id } : {}),
     ...(r.sender_org ? { senderOrg: r.sender_org } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
   });
@@ -442,8 +445,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         const createdAt = clock.now().toISOString();
         const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
-        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0);
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null);
         for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;

@@ -89,6 +89,36 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
   );
 }
 
+/**
+ * Commander (resume plan, item 3): the session is valid but this Orcie refuses it (403 other than the two-step prompt: a member
+ * denied or not yet let in, or an account with no place here). Say so, with Sign out, instead of "Loading…" for ever.
+ */
+export function NoAccessScreen({ onSignOut, code, host = window.location.host }: { onSignOut: () => void; code?: string | undefined; host?: string }) {
+  return (
+    <main className="signed-out" data-testid="no-access" data-code={code ?? ""}>
+      <h1>No access</h1>
+      <p data-testid="no-access-lead">{code === "denied" ? `The owner of ${host} did not let this account in.`
+        : code === "pending" ? `This account is waiting for the owner of ${host} to let it in.`
+        : `This account can't open ${host}. Ask its owner for access, or sign in with another account.`}</p>
+      <button type="button" className="primary" data-testid="no-access-signout" onClick={onSignOut}>Sign out</button>
+    </main>
+  );
+}
+
+/** The first load failed for another reason (server error, network): say so and offer to try again, instead of "Loading…" for ever. */
+export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
+  return (
+    <main className="signed-out" data-testid="load-failed">
+      <h1>Couldn't load Orcie</h1>
+      <p>The server didn't answer as expected. It may be restarting.</p>
+      <div className="row">
+        <button type="button" className="primary" data-testid="load-retry" onClick={onRetry}>Try again</button>
+        <button type="button" className="link" data-testid="load-failed-signout" onClick={onSignOut}>Sign out</button>
+      </div>
+    </main>
+  );
+}
+
 function retryText(seconds: number): string {
   if (seconds <= 90) return "in a minute";
   const hours = Math.round(seconds / 3600);

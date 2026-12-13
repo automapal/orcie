@@ -15,7 +15,7 @@ export function lastMessageText(prompt: string): string {
  */
 export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
-  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" };
+  | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" };
 
 /** Scripted provider for CI: no Docker, no token. Replies "echo: <prompt>" and numbers its sessions. */
 export class FakeProvider implements AiProvider {
@@ -75,6 +75,8 @@ export class FakeProvider implements AiProvider {
         const { fail, calls, events } = plan(gate ? self.scripted.shift() : early);
         if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
         if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
+        if (fail === "container_down") throw new ProviderTurnError("agent container is not running", "container_down");
+        if (fail === "provider_limit") throw new ProviderTurnError("the provider answered 429", "provider_limit");
         if (fail === "restricted_unsupported") throw new Error(RESTRICTED_UNSUPPORTED);
         if (fail === "transient") throw new Error("the provider is overloaded (scripted transient failure)");
         // Scripted tool calls go through the same handler a real provider would use, so the platform's checks apply.
