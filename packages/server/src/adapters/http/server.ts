@@ -180,6 +180,8 @@ export interface ServerOptions {
   readonly relay?: { readonly url: string; readonly tunnelHost?: string; readonly ca?: string | Buffer };
   /** Owner 2FA is required even before enrolling (ORCIE_REQUIRE_2FA=1); public mode always requires it (spec 04 section 2). */
   readonly require2fa?: boolean;
+  /** D109 option B (owner): a member who signs in with only a password needs no second factor, so this is off. D115 co-owners will turn it on for them. */
+  readonly passwordSecondFactor?: boolean;
   /** Where the server key file is (default: the platform's config folder); `serverKey` (base64) replaces the file. */
   readonly serverKeyPath?: string;
   /** Tests only: how long the owner's post in a mirror waits for the host's answer (D105; default 10 s), read at each post. */
@@ -844,8 +846,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     key: serverKey,
   });
   // D109: a password member has an authenticator of their own, in rows keyed `<workspace>:pw:<id>` (not the `:member:` rows D83 dropped).
-  // One rule says who needs it: a password sign-in on any address but the Mac's own loopback. Option B (a password alone) changes only this.
-  const passwordNeedsSecondFactor = (req: IncomingMessage) => isPub(req);
+  // One rule says who needs it. The owner chose option B: a password alone is enough, so it is off (`passwordSecondFactor`); the machinery stays for D115 co-owners.
+  const passwordNeedsSecondFactor = (req: IncomingMessage) => opts.passwordSecondFactor === true && isPub(req);
   const memberStores = new Map<string, { store: ReturnType<typeof openSqliteTwoFactor>; tf: ReturnType<typeof createTwoFactor> }>();
   const memberTwofa = (personId: string, label: string) => {
     let m = memberStores.get(personId);
