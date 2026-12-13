@@ -507,20 +507,20 @@ export interface JournalMessage {
 
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */
 export interface MemoryStore {
-  /** Conversations the agent takes part in: its own DM and the rooms it is a member of. */
-  conversationIds(agentId: string): string[];
+  /** Conversations the agent takes part in: its own DM and the rooms it is a member of. D115: in a turn in a co-owner's DM it is that DM and the rooms, never the first owner's DM (and in the first owner's turns, never a co-owner's). */
+  conversationIds(agentId: string, turnConversationId?: string): string[];
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
-  dmOf(agentId: string): string | undefined;
+  dmOf(agentId: string, turnConversationId?: string): string | undefined;
   notes(agentId: string): string;
   /** When the notes last changed (ISO), if ever. */
   notesUpdatedAt(agentId: string): string | undefined;
   /** Appends one note; returns false when the agent is unknown or the note is empty. */
   remember(agentId: string, text: string, at: Date): boolean;
   /** Keyword search over the notes and the agent's journal. Only the agent's own conversations are searched. */
-  recall(agentId: string, query: string, limit: number): { notes: string[]; messages: JournalMessage[] };
+  recall(agentId: string, query: string, limit: number, turnConversationId?: string): { notes: string[]; messages: JournalMessage[] };
   /** Recent messages of one conversation, only when the agent takes part in it. */
   /** The newest `limit` messages, oldest first; with `before`, only those with a lower seq (paging back, wake cap). */
-  readRoom(agentId: string, conversationId: string, limit: number, before?: number): JournalMessage[] | undefined;
+  readRoom(agentId: string, conversationId: string, limit: number, before?: number, turnConversationId?: string): JournalMessage[] | undefined;
   /** Journal messages of the agent's other conversations, newest first. */
   others(agentId: string, exceptConversationId: string, limit: number): JournalMessage[];
   /** When the agent last took a turn in this conversation (ISO), set by `touch`. */

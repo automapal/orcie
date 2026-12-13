@@ -104,7 +104,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["query", "limit"]);
         const want = count(a["limit"], 5, 20);
         // D93: recall searches everything the agent has seen, in every conversation, whoever else can read this one.
-        const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), want);
+        const r = memory.recall(ctx.agentId, text(a["query"], "query", 200), want, ctx.conversationId);
         ctx.pulledIn?.(r.messages.map((m) => ({ conversationId: m.conversationId, seq: m.seq })));
         const out = [...r.notes.map((n) => `note: ${neutralize(flatten(n))}`), ...r.messages.map(line)];
         return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
@@ -116,7 +116,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const before = a["before"];
         if (before !== undefined && !(typeof before === "number" && Number.isSafeInteger(before) && before >= 1)) throw new Error("before must be a message number");
         // D93: read_room reads any conversation the agent is part of, in any room. A conversation that isn't its own gets one answer.
-        const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50), before as number | undefined) : undefined;
+        const msgs = isValidId(id) ? memory.readRoom(ctx.agentId, id, count(a["limit"], 20, 50), before as number | undefined, ctx.conversationId) : undefined;
         if (!msgs) throw new Error("not a conversation you are part of"); // same answer for unknown and for not yours
         ctx.pulledIn?.(msgs.map((m) => ({ conversationId: m.conversationId, seq: m.seq })));
         // Each line starts with its message number, so the agent can page further back with `before`.
@@ -131,7 +131,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         let id = a["conversationId"];
         if (a["to"] !== undefined && text(a["to"], "to", 80).trim().toLowerCase() === "owner") {
           // The agent's own DM with the owner, which it may always write to (tainted or not, like conversationId does).
-          id = memory.dmOf(ctx.agentId);
+          id = memory.dmOf(ctx.agentId, ctx.conversationId);
         } else if (a["to"] !== undefined) {
           // Opening a chat with another agent is a new channel: refused while handling untrusted input, like create_room (D30).
           if (ctx.tainted) throw new Error("not available while handling untrusted input");
@@ -142,8 +142,8 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         }
         // D91: a turn holding another Orcie's unreviewed text may answer where it is and tell its own owner, but carries nothing to a
         // third conversation (QA's peer test). Checked after the membership check, so "not yours" still gets the same answer.
-        const known = typeof id === "string" && isValidId(id) && memory.conversationIds(ctx.agentId).includes(id);
-        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId) && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
+        const known = typeof id === "string" && isValidId(id) && memory.conversationIds(ctx.agentId, ctx.conversationId).includes(id);
+        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
         const ok = send !== undefined && known && send(ctx.agentId, id as string, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
@@ -162,7 +162,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["minutes"]);
         const m = a["minutes"];
         if (typeof m !== "number" || !Number.isInteger(m) || m < 5 || m > 120) throw new Error("minutes must be a whole number from 5 to 120");
-        if (ctx.tainted || memory.dmOf(ctx.agentId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
+        if (ctx.tainted || memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
         stillWorking(ctx.agentId, m);
         return `ok, you will be woken in about ${m} minutes unless the owner writes first`;
       }
