@@ -66,3 +66,41 @@ describe("D115: Settings for a co-owner", () => {
     expect(screen.queryByTestId("settings-first-owner")).toBeNull();
   });
 });
+
+import { PeoplePage } from "../src/PeoplePage";
+import type { PersonView } from "../src/contract";
+import { within } from "@testing-library/react";
+describe("D115: People for co-owners", () => {
+  const person = (id: string, over: Partial<PersonView> = {}): PersonView => ({ id, displayName: id, email: `${id}@example.com`, state: "approved", role: "member", createdAt: "2026-12-04T10:00:00Z", googleLinked: true, ...over } as PersonView);
+  const mount = (firstOwner: boolean, extra: Record<string, unknown> = {}) => {
+    const api = { people: vi.fn(async () => [person("owner", { role: "owner", displayName: "Boss" }), person("p-co", { role: "owner", displayName: "Max" })]), sessions: vi.fn(async () => []), invites: vi.fn(async () => []), firstOwner, ...extra } as unknown as Api;
+    render(<PeoplePage api={api} onSignedOut={() => undefined} rooms={[]} />);
+  };
+  it("tags the first owner and a co-owner apart; the first owner can manage the co-owner only", async () => {
+    const resetOwnerTwoFactor = vi.fn(async () => undefined);
+    mount(true, { resetOwnerTwoFactor });
+    const rows = await screen.findAllByTestId("person-row");
+    expect(within(rows[0]!).getByTestId("person-owner-tag")).toHaveTextContent("Owner");
+    expect(within(rows[1]!).getByTestId("person-owner-tag")).toHaveTextContent("Co-owner");
+    expect(within(rows[0]!).queryByTestId("person-2fa-reset")).toBeNull();
+    fireEvent.click(within(rows[1]!).getByTestId("person-2fa-reset"));
+    fireEvent.click(within(rows[1]!).getByTestId("person-2fa-reset-confirm"));
+    await waitFor(() => expect(resetOwnerTwoFactor).toHaveBeenCalledWith("p-co"));
+  });
+  it("Make a member sends member/viewer access (the demote)", async () => {
+    const setAccess = vi.fn(async () => undefined);
+    mount(true, { setAccess });
+    const rows = await screen.findAllByTestId("person-row");
+    fireEvent.click(within(rows[1]!).getByTestId("person-demote"));
+    expect(screen.getByTestId("edit-access-demote-note")).toHaveTextContent("a member");
+    expect(screen.queryByTestId("access-role-owner")).toBeNull();
+    fireEvent.click(screen.getByTestId("edit-access-save"));
+    await waitFor(() => expect(setAccess).toHaveBeenCalledWith("p-co", { role: "viewer", canSend: false, rooms: [] }));
+  });
+  it("a co-owner can't manage the other owner", async () => {
+    mount(false);
+    await screen.findAllByTestId("person-row");
+    expect(screen.queryByTestId("person-demote")).toBeNull();
+    expect(screen.queryByTestId("person-2fa-reset")).toBeNull();
+  });
+});

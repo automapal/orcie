@@ -745,6 +745,10 @@ export class Api {
     if (!isResetUrl(url)) throw new ApiError(500, "bad_answer");
     return url;
   }
+  /** D115: the first owner clears a co-owner's authenticator; their sign-ins end and they set up a new one on their next sign-in. */
+  async resetOwnerTwoFactor(personId: string): Promise<void> {
+    await this.call<unknown>("POST", `/api/members/${Api.id(personId)}/two-factor-reset`, {});
+  }
   /** D109: a password member changes their own password; their other sign-ins end. */
   async changePassword(current: string, next: string): Promise<void> {
     await this.call<unknown>("PUT", "/api/me/password", { current, next }, { refusal401: true });
