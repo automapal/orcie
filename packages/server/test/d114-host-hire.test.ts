@@ -1,0 +1,72 @@
+// D114 Hire "Run on this Mac" (Author: automapal-backend-dev): the first owner's own hire only, while the switch is on, into a
+// folder inside home that isn't home or the data folder; ~/ is expanded. HR's hire tool can't send `host`.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { parseCreateAgent } from "../src/domain/agents.js";
+import { ownerSession } from "./browser-auth.js";
+
+let srv: RunningServer | undefined; let dir: string | undefined; let home: string | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, home]) if (d) rmSync(d, { recursive: true, force: true }); });
+
+async function boot() {
+  dir = mkdtempSync(join(tmpdir(), "d114h-")); home = mkdtempSync(join(tmpdir(), "d114home-"));
+  mkdirSync(join(home, "projects", "site"), { recursive: true });
+  const providers = createProviderRegistry();
+  providers.register(new FakeProvider("claude"));
+  openFileCredentials(dir, "default").put("provider", "claude", "test-login-not-a-secret");
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hostHome: home });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const code = async (r: Response) => [r.status, ((await r.json().catch(() => ({}))) as { code?: string }).code];
+  return { call, code, home: home!, dir: dir! };
+}
+
+describe("D114 Hire: Run on this Mac", () => {
+  it("is refused while the switch is off; once on, ~/ is expanded and the agent shows its folder and session", async () => {
+    const { call, code, home } = await boot();
+    const hire = { name: "Mac", providerId: "claude", host: { folder: "~/projects/site" } };
+    expect(await code(await call("POST", "/api/agents", hire))).toEqual([409, "host_agents_off"]);
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const r = await call("POST", "/api/agents", hire);
+    expect(r.status).toBe(201);
+    const a = await r.json() as { id: string; providerId: string; host?: { folder: string; state: string; off?: true }; web: boolean; browser: boolean };
+    expect(a.providerId).toBe("host");
+    expect(a.host?.folder.endsWith(join("projects", "site"))).toBe(true);
+    expect(a.host?.folder.startsWith("/")).toBe(true);
+    expect(a.host?.state).toBe("stopped");
+    expect(a.host?.off).toBeUndefined();
+    expect([a.web, a.browser]).toEqual([false, false]);
+    expect(((await (await call("GET", `/api/audit?kind=agent.hired_host`)).json()) as { entries: unknown[] }).entries).toHaveLength(1);
+    // off: still listed, greyed out
+    expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200);
+    const list = await (await call("GET", "/api/agents")).json() as { agents: Array<{ id: string; host?: { off?: true } }> };
+    expect(list.agents.find((x) => x.id === a.id)?.host?.off).toBe(true);
+    void home;
+  });
+  it("refuses each bad folder with its code, another provider, and container options", async () => {
+    const { call, code, home, dir } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    mkdirSync(join(dir, "inside"), { recursive: true });
+    symlinkSync(tmpdir(), join(home, "out-link"));
+    const h = (folder: string, extra: Record<string, unknown> = {}) => call("POST", "/api/agents", { name: "M", providerId: "claude", host: { folder }, ...extra });
+    expect(await code(await h("projects/site"))).toEqual([400, "folder_not_absolute"]);
+    expect(await code(await h("~/nope"))).toEqual([400, "folder_missing"]);
+    expect(await code(await h(tmpdir()))).toEqual([400, "folder_outside_home"]);
+    expect(await code(await h("~/out-link"))).toEqual([400, "folder_outside_home"]); // judged by where the link points
+    expect(await code(await h("~"))).toEqual([400, "folder_is_home"]);
+    expect(await code(await h(join(dir, "inside")))).toEqual([400, "folder_outside_home"]); // the data folder is outside this test's home
+    expect(await code(await call("POST", "/api/agents", { name: "M", providerId: "fake", host: { folder: "~/projects/site" } }))).toEqual([400, "host_claude_only"]);
+    expect(await code(await h("~/projects/site", { web: true }))).toEqual([400, "host_no_container_options"]);
+  });
+  it("HR's hire tool never makes a host agent: `host` is an unknown field without allowHost", () => {
+    const host = { cpus: 8, memoryMb: 16384 } as never;
+    expect(parseCreateAgent({ name: "M", providerId: "claude", host: { folder: "/x" } }, ["claude"], host).ok).toBe(false);
+    expect(parseCreateAgent({ name: "M", providerId: "claude", host: { folder: "/x" } }, ["claude"], host, { allowHost: true }).ok).toBe(true);
+  });
+});

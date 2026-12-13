@@ -20,6 +20,7 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     CREATE TABLE IF NOT EXISTS agent_budget (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, daily_tokens INTEGER, daily_actions INTEGER, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS relaxed_mode (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_agents_on (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS host_agent_folders (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS room_name (workspace_id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_usage (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, day));
   `);
@@ -35,6 +36,8 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
   return {
     relaxedSince: () => relaxedSince,
     hostAgentsSince: () => hostSince,
+    hostFolder: (agentId) => (q("SELECT folder FROM host_agent_folders WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { folder: string } | undefined)?.folder,
+    setHostFolder(agentId, folder) { q("INSERT OR REPLACE INTO host_agent_folders (workspace_id, agent_id, folder) VALUES (?,?,?)").run(workspaceId, agentId, folder); },
     setHostAgents(on, now) {
       if (on === (hostSince !== undefined)) return false;
       if (on) { hostSince = now.toISOString(); q("INSERT OR REPLACE INTO host_agents_on (workspace_id, since) VALUES (?,?)").run(workspaceId, hostSince); }

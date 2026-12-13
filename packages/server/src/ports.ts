@@ -186,6 +186,9 @@ export interface ControlStore {
   hostAgentsSince?(): string | undefined;
   /** D114: turns the host-agents switch on or off; false when it was already so. */
   setHostAgents?(on: boolean, now: Date): boolean;
+  /** D114: a host agent's folder (absolute, resolved at hire); undefined for every other agent. */
+  hostFolder?(agentId: string): string | undefined;
+  setHostFolder?(agentId: string, folder: string): void;
   /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
   roomName(): string | undefined;
   setRoomName(name: string | undefined): void;

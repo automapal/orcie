@@ -155,7 +155,7 @@ describe("D115 co-owners", () => {
     const c = await coOwner(w, "dan@example.com");
     const e = await enrol(c.held);
     const refused = async (m: string, p: string, body?: unknown) => { const r = await local(e.passed, m, p, body); return [r.status, ((await r.json().catch(() => ({}))) as any).code]; };
-    for (const [m, p, b] of [["POST", "/api/cloud/name", { name: "x" }], ["DELETE", "/api/cloud"], ["POST", "/api/auth/google/unlink", {}], ["GET", "/api/vault"], ["PUT", "/api/safety/relaxed", { on: true }], ["PUT", "/api/safety/host-agents", { on: true }], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
+    for (const [m, p, b] of [["POST", "/api/cloud/name", { name: "x" }], ["DELETE", "/api/cloud"], ["POST", "/api/auth/google/unlink", {}], ["GET", "/api/vault"], ["PUT", "/api/safety/relaxed", { on: true }], ["PUT", "/api/safety/host-agents", { on: true }], ["POST", "/api/agents", { name: "M", providerId: "claude", host: { folder: "/x" } }], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
       expect(await refused(m, p, b), `${m} ${p}`).toEqual([403, "first_owner_only"]);
     }
     expect((await refused("PATCH", "/api/people/owner", { state: "disabled" }))[0]).toBe(409); // the first owner's record is not theirs to touch
