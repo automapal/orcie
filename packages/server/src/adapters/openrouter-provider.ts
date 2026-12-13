@@ -32,7 +32,7 @@ export function createOpenRouterProvider(opts: OpenRouterProviderOptions): AiPro
   const accountModels = openrouterModelsReader({ fetch: doFetch, ...(opts.modelUpstream ? { base: opts.modelUpstream } : {}) });
   return {
     id: OPENROUTER_PROVIDER_ID,
-    async signIn() { throw new Error("add your OpenRouter key in Settings → AI providers, or with `orcie provider signin openrouter --key`"); },
+    async signIn() { throw new Error("add your OpenRouter key in Settings → AI providers, or with `orcie provider signin openrouter`"); },
     accountModels,
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", OPENROUTER_PROVIDER_ID) ? "ok" : "missing"; },
     runTurn: (input) => runContainerTurn({ providerId: OPENROUTER_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
