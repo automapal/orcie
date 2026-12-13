@@ -115,8 +115,8 @@ describe("D109 email and password", () => {
   it("an email invite's own link needs its email: another email is refused and spends nothing; the right one (any letter case) gets the invite's grants", async () => {
     const w = await world();
     const made = (await (await local(w.owner, "POST", "/api/invites", { email: "Cy@Example.com", role: "member", canSend: false })).json()) as any;
-    expect(made.url).toMatch(new RegExp(`^https://${HOST}/join/[A-Za-z0-9_-]{43}$`));
-    const t = tokenOf(made.url);
+    expect(made.joinUrl).toMatch(new RegExp(`^https://${HOST}/join/[A-Za-z0-9_-]{43}$`));
+    const t = tokenOf(made.joinUrl);
     expect(json(await pub("GET", `/api/join/${t}`))).toMatchObject({ kind: "email" });
     const wrong = await joinPw(t, "dee@example.com");
     expect([wrong.status, json(wrong).code]).toEqual([403, "email_mismatch"]);
@@ -142,11 +142,12 @@ describe("D109 email and password", () => {
     expect(((await (await local(w.owner, "GET", "/api/invite-links")).json()) as any).links[0].used).toBe(1);
   });
 
-  it("a multi-use link that asks first queues the joiner in Let in, with a password and no session on the public address", async () => {
+  it("a multi-use link that asks first queues the joiner in Let in, with a pending session and nothing else", async () => {
     const w = await world();
     const t = tokenOf((await mkLink(w, { uses: 3 })).url);
     const r = await joinPw(t, "eve@example.com");
-    expect([r.status, json(r).state]).toEqual([201, "pending"]);
+    expect([r.status, json(r).state, json(r).signedIn]).toEqual([202, "pending", true]);
+    expect(cookieOf(r)).not.toBe(""); // a pending session, as a Google joiner gets
     expect((await w.requests()).requests.map((x: any) => x.email)).toEqual(["eve@example.com"]);
   });
 
@@ -212,7 +213,7 @@ describe("D109 email and password", () => {
     await w.signIn("sub-mo", "mo@example.com");
     const lu = (await w.people()).find((p) => p.email === "lu@example.com");
     const mo = (await w.people()).find((p) => p.email === "mo@example.com");
-    expect((await local(w.owner, "POST", `/api/members/${mo.id}/password-reset`, {})).status).toBe(404); // a Google member has no password to reset
+    expect((await local(w.owner, "POST", `/api/members/${mo.id}/password-reset`, {})).status).toBe(409); // a Google member has no password to reset
     expect((await local(w.owner, "POST", `/api/members/owner/password-reset`, {})).status).toBe(404);
     const loc = await localPost("/api/auth/password", { email: "lu@example.com", password: PW });
     const cookie = (loc.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
@@ -252,5 +253,34 @@ describe("D109 email and password", () => {
     for (const x of [secret, secret + "x", rt]) expect(everything).not.toContain(x);
     const files = ["orcie.db", "orcie.db-wal"].flatMap((f) => { try { return [readFileSync(join(dir, f))]; } catch { return []; } });
     for (const x of [secret, rt, t]) expect(files.some((f) => f.includes(x)), x).toBe(false);
+  });
+
+  it("a member changes their own password: the current one is needed, other sign-ins end, the audit says so", async () => {
+    const w = await world();
+    const t = tokenOf((await mkLink(w, { letInWithoutAsking: true })).url);
+    await joinPwLocal(t, "pam@example.com");
+    const sign = async () => { const r = await localPost("/api/auth/password", { email: "pam@example.com", password: PW }); return (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!; };
+    const a = await sign(), b = await sign();
+    const csrf = async (cookie: string) => ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as any).csrfToken as string;
+    const put = async (cookie: string, body: unknown) => fetch(`${srv!.url}/api/me/password`, { method: "PUT", headers: { cookie, "content-type": "application/json", "x-csrf-token": await csrf(cookie) }, body: JSON.stringify(body) });
+    expect((await put(a, { current: "not the password!!", next: "a brand new password" })).status).toBe(401);
+    expect((await put(a, { current: PW, next: "short" })).status).toBe(400);
+    expect((await put(a, { current: PW, next: "a brand new password" })).status).toBe(204);
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: b } })).status).toBe(401); // the other sign-in ended
+    expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: a } })).status).toBe(200); // this one stays
+    expect((await localPost("/api/auth/password", { email: "pam@example.com", password: "a brand new password" })).status).toBe(200);
+    expect((await auditKinds(w)).map((e) => e.kind)).toContain("password.changed");
+  });
+
+  it("a password member's session made on the public address cannot use member routes (no authenticator yet), even after being let in", async () => {
+    const w = await world();
+    const t = tokenOf((await mkLink(w, { uses: 2 })).url);
+    const r = await joinPw(t, "quin@example.com");
+    const cookie = cookieOf(r);
+    const quin = (await w.people()).find((p) => p.email === "quin@example.com");
+    expect((await local(w.owner, "POST", `/api/people/${quin.id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBeLessThan(300);
+    const get = (path: string) => pub("GET", path, [["Cookie", cookie]]);
+    expect((await get("/api/conversations")).status).toBe(403);
+    expect(json(await get("/api/conversations")).code).toBe("second_factor_required");
   });
 });
