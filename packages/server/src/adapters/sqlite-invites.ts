@@ -10,7 +10,7 @@ import type { InviteStatus } from "@orcie/contract";
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
 export const INVITE_TTL_MS = 14 * 24 * 60 * 60_000;
-export interface InviteGrants { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }
+export interface InviteGrants { role: "member" | "viewer" | "owner"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }
 export const hashInviteToken = (t: string) => createHash("sha256").update(t).digest("hex");
 export interface InviteRow { id: string; email: string; status: InviteStatus; createdAt: string; expiresAt: string; grants: InviteGrants }
 

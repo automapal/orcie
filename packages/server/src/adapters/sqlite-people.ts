@@ -34,6 +34,10 @@ export interface PeopleStore {
   seen(id: string, at: Date): void;
   grants(id: string): Grants;
   /** Replaces the member's grants, can-send and role (member or viewer) in one transaction. Never touches the owner record. */
+  /** D115: makes an approved-or-new person a co-owner (role owner, approved). Never the first owner's row. */
+  makeOwner(id: string): boolean;
+  /** D115: a co-owner back to a member with no grants. Never the first owner. */
+  demoteOwner(id: string): boolean;
   setAccess(id: string, a: { role: "member" | "viewer"; canSend: boolean; rooms: readonly string[]; agents: readonly string[] }): boolean;
   /**
    * L2.4: counts one member post against the person's durable limits (rows survive a restart). Returns undefined when the post is
@@ -106,8 +110,8 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       return this.get(id)!;
     },
     setState(id, state, at) {
-      if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND role<>'owner'").run(at.toISOString(), workspaceId, id);
-      else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND role<>'owner'").run(state, workspaceId, id);
+      if (state === "approved") q("UPDATE people SET state='approved', approved_at=?, requested_at=NULL WHERE workspace_id=? AND id=? AND id<>?").run(at.toISOString(), workspaceId, id, OWNER_ID);
+      else q("UPDATE people SET state=? WHERE workspace_id=? AND id=? AND id<>?").run(state, workspaceId, id, OWNER_ID); // D115: a co-owner can be disabled; the first owner never
     },
     setSub(id, sub, email) {
       q("UPDATE people SET google_sub=? WHERE workspace_id=? AND id=?").run(sub, workspaceId, id);
@@ -131,6 +135,20 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
     grants(id) {
       const rows = q("SELECT kind, target_id FROM people_grants WHERE workspace_id=? AND person_id=? ORDER BY target_id").all(workspaceId, id) as { kind: string; target_id: string }[];
       return { rooms: rows.filter((r) => r.kind === "room").map((r) => r.target_id), agents: rows.filter((r) => r.kind === "agent").map((r) => r.target_id) };
+    },
+    makeOwner(id) {
+      if (id === OWNER_ID) return false;
+      return Number(q("UPDATE people SET role='owner', state='approved', can_send=0 WHERE workspace_id=? AND id=? AND role<>'owner'").run(workspaceId, id).changes) === 1;
+    },
+    demoteOwner(id) {
+      if (id === OWNER_ID) return false;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const n = q("UPDATE people SET role='member', can_send=0 WHERE workspace_id=? AND id=? AND role='owner'").run(workspaceId, id).changes;
+        if (Number(n) !== 1) { db.exec("ROLLBACK"); return false; }
+        q("DELETE FROM people_grants WHERE workspace_id=? AND person_id=?").run(workspaceId, id);
+        db.exec("COMMIT"); return true;
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     setAccess(id, a) {
       db.exec("BEGIN IMMEDIATE");

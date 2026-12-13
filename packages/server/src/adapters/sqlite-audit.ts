@@ -1,9 +1,13 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { AuditEvent, AuditLog } from "../ports.js";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** D115: the co-owner whose request is running; every audit row it causes says so, with no change to the 100 call sites. */
+export const auditActor = new AsyncLocalStorage<{ id: string }>();
 
 export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog & { close(): void } {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -16,7 +20,7 @@ export function openSqliteAudit(dataDir: string, workspaceId: string): AuditLog 
   return {
     record(e, at) {
       db.prepare("INSERT INTO audit (workspace_id, at, kind, agent_id, conversation_id, detail) VALUES (?,?,?,?,?,?)")
-        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, e.detail.slice(0, 300));
+        .run(workspaceId, at.toISOString(), e.kind.slice(0, 80), e.agentId ?? null, e.conversationId ?? null, (auditActor.getStore() ? `${e.detail.slice(0, 260)} (by ${auditActor.getStore()!.id})` : e.detail).slice(0, 300));
     },
     recent(limit) {
       return (db.prepare("SELECT at, kind, agent_id, conversation_id, detail FROM audit WHERE workspace_id=? ORDER BY id DESC LIMIT ?").all(workspaceId, Math.max(1, limit)) as Array<{ at: string; kind: string; agent_id: string | null; conversation_id: string | null; detail: string }>)
