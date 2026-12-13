@@ -189,11 +189,15 @@ describe("queued turns (F6)", () => {
   it("runs turns beyond the limit one after another in arrival order instead of refusing them", async () => {
     const started: string[] = []; const gates = new Map<string, () => void>();
     const url = await start(async function* (i) { started.push(i.prompt); await new Promise<void>((r) => gates.set(i.prompt, r)); yield { type: "text", text: `done ${i.prompt}` }; }, { maxTurns: 1 });
-    const replies = ["a", "b", "c"].map((p) => turn(url, p).then((r) => r.text()));
-    await tick();
+    // Each request is sent once the one before it has reached the service, and each step waits for the state it checks:
+    // a fixed 30 ms tick was too short for a loaded release run (9ca709a: started was still []).
+    const replies: Promise<string>[] = [], send = (p: string) => replies.push(turn(url, p).then((r) => r.text()));
+    const until = async (want: string[]) => { for (let i = 0; i < 200 && started.join() !== want.join(); i++) await tick(25); expect(started).toEqual(want); };
+    send("a"); await until(["a"]);
+    send("b"); await tick(100); send("c"); await tick(100);
     expect(started).toEqual(["a"]);                       // b and c wait; nobody got a 429
-    gates.get("a")!(); await tick(); expect(started).toEqual(["a", "b"]);
-    gates.get("b")!(); await tick(); expect(started).toEqual(["a", "b", "c"]);
+    gates.get("a")!(); await until(["a", "b"]);
+    gates.get("b")!(); await until(["a", "b", "c"]);
     gates.get("c")!();
     const out = await Promise.all(replies);
     expect(out.map((t) => JSON.parse(t.trim()).text)).toEqual(["done a", "done b", "done c"]);
