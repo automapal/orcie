@@ -1351,8 +1351,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // turn's start; nothing the host sends can set or clear it. The room notice and the D69 clearing are unchanged.
   // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
   /** D108: whether turns in this conversation run relaxed: the room's own setting, else the whole-Orcie switch. A member DM never does. */
-  const relaxedFor = (cid: string): boolean => {
+  const relaxedFor = (cid: string, aid?: string): boolean => {
     if (store.conversation(cid)?.kind === "member-dm") return false;
+    if (aid !== undefined && store.agent(aid)?.providerId === HOST_PROVIDER) return false; // a host agent runs as the owner with no container: never relaxed, whatever the chat says
     // The whole-Orcie switch is the master (commander, QA): while it is off nothing is relaxed, whatever a chat is set to. With it on, a chat set "off" stays guarded.
     return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
   };
@@ -1370,7 +1371,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: (cid) => relaxedFor(cid), reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
@@ -1620,7 +1621,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // granted by id count (a DM or an agent pair never does, whatever is granted), and an unknown id is the same as an ungranted one.
   const NOBODY: Viewer = { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
   /** D116: the owner can grant a worker agent; HR (and, with D114, a host agent) can't be shared. */
-  const grantableAgent = (agentId: string) => { const a = store.agents().find((x) => x.id === agentId); return a !== undefined && a.role === "worker"; };
+  const grantableAgent = (agentId: string) => { const a = store.agents().find((x) => x.id === agentId); return a !== undefined && a.role === "worker" && a.providerId !== HOST_PROVIDER; }; // a host agent runs as the owner: it is never shared with a member
   const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && people.grants(p.id).agents.includes(agentId) && grantableAgent(agentId);
   const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of people.grants(p.id).agents) if (grantableAgent(a)) store.ensureMemberDm(a, p.id); };
   /** D116: every agent a member may DM, granted or taken away, leaves an audit row (and a revoke hides the DM at once: canSee reads the grant fresh). */

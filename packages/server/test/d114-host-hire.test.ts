@@ -49,6 +49,13 @@ describe("D114 Hire: Run on this Mac", () => {
     expect(list.agents.find((x) => x.id === a.id)?.host?.off).toBe(true);
     void home;
   });
+  it("a host agent is never granted to a member (D116): the grant is refused with bad_grants", async () => {
+    const { call, code } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/projects/site" } })).json() as { id: string };
+    const link = await call("POST", "/api/invite-links", { role: "member", canSend: true, agents: [a.id] });
+    expect(await code(link)).toEqual([400, "bad_grants"]);
+  });
   it("refuses each bad folder with its code, another provider, and container options", async () => {
     const { call, code, home, dir } = await boot();
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
