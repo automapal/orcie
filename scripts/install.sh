@@ -78,7 +78,10 @@ mkdir -p "$DIR" "$BIN"
 # 2. Node.js
 node_ok() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=13)?0:1)' 2>/dev/null; }
 NODE_DIR=""
-if have node && node_ok node; then say "Node.js $(node -v): OK"
+if have node && node_ok node; then
+  say "Node.js $(node -v): OK"
+  # Run again by `orcie upgrade` with Orcie's own Node first on PATH: it is still Orcie's own copy, so the new launcher must keep the PATH line.
+  if [ "$(command -v node)" = "$DIR/node/bin/node" ]; then NODE_DIR="$DIR/node/bin"; fi
 elif [ -x "$DIR/node/bin/node" ] && node_ok "$DIR/node/bin/node"; then NODE_DIR="$DIR/node/bin"; say "Node.js (Orcie's own copy): OK"
 else
   say "Node.js 22.13 or newer is needed; installing v$NODE_VERSION into $DIR/node (only Orcie uses it)."

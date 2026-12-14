@@ -40,6 +40,7 @@ orcie up </dev/null; orcie up </dev/null; sleep 5
 ok "up twice leaves one server"
 orcie upgrade ${version:+--version "$version"} </dev/null
 wait_for health || { echo "FAIL not answering after upgrade"; journalctl -u orcie --no-pager | tail -30; exit 1; }
+env -i PATH=/usr/local/bin:/usr/bin:/bin orcie version >/dev/null || { echo "FAIL orcie no longer runs with a bare PATH after the upgrade (the launcher lost its Node)"; exit 1; }
 [ ! -w /opt/orcie ] || sudo -u orcie test ! -w /opt/orcie || { echo "FAIL orcie can write the program folder"; exit 1; }
 ok "upgrade works under the hardened unit; the program folder is not writable by orcie"
 orcie uninstall --server </dev/null; ! systemctl is-enabled --quiet orcie.service 2>/dev/null; [ -d /var/lib/orcie ]
