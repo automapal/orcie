@@ -529,7 +529,7 @@ export function createRelay(o: RelayOptions): Relay {
     toInstance(buf);
     sock.on("data", toInstance);
     sock.on("end", () => { if (t.streams.has(id)) t.send(FRAME.END, id); sock.end(); });
-    sock.on("close", () => { drop(tlsOpen, ip); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
+    sock.on("close", () => { drop(tlsOpen, ip); if (!tlsOpen.has(ip) && !(tlsRecent.get(ip) ?? []).some((x) => Date.now() - x < 60_000)) tlsRecent.delete(ip); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
     sock.resume();
   }
 

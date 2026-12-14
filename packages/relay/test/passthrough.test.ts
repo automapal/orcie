@@ -54,7 +54,24 @@ function createCapture(done: (b: Buffer) => void) {
   return { listen: () => new Promise<number>((r) => srv.listen(0, "127.0.0.1", () => r((srv.address() as { port: number }).port))), close: () => srv.close() };
 }
 
+/** A minimal ClientHello with the given extensions (each already a whole extension), for the cases a real client never sends. */
+function helloWith(exts: Buffer[]): Buffer {
+  const body = Buffer.concat(exts);
+  const ch = Buffer.concat([Buffer.from([3, 3]), Buffer.alloc(32), Buffer.from([0]), Buffer.from([0, 2, 0x13, 0x01]), Buffer.from([1, 0]), Buffer.from([body.length >> 8, body.length & 255]), body]);
+  const hs = Buffer.concat([Buffer.from([1, 0, ch.length >> 8, ch.length & 255]), ch]);
+  return Buffer.concat([Buffer.from([0x16, 3, 1, hs.length >> 8, hs.length & 255]), hs]);
+}
+const sniExt = (...names: string[]) => {
+  const list = Buffer.concat(names.map((n) => Buffer.concat([Buffer.from([0, n.length >> 8, n.length & 255]), Buffer.from(n)])));
+  const d = Buffer.concat([Buffer.from([list.length >> 8, list.length & 255]), list]);
+  return Buffer.concat([Buffer.from([0, 0, d.length >> 8, d.length & 255]), d]);
+};
 describe("D97(a) the ClientHello parser", () => {
+  it("refuses two host_name entries in one SNI extension, and two SNI extensions", () => {
+    expect(parseClientHello(helloWith([sniExt("a.example")]))).toEqual({ kind: "ok", sni: "a.example" });
+    expect(parseClientHello(helloWith([sniExt("a.example", "b.example")])).kind).toBe("bad");
+    expect(parseClientHello(helloWith([sniExt("a.example"), sniExt("b.example")])).kind).toBe("bad");
+  });
   it("reads the server name, and nothing when there is none", async () => {
     expect(parseClientHello(await clientHello("ann.user.orcie.automapal.com"))).toEqual({ kind: "ok", sni: "ann.user.orcie.automapal.com" });
     expect(parseClientHello(await clientHello())).toEqual({ kind: "ok" });
@@ -227,7 +244,9 @@ describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carr
       ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
       const ca2 = readFileSync(join(d, "ca.pem")); const prevCa = ca; ca = ca2;
       leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
-      const relay = createRelay({ tunnelHost: TUNNEL_HOST, cap: new TrafficCap({ file: join(d, "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, sni: { terminate: false },
+      const cloud2 = httpServer((_q, r) => r.end("cloud answered"));
+      const cloudPort2 = await new Promise<number>((r) => cloud2.listen(0, "127.0.0.1", () => r((cloud2.address() as { port: number }).port)));
+      const relay = createRelay({ tunnelHost: TUNNEL_HOST, cap: new TrafficCap({ file: join(d, "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, sni: { terminate: false }, api: { host: DOMAIN, port: cloudPort2 },
         tls: { certFile: join(d, "relay.pem"), keyFile: join(d, "relay.key") },
         lookups: { get: async (n) => ({ kind: "ok", rec: { name: n, instanceId: "i1", publicKey: key.publicKey, revoked: false } }), forget: () => undefined, cached: () => true, allowNew: () => true } });
       const port = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
@@ -236,6 +255,17 @@ describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carr
       await until(() => states.some((x) => x.startsWith("refused")));
       expect(states).toContain("refused:passthrough_required");
       expect(relay.tunnels()).toEqual([]);
+      // strict mode refuses only names: the relay's own hosts (the cloud's, for sign-in, and the tunnel's) are still ended here
+      const own = (servername: string) => new Promise<{ status?: number; body: string; serial?: string; error?: string }>((resolve) => {
+        const q = httpsRequest({ host: "127.0.0.1", port, path: "/", servername, headers: { host: servername }, ca: ca2, agent: false, checkServerIdentity: () => undefined }, (x) => {
+          let b = ""; x.on("data", (c) => { b += c; }); x.on("end", () => resolve({ status: x.statusCode, body: b, serial: (x.socket as TLSSocket).getPeerCertificate().serialNumber }));
+        });
+        q.on("error", (e) => resolve({ body: "", error: String((e as NodeJS.ErrnoException).code ?? e.message) })); q.end();
+      });
+      const cloudHost = await own(DOMAIN);
+      expect([cloudHost.status, cloudHost.body, cloudHost.serial]).toEqual([200, "cloud answered", "0A"]);
+      expect((await own(TUNNEL_HOST)).serial).toBe("0A");
+      cloud2.close();
       // and in this mode what the relay won't carry gets the TLS alert, never a page: a name with no tunnel, a bad name, no SNI
       for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, "127.0.0.1", undefined]) {
         const err = await new Promise<string>((resolve) => {
