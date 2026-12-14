@@ -246,6 +246,8 @@ export interface ServerOptions {
   readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
   readonly hostHome?: string;
+  /** D117: a team server runs as a service user with no owner desktop, so host agents are unavailable (409 `host_agents_unavailable`; the Settings switch is hidden). */
+  readonly serverMode?: boolean;
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -1275,7 +1277,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * expanded (~/), resolved and checked by the row's rule; the agent is stored with the host provider and its folder, and has no
    * container. Its session starts on its first turn.
    */
+  const HOST_UNAVAILABLE = { error: "host agents are not available on a server install: there is no owner desktop to run them on", code: "host_agents_unavailable" };
   const hireHostAgent = async (res: ServerResponse, v: import("@orcie/contract").CreateAgentBody & { host: { folder: string } }) => {
+    if (opts.serverMode) return send(res, 409, HOST_UNAVAILABLE);
     if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
     const home = opts.hostHome ?? homedir();
     const folder = expandHome(v.host.folder, home);
@@ -3384,13 +3388,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // D114 host agents (owner, 2026-12-13; off by default): agents that run Claude Code in a tmux session on this Mac, outside
         // any container. On needs a passed two-step sign-in; on and off are audited; off ends every host session.
-        case "GET /api/safety/host-agents": { const since = control.hostAgentsSince?.(); return send(res, 200, since ? { on: true, since } : { on: false }); }
+        case "GET /api/safety/host-agents": { if (opts.serverMode) return send(res, 200, { on: false, unavailable: true }); const since = control.hostAgentsSince?.(); return send(res, 200, since ? { on: true, since } : { on: false }); }
         case "PUT /api/safety/host-agents": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
           const b = body.value as Record<string, unknown> | null;
           if (typeof b !== "object" || b === null || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "the body must be {on: boolean}", code: "bad_body" });
           if (!control.setHostAgents) return send(res, 404, { error: "not_found" });
+          if (opts.serverMode && b["on"]) return send(res, 409, HOST_UNAVAILABLE);
           if (b["on"] && (!(isCoOwner(session!.person) ? memberTwofa(session!.person.id, session!.person.email ?? session!.person.id) : twofa).enrolled() || !session!.passed)) { // a co-owner: their own authenticator
             audit.record({ kind: "safety.host_agents_refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
             return send(res, 403, { error: "turning host agents on needs two-step sign-in set up and passed", code: "2fa_setup_required" });
