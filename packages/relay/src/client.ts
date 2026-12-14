@@ -194,8 +194,11 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const local = httpServer(served);
   local.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     if (!rightName(req)) { sock.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n"); return; }
+    const ip = visitorIps.get(req.socket);
+    // Before the listener's 101 nobody is known to be signed in: every upgrade counts against the address's allowance, as at the relay.
+    if (o.limits && !o.limits.allowRequest(ip ?? "", "api")) { sock.end("HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\nconnection: close\r\n\r\n"); return; }
     const up: Record<string, unknown> = { ...req.headers }; delete up["orcie-client-ip"];
-    const ip = visitorIps.get(req.socket); if (ip) up["orcie-client-ip"] = ip;
+    if (ip) up["orcie-client-ip"] = ip;
     const t = connect(o.target.port, o.target.host);
     t.on("error", () => sock.destroy()); sock.on("error", () => t.destroy());
     t.write(rawHead(req.method ?? "GET", req.url ?? "/", up, o.publicHost)); if (head.length) t.write(head);

@@ -54,7 +54,11 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
     });
     // only a session's request gets the listener's 100 Continue, as the real listener does
     target.on("checkContinue", (q, r) => { if (q.url?.startsWith("/upsess")) { r.writeContinue(); target.emit("request", q, r); } else target.emit("request", q, r); });
-    target.on("upgrade", () => { /* never answers: nothing is signed in */ });
+    target.on("upgrade", (q, sk) => {
+      seen.push({ host: q.headers.host, ip: String(q.headers["orcie-client-ip"] ?? ""), headers: q.headers });
+      if (q.url?.startsWith("/ws")) { sk.write("HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n"); sk.on("data", (d) => sk.write(Buffer.concat([Buffer.from("echo:"), d]))); sk.on("error", () => undefined); }
+      /* any other path never answers: nothing is signed in */
+    });
     const targetPort = await new Promise<number>((r) => target.listen(0, "127.0.0.1", () => r((target.address() as { port: number }).port)));
     relay = createRelay({ tunnelHost: TUNNEL_HOST, domain: DOMAIN, log: () => undefined, sni: {},
       cap: new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined }),
@@ -140,10 +144,33 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
     const sk = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined });
     await new Promise<void>((r, j) => { sk.once("secureConnect", () => r()); sk.once("error", j); });
     const closed = new Promise<boolean>((r) => { sk.on("close", () => r(true)); sk.on("error", () => undefined); setTimeout(() => r(false), 4000); });
-    sk.write(`GET /ws HTTP/1.1\r\nhost: ${HOST}\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n`);
+    sk.write(`GET /hold HTTP/1.1\r\nhost: ${HOST}\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n`);
     await new Promise((r) => setTimeout(r, 200));
     sk.write(Buffer.alloc(20 * 1024, 120));
     expect(await closed).toBe(true);
     sk.destroy();
+  });
+
+  it("a WebSocket upgrade over carried TLS works end to end, carries the address, and each upgrade counts against the allowance", async () => {
+    now = new Date(now.getTime() + 3_600_000);
+    const open = async () => {
+      const sk = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined });
+      await new Promise<void>((r, j) => { sk.once("secureConnect", () => r()); sk.once("error", j); });
+      let buf = ""; sk.on("data", (d) => { buf += d; }); sk.on("error", () => undefined);
+      sk.write(`GET /ws HTTP/1.1\r\nhost: ${HOST}\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n`);
+      for (let i = 0; i < 100 && !buf.includes("\r\n\r\n"); i++) await new Promise((r) => setTimeout(r, 20));
+      return { sk, head: () => buf, more: () => buf };
+    };
+    const a = await open();
+    expect(a.head()).toContain("101 Switching Protocols");
+    expect(seen.at(-1)?.ip).toBe("127.0.0.1"); // the listener saw the address from the frame
+    a.sk.write("ping");
+    for (let i = 0; i < 100 && !a.more().includes("echo:ping"); i++) await new Promise((r) => setTimeout(r, 20));
+    expect(a.more()).toContain("echo:ping"); // bytes go both ways after the 101
+    a.sk.destroy();
+    const b = await open(); const c = await open(); b.sk.destroy(); c.sk.destroy();
+    const d = await open(); // the fourth in a minute (the allowance here is 3)
+    expect(d.head()).toContain("429");
+    d.sk.destroy();
   });
 });
