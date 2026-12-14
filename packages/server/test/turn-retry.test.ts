@@ -207,6 +207,28 @@ describe("G4: retrying a turn after a restart", () => {
       expect(Math.abs(per[0].n - charged)).toBeLessThanOrEqual(1);
     } finally { db.close(); }
   });
+  it("D120: a retry that uses fewer tokens than the killed attempt charged still counts the killed attempt's total (QA on b7750480)", async () => {
+    const a = await boot();
+    await startHeld(a, "count me, shorter retry", [{ name: "remember", args: { text: "one" } }]);
+    // The killed attempt had charged 50 000 tokens before the kill, as charge() does: on the turn row and in agent_usage at once.
+    const PRIOR = 50_000;
+    const w = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      w.prepare("UPDATE turns_in_flight SET charged_tokens=? WHERE agent_id='echo'").run(PRIOR);
+      expect(w.prepare("UPDATE agent_usage SET tokens=tokens+? WHERE agent_id='echo'").run(PRIOR).changes).toBe(1);
+    } finally { w.close(); }
+    const b = await boot([{ text: "short", tools: [] }]);
+    await b.until(async () => (await b.turns()).length >= 1);
+    await b.srv.idle();
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      const per = db.prepare("SELECT SUM(turns) AS t, SUM(input_tokens + output_tokens) AS n FROM usage_by_person WHERE agent_id='echo'").get() as any;
+      const charged = (db.prepare("SELECT SUM(tokens) AS n FROM agent_usage WHERE agent_id='echo'").get() as any).n as number;
+      expect(charged).toBe(PRIOR); // the retry's own tokens stayed under what was already charged
+      expect(per.t).toBe(1);
+      expect(per.n).toBe(PRIOR);
+    } finally { db.close(); }
+  });
 });
 
 /** Like startHeld, for a turn that is not the agent's first. */
