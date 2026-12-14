@@ -3,11 +3,12 @@
 // C0 (D40): connect this Orcie to the Automapal cloud, so the owner can sign in with Google from anywhere. The owner starts it
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
 import { maskAccount } from "./account";
 import { checkName, connectErrorText, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
+import { suggestCloudName } from "./cloudName";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -128,7 +129,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
   const [error, setError] = useState<{ text: string } | undefined>(undefined);
   // Set once the owner started connecting in this page: if the approve address goes away without a connection, say so.
   const [started, setStarted] = useState(false);
-  const [name, setName] = useState("");
+  // A random word-word-NN to start from (the name is public in the address); typing replaces it.
+  const [name, setName] = useState(() => suggestCloudName());
+  const [suggested, setSuggested] = useState(true);
+  const suggestTries = useRef(0);
+  const newSuggestion = useCallback(() => { setName(suggestCloudName()); setSuggested(true); }, []);
   // Bound once, so the debounced check isn't restarted on every render.
   const nameCheck = useCallback((n: string) => (api.nameAvailability ? api.nameAvailability(n) : Promise.resolve(undefined)), [api]);
   const [copied, setCopied] = useState(false);
@@ -194,6 +199,12 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
   }
 
   const availability = useAvailability(name, nameCheck);
+  // A suggestion the cloud says is taken is swapped for another by itself, a few times at most; a typed name never is.
+  useEffect(() => {
+    if (!suggested || availability?.available !== false || suggestTries.current >= 5) return;
+    suggestTries.current += 1;
+    newSuggestion();
+  }, [suggested, availability, newSuggestion]);
   if (!s || !s.offered) return null;
   // D94: a name the cloud says isn't free can't be sent; a free one, or no answer yet, can (the server still decides).
   const nameOk = name !== "" && checkName(name) === "ok" && availability?.available !== false;
@@ -236,7 +247,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
             <div data-testid="cloud-name-pick">
               <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
-              <NameField value={name} onChange={setName} disabled={busy} testId="cloud-name" availability={availability} />
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} />
+              <div className="cloud-suggest" data-testid="cloud-name-suggested">
+                <p className="admin-sub">{suggested ? "A random name, so your address says nothing about you. Keep it or change it." : "Want a random name that says nothing about you?"}</p>
+                <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>{suggested ? "Get another" : "Suggest one"}</button>
+              </div>
               <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim name"}</button></div>
             </div>
           )}
