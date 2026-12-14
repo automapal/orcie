@@ -37,11 +37,11 @@ function fakeTmux() {
       const sess = (tg: string) => tg.replace(/^=/, "").replace(/:$/, "");
       switch (a[0]) {
         case "has-session": return sessions.has(sess(flag("-t"))) ? ok() : no;
-        case "new-session": { const s = flag("-s"); if (sessions.has(s)) return no; sessions.add(s); return ok(); }
+        case "new-session": { const s = flag("-s"); if (sessions.has(s)) return no; sessions.add(s); screens.set(s, ["> "]); return ok(); }
         case "kill-session": sessions.delete(sess(flag("-t"))); return ok();
         case "load-buffer": { const f = a.at(-1)!; if (!files.has(f)) return no; buffers.set(flag("-b"), files.get(f)!); return ok(); }
         case "paste-buffer": { const s = sess(flag("-t")); if (!sessions.has(s)) return no; screens.set(s, [...(screens.get(s) ?? []), buffers.get(flag("-b")) ?? ""]); return ok(); }
-        case "send-keys": return sessions.has(sess(flag("-t"))) ? ok() : no;
+        case "send-keys": { const s = sess(flag("-t")); if (!sessions.has(s)) return no; if (a.at(-1) === "Enter") screens.set(s, [...(screens.get(s) ?? []), "\u23fa sent"]); return ok(); }
         case "capture-pane": { const s = sess(flag("-t")); const v = screens.get(s); return sessions.has(s) ? ok((v ?? []).join("\n")) : no; }
       }
       return no;
@@ -69,12 +69,114 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     await b.start("ag", "/p", ["claude"], {});
     const long = "line one\n".repeat(500) + "'; rm -rf ~ #";
     expect(await b.type("ag", long)).toBe(true);
-    expect(f.screens.get("orcie-ag")).toEqual([long]);
+    expect(f.screens.get("orcie-ag")).toEqual(["> ", long, "\u23fa sent"]);
     expect(f.files.size).toBe(0);
-    expect(f.calls.slice(-3).map((c) => c[1])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
-    expect(f.calls.at(-1)).toEqual(["tmux", "send-keys", "-t", "=orcie-ag:", "Enter"]);
+    expect(f.calls.filter((c) => c[1] !== "capture-pane").slice(-3).map((c) => c[1])).toEqual(["load-buffer", "paste-buffer", "send-keys"]);
+    expect(f.calls.filter((c) => c[1] !== "capture-pane").at(-1)).toEqual(["tmux", "send-keys", "-t", "=orcie-ag:", "Enter"]);
     // no text ever goes in as keys
     expect(f.calls.some((c) => c[1] === "send-keys" && c.some((x) => x.includes("rm -rf")))).toBe(false);
+  });
+  it("commander's walk on 6077e4a2: waits for the ready prompt, then for the paste to show, and presses Enter again while the prompt holds the paste", async () => {
+    // A TUI that, like Claude Code, shows a long paste as a placeholder and takes an Enter that comes too soon as part of it.
+    const calls: string[] = []; let screen = "Starting\u2026"; let looks = 0; let submitted = ""; let input = "";
+    let swallow = 0; let readyAfter = 3; let rendering = 0; let early = false; let lines = 16;
+    const runner: HostRunner = { async run(_c, args) {
+      const a = [...args]; calls.push(a[0]!);
+      switch (a[0]) {
+        case "load-buffer": return { code: 0, stdout: "", stderr: "" };
+        case "paste-buffer": input = "[Pasted text #1 +16 lines]"; rendering = 3; swallow = 2; return { code: 0, stdout: "", stderr: "" };
+        case "send-keys":
+          if (rendering > 0) early = true; // Enter before the paste even showed
+          // too soon: part of the paste, which grows by a line (QA on 7a229137: the screen changes, the placeholder stays)
+          if (swallow > 0) { swallow--; lines++; input = `[Pasted text #1 +${lines} lines]`; screen = `> ${input}\n\u2500\u2500\u2500\u2500\n  ? for shortcuts`; return { code: 0, stdout: "", stderr: "" }; }
+          submitted = input; input = ""; screen = `> ${submitted}\n\u23fa working (${BUSY_MARK})\n> `; return { code: 0, stdout: "", stderr: "" };
+        case "capture-pane": if (++looks >= readyAfter && screen.startsWith("Starting")) screen = "> "; if (rendering > 0 && --rendering === 0) screen = `> ${input}`; return { code: 0, stdout: screen, stderr: "" };
+      }
+      return { code: 1, stdout: "", stderr: "" };
+    } };
+    const tempFile = { write: () => "/tmp/x", remove: () => undefined };
+    const b = createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10 });
+    expect(await b.type("ag", "line\n".repeat(16))).toBe(true);
+    expect(submitted).toBe("[Pasted text #1 +18 lines]");
+    expect(early).toBe(false); // Enter only once the paste showed
+    expect(calls.indexOf("paste-buffer")).toBeGreaterThan(calls.indexOf("capture-pane") + readyAfter - 2); // not before the prompt was ready
+    expect(calls.filter((c) => c === "send-keys").length).toBe(3); // two swallowed, the third submits
+    // QA on 7a229137: a prompt line quoted high up in the agent's output isn't the input prompt
+    screen = "> quoted line\n" + "output\n".repeat(12) + "Starting\u2026"; looks = -1e9; calls.length = 0;
+    expect(await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10, readyMs: 100 }).type("ag", "hi")).toBe(false);
+    expect(calls).not.toContain("paste-buffer");
+    // a session that never shows its prompt gets nothing pasted in
+    screen = "Starting\u2026"; looks = -1e9; calls.length = 0;
+    expect(await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10, readyMs: 100 }).type("ag", "hi")).toBe(false);
+    expect(calls).not.toContain("paste-buffer");
+    // a paste that keeps swallowing every Enter fails the type (the turn says so) rather than hanging
+    looks = 0; readyAfter = 0; screen = "> "; swallow = 0;
+    const stuck: HostRunner = { run: async (c, args) => { const r = await runner.run(c, args); if (args[0] === "paste-buffer") swallow = 99; return r; } };
+    expect(await createTmuxBridge({ runner: stuck, tempFile, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "x\ny")).toBe(false);
+  });
+  it("commander's real pane (Claude Code 2.1.346): the input line between the last two rules, with \u276f and a no-break space", async () => {
+    const { readyPrompt, holdsPaste } = await import("../src/domain/host-agents.js");
+    const rule = "\u2500".repeat(200);
+    const banner = [" \u2590\u259b\u2588\u2588\u2588\u259b\u2588   Claude Code v2.1.346", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u2588\u2580  Sonnet 5.5 \u00b7 API Usage Billing", " \u259d\u259d   \u259d\u259d   ~/site"];
+    const pane = (input: string, above: string[] = []) => [...banner, ...Array(43 - above.length).fill(""), ...above, rule, input, rule, "  \u23f5\u23f5 don't ask on (shift+tab to cycle)"].join("\n");
+    expect(readyPrompt(pane("\u276f\u00a0"))).toBe(true);
+    expect(holdsPaste(pane("\u276f\u00a0"))).toBe(false);
+    expect(holdsPaste(pane("\u276f [Pasted text #1 +16 lines]"))).toBe(true);
+    // a reply above the box that quotes a prompt or a placeholder is not the input
+    expect(holdsPaste(pane("\u276f\u00a0", ["\u276f [Pasted text #1 +16 lines]", "\u23fa done"]))).toBe(false);
+    expect(readyPrompt(pane("", ["> quoted", "\u276f old"]))).toBe(false);
+    expect(readyPrompt(banner.join("\n"))).toBe(false); // still starting: no box yet
+    // QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't count; the dialog itself (no box) does
+    const { firstRunDialog } = await import("../src/domain/host-agents.js");
+    const talk = pane("\u276f\u00a0", ["\u23fa It stopped on \"Detected a custom API key... use this API key?\" and asked to trust this folder"]);
+    expect(readyPrompt(talk)).toBe(true);
+    expect(firstRunDialog(talk)).toBe(false);
+    const dialog = [...banner, "", "Detected a custom API key in your environment", "Do you want to use this API key?", "\u276f 1. Yes", "  2. No (recommended)", "", "Enter to confirm \u00b7 Esc to cancel"].join("\n");
+    expect(firstRunDialog(dialog)).toBe(true);
+    expect(readyPrompt(dialog)).toBe(false); // its "\u276f 1. Yes" is a choice, not the empty prompt
+    expect(readyPrompt(pane("\u276f 1. Yes"))).toBe(false);
+    // QA on 0553373d: a rule in the transcript above the box; only the last two rules frame the input
+    expect(holdsPaste(pane("\u276f\u00a0", [rule, "\u276f [Pasted text #2 +3 lines]", rule.slice(0, 50), "\u23fa ok"]))).toBe(false);
+    expect(holdsPaste(pane("\u276f [Pasted text #3 +9 lines]", [rule, "\u276f\u00a0"]))).toBe(true);
+  });
+  it("commander's walk on 0553373d: stop waits for Claude Code to exit (it writes its config as it goes), and kills it if it won't", async () => {
+    const order: string[] = []; let lives = 3; const killed: string[] = [];
+    const runner: HostRunner = { async run(_c, args) {
+      order.push(args[0]!);
+      if (args[0] === "display-message") return { code: 0, stdout: "4242\n", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    } };
+    const tempFile = { write: () => "/tmp/x", remove: () => undefined };
+    const pidAlive = (pid: number) => { expect(pid).toBe(4242); order.push("alive?"); return lives-- > 0; };
+    await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, pidAlive, kill: (p, sig) => killed.push(`${p} ${sig}`) }).stop("ag");
+    expect(order).toEqual(["display-message", "kill-session", "alive?", "alive?", "alive?", "alive?"]); // returns only once it's gone
+    expect(killed).toEqual([]);
+    // still running after exitMs: killed, and waited for
+    lives = 1e9; order.length = 0;
+    await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, pidAlive: (pid) => { order.push("alive?"); return killed.length === 0 || pid < 0; }, kill: (p, sig) => killed.push(`${p} ${sig}`), exitMs: 300, typeStepMs: 100 }).stop("ag");
+    expect(killed).toEqual(["4242 SIGKILL"]);
+    expect(order.filter((x) => x === "alive?").length).toBe(4); // 3 waits, then gone after the kill
+  });
+  it("commander's walk on 0553373d: a first-run dialog on screen is never typed into; the session is ended instead", async () => {
+    const calls: string[] = [];
+    const dialog = "Detected a custom API key in your environment\n\u276f 1. Yes\n  2. No (recommended)";
+    const runner: HostRunner = { async run(_c, args) { calls.push(args[0]!); return { code: 0, stdout: args[0] === "capture-pane" ? dialog : "", stderr: "" }; } };
+    const b = createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 });
+    expect(await b.type("ag", "hi")).toBe(false);
+    expect(calls).not.toContain("paste-buffer");
+    expect(calls).not.toContain("send-keys");
+    expect(calls).toContain("kill-session");
+  });
+  it("QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't end the session; the message is typed", async () => {
+    const rule = "\u2500".repeat(80); const calls: string[] = []; let screen = ["\u23fa you'd see \"use this API key?\" and \"trust this folder\"", rule, "\u276f\u00a0", rule, "  footer"].join("\n");
+    const runner: HostRunner = { async run(_c, args) {
+      calls.push(args[0]!);
+      if (args[0] === "paste-buffer") screen = screen.replace("\u276f\u00a0", "\u276f [Pasted text #1 +2 lines]");
+      if (args[0] === "send-keys") screen = screen.replace("\u276f [Pasted text #1 +2 lines]", `\u276f\u00a0\n${BUSY_MARK}`);
+      return { code: 0, stdout: args[0] === "capture-pane" ? screen : "", stderr: "" };
+    } };
+    expect(await createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "a\nb")).toBe(true);
+    expect(calls).not.toContain("kill-session");
   });
   it("a gone session: typing fails, the screen is empty, and the file is still removed", async () => {
     const f = fakeTmux(); const b = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
@@ -210,18 +312,19 @@ describe("D114 one host turn", () => {
   });
 });
 
-import { createHostProvider, HOST_OFF } from "../src/adapters/host-provider.js";
+import { createHostProvider, HOST_BUSY, HOST_OFF } from "../src/adapters/host-provider.js";
+import { createHostTurns, type HostTurns } from "../src/adapters/host-hook.js";
 import { RESTRICTED_UNSUPPORTED } from "../src/domain/turns.js";
 
 describe("D114 host provider", () => {
-  const mk = (on = true) => {
+  const mk = (on = true, o: { turns?: HostTurns; hold?: Promise<void> } = {}) => {
     const f = fakeTmux(); const bridge = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
     let transcript = ""; const fresh: string[] = [];
     const sessions = createHostSessions({ bridge: { ...bridge, start: async (...a) => { const ok = await bridge.start(...a); f.screens.set("orcie-ag", ["> "]); return ok; } }, launch: () => ({ folder: "/p", command: ["claude"], env: {} }), audit: () => undefined });
     // the agent answers as soon as the prompt is typed
-    const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
+    const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); if (text.includes("first")) await o.hold; f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
     let t = 0;
-    const p = createHostProvider({ sessions, enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
+    const p = createHostProvider({ sessions, ...(o.turns ? { turns: o.turns } : {}), enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
     return { p, f, fresh };
   };
   const drain = async (it: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of it) out.push(e); return out; };
@@ -234,6 +337,22 @@ describe("D114 host provider", () => {
     const second = p.runTurn(input({ prompt: "again" }));
     expect(await drain(second)).toEqual([{ type: "text", text: "re: again" }]);
     expect(await second.session).toEqual({ providerId: "host", value: "orcie-ag" });
+  });
+  it("QA on 025dcd19: a second conversation's turn while one runs is refused as busy and leaves the first turn's handler in place", async () => {
+    const turns = createHostTurns(); let release: () => void = () => undefined;
+    const { p, fresh } = mk(true, { turns, hold: new Promise<void>((r) => { release = r; }) });
+    const firstCall = async () => "first's handler"; const secondCall = async () => "second's handler";
+    const first = drain(p.runTurn(input({ prompt: "first", onToolCall: firstCall, decide: () => ({ allow: true }) })));
+    for (let i = 0; i < 50 && !turns.current("ag"); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(turns.current("ag")?.call).toBe(firstCall);
+    await expect(drain(p.runTurn(input({ prompt: "second", onToolCall: secondCall, decide: () => ({ allow: false }) })))).rejects.toThrow(HOST_BUSY);
+    expect(turns.current("ag")?.call).toBe(firstCall); // the first turn's MCP calls still run through its own handler and decision
+    expect(fresh).toEqual(["ag"]); // the running session's settings were not rewritten by the refused turn
+    release();
+    expect(await first).toEqual([{ type: "text", text: "re: first" }]);
+    expect(turns.current("ag")).toBeUndefined();
+    expect(await drain(p.runTurn(input({ prompt: "third", onToolCall: secondCall })))).toEqual([{ type: "text", text: "re: third" }]);
+    expect(turns.current("ag")).toBeUndefined();
   });
   it("refuses a restricted turn (tainted, or a guest turn) before anything runs, and every turn while the switch is off", async () => {
     const r = mk();

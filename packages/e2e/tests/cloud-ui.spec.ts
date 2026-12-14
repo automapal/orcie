@@ -80,3 +80,51 @@ test.describe("Settings: connect to the Automapal cloud", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
+
+// Owner's small-UX item: once linked, the name step comes prefilled with a random word-word-NN name (the name is public in
+// the address, so it says nothing about the owner), with "Get another". Nothing is claimed here, so both sizes see the step.
+const suggestSrv = ownServer("qa-cloud-suggest");
+
+test.describe("Settings: the cloud name step suggests a random name", () => {
+  test.describe.configure({ mode: "serial" });
+  test.beforeAll(async () => { await suggestSrv.setup(); });
+  test.afterAll(async () => { await suggestSrv.teardown(); });
+
+  for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+    test(`random name suggestion (${width})`, async ({ page }) => {
+      const { cookies } = await suggestSrv.owner();
+      await page.context().addCookies(cookies);
+      await page.setViewportSize({ width, height });
+      await page.goto(`${suggestSrv.base()}/settings`);
+      await expect(page.getByTestId("cloud-connect").or(page.getByTestId("cloud-connected"))).toBeVisible();
+      if (await page.getByTestId("cloud-connect").count()) await page.getByTestId("cloud-connect").click();
+      await expect(page.getByTestId("cloud-name-pick")).toBeVisible({ timeout: 15_000 });
+      const field = page.getByTestId("cloud-name");
+      await expect(field).toHaveValue(/^[a-z]+-[a-z]+-[1-9][0-9]$/);
+      const first = await field.inputValue();
+      await expect(page.getByTestId("cloud-name-hint")).toContainText(`https://${first}.${NAME_DOMAIN}`);
+      await expect(page.getByTestId("cloud-name-suggested")).toContainText("says nothing about you");
+      const another = page.getByTestId("cloud-name-suggest");
+      const anotherBox = (await another.boundingBox())!;
+      expect(anotherBox.height).toBeGreaterThanOrEqual(width < 600 ? 44 : 36);
+      // It sits under its line, not across the page, and doesn't touch Claim name.
+      const lineBox = (await page.getByTestId("cloud-name-suggested").locator("p").boundingBox())!;
+      expect(anotherBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height);
+      const claimBox = (await page.getByTestId("cloud-name-claim").boundingBox())!;
+      expect(claimBox.y - (anotherBox.y + anotherBox.height)).toBeGreaterThanOrEqual(8);
+      // A fresh pick can repeat by chance (1 in 158,760); three tries can't all repeat in practice.
+      let next = first;
+      for (let i = 0; i < 3 && next === first; i++) { await another.click(); next = await field.inputValue(); }
+      expect(next).not.toBe(first);
+      await expect(field).toHaveValue(/^[a-z]+-[a-z]+-[1-9][0-9]$/);
+      await expect(page.getByTestId("cloud-name-claim")).toBeEnabled();
+      // Typing your own replaces the suggestion; the line then offers one instead.
+      await field.fill("my-own-name");
+      await expect(page.getByTestId("cloud-name-suggested")).toContainText("Suggest one");
+      await another.click();
+      await expect(field).toHaveValue(/^[a-z]+-[a-z]+-[1-9][0-9]$/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.getByTestId("cloud-section").screenshot({ path: test.info().outputPath(`cloud-name-suggest-${width}.png`) });
+    });
+  }
+});

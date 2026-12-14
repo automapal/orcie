@@ -2,13 +2,14 @@
 // The server builds this when it is given `hostAgents` (main.ts, on a Mac with tmux and Claude Code): the tmux sessions, the
 // session-bound tunnel keys, the host provider and the tunnel's checks. A session's key is made when the session starts and
 // dropped when it stops, so a session from an earlier server run (whose key this run never made) is ended and started fresh.
-// Until the hook decision endpoint lands, the PreToolUse hook refuses every tool: a host agent can talk, and run nothing.
+// Slice 2: the PreToolUse hook asks Orcie's hook decision endpoint (host-hook.ts) with the session's key, inside an Orcie turn only.
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHostSessions, createTmuxBridge, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
-import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostSettings } from "./host-tmux.js";
+import { createHostTurns, HOST_PRE_HOOK, type HostHookDeps } from "./host-hook.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings } from "./host-tmux.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
 import type { AiProvider } from "../ports.js";
 
@@ -32,20 +33,25 @@ export interface HostWiringDeps {
   credential(): string | undefined;
   /** The tunnel's base URL on the loopback listener (known once the server listens). */
   baseUrl(): string;
+  /** QA on 6077e4a2: the hire folder rule, checked again at every session start (a folder hired before it may break it). */
+  folderRefusal?(folder: string): string | undefined;
+  /** The hook decision endpoint's URL on the same listener. */
+  hookUrl(): string;
+  /** Slice 2b: Orcie's MCP endpoint on the same listener. Absent: the session gets no Orcie tools. */
+  mcpUrl?(): string;
   audit(kind: string, agentId: string, detail?: string): void;
 }
 
-export interface HostWiring { sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps }
+export interface HostWiring { sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps; hook: HostHookDeps }
 
-/** The interim hooks: the pre-hook refuses every tool (exit 2, Claude Code shows its stderr to the model); the post-hook does nothing. */
-export const DENY_ALL_PRE_HOOK = `process.stderr.write("Orcie: tools are not available to agents on this Mac yet.\\n"); process.exit(2);\n`;
+/** The post-hook does nothing yet; the pre-hook asks Orcie (HOST_PRE_HOOK). */
 const NO_OP_POST_HOOK = "process.exit(0);\n";
 
 function writeHookScripts(dataDir: string): { pre: string; post: string } {
   const dir = join(dataDir, "host-agents", "hooks");
   mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
   const put = (name: string, text: string) => { const p = join(dir, name); rmSync(p, { force: true }); writeFileSync(p, text, { mode: 0o400, flag: "wx" }); return p; };
-  return { pre: put("pre-tool.cjs", DENY_ALL_PRE_HOOK), post: put("post-tool.cjs", NO_OP_POST_HOOK) };
+  return { pre: put("pre-tool.cjs", HOST_PRE_HOOK), post: put("post-tool.cjs", NO_OP_POST_HOOK) };
 }
 
 export function createHostWiring(d: HostWiringDeps): HostWiring {
@@ -63,10 +69,13 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     launch(agentId) {
       const a = d.agent(agentId);
       if (!a || !d.enabled()) return undefined;
+      // QA on 6077e4a2: every start (a turn, Restart, a crash restart) re-checks the hire folder rule; a folder hired before it starts nothing.
+      if (d.folderRefusal?.(a.folder)) { d.audit("host.folder_refused", agentId, "the folder breaks the hire rule"); return undefined; }
       const dir = hostAgentDir(d.dataDir, agentId);
       const key = keys.issue(agentId); issued.add(agentId);
       seedClaudeConfig(join(dir, "config"), a.folder, key);
-      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model });
+      const mcpConfigPath = d.mcpUrl ? writeHostMcpConfig(dir, { url: d.mcpUrl(), sessionKey: key }) : undefined;
+      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}) });
       return { folder: a.folder, command: l.command, env: l.env };
     },
     audit: (kind, agentId) => d.audit(kind, agentId),
@@ -88,7 +97,8 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
   };
-  const provider = createHostProvider({ sessions, turn, enabled: d.enabled, freshSettings: (id) => { settings(id); } });
+  const turns = createHostTurns();
+  const provider = createHostProvider({ sessions, turn, turns, enabled: d.enabled, freshSettings: (id) => { settings(id); } });
   const rules = anthropicRules();
   const tunnel: HostTunnelDeps = {
     keys,
@@ -99,5 +109,6 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     limiter: createModelLimiter(),
     audit: (id, detail) => d.audit("model.call", id, detail),
   };
-  return { sessions, provider, tunnel };
+  const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail) };
+  return { sessions, provider, tunnel, hook };
 }

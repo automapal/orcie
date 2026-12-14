@@ -24,6 +24,7 @@ export function hostHireErrorText(e: unknown): string {
     case "folder_outside_home": return "The folder must be inside your home folder.";
     case "folder_is_home": return "Pick a folder inside your home folder, not the home folder itself.";
     case "folder_in_data": return "That folder is inside Orcie's own data. Pick another.";
+    case "folder_unsafe": return "Pick a folder outside ~/Library, ~/Applications and hidden folders (names starting with a dot): files there can run as you later.";
     case "host_agents_unavailable": return "Host agents need Orcie running on your own Mac, so this server install can't hire one.";
     case "host_agents_off": return "Host agents are off. Turn them on under Settings → Safety first.";
     case "first_owner_only": return "Only the first owner of this Orcie can hire an agent on this Mac.";

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
 import type { MirrorEnd, MirrorInfo } from "./contract";
 import { ApiError } from "./api";
+import { notShareableText } from "./NoSharedRooms";
 
 export type MirrorView = MirrorInfo;
 
@@ -17,8 +18,10 @@ const ENDED: Readonly<Record<MirrorEnd, string>> = {
  * an active mirror has a message box (text only: no threads, no files); an ended one has none. "Add my agent" doubles as
  * accepting the share. The UI is not the security boundary: the host stamps the sender and caps the rate.
  */
-export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer }: {
+export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer, hiddenNote }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
+  /** D119: why some of my agents aren't listed (set to "Don't add to shared rooms"). */
+  hiddenNote?: string | undefined;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
   /** The message box, shown under the bar while the mirror is active. */
   composer?: ReactNode;
@@ -31,9 +34,9 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer
   const added = new Set((mirror.agents).map((a) => a.agentId));
   const ended = mirror.state === "ended";
   const folded = !ended && mirror.agents.length > 0 && !more;
-  const run = async (f: () => Promise<void>, fail: string) => {
+  const run = async (f: () => Promise<void>, fail: string, agentId?: string) => {
     setBusy(true); setErr(undefined);
-    try { await f(); setOpen(false); } catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? REMOVED_LINE : fail); } finally { setBusy(false); }
+    try { await f(); setOpen(false); } catch (e) { setErr(e instanceof ApiError && e.status === 409 && e.code === "agent_removed" ? REMOVED_LINE : notShareableText(e, myAgents.find((a) => a.id === agentId)?.name) ?? fail); } finally { setBusy(false); }
   };
   return (
     <div className="mirror-bar" data-testid="mirror-bar">
@@ -64,9 +67,10 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer
       ) : null}
       {open && !ended ? (
         <div className="mirror-picker" data-testid="mirror-picker">
-          {myAgents.filter((a) => !added.has(a.id)).length === 0 ? <p className="pop-hint">All your agents are already here.</p>
+          {myAgents.filter((a) => !added.has(a.id)).length === 0 ? (hiddenNote ? null : <p className="pop-hint">All your agents are already here.</p>)
             : <AgentPicker agents={myAgents.filter((a) => !added.has(a.id))} checked={() => false} testId="mirror-pick" idPrefix="mirror-pick" disabled={busy}
-                onToggle={(id) => void run(() => onAdd(id), "Couldn't add that agent. Try again.")} />}
+                onToggle={(id) => void run(() => onAdd(id), "Couldn't add that agent. Try again.", id)} />}
+          {hiddenNote ? <p className="pop-hint" data-testid="mirror-picker-hidden">{hiddenNote}</p> : null}
         </div>
       ) : null}
       {err ? <p className="error" role="alert" data-testid="mirror-error">{err}</p> : null}

@@ -54,8 +54,10 @@ import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
-import { HOST_PROVIDER } from "../host-provider.js";
+import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
+import { hostHookDecide } from "../host-hook.js";
+import { hostMcpHandle } from "../host-mcp.js";
 import { createHostWiring } from "../host-wiring.js";
 import { MODEL_BODY_MAX } from "../model-proxy.js";
 import { Readable } from "node:stream";
@@ -96,6 +98,7 @@ import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type Br
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
+import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
@@ -315,7 +318,7 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
-const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), org: a.org });
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -367,6 +370,10 @@ const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
 /** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
 export const HOST_TUNNEL_PREFIX = "/host-model";
+/** D114 slice 2: the PreToolUse hook's decision endpoint, on the same loopback listener as the tunnel. */
+export const HOST_HOOK_PATH = "/host-hook/decide";
+/** D114 slice 2b: Orcie's tools for host agents over MCP (HTTP), on the same loopback listener. */
+export const HOST_MCP_PATH = "/host-mcp";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
 async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: HostTunnelDeps, path: string): Promise<void> {
   const ac = new AbortController();
@@ -383,6 +390,8 @@ async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: H
   if (!r.body) { res.end(); return; }
   Readable.fromWeb(r.body as import("node:stream/web").ReadableStream).on("error", () => res.destroy()).pipe(res);
 }
+/** D114: a folder's real path (the disk's own spelling), or undefined when it is no folder. */
+const hostRealDir = (p: string) => { try { return statSync(p).isDirectory() ? realpathSync.native(p) : undefined; } catch { return undefined; } };
 /** D114: the folder refusals in words (the web shows its own sentence per code). */
 const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
   folder_not_absolute: "the folder must be a full path, or start with ~/",
@@ -390,6 +399,7 @@ const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
   folder_outside_home: "the folder must be inside your home folder",
   folder_is_home: "the folder can't be your whole home folder; pick a folder inside it",
   folder_in_data: "the folder can't be in Orcie's data folder",
+  folder_unsafe: "the folder can't be in ~/Library, ~/Applications or a folder whose name starts with a dot: files there can run as you later",
 };
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -472,11 +482,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // QA on 122b1a99: never from the stored row; 0.1.29/0.1.30 could store web on for a host agent. Slice 2 opens it on purpose.
     credential: () => credentials.get("provider", "claude") ?? undefined,
     baseUrl: () => hostTunnelBase,
+    folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
+    hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
+    mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
   if (hostWiring) providers.register(hostWiring.provider);
   const hostSessions = opts.hostSessions ?? hostWiring?.sessions;
   const hostTunnel = opts.hostTunnel ?? hostWiring?.tunnel;
+  const hostHook = hostWiring?.hook;
   if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
   if (opts.testLogin && opts.fakeBlockFirstTurn) defaultFake?.blockNext();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
@@ -676,6 +690,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
     turn: (r) => router.wakeIn(r.conversationId, r.agentIds),
   });
+  // D119: "Don't add to shared rooms". A room of ours is shared while another Orcie has an open share or a member in it; a
+  // mirror is a room shared with us. The checks are here; the web only hides the agent from the pickers.
+  const roomIsShared = (cid: string) => mirrors.byConversation(cid) !== undefined || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
+  const shareable = (agentIds: readonly string[]) => agentShareable(agentIds, (id) => store.agent(id));
+  const NOT_SHAREABLE = (name: string) => ({ error: `${name} is set to "Don't add to shared rooms"`, code: "agent_not_shareable" as const, agent: name });
+  /** The shared rooms the agent is in, ours and mirrors, for the confirm before it leaves them. */
+  const sharedRoomsOf = (agentId: string) => store.conversations().filter((c) => c.kind === "room" && (mirrors.byConversation(c.id) ? mirrors.byConversation(c.id)!.state === "active" && mirrors.hasAgent(c.id, agentId) : c.memberIds.includes(agentId) && roomIsShared(c.id))).map((c) => ({ id: c.id, title: c.title }));
+  /** Takes an agent of ours out of a room of ours: the owner's Remove (DELETE …/members/:agentId) and D119's leave share it. */
+  const removeFromRoom = (cid: string, agentId: string): "ok" | "no-room" | "not-member" => {
+    const r = store.removeRoomMember(cid, agentId);
+    if (r !== "ok") return r;
+    sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
+    audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
+    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`);
+    return "ok";
+  };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
   const withC4 = (c: ConversationView): ConversationView => {
     if (c.kind === "member-dm") { const md = store.memberDmOf(c.id), p = md && people.get(md.personId); return { ...c, member: { name: p ? memberLabel(p) : "Member" } }; } // D116: the owners see whose chat it is
@@ -1284,8 +1314,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
     const home = opts.hostHome ?? homedir();
     const folder = expandHome(v.host.folder, home);
-    const realpath = (p: string) => { try { return statSync(p).isDirectory() ? realpathSync(p) : undefined; } catch { return undefined; } };
-    const why = hostFolderRefusal(folder, { home, dataDir: opts.dataDir, realpath });
+    const why = hostFolderRefusal(folder, { home, dataDir: opts.dataDir, realpath: hostRealDir });
     if (why) return send(res, 400, { error: HOST_FOLDER_TEXT[why], code: why });
     const offered = await providers.models("claude");
     const model = v.model ?? offered[0] ?? defaultModel("claude") ?? "sonnet";
@@ -1296,7 +1325,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const capped = hireCapHit(store, clock.now(), opts.hireCaps);
     if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
     const created = store.createAgent({ name: v.name, providerId: HOST_PROVIDER, model, web: false, browser: false, ...(v.profile ? { profile: v.profile } : {}) });
-    control.setHostFolder(created.id, realpath(folder) ?? folder);
+    control.setHostFolder(created.id, hostRealDir(folder) ?? folder);
     audit.record({ kind: "agent.hired_host", agentId: created.id, detail: "a host agent (Run on this Mac)" }, clock.now());
     return send(res, 201, agentView(created));
   };
@@ -1870,6 +1899,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
         if (pub || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         return hostTunnelRequest(req, res, hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
+      }
+      // Slice 2: the hook's decision, under the same rules (loopback only, no Origin), with the session's own tunnel key.
+      if (path === HOST_HOOK_PATH) {
+        if (pub || !hostHook || req.headers.origin !== undefined || req.method !== "POST") { req.resume(); return notFound(res); }
+        const auth = req.headers.authorization ?? "";
+        const body = await readJson(req);
+        if (!body.ok) return send(res, body.status, { allow: false, reason: "the call could not be read" });
+        const r = hostHookDecide(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
+      }
+      // Slice 2b: Orcie's tools over MCP, under the same rules. No event stream: a GET (or a DELETE) answers 405, as the transport allows.
+      if (path === HOST_MCP_PATH) {
+        if (pub || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST", "Content-Length": 0 }); res.end(); return; }
+        const auth = req.headers.authorization ?? "";
+        const body = await readJson(req);
+        if (!body.ok) return send(res, body.status, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "the request could not be read" } });
+        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        return send(res, r.status, r.body);
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
@@ -3866,9 +3914,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!hasContainer(before)) return send(res, 409, NO_CONTAINER(before));
             if (!(parsed.value.web ?? before.web)) return send(res, 400, { error: "the browser needs web access on", code: "needs_web" });
           }
+          // D119: turning "Don't add to shared rooms" on while the agent is in shared rooms needs the owner's confirm of the list;
+          // with it, the agent leaves each one by the same path as Remove. Turning it off re-adds nothing.
+          const left: string[] = [];
+          const flip = parsed.value.sharedRooms !== undefined && parsed.value.sharedRooms === (before.noSharedRooms === true);
+          if (flip && parsed.value.sharedRooms === false) {
+            const rooms = sharedRoomsOf(id!);
+            if (rooms.length && !parsed.value.confirmLeave) return send(res, 409, { error: "the agent is in shared rooms: confirm it leaves them", code: "agent_in_shared_rooms", rooms });
+            for (const r of rooms) {
+              const out = mirrors.byConversation(r.id) ? roomGuest.removeAgent(r.id, id!).ok : removeFromRoom(r.id, id!) === "ok";
+              if (out) left.push(r.id);
+            }
+          }
+          if (flip) store.setSharedRooms(id!, parsed.value.sharedRooms!);
           const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web, org, parsed.value.browser);
           if (!updated) return notFound(res);
-          const changed = [...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : []), ...(updated.browser !== before.browser ? [`browser=${updated.browser}`] : [])];
+          const changed = [...(flip ? [`sharedRooms=${parsed.value.sharedRooms}`, ...(left.length ? [`left ${left.join(" ")}`] : [])] : []), ...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : []), ...(updated.browser !== before.browser ? [`browser=${updated.browser}`] : [])];
           audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
           // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
           if (updated.browser !== before.browser && opts.containers) {
@@ -4019,6 +4080,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // D114: a host agent's tmux session ends and starts fresh (a crash is cleared); refused while the switch is off.
             if (!control.hostAgentsSince?.() || !hostSessions) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
             await hostSessions.stop(a.id).catch(() => undefined);
+            // QA on 6077e4a2: hired before the folder rule, in a folder it now refuses: no session, and the owner is told why.
+            const hostFolderNow = control.hostFolder?.(a.id);
+            if (hostFolderNow && hostFolderRefusal(hostFolderNow, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }) === "folder_unsafe") return send(res, 409, { error: HOST_FOLDER_UNSAFE, code: "host_folder_unsafe" });
             if ((await hostSessions.start(a.id)) !== "running") return send(res, 503, { error: "the agent's session on this Mac could not be started" });
             audit.record({ kind: "agent.restarted", agentId: a.id, detail: "host" }, clock.now());
             return send(res, 200, { restarted: true });
@@ -4116,6 +4180,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const parsed = parseAddMember(body.value);
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const wasMember = store.conversation(id!)?.memberIds.includes(parsed.value.agentId) ?? false;
+          // D119: an agent set to "Don't add to shared rooms" joins no room another Orcie is in or invited to.
+          const sc = wasMember || store.conversation(id!)?.kind !== "room" || !roomIsShared(id!) ? undefined : shareable([parsed.value.agentId]);
+          if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
           const r = store.addRoomMember(id!, parsed.value.agentId);
           if (r !== "ok") return notFound(res);
           if (!wasMember) {
@@ -4179,10 +4246,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
             if (key.endsWith("/peers")) {
               const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
+              // D119: a room with an agent set to "Don't add to shared rooms" isn't shared until it's out or switched back.
+              const own = store.conversation(id!);
+              const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
               r = roomHost.share(id!, b.peerId);
               if (r.ok) recordSensitive(session!, "peer_added", { roomId: id! });
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
+              const sc = mirrors.byConversation(id!) ? shareable([b.agentId]) : undefined; // D119; an unknown mirror stays the same 404
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
               r = roomGuest.addAgent(id!, b.agentId);
             } else {
               if (!parseMirrorLeaveBody(body.value)) return send(res, 400, { error: "send {}", code: "bad_body" });
@@ -4196,12 +4269,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "DELETE /api/rooms/:id/members/:agentId": {
           const agentId = hit.params["agentId"] ?? "";
           if (!isValidId(agentId)) return notFound(res);
-          const r = store.removeRoomMember(id!, agentId);
+          const r = removeFromRoom(id!, agentId);
           if (r === "no-room") return notFound(res);
           if (r === "not-member") return send(res, 404, { error: "not a member of this room", code: "not_a_member" });
-          sessionStore.end(agentId, id!); // it loses that room's session; a turn still running there cannot post (router checks membership)
-          audit.record({ kind: "room.member_removed", agentId, detail: id! }, clock.now());
-          roomLine(id!, `${store.agent(agentId)?.name ?? agentId} left the room.`);
           res.writeHead(204).end();
           return;
         }

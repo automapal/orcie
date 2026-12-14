@@ -78,6 +78,8 @@ export interface AgentRow {
   readonly browser: boolean;
   /** D71: passwordless sudo in its own container (off unless the owner turned it on). */
   readonly sudo: boolean;
+  /** D119: the owner's "Don't add to shared rooms"; absent or false means it can be added. */
+  readonly noSharedRooms?: boolean;
   /** Team, manager (agent id or "" for the owner) and responsibilities, for the org chart (U3). */
   readonly org: AgentOrg;
 }
@@ -94,6 +96,8 @@ export interface Store {
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean): AgentRow | undefined;
   /** D71: the owner's sudo switch; undefined for an unknown or laid-off agent. */
   setSudo(agentId: string, on: boolean): AgentRow | undefined;
+  /** D119: false turns "Don't add to shared rooms" on; undefined for an unknown or laid-off agent. */
+  setSharedRooms(agentId: string, on: boolean): AgentRow | undefined;
   /** D62: the active agents the one-time migration switched on whose owner hasn't been told yet (none once d62Told). */
   d62Switched(): AgentRow[];
   /** D62: the owner has been told about these; they are never listed again. */

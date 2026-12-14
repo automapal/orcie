@@ -124,6 +124,12 @@ export interface AgentView {
    * NET_ADMIN, NET_RAW, --privileged or the Docker socket. An agent with sudo gets no vault entries (`vault_sudo`).
    */
   readonly sudo?: boolean;
+  /**
+   * D119: "Don't add to shared rooms" (the C4 rooms shared between Orcies, both ways). Present, as `false`, only when the owner
+   * turned it on; absent means the agent can be added. With it, adding the agent to a shared room, or sharing a room it is in,
+   * is refused with 409 `agent_not_shareable`.
+   */
+  readonly sharedRooms?: false;
   /** Where the agent's browser stands (D58(d), D62); container agents only. See AgentBrowserStatus. */
   readonly browserStatus?: AgentBrowserStatus;
   /** Present only on laid-off agents, which GET /api/agents lists only with ?include=retired (spec 02.4). */
@@ -178,7 +184,20 @@ export interface UpdateAgentBody {
   readonly web?: boolean;
   /** See AgentView.browser. `{browser: true}` needs `web` on (or `web: true` in the same body). */
   readonly browser?: boolean;
+  /**
+   * D119: `false` turns "Don't add to shared rooms" on. While the agent is in shared rooms that is refused with 409
+   * `agent_in_shared_rooms` listing them (AgentInSharedRooms), unless `confirmLeave: true` comes with it: the owner confirmed, and the
+   * agent leaves each of those rooms by the same path as Remove. `true` only allows adds again; it re-adds nothing.
+   */
+  readonly sharedRooms?: boolean;
+  /** D119: only with `sharedRooms: false`: the owner confirmed the list from `agent_in_shared_rooms`. */
+  readonly confirmLeave?: true;
 }
+
+/** D119: 409 for `{sharedRooms: false}` without `confirmLeave` while the agent is in shared rooms; the leave and the flag change happen together. */
+export interface AgentInSharedRooms { readonly error: string; readonly code: "agent_in_shared_rooms"; readonly rooms: readonly { readonly id: string; readonly title: string }[] }
+/** D119: 409 for adding a not-shareable agent to a shared room, or sharing a room one is in. `agent` is its name. */
+export interface AgentNotShareable { readonly error: string; readonly code: "agent_not_shareable"; readonly agent: string }
 
 /** POST /api/agents. Closed body. The server derives the id and creates the owner DM. */
 export interface CreateAgentBody {
@@ -207,7 +226,7 @@ export interface CreateAgentBody {
  * D114: why a host agent's folder is refused. The folder is absolute or starts with `~/` (expanded on the server to the
  * owner's home); it must exist, be inside the home folder, not be the home folder itself, and not be in Orcie's data folder.
  */
-export const HOST_FOLDER_CODES = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data"] as const;
+export const HOST_FOLDER_CODES = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe"] as const;
 export type HostFolderCode = (typeof HOST_FOLDER_CODES)[number];
 /** D114: a host agent's session. "crashed": it died twice; POST /api/agents/:id/restart starts it again. */
 export type HostSessionState = "running" | "stopped" | "crashed";

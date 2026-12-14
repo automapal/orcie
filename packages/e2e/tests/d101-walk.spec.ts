@@ -87,7 +87,21 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     expect((await post(B, `/api/conversations/${bella.dmId}/messages`, { text: "Judy's favourite gift is a Bluefin-D104 teapot", clientMessageId: "w-dm" })).status()).toBeLessThan(300);
     await expect.poll(async () => (await tB()).some((t) => t.prompt.includes("Bluefin-D104")), { timeout: 30_000 }).toBe(true);
     const roomId = ((await (await A.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
+    // #153: the fake keeps one script queue for all of B's turns, so a turn that starts between the script and the post (say,
+    // Bella woken by Alvin's mirrored answer to the last question) takes the scripted remember. Script only once B has settled:
+    // no turn started for 1.5 s and no agent of B working, queued or browsing.
+    const settle = async () => {
+      let last = -1, since = Date.now();
+      await expect.poll(async () => {
+        const n = (await tB()).length;
+        if (n !== last) { last = n; since = Date.now(); }
+        const busy = ((await (await B.request.get("/api/agents")).json()) as { agents: Array<{ status: string }> }).agents.some((x) => ["working", "queued", "browsing"].includes(x.status)); // QA on 4a357b54: a queued turn is the stray one about to start
+        if (busy) since = Date.now();
+        return Date.now() - since >= 1500;
+      }, { timeout: 30_000, intervals: [250] }).toBe(true);
+    };
     const ask = async (text: string, id: string) => {
+      await settle();
       const n = (await tB()).length;
       expect((await b.control("POST", "/api/test/script", { replies: [{ text: `reply ${id}`, tools: [{ name: "remember", args: { text: `NOTE-${id}` } }] }] })).status).toBe(200);
       expect((await post(A, `/api/conversations/${roomId}/messages`, { text, clientMessageId: id })).status()).toBeLessThan(300);
