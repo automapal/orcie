@@ -27,6 +27,11 @@ export interface TunnelClientOptions {
   /** Tests: a CA to trust for the relay. */
   readonly ca?: string | Buffer;
   readonly pingMs?: number;
+  /** D97(a): the instance's own TLS certificate, when it has an active one. Only then does HELLO say `passthrough`, so the relay
+   *  carries this name's TLS raw (OPEN_TLS). Absent or returning undefined: no `passthrough`, as today. */
+  readonly passthrough?: () => { readonly cert: string | Buffer; readonly key: string | Buffer } | undefined;
+  /** Tests: called for each OPEN_TLS the relay sends (the stream and its visitor address). */
+  readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
 }
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
 
@@ -117,7 +122,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
       if (f.type === FRAME.CHALLENGE && state.kind === "connecting") {
         const c = json(f.payload)?.["challenge"];
         if (typeof c !== "string") return tunnel?.destroy();
-        return send(FRAME.HELLO, 0, { instance_id: o.instanceId, name: o.name, signature: signWith(o.key, tunnelMessage(c)) });
+        return send(FRAME.HELLO, 0, { instance_id: o.instanceId, name: o.name, signature: signWith(o.key, tunnelMessage(c)), ...(o.passthrough?.() ? { passthrough: true } : {}) });
       }
       if (f.type === FRAME.READY) return set({ kind: "ready" });
       if (f.type === FRAME.NOTICE) {
@@ -128,6 +133,8 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
       return;
     }
     if (state.kind !== "ready") return;
+    // Raw TLS streams are carried from the next piece on; the relay only sends OPEN_TLS to a name that said `passthrough`.
+    if (f.type === FRAME.OPEN_TLS) { o.onOpenTls?.(f.stream, clientIp(json(f.payload)?.["ip"])); return send(FRAME.RESET, f.stream); }
     if (f.type === FRAME.REQUEST) return onRequest(f.stream, f);
     if (f.type === FRAME.UPGRADE) return onUpgrade(f.stream, f);
     const s = streams.get(f.stream);
