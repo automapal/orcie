@@ -111,17 +111,20 @@ describe("C1 on the instance", () => {
     expect(audits()).toEqual(expect.arrayContaining(["cloud.name_claimed", "cloud.name_active", "cloud.tunnel_up"]));
   });
 
-  it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in under 15 s (0.0.102)", async () => {
+  it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in well under a minute (0.0.102)", async () => {
     await boot();
     const o = await owner();
     unknownTimes = 1; // the first HELLO after the approve meets a relay that doesn't know the name yet
     const t0 = Date.now();
     await claim(o, "ann");
-    await until(() => unknownTimes === 0, 8000); // refused once with name_unknown...
-    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready", 14_000);
-    expect(Date.now() - t0).toBeLessThan(15_000);
+    // The retry itself is 10 s (C1_FRESH_RETRY_MS) after the refusal. The bounds are 30 s, not 15: under the full suite's load the
+    // refusal and the claim take seconds of their own, and the old 15 s limit failed on timing alone. The 5 minutes the retry
+    // replaced is still ten times over the limit, so a regression to it fails.
+    await until(() => unknownTimes === 0, 20_000); // refused once with name_unknown...
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready", 28_000);
+    expect(Date.now() - t0).toBeLessThan(30_000);
     expect(unknownTimes).toBe(0);
-  }, 30_000);
+  }, 60_000);
 
   it("through the relay: the public listener's rules hold; a local session is refused there; the owner signs in with a link and two-step", async () => {
     await boot();
