@@ -1,16 +1,24 @@
-// D97(a): the instance's own TLS key. An ECDSA P-256 key made here, kept in the data folder with mode 600, and never sent anywhere:
+// D97(a): the instance's own TLS key. An ECDSA P-256 key made here, kept beside server.key (outside the data and repository folders, so
+// a backup of either never carries it) with mode 600, and never sent anywhere:
 // the cloud sees only a CSR (its public half) when a certificate is ordered. Made once; the same file after a restart.
 // Author: automapal-backend-dev-2.
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { defaultKeyPath, inside } from "./server-key.js";
 
 export const TLS_KEY_FILE = "instance-tls.key";
 
-/** The key in `<dataDir>/instance-tls.key`, made if there is none. A file that isn't a P-256 key, or that others can read, is refused
+/** Where the key lives: the folder of server.key (D117 keeps that outside the data folder). */
+export const defaultTlsKeyPath = (env: NodeJS.ProcessEnv = process.env): string => join(dirname(defaultKeyPath(env)), TLS_KEY_FILE);
+
+/** The key in `instance-tls.key` beside the server key, made if there is none. Refused when the path is inside the data or repository folder. A file that isn't a P-256 key, or that others can read, is refused
  *  (or tightened to 600 when it is only the mode that is off) instead of being replaced: an overwritten key would orphan the certificate. */
-export function ensureInstanceTlsKey(dataDir: string): { key: KeyObject; pem: string; created: boolean } {
-  const path = join(dataDir, TLS_KEY_FILE);
+export function ensureInstanceTlsKey(opts: { dataDir: string; repoDir?: string; path?: string }): { key: KeyObject; pem: string; created: boolean } {
+  const path = opts.path ?? defaultTlsKeyPath();
+  for (const [dir, what] of [[opts.dataDir, "data"], [opts.repoDir, "repository"]] as const) {
+    if (dir && inside(path, dir)) throw new Error(`refusing: the instance TLS key file must be outside the ${what} folder`);
+  }
   if (existsSync(path)) {
     if ((statSync(path).mode & 0o077) !== 0) chmodSync(path, 0o600);
     const pem = readFileSync(path, "utf8");
