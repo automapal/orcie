@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as httpServer, type Server as HttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -70,7 +71,7 @@ describe("D97(a) the ClientHello parser", () => {
 });
 
 describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without ending it", () => {
-  let relay: Relay, relayPort: number, inst: TlsServer, instPort: number, cap: TrafficCap;
+  let relay: Relay, relayPort: number, inst: TlsServer, instPort: number, cap: TrafficCap, cloud: HttpServer;
   let rawBytes = 0; let instanceStreams = 0, helloPassthrough: boolean | undefined; let tunnelSock: Duplex | undefined; let relayLog: Array<Record<string, unknown>> = [];
   const serial = (s: TLSSocket) => s.getPeerCertificate().serialNumber;
 
@@ -110,7 +111,9 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
     leaf("inst", "0x0B", [HOST]);
     cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined });
-    relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400 },
+    cloud = httpServer((_q, r) => r.end("cloud answered"));
+    const cloudPort = await new Promise<number>((r) => cloud.listen(0, "127.0.0.1", () => r((cloud.address() as { port: number }).port)));
+    relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400 }, api: { host: DOMAIN, port: cloudPort },
       tls: { certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") },
       lookups: { get: async (n) => (n === NAME ? { kind: "ok", rec: { name: n, instanceId: "i1", publicKey: key.publicKey, revoked: false } } : { kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true } });
     relayPort = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
@@ -118,7 +121,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     instPort = await new Promise<number>((r) => inst.listen(0, "127.0.0.1", () => r((inst.address() as { port: number }).port)));
     void helloPassthrough;
   });
-  afterAll(() => { relay.close(); inst.close(); rmSync(dir, { recursive: true, force: true }); });
+  afterAll(() => { relay.close(); inst.close(); cloud.close(); rmSync(dir, { recursive: true, force: true }); });
 
   const visit = (servername: string | undefined, o: { ca?: Buffer; hold?: boolean } = {}) => new Promise<{ serial?: string; echo?: string; error?: string; sock: TLSSocket }>((resolve) => {
     const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, ...(servername ? { servername } : {}), ca: o.ca ?? ca, checkServerIdentity: () => undefined });
@@ -128,12 +131,30 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     sock.on("close", () => resolve({ error: "closed", sock }));
   });
 
-  it("a name with no tunnel, an unknown name, a bad name and no SNI each get the unrecognized_name alert and nothing else", async () => {
-    for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, `ann.other.example`, "127.0.0.1", undefined]) {
-      const r = await visit(sn);
-      expect(r.error, String(sn)).toMatch(/UNRECOGNIZED_NAME|ERR_SSL_TLSV1_UNRECOGNIZED_NAME|ECONNRESET|closed/i);
-      expect(r.serial).toBeUndefined();
-    }
+  const https = (servername: string, port = relayPort) => new Promise<{ status?: number; body: string; serial?: string; error?: string }>((resolve) => {
+    const q = httpsRequest({ host: "127.0.0.1", port, path: "/", servername, headers: { host: servername }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
+      let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode, body: b, serial: (x.socket as TLSSocket).getPeerCertificate().serialNumber }));
+    });
+    q.on("error", (e) => resolve({ body: "", error: (e as NodeJS.ErrnoException).code ?? e.message })); q.end();
+  });
+
+  it("mixed mode leaves today's behavior: the relay's own hosts, an offline name, an unknown name, a bad name and no SNI are all ended at the relay with its certificate", async () => {
+    const api = await https(DOMAIN); // the cloud's own host
+    expect([api.status, api.body, api.serial]).toEqual([200, "cloud answered", "0A"]);
+    const tun = await https(TUNNEL_HOST);
+    expect(tun.serial).toBe("0A");
+    const offline = await https(HOST); // no tunnel yet: the relay's own page, as today
+    expect([offline.status, offline.serial]).toEqual([502, "0A"]);
+    expect(offline.body).toContain("instance_offline");
+    const unknown = await https(`zed.${DOMAIN}`);
+    expect([unknown.status, unknown.serial]).toEqual([404, "0A"]);
+    expect((await https(`a.b.${DOMAIN}`)).status).toBe(400); // a bad name: bad_host
+    const noSni = await new Promise<string>((resolve) => { // no SNI: the relay's default certificate, as today
+      const s = tlsConnect({ host: "127.0.0.1", port: relayPort, ca, checkServerIdentity: () => undefined }, () => { resolve(s.getPeerCertificate().serialNumber); s.destroy(); });
+      s.on("error", () => resolve("error"));
+    });
+    expect(noSni).toBe("0A");
+    expect(instanceStreams).toBe(0);
   });
 
   it("mixed mode: a name whose tunnel has no passthrough is still ended at the relay, with the relay's certificate", async () => {
@@ -215,6 +236,14 @@ describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carr
       await until(() => states.some((x) => x.startsWith("refused")));
       expect(states).toContain("refused:passthrough_required");
       expect(relay.tunnels()).toEqual([]);
+      // and in this mode what the relay won't carry gets the TLS alert, never a page: a name with no tunnel, a bad name, no SNI
+      for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, "127.0.0.1", undefined]) {
+        const err = await new Promise<string>((resolve) => {
+          const sk = tlsConnect({ host: "127.0.0.1", port, ...(sn ? { servername: sn } : {}), ca: ca2, checkServerIdentity: () => undefined }, () => { resolve("connected"); sk.destroy(); });
+          sk.on("error", (e) => resolve(String((e as NodeJS.ErrnoException).code ?? e.message)));
+        });
+        expect(err, String(sn)).toMatch(/UNRECOGNIZED_NAME/i);
+      }
       t.close(); relay.close(); ca = prevCa;
     } finally { rmSync(d, { recursive: true, force: true }); }
   });

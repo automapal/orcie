@@ -504,20 +504,23 @@ export function createRelay(o: RelayOptions): Relay {
     sock.resume();
     inner.emit("connection", through);
   };
+  // Anything the relay won't carry as raw bytes: in mixed mode (the rollout) it is ended here as it is today, so a visitor still
+  // gets the relay's own page (offline, unknown name, bad host); with `terminate: false` it gets the TLS alert and a close.
+  const notCarried = (sock: Socket, buf: Buffer) => (o.sni?.terminate === false ? refuseTls(sock) : terminateHere(sock, buf));
   async function decide(sock: Socket, ip: string, sni: string | undefined, buf: Buffer) {
-    if (sni === undefined) return refuseTls(sock);
+    if (sni === undefined) return notCarried(sock, buf);
     if (sni === o.tunnelHost || sni === o.api?.host) return terminateHere(sock, buf);
     const name = nameOfHost(sni, domain);
-    if (name === undefined) return refuseTls(sock);
+    if (name === undefined) return notCarried(sock, buf);
     // Per address: new passthrough connections a minute and open ones at once, closed right after the ClientHello.
     const now = Date.now();
     const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < 60_000);
     if (recent.length >= PASSTHROUGH_PER_MINUTE || (tlsOpen.get(ip) ?? 0) >= PASSTHROUGH_OPEN_PER_IP) { tlsRecent.set(ip, recent); return void sock.destroy(); }
     recent.push(now); tlsRecent.set(ip, recent);
     const r = await routeName(name, ip);
-    if (typeof r === "string") return refuseTls(sock);
+    if (typeof r === "string") return notCarried(sock, buf);
     const { t } = r;
-    if (!t.passthrough) return o.sni?.terminate === false ? refuseTls(sock) : terminateHere(sock, buf);
+    if (!t.passthrough) return notCarried(sock, buf);
     const s: TlsStream = { kind: "tls", sock, ip };
     const id = t.open(s);
     bump(tlsOpen, ip);
