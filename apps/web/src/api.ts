@@ -143,7 +143,9 @@ function hostAgentsOf(v: unknown): HostAgentsState {
 }
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
-  constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number) { super(`request failed (${status})`); }
+  constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
+    /** D119: with 409 `agent_agent_in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
+    readonly rooms?: readonly SharedRoomRef[]) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -160,9 +162,15 @@ const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_op
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number }> {
+/** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
+export interface SharedRoomRef { readonly id: string; readonly title: string }
+const sharedRoomsOf = (v: unknown): SharedRoomRef[] | undefined => Array.isArray(v)
+  ? v.slice(0, 200).flatMap((r) => (r && typeof r === "object" && isValidId((r as { id?: unknown }).id) && typeof (r as { title?: unknown }).title === "string" ? [{ id: (r as { id: string }).id, title: (r as { title: string }).title.slice(0, 80) }] : []))
+  : undefined;
+
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[] }> {
   try {
-    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown };
+    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
     const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES, ...INVITE_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
@@ -172,7 +180,8 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     // `code`; a route's own refusal, such as a browser or vault write without 2FA, carries `code` and a sentence in `error`.
     const gate = body?.code === undefined && fromError !== undefined ? { gate: true as const } : {};
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
-    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...gate };
+    const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
+    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...gate };
   } catch { return {}; }
 }
 
@@ -304,6 +313,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     web: (a as { web?: unknown }).web === true,
     browser: (a as { browser?: unknown }).browser === true,
     sudo: (a as { sudo?: unknown }).sudo === true ? true : undefined,
+    sharedRooms: (a as { sharedRooms?: unknown }).sharedRooms === false ? false : undefined, // D119
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
@@ -612,7 +622,7 @@ export class Api {
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
       if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied")) for (const cb of [...this.secondFactorListeners]) cb();
-      throw new ApiError(res.status, r.code, r.field, r.retryAfter);
+      throw new ApiError(res.status, r.code, r.field, r.retryAfter, r.rooms);
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
@@ -1050,6 +1060,14 @@ export class Api {
     if (change.browser !== undefined) { if (typeof change.browser !== "boolean") throw new Error("invalid browser"); body["browser"] = change.browser; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
+  }
+  /**
+   * D119, owner only: `on: false` turns "Don't add to shared rooms" on. While the agent is in shared rooms that throws ApiError
+   * 409 `agent_in_shared_rooms` with `rooms`; call again with `leave: true` once the owner confirmed, and it leaves them.
+   */
+  async setAgentSharedRooms(agentId: string, on: boolean, leave = false): Promise<AgentView> {
+    if (typeof on !== "boolean" || (leave && on)) throw new Error("invalid sharedRooms");
+    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { confirmLeave: true } : {}) }));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");

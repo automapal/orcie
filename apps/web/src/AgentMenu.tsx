@@ -8,12 +8,15 @@ import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } 
 import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
+import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
   readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   /** Its web browser is on (D100: lost on a provider other than Claude). */
-  readonly browser?: boolean | undefined }
+  readonly browser?: boolean | undefined;
+  /** D119: set to "Don't add to shared rooms". */
+  readonly noSharedRooms?: boolean | undefined }
 
 export interface AgentMenuActions {
   readonly onProfile?: (() => void) | undefined;
@@ -41,6 +44,8 @@ export interface AgentMenuActions {
     /** Agents it could be kept from: every other agent, HR included (commander: HR sits in rooms like any agent). */
     others: (agentId: string) => readonly DenyChoice[];
   } | undefined;
+  /** D119: `on` false switches "Don't add to shared rooms" on; `leave` once the owner confirmed the list (ApiError agent_in_shared_rooms). */
+  readonly onSharedRooms?: ((agentId: string, on: boolean, leave: boolean) => Promise<void>) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
 }
@@ -126,6 +131,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
   const external = agent.kind === "external";
+  const shared = useNoSharedRooms(agent.name, agent.noSharedRooms === true, (on, leave) => actions.onSharedRooms ? actions.onSharedRooms(agent.id, on, leave) : Promise.resolve(), setNote);
   const denyLoad = useCallback(() => actions.external!.loadDeny(agent.id), [actions.external, agent.id]);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -230,6 +236,10 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
                 : <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke" onClick={() => setRevoking(true)}>Revoke token</button>}
             </>
           ) : null}
+          {actions.onSharedRooms ? (
+            <button type="button" role="menuitemcheckbox" aria-checked={agent.noSharedRooms === true} data-testid="menu-no-shared-rooms"
+              onClick={() => { setOpen(false); setNote(undefined); void shared.toggle(); }}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
+          ) : null}
           {!external ? <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button> : null}
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
         </div>
@@ -253,6 +263,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
         <DenyDialog name={agent.name} agents={actions.external.others(agent.id)} load={denyLoad} save={(ids) => actions.external!.saveDeny(agent.id, ids)} onClose={() => setDenyOpen(false)} />
       ) : null}
       {shownToken ? <TokenPanel name={agent.name} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
+      {shared.dialog}
       {layoff ? <LayoffDialog agent={agent} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
     </div>
   );

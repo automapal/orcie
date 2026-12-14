@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "./api";
 import { roomErrorText, usePopover } from "./RoomControls";
+import { notShareableText } from "./NoSharedRooms";
 
 /** The contract's 409 codes (room-views.ts), in words; anything else falls back to the room wording. */
 const SHARE_REFUSAL: Readonly<Record<string, string>> = {
@@ -9,7 +10,8 @@ const SHARE_REFUSAL: Readonly<Record<string, string>> = {
   archived: "This room is archived, so it can't be shared.",
   peer_unreachable: "That Orcie can't be reached right now. Nothing was changed.",
 };
-const shareErrorText = (e: unknown) => (e instanceof ApiError && e.status === 409 && e.code && SHARE_REFUSAL[e.code]) || roomErrorText(e);
+// D119: the server names the agent, but its words are never shown; the generic line says what to do.
+const shareErrorText = (e: unknown, blocked?: string) => notShareableText(e, blocked, "share") ?? ((e instanceof ApiError && e.status === 409 && e.code && SHARE_REFUSAL[e.code]) || roomErrorText(e));
 
 /** An Orcie this room is shared with, and its agents in the room (C4, owner view only). */
 export interface SharedOrg { readonly peerId: string; readonly org: string }
@@ -31,7 +33,9 @@ export function sharingOf(c: unknown): { sharedWith: SharedOrg[]; remoteMembers:
  * Owner control in a room header (C4 release 1): share the room with a paired Orcie, and take that Orcie or one of its agents
  * out again. The other side adds its own agents; this side never picks them.
  */
-export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, onUnshare, onRemoveAgent }: {
+export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, onUnshare, onRemoveAgent, notShareable }: {
+  /** D119: the name of an agent in this room set to "Don't add to shared rooms", for the refusal's words. */
+  notShareable?: string | undefined;
   /** The active pairings, fetched each time the panel opens. */
   loadPaired: () => Promise<readonly PairedOrcie[]>; sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[];
   onShare: (peerId: string) => Promise<void>; onUnshare: (peerId: string) => Promise<void>;
@@ -52,7 +56,7 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
   const notYet = (paired ?? []).filter((p) => !shared.has(p.id));
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
-    try { await f(); } catch (e) { setError(shareErrorText(e)); } finally { setBusy(undefined); }
+    try { await f(); } catch (e) { setError(shareErrorText(e, notShareable)); } finally { setBusy(undefined); }
   }
   return (
     <div className="hdr-pop" ref={pop.box}>
