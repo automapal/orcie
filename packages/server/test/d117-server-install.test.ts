@@ -72,7 +72,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     const users = new Set<string>(); const w = world({ users });
     await serverSetup(w.io, { yes: true });
     const again = world({ users, files: Object.fromEntries(w.files) });
-    again.io.run = ((orig) => async (cmd: string, args: readonly string[]) => cmd === "id" && args[0] === "-nG" ? { code: 0, stdout: "orcie docker", stderr: "" } : orig(cmd, args))(again.io.run);
+    (again.io as { run: ServerIo["run"] }).run = ((orig) => async (cmd: string, args: readonly string[]) => cmd === "id" && args[0] === "-nG" ? { code: 0, stdout: "orcie docker", stderr: "" } : orig(cmd, args))(again.io.run);
     expect(await serverSetup(again.io, { yes: true })).toBe(0);
     expect(again.ran.filter((c) => /^(useradd|usermod)/.test(c))).toEqual([]);
     expect(again.out.filter((l) => /^kept /.test(l)).length).toBe(4);
@@ -118,10 +118,10 @@ describe("D117 sudo orcie uninstall --server", () => {
     expect(w.ran.some((c) => c.startsWith("userdel"))).toBe(false);
   });
   it("--purge needs the typed name; then it deletes the data and the user", async () => {
-    const wrong = installed(); wrong.io.ask = async () => "yes";
+    const wrong = installed(); (wrong.io as { ask: ServerIo["ask"] }).ask = async () => "yes";
     expect(await serverUninstall(wrong.io, { purge: true })).toBe(1);
     expect(wrong.files.has(SERVER_UNIT_FILE)).toBe(true);
-    const ok = installed(); ok.io.ask = async () => "orcie";
+    const ok = installed(); (ok.io as { ask: ServerIo["ask"] }).ask = async () => "orcie";
     expect(await serverUninstall(ok.io, { purge: true })).toBe(0);
     expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
     expect(ok.ran).toContain("userdel orcie");
