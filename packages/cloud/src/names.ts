@@ -14,6 +14,8 @@ import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
+export const SIGN_CERT = "orcie-c1-cert\n";
+export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
 export const HOLD_S = 30 * 24 * 3600;
 /** After a Disconnect the name is held like a rename's: 30 days against every other key; the same key can reconnect at once. */
 export const DISCONNECT_HOLD_S = HOLD_S;
@@ -42,7 +44,7 @@ export class Names {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
 
-  constructor(private readonly o: { dbPath: string; registry: Registry; /** The cloud's own origin, for the /approve link. */ origin?: string; /** The domain names live under (the cloud's configured name domain); default NAME_DOMAIN. */ nameDomain?: string; relayPublic?: KeyObject; nowMs?: () => number }) {
+  constructor(private readonly o: { dbPath: string; registry: Registry; /** The cloud's own origin, for the /approve link. */ origin?: string; /** The domain names live under (the cloud's configured name domain); default NAME_DOMAIN. */ nameDomain?: string; relayPublic?: KeyObject; nowMs?: () => number; /** D97(a): called after a name stops being an instance's (rename, release, Disconnect, revoke), so its certificate can be revoked. */ onNameGone?: (name: string) => void }) {
     this.nowMs = o.nowMs ?? Date.now;
     this.db = new DatabaseSync(o.dbPath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
@@ -233,6 +235,7 @@ export class Names {
       this.db.prepare("DELETE FROM name_holds WHERE name = ? AND instance_id = ?").run(r.name, r.instance_id);
       this.db.prepare("UPDATE name_claims SET state = 'approved', changed = ? WHERE request_id = ?").run(changed ? 1 : 0, requestId);
       this.db.exec("COMMIT");
+      if (prev && prev.name !== r.name) this.gone(prev.name);
       return { ok: true, name: r.name };
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
   }
@@ -254,6 +257,7 @@ export class Names {
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(instanceId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
+    this.gone(have.name);
     return have.name;
   }
 
@@ -277,6 +281,7 @@ export class Names {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const have = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(s.instanceId) as { name: string } | undefined;
+      this.deletedName = have?.name;
       const key = this.o.registry.instanceAny(s.instanceId)?.publicKey;
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(s.instanceId);
       this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(s.instanceId);
@@ -286,8 +291,37 @@ export class Names {
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     // After the commit: the registry has its own connection, and a retry after a failure here finds the instance and finishes.
     this.o.registry.remove(s.instanceId);
+    const gone = this.deletedName; this.deletedName = undefined;
+    if (gone) this.gone(gone);
     return reply(200, { deleted: true });
   }
+
+  /** D97(a) slice 3: a signed cert order. The instance's signature over `orcie-c1-cert\n` + the raw body, a fresh `iat`, an unused nonce.
+   *  Anything unsigned or unknown is the bare 404; the name is the instance's active approved one, or 409 `name_not_active`. */
+  certAuth(raw: Buffer, sigHeader: unknown): { ok: true; instanceId: string; name: string; body: Record<string, unknown> } | { ok: false; reply: Reply } {
+    const s = this.signed(raw, sigHeader, SIGN_CERT);
+    if (!s) return { ok: false, reply: NOT_FOUND };
+    const f = this.fresh(s.instanceId, s.body);
+    if (f !== "ok") return { ok: false, reply: reply(400, { error: f }) };
+    const active = this.activeName(s.instanceId);
+    if (typeof s.body["name"] !== "string" || active !== s.body["name"] || !this.approvedName(s.instanceId)) return { ok: false, reply: reply(409, { error: "name_not_active" }) };
+    return { ok: true, instanceId: s.instanceId, name: active, body: s.body };
+  }
+  /** A signed poll: `orcie-c1-cert-get\n{instance_id}\n{order_id}\n{iat}`. Reads only, so no nonce. */
+  certPollAuth(instanceId: unknown, orderId: string, iat: unknown, sigHeader: unknown): boolean {
+    if (typeof instanceId !== "string" || !INSTANCE_ID.test(instanceId) || typeof iat !== "string" || !/^\d{1,12}$/.test(iat) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return false;
+    if (Math.abs(this.nowS() - Number(iat)) > SKEW_S) return false;
+    const inst = this.o.registry.instanceAny(instanceId), pub = inst ? ed25519FromRaw(inst.publicKey) : undefined, sig = Buffer.from(sigHeader, "base64url");
+    return !!inst && !inst.revoked && !!pub && sig.length === 64 && verify(null, Buffer.from(`${SIGN_CERT_GET}${instanceId}\n${orderId}\n${iat}`), pub, sig);
+  }
+  private approvedName(instanceId: string): boolean {
+    return ((this.db.prepare("SELECT approved FROM names WHERE instance_id = ?").get(instanceId) as { approved: number } | undefined)?.approved ?? 0) > 0;
+  }
+
+  private deletedName: string | undefined;
+  private gone(name: string): void { try { this.o.onNameGone?.(name); } catch { /* a failed revoke is the cert's own retry, never the name's */ } }
+  /** The instance was revoked: its active name's certificate goes too. */
+  instanceRevoked(instanceId: string): void { const n = this.activeName(instanceId); if (n) this.gone(n); }
 
   activeName(instanceId: string): string | undefined {
     return (this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(instanceId) as { name: string } | undefined)?.name;

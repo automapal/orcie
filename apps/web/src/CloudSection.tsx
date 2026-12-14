@@ -5,7 +5,7 @@
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { NameAvailability } from "./api";
-import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus } from "./api";
+import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert } from "./api";
 import { maskAccount } from "./account";
 import { checkName, connectErrorText, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 import { suggestCloudName } from "./cloudName";
@@ -15,6 +15,24 @@ import { suggestCloudName } from "./cloudName";
 export const LINK_TEXT = "Sign in with Google to link this Orcie";
 
 export const RELAY_TRUST_LINE = "Your public address goes through the Automapal cloud, which could read or change this traffic. 127.0.0.1 does not.";
+/** D97(a) (cloud-connect.md §4): replaces the line above while this Orcie holds a valid certificate of its own. */
+export const ENCRYPTED_TRUST_LINE = "Your public address is encrypted from your browser to this Orcie; the Automapal cloud passes it on but can't read it.";
+
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+/** D97(a): whether the certificate makes the address encrypted to this Orcie now (active or renewing, and not past its end). */
+export function certCovers(c: CloudCert | undefined, now = Date.now()): boolean {
+  return !!c && (c.state === "active" || c.state === "renewing") && !!c.notAfter && Date.parse(c.notAfter) > now;
+}
+/** D97(a) slice 3: the certificate's state in plain words; undefined shows no line. Never server text. */
+export function certText(c: CloudCert | undefined, now = Date.now()): string | undefined {
+  if (!c) return undefined;
+  if (certCovers(c, now)) return `Encrypted to this Orcie until ${day(c.notAfter!)}.${c.state === "renewing" ? " Renewing its certificate now." : ""}`;
+  if (c.state === "ordering" || c.state === "renewing") return "Getting a certificate for this Orcie, so the address is encrypted to it…";
+  if (c.error === "rate_limited" && c.retryAt) return `Certificates are busy this week; this Orcie gets one by ${day(c.retryAt)}.`;
+  return `This Orcie couldn't get its certificate yet${c.error === "cloud_unreachable" ? " (the Automapal cloud didn't answer)" : ""}. It tries again by itself${c.retryAt ? ` from ${day(c.retryAt)}` : ""}.`;
+}
+/** The key's SHA-256 as `orcie status` prints it, shortened and grouped for reading aloud. */
+const fingerprintShort = (f: string) => f.slice(0, 16).match(/.{4}/g)!.join(" ");
 
 /** An address with a line-break chance before each dot, so a phone wraps it at ".user…" rather than mid-word. Text only. */
 export function breakAtDots(address: string): ReactNode[] {
@@ -217,7 +235,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
           <p data-testid="cloud-connected">Connected. {s.signInReady
             ? "You can sign in with Google from anywhere; it still asks for your two-step code."
             : "Signing in with Google through the cloud isn't ready yet on this Orcie."}</p>
-          <p className="admin-sub" data-testid="cloud-trust">{RELAY_TRUST_LINE}</p>
+          <p className="admin-sub" data-testid="cloud-trust">{certCovers(s.cert) ? ENCRYPTED_TRUST_LINE : RELAY_TRUST_LINE}</p>
           {/* D99 Settings display (lead): the address shows whenever the server sends one. During a rename the old name still
               works, so it stays, with the rename waiting under it. */}
           {s.name ? (
@@ -227,6 +245,11 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${NAME_DOMAIN}`)}</code>}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
+              {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
+              {s.nameState !== "pending" && certText(s.cert) ? (
+                <p className="admin-sub cloud-cert" data-testid="cloud-cert" data-state={s.cert!.state}>{certText(s.cert)}
+                  {certCovers(s.cert) && s.cert!.fingerprint ? <> Its key begins <code className="cloud-key" data-testid="cloud-cert-key">{fingerprintShort(s.cert!.fingerprint)}</code>, as <code>orcie status</code> shows.</> : null}</p>
+              ) : null}
               {s.nameState === "pending" ? (
                 <div data-testid="cloud-rename-waiting">
                   {/* Lead: a server that doesn't send the new name gets the plain line. */}

@@ -74,7 +74,9 @@ import { createNameStatement } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { InstanceLimits, openTunnel } from "@orcie/relay";
-import { instanceCertSource } from "../instance-tls-cert.js";
+import { instanceCertSource, defaultTlsDir } from "../instance-tls-cert.js";
+import { ensureInstanceTlsKey, TLS_KEY_FILE } from "../instance-tls-key.js";
+import { createCertOrderer } from "../instance-tls-order.js";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
@@ -160,6 +162,8 @@ export interface ServerOptions {
   readonly dataDir: string;
   /** D97(a): where the instance's TLS key and certificate are (default: beside the server key). Tests set it. */
   readonly instanceTlsDir?: string;
+  /** D97(a) slice 3: this instance orders its own certificate from the cloud and renews it. Off by default; ORCIE_INSTANCE_CERTS=1 turns it on. */
+  readonly instanceCerts?: boolean;
   /** Workspace every stored key carries (D20); one workspace in v1. */
   readonly workspaceId?: string;
   /** When set, each agent runs in its own container and turns go through it; otherwise agents are only what `providers` makes of them. */
@@ -2811,6 +2815,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!id && !cloudStore.pendingDelete()) return send(res, 409, { error: "this Orcie is not connected to the cloud", code: "not_registered" });
           if (id) {
             c1Reset();                                     // 1. the tunnel closes, and nothing reconnects it
+            c1CertForget();                                // the certificate and its key go with the name
             cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
             cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
             cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
@@ -4558,6 +4563,26 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // D97(a): the instance's own certificate (none until the cloud orders one: slice 3) and the limits that go with carrying its TLS.
   const c1Cert = instanceCertSource(opts.instanceTlsDir);
   const c1Limits = new InstanceLimits({ file: join(opts.dataDir, "unauth-budget.json") });
+  const certsOn = opts.instanceCerts ?? process.env["ORCIE_INSTANCE_CERTS"] === "1";
+  const certDir = opts.instanceTlsDir ?? defaultTlsDir();
+  const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain: NAME_DOMAIN, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
+  let c1CertTimer: NodeJS.Timeout | undefined;
+  let c1CertServing = false;
+  /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
+  const c1CertEnsure = (): void => {
+    if (!c1Orderer || c1Stopped) return;
+    try { ensureInstanceTlsKey({ dataDir: opts.dataDir, ...(opts.repoDir ? { repoDir: opts.repoDir } : {}), path: join(certDir, TLS_KEY_FILE) }); } catch { return; }
+    void c1Orderer.ensure().then((st) => {
+      if (st.state !== "active" || c1Stopped) return;
+      if (!c1CertServing) {
+        // The first certificate: the open tunnel said no passthrough in its HELLO, so it reconnects to say yes. A renewal needs no reconnect (new connections read the file).
+        c1CertServing = true; audit.record({ kind: "cloud.cert_active", detail: st.fingerprint?.slice(0, 16) ?? "" }, clock.now());
+        if (c1Tunnel) { c1Reset(); void c1Connect(); }
+      }
+    }).catch(() => undefined);
+  };
+  /** The old name's cert and key go (rename, Disconnect, lost name). */
+  const c1CertForget = (): void => { c1Orderer?.forget(); c1CertServing = false; };
   let c1Tunnel: { close(): void } | undefined;
   let c1Tunnel_state: "off" | "connecting" | "ready" | "refused" | "offline" = "off";
   let c1Why = "";
@@ -4572,6 +4597,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const c1Connect = async (): Promise<void> => {
     const name = cloudStore.nameState().active;
     if (c1Stopped || c1Tunnel || !relay || staticPublic || !cloud?.instanceId() || !name) return;
+    c1CertEnsure();                                  // a name just became active (or the tunnel is reconnecting): order or renew if due
     const port = await ensurePublic();
     c1Tunnel_state = "connecting";
     const t = openTunnel({
@@ -4649,11 +4675,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           publicHost = c1PublicHost(r.name);
           audit.record({ kind: "cloud.name_active", detail: changed ? `${st.active ?? ""} -> ${r.name}` : r.name }, clock.now());
           // QA: renaming ends every session on this instance, the owner's own included.
+          if (changed) c1CertForget();
           if (changed) { const keys = sessions.deleteAll(); cutStreams(keys); audit.record({ kind: "cloud.name_changed", detail: `${keys.length} sign-ins ended` }, clock.now()); }
           // D80 point 4: live peers hear the new address over the old tunnel, before it closes.
           if (changed) await peers?.announceAddress(`relay:${r.name}`).catch(() => undefined);
           c1Reset();
           void c1Connect();
+          c1CertEnsure();
           return;
         }
         if (r.kind === "refused") { cloudStore.setNameState({ ...(st.active ? { active: st.active } : {}), error: r.code }); audit.record({ kind: "cloud.name_refused", detail: `${st.pending.name}: ${r.code}` }, clock.now()); return; }
@@ -4682,6 +4710,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       tunnel: relay && st.active ? c1Tunnel_state : "off",
       ...(c1Why ? { tunnelError: c1Why } : {}),
       ...(c1Traffic ? { traffic: c1Traffic } : {}),
+      ...(c1Orderer && st.active ? { cert: c1Orderer.state() } : {}),
     };
   };
   if (cloudStore.nameState().pending) void c1Poll();
@@ -4702,6 +4731,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       cloudStore.setNameState({ error: mine.reason === "held" ? "name_held" : "name_taken" });
       publicHost = undefined;
       audit.record({ kind: "cloud.name_lost", detail: `${st.active}: ${mine.reason}` }, clock.now());
+      c1CertForget();
       c1Reset();
       return;
     }
@@ -4710,8 +4740,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!c.ok && c.code !== "cloud_unreachable") cloudStore.setNameState({ ...cloudStore.nameState(), error: c.code });
   })();
   void c1Connect();
+  if (c1Orderer) { c1CertEnsure(); c1CertTimer = setInterval(c1CertEnsure, 10 * 60_000); c1CertTimer.unref(); }
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
-  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
+  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); clearTimeout(c1CertTimer); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),

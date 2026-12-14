@@ -59,6 +59,8 @@ export interface CloudConfig {
   readonly nameDomain: string;
   /** D74: the folder the official website is served from (the repo's `site/`, copied to the VM). Absent: no site. */
   readonly siteDir?: string;
+  /** D97(a) slice 3: ordering certificates for instance names. Absent (the default): /api/v1/certs stays closed. */
+  readonly certs?: { readonly cloudflareTokenPath: string; readonly zoneId: string; readonly acmeDirectory: string; readonly accountKeyPath: string; readonly contact?: string };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -85,5 +87,18 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(nameDomain)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_NAME_DOMAIN");
   const siteDir = env["ORCIE_CLOUD_SITE_DIR"] ? resolve(env["ORCIE_CLOUD_SITE_DIR"]) : undefined;
   if (siteDir) { let ok = false; try { ok = statSync(siteDir).isDirectory(); } catch { /* missing */ } if (!ok) throw new ConfigError("config_invalid", "ORCIE_CLOUD_SITE_DIR"); }
-  return { ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  let certs: CloudConfig["certs"];
+  if (env["ORCIE_CLOUD_CERTS"] === "1") {
+    const tokenPath = resolve(need("ORCIE_CLOUD_CLOUDFLARE_TOKEN_FILE")); checkSecretFile(tokenPath);
+    const accountKeyPath = resolve(need("ORCIE_CLOUD_ACME_ACCOUNT_KEY")); checkSecretFile(accountKeyPath);
+    const zoneId = need("ORCIE_CLOUD_CLOUDFLARE_ZONE_ID");
+    if (!/^[A-Za-z0-9]{1,64}$/.test(zoneId)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_CLOUDFLARE_ZONE_ID");
+    const acmeDirectory = need("ORCIE_CLOUD_ACME_DIRECTORY");
+    let ad: URL; try { ad = new URL(acmeDirectory); } catch { throw new ConfigError("config_invalid", "ORCIE_CLOUD_ACME_DIRECTORY"); }
+    if (ad.protocol !== "https:") throw new ConfigError("config_invalid", "ORCIE_CLOUD_ACME_DIRECTORY");
+    const contact = env["ORCIE_CLOUD_ACME_CONTACT"];
+    if (contact !== undefined && !/^mailto:[^\s@]+@[^\s@]+$/.test(contact)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_ACME_CONTACT");
+    certs = { cloudflareTokenPath: tokenPath, zoneId, acmeDirectory, accountKeyPath, ...(contact ? { contact } : {}) };
+  }
+  return { ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

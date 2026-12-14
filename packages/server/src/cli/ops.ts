@@ -70,6 +70,8 @@ export interface Deps {
   readonly signInClaude: (paste?: boolean) => Promise<void>;
   /** C1: this Orcie's active name at the Automapal cloud, if it holds one. Only reads: never creates a database (D97 status line). */
   readonly cloudName?: () => string | undefined;
+  /** D97(a): the installed certificate for this Orcie's address, if any (read from the file beside the server key). */
+  readonly cloudCert?: () => { fingerprint: string; notAfter: string } | undefined;
   /** Which Orcie this is: "<version>+<commit>" for a release (RELEASE), "dev+<commit>" for a clone. Images are labelled with it. */
   readonly buildId?: string;
   /** P1: asks for an OpenAI API key (hidden), checks it with OpenAI and stores it. API keys only (request #7). */
@@ -319,7 +321,16 @@ export async function printStatus(d: Deps): Promise<number> {
   // D97 (b): only a cloud name means the public address runs through our relay. The cloudflared stopgap (`publicHost`) doesn't.
   let cloud: string | undefined;
   try { cloud = d.cloudName?.(); } catch { cloud = undefined; } // status must print even when the cloud read fails (QA on 9ff24770)
-  if (cloud) { d.log(`Cloud:     ${cloud}`); d.log(`           ${RELAY_TRUST_LINE}`); }
+  if (cloud) {
+    d.log(`Cloud:     ${cloud}`);
+    let cert: { fingerprint: string; notAfter: string } | undefined; try { cert = d.cloudCert?.(); } catch { cert = undefined; }
+    // D97(a): while a certificate for this address is valid, the cloud only carries encrypted traffic it cannot read; otherwise the plain warning stays.
+    if (cert && Date.parse(cert.notAfter) > Date.now()) {
+      d.log("           Your public address is encrypted from your browser to this Orcie; the Automapal cloud passes it on but can't read it.");
+      d.log(`           Certificate until ${cert.notAfter.slice(0, 10)}`);
+      d.log(`Certificate: SPKI sha256 ${cert.fingerprint}`);
+    } else d.log(`           ${RELAY_TRUST_LINE}`);
+  }
   const vm = readVmHardening(d.dataDir);
   if (vm?.own && vm.gateway !== "on") d.log("Warning:   agents can reach this computer's localhost (Orcie's VM firewall rule isn't set). Run `orcie doctor`.");
   if (vm?.own && vm.profile !== "loaded") d.log("Warning:   the agents' browser is off (its security profile isn't loaded in Orcie's VM). Run `orcie doctor`.");

@@ -1,4 +1,6 @@
 // The cloud's HTTP surface. Slice 1: the key list, the wrapping public key, the run upload and a data-free health check.
+import { checkCsr } from "./csr.js";
+import type { CertOrders } from "./cert-orders.js";
 import { NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 import { sign } from "node:crypto";
 import { isIP } from "node:net";
@@ -15,6 +17,8 @@ export interface CloudServerOptions {
   readonly store: KeyStore;
   readonly registry?: Registry;
   readonly names?: Names;
+  /** D97(a) slice 3: the certificate orders. Unset (the default) leaves /api/v1/certs closed (404). */
+  readonly certs?: CertOrders;
   /** D98: the invite mailbox and its limits. */
   readonly invites?: Invites;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
@@ -190,6 +194,31 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         return json(res, r.status, r.body);
       }
       const nm = o.names;
+      const certs = o.certs;
+      if (nm && certs && path === "/api/v1/certs") {
+        if (m !== "POST") return json(res, 405, { error: "method" });
+        const raw = await readBody(req, 12288);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const a = nm.certAuth(raw, req.headers["orcie-instance-signature"]);
+        if (!a.ok) return json(res, a.reply.status, a.reply.body);
+        const csr = a.body["csr"];
+        if (typeof csr !== "string" || !checkCsr(csr, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`).ok) return json(res, 400, { error: "csr_invalid" });
+        const r = certs.start(a.instanceId, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`, csr); // the order, its limits and its revoke are all keyed by the full address
+        if (r.ok) return json(res, 202, { order_id: r.orderId });
+        if (r.why === "order_in_progress") return json(res, 409, { error: "order_in_progress" });
+        return json(res, 429, { error: "rate_limited", retry_after: r.retryAfter ?? 60 }, { "retry-after": String(r.retryAfter ?? 60) });
+      }
+      const cget = /^\/api\/v1\/certs\/([0-9a-f-]{36})$/.exec(path);
+      if (nm && certs && cget) {
+        if (m !== "GET") return json(res, 405, { error: "method" });
+        const id = req.headers["orcie-instance-id"];
+        if (!nm.certPollAuth(id, cget[1]!, req.headers["orcie-instance-iat"], req.headers["orcie-instance-signature"])) return json(res, 404, { error: "not_found" });
+        const st = certs.get(id as string, cget[1]!);
+        if (!st) return json(res, 404, { error: "not_found" });
+        if (st.status === "pending") return json(res, 202, { status: "pending" });
+        if (st.status === "done") return json(res, 200, { chain_pem: st.chain });
+        return json(res, st.error === "acme_timeout" ? 504 : 502, { error: st.error, ...(st.acmeType ? { acme_type: st.acmeType } : {}) });
+      }
       if (nm && path === "/api/v1/names") {
         if (m !== "POST") return json(res, 405, { error: "method" });
         const raw = await readBody(req, 4096);

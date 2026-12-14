@@ -75,6 +75,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   hostHome: "D114: tests only; production uses this process's home folder",
   hostTunnel: "D114: tests only; the server builds the tunnel itself from hostAgents",
   instanceTlsDir: "D97(a): tests only; production keeps the instance TLS key and certificate beside the server key",
+  instanceCerts: "D97(a) slice 3: off by default; ORCIE_INSTANCE_CERTS=1 turns on the instance ordering its own certificate",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",

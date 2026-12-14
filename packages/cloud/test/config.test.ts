@@ -53,6 +53,17 @@ describe("the real entry point", () => {
     expect(loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: site }).siteDir).toBe(site);
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: join(d, "nope") }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_SITE_DIR: good["ORCIE_CLOUD_WRAPPING_KEY"]! }))).toBe("config_invalid");
+    // D97(a) slice 3: certificate orders are off unless ORCIE_CLOUD_CERTS=1, and then every part must be there and safe.
+    expect(loadConfig(good).certs).toBeUndefined();
+    expect(loadConfig({ ...good, ORCIE_CLOUD_CERTS: "0" }).certs).toBeUndefined();
+    const sec = tmp(); chmodSync(sec, 0o700);
+    const on = { ...good, ORCIE_CLOUD_CERTS: "1", ORCIE_CLOUD_CLOUDFLARE_TOKEN_FILE: writeSecret(sec, "cf", "t"), ORCIE_CLOUD_ACME_ACCOUNT_KEY: writeSecret(sec, "acct", "k"), ORCIE_CLOUD_CLOUDFLARE_ZONE_ID: "zone123", ORCIE_CLOUD_ACME_DIRECTORY: "https://acme.example/dir" };
+    expect(loadConfig(on).certs).toMatchObject({ zoneId: "zone123", acmeDirectory: "https://acme.example/dir" });
+    for (const k of ["ORCIE_CLOUD_CLOUDFLARE_TOKEN_FILE", "ORCIE_CLOUD_ACME_ACCOUNT_KEY", "ORCIE_CLOUD_CLOUDFLARE_ZONE_ID", "ORCIE_CLOUD_ACME_DIRECTORY"]) { const rest: Record<string, string | undefined> = { ...on }; delete rest[k]; expect(code(() => loadConfig(rest)), k).toBe("config_missing"); }
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CLOUDFLARE_TOKEN_FILE: writeSecret(sec, "loose", "t", 0o644) }))).toBe("secret_mode");
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_ACME_DIRECTORY: "http://acme.example/dir" }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CLOUDFLARE_ZONE_ID: "../x" }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_ACME_CONTACT: "ops@example.com" }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: "short" }))).toBe("root_public_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: undefined }))).toBe("config_missing");
     writeFileSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, "x"); chmodSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, 0o644);

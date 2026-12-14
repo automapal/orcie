@@ -264,8 +264,12 @@ export class Registry {
     return this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
   }
 
+  /** D97(a): told after an instance is revoked (the names table's certificate hook is set here by the cloud's wiring). */
+  onRevoke?: (instanceId: string) => void;
   revoke(instanceId: string): boolean {
-    return this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
+    const did = this.db.prepare("UPDATE instances SET revoked = 1 WHERE instance_id = ?").run(instanceId).changes > 0;
+    if (did) try { this.onRevoke?.(instanceId); } catch { /* the cert's own retry */ }
+    return did;
   }
 
   private row(requestId: string): { request_id: string; public_key: string; challenge: string; created: number; state: string; owner: string | null; instance_id: string | null; name: string | null; nonce: string | null; id_token: string | null; handed: number; approved_at: number | null; shown_name: string | null; last_poll: number | null } | undefined {
