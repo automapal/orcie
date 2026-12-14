@@ -14,13 +14,13 @@ import { ownerSession } from "./browser-auth.js";
 let srv: RunningServer | undefined; let dir: string | undefined; let home: string | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, home]) if (d) rmSync(d, { recursive: true, force: true }); });
 
-async function boot() {
+async function boot(serverMode = false) {
   dir = mkdtempSync(join(tmpdir(), "d114h-")); home = mkdtempSync(join(tmpdir(), "d114home-"));
   mkdirSync(join(home, "projects", "site"), { recursive: true });
   const providers = createProviderRegistry();
   providers.register(new FakeProvider("claude"));
   openFileCredentials(dir, "default").put("provider", "claude", "test-login-not-a-secret");
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hostHome: home });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hostHome: home, ...(serverMode ? { serverMode: true } : {}) });
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const code = async (r: Response) => [r.status, ((await r.json().catch(() => ({}))) as { code?: string }).code];
@@ -48,6 +48,13 @@ describe("D114 Hire: Run on this Mac", () => {
     const list = await (await call("GET", "/api/agents")).json() as { agents: Array<{ id: string; host?: { off?: true } }> };
     expect(list.agents.find((x) => x.id === a.id)?.host?.off).toBe(true);
     void home;
+  });
+  it("D117: on a server install host agents are unavailable: the switch can't go on, a hire is refused, and the state says so", async () => {
+    const { call, code } = await boot(true);
+    expect(await code(await call("PUT", "/api/safety/host-agents", { on: true }))).toEqual([409, "host_agents_unavailable"]);
+    expect(await code(await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/projects/site" } }))).toEqual([409, "host_agents_unavailable"]);
+    expect(await (await call("GET", "/api/safety/host-agents")).json()).toEqual({ on: false, unavailable: true });
+    expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200); // turning it off is still harmless
   });
   it("a host agent is never granted to a member (D116): the grant is refused with bad_grants", async () => {
     const { call, code } = await boot();
