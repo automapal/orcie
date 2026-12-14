@@ -9,7 +9,7 @@ import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 
-export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | undefined; readonly providerId?: string | undefined;
+export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
   readonly providerSwitch?: { readonly providerId: string; readonly stage: "waiting" | "restarting" } | undefined;
   /** Its web browser is on (D100: lost on a provider other than Claude). */
