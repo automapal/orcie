@@ -60,7 +60,7 @@ describe("D114 host file tools: inside the agent's folder only", () => {
     const { folder, outside, o } = setup();
     const turns = createHostTurns(); const audited: string[] = [];
     const d: HostHookDeps = { keys: { who: (k) => (k === "k" ? "ag" : undefined) }, turns, files: () => o, enabled: () => true, isHost: () => true, audit: (_a, x) => audited.push(x) };
-    const end = turns.begin("ag", () => ({ allow: true }));
+    const end = turns.begin("ag", () => ({ allow: true }))!;
     expect(hostHookDecide(d, "k", { tool: "Write", input: { file_path: join(folder, "b.ts"), content: "x" } })).toMatchObject({ allow: true });
     expect(hostHookDecide(d, "k", { tool: "Edit", input: { file_path: join(folder, "src", "a.ts") } })).toMatchObject({ allow: true });
     expect(hostHookDecide(d, "k", { tool: "Write", input: { file_path: join(outside, "keys"), content: "x" } })).toMatchObject({ allow: false });
@@ -76,7 +76,7 @@ describe("D114 host file tools: inside the agent's folder only", () => {
   });
 
   const deps = (o: { folder: string; dataDir: string }, x: Partial<HostHookDeps> = {}) => {
-    const turns = createHostTurns(); const end = turns.begin("ag", () => ({ allow: true }));
+    const turns = createHostTurns(); const end = turns.begin("ag", () => ({ allow: true }))!;
     const d: HostHookDeps = { keys: { who: (k) => (k === "k" ? "ag" : undefined) }, turns, files: () => o, enabled: () => true, isHost: () => true, audit: () => undefined, ...x };
     return { d, turns, end, ask: (tool: string, input: unknown) => hostHookDecide(d, "k", { tool, input }) };
   };
