@@ -111,6 +111,23 @@ export interface CloudStatus {
   disconnectPending?: boolean; disconnectReason?: CloudDisconnectReason;
   /** D110: why the last Connect didn't finish, as a code; the page shows connectErrorText for it, never server text. */
   connectError?: string;
+  /** D97(a) slice 3: this Orcie's own certificate for its address, when it has an active name and one is wanted. */
+  cert?: CloudCert;
+}
+/** D97(a): the certificate's state. `fingerprint` is the SHA-256 of its key (hex, as `orcie status` prints it); `error` only a known code. */
+export interface CloudCert { state: "ordering" | "active" | "renewing" | "waiting" | "error"; fingerprint?: string; notAfter?: string; retryAt?: string; error?: CloudCertError }
+export type CloudCertError = "rate_limited" | "cloud_unreachable" | "order_in_progress" | "acme_timeout" | "acme_failed";
+const CERT_ERRORS: readonly CloudCertError[] = ["rate_limited", "cloud_unreachable", "order_in_progress", "acme_timeout", "acme_failed"];
+const isoDate = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : undefined);
+/** The cert state as the page may trust it: "none" or anything unknown is no line at all; server text is never shown. */
+export function cloudCertOf(v: unknown): CloudCert | undefined {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const state = (["ordering", "active", "renewing", "waiting", "error"] as const).find((x) => x === o["state"]);
+  if (!state) return undefined;
+  const fingerprint = typeof o["fingerprint"] === "string" && /^[0-9a-f]{64}$/.test(o["fingerprint"]) ? o["fingerprint"] : undefined;
+  const notAfter = isoDate(o["notAfter"]), retryAt = isoDate(o["retryAt"]);
+  const error = CERT_ERRORS.find((x) => x === o["error"]);
+  return { state, ...(fingerprint ? { fingerprint } : {}), ...(notAfter ? { notAfter } : {}), ...(retryAt ? { retryAt } : {}), ...(error ? { error } : {}) };
 }
 export type CloudDisconnectReason = "cloud_unreachable" | "request_expired" | "cloud_not_updated" | "cloud_refused";
 const DISCONNECT_REASONS: readonly CloudDisconnectReason[] = ["cloud_unreachable", "request_expired", "cloud_not_updated", "cloud_refused"];
@@ -1210,9 +1227,10 @@ export class Api {
     const nameApproveUrl = cloudUrl(r.nameApproveUrl);
     const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
+    const cert = cloudCertOf(r.cert);
     return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
-      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}),
+      ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}), ...(cert ? { cert } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
   }
   /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
