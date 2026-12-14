@@ -386,7 +386,8 @@ certificate and key; the relay never holds a key that is valid for an instance's
   - the CSR's only SAN is exactly that name, with a P-256 or RSA-2048+ key;
   - its signature verifies.
 - **ACME:** the cloud runs DNS-01 at Let's Encrypt. It puts the TXT record `_acme-challenge.{name}.user.orcie.automapal.com`
-  through Cloudflare's API, then removes it.
+  through Cloudflare's API, then removes it. It removes only the record it made, by the record id Cloudflare returned for
+  that order, never by name, so two orders on the same name can't remove each other's.
 - **Answers:**
   - `202 {order_id}` when the order is accepted;
   - `GET .../certs/{order_id}` (signed, as `/complete` is) gives `202` while pending, then `200 {chain_pem}`;
@@ -394,15 +395,24 @@ certificate and key; the relay never holds a key that is valid for an instance's
   - `400 csr_invalid` when the CSR fails the checks;
   - `429 rate_limited` when the limits below are hit;
   - `502 acme_failed`, with the ACME error type and no detail.
+- **Order timeout:** an order still pending after 15 minutes is ended by the cloud (`error`, `acme_timeout`), and its
+  TXT record is removed. The instance treats a poll with no answer for 20 minutes the same way. Either way the slot is
+  free again, and the retry backoff applies.
 - **Limits:**
-  - per instance, 3 orders a day; renewals count, but the first order after a rename is always allowed;
-  - globally, 30 new names a week, staying under Let's Encrypt's 50 a week for the registered domain; renewals don't
-    count;
+  - per instance, 3 orders a day; renewals count, but the first order after a rename is always allowed by this
+    limit;
+  - globally, 30 new names a week, staying under Let's Encrypt's 50 a week for the registered domain. Renewals don't
+    count; a first order after a rename is a new name and does count. When this limit is hit, the answer is `429
+    rate_limited` with `retry_after`. Settings shows "Certificates are busy this week; this Orcie gets one by <date>."
+    The instance retries then;
   - one order at a time per instance.
 - **The cloud stores** only the chain it returned and the order state. It never sees or stores a private key.
 - **Renewal:** the instance orders again once a third of the certificate's lifetime is left, retrying hourly with a
   backoff. It reloads the new certificate without dropping open streams.
-- **Rename or release:** the old certificate and key are deleted, and a rename orders a new one. An instance with no
+- **Rename, release or disconnect:** the cloud revokes the old name's certificate at Let's Encrypt with its ACME
+  account key (reason `cessationOfOperation`), before the name can be claimed by anyone else. It does this at
+  rename, at release, at the signed delete, and when an instance is revoked. The instance deletes the old certificate
+  and key, and a rename orders a new one. An instance with no
   valid certificate sends no `passthrough`. In private mode its address is down, and Settings says "Getting a
   certificate…" or the error.
 - **The DNS token:** the cloud's Cloudflare token is the existing renewal token (DNS edit on `automapal.com` only). It
@@ -415,8 +425,8 @@ certificate and key; the relay never holds a key that is valid for an instance's
   release.
 - **Where the line also changes:** the docs that carry the (b) line (`cloud-connect.md` user part, `00-overview.md` self-host).
 - **Certificate state in Settings:** `GET /api/cloud` gains `cert: {state: "none"|"pending"|"active"|"error",
-  notAfter?, error?}`, and the Public address section shows that state.
-- **`orcie status` line:** `cert: active until <date>`.
+  notAfter?, fingerprint?, error?}`, where `fingerprint` is the SHA-256 of the key's SubjectPublicKeyInfo, and the Public address section shows that state.
+- **`orcie status` line:** `cert: active until <date>, key sha256:<fingerprint>`.
 - **Honest limit, in the docs only:** the cloud controls the DNS, so it could get a certificate for any name. Every
   issued certificate is public in Certificate Transparency logs, so that can be detected. The docs say this; the UI line
   doesn't.
@@ -457,7 +467,10 @@ certificate and key; the relay never holds a key that is valid for an instance's
   - order signature and nonce;
   - CSR with an extra SAN, another name, or a weak key is refused;
   - a non-active name gets `409`;
-  - the per-instance and global limits;
+  - the per-instance and global limits, including that a first order after a rename counts globally;
+  - a pending order expires into `error` and frees the slot;
+  - rename, release, delete and revoke each revoke the old certificate (Pebble shows it revoked);
+  - cleanup removes only its own record id while another order on the same name is pending;
   - ACME against Pebble (the ACME test server) with a fake DNS provider. No real Let's Encrypt or Cloudflare in tests.
 - **E2e:** the full path through a local relay with Pebble, at 1280 and 390, including sign-in, the live view's
   WebSocket and upload.
