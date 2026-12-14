@@ -56,6 +56,7 @@ import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
 import { HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
+import { hostHookDecide } from "../host-hook.js";
 import { createHostWiring } from "../host-wiring.js";
 import { MODEL_BODY_MAX } from "../model-proxy.js";
 import { Readable } from "node:stream";
@@ -367,6 +368,8 @@ const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
 /** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
 export const HOST_TUNNEL_PREFIX = "/host-model";
+/** D114 slice 2: the PreToolUse hook's decision endpoint, on the same loopback listener as the tunnel. */
+export const HOST_HOOK_PATH = "/host-hook/decide";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
 async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: HostTunnelDeps, path: string): Promise<void> {
   const ac = new AbortController();
@@ -472,11 +475,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // QA on 122b1a99: never from the stored row; 0.1.29/0.1.30 could store web on for a host agent. Slice 2 opens it on purpose.
     credential: () => credentials.get("provider", "claude") ?? undefined,
     baseUrl: () => hostTunnelBase,
+    hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
   if (hostWiring) providers.register(hostWiring.provider);
   const hostSessions = opts.hostSessions ?? hostWiring?.sessions;
   const hostTunnel = opts.hostTunnel ?? hostWiring?.tunnel;
+  const hostHook = hostWiring?.hook;
   if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
   if (opts.testLogin && opts.fakeBlockFirstTurn) defaultFake?.blockNext();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
@@ -1870,6 +1875,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
         if (pub || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         return hostTunnelRequest(req, res, hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
+      }
+      // Slice 2: the hook's decision, under the same rules (loopback only, no Origin), with the session's own tunnel key.
+      if (path === HOST_HOOK_PATH) {
+        if (pub || !hostHook || req.headers.origin !== undefined || req.method !== "POST") { req.resume(); return notFound(res); }
+        const auth = req.headers.authorization ?? "";
+        const body = await readJson(req);
+        if (!body.ok) return send(res, body.status, { allow: false, reason: "the call could not be read" });
+        const r = hostHookDecide(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 

@@ -87,7 +87,7 @@ export function readTranscript(configDir: string): HostTranscript {
  * The command line and session env for one start. The model goes through Orcie's tunnel with a key bound to this session
  * (`baseUrl`, `sessionKey`); no key of the owner's is set, and the config folder is the agent's own.
  */
-export function hostLaunch(o: { claude: string; dir: string; settingsPath: string; baseUrl: string; sessionKey: string; model?: string }): {
+export function hostLaunch(o: { claude: string; dir: string; settingsPath: string; baseUrl: string; sessionKey: string; model?: string; /** D114 slice 2: the hook decision endpoint, for the PreToolUse hook. */ hookUrl?: string }): {
   command: readonly string[]; env: Readonly<Record<string, string>>;
 } {
   return {
@@ -102,6 +102,7 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
       ANTHROPIC_API_KEY: o.sessionKey,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       DISABLE_AUTOUPDATER: "1",
+      ...(o.hookUrl ? { ORCIE_HOST_HOOK: o.hookUrl } : {}),
     },
   };
 }

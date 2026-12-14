@@ -5,6 +5,7 @@
 import type { AiProvider, LoginState, SessionRef, TurnEvent } from "../ports.js";
 import { RESTRICTED_UNSUPPORTED } from "../domain/turns.js";
 import { runHostTurn, sessionName, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
+import type { HostTurns } from "./host-hook.js";
 
 export const HOST_PROVIDER = "host";
 export const HOST_OFF = "host agents are turned off in Settings → Safety";
@@ -12,6 +13,8 @@ export const HOST_OFF = "host agents are turned off in Settings → Safety";
 export interface HostProviderDeps {
   sessions: HostSessions;
   turn: HostTurnDeps;
+  /** Slice 2: the running turn's decision, for the hook endpoint. Unset (tests), no tool is ever allowed. */
+  turns?: HostTurns;
   /** The Settings switch (D114, off by default): read at every turn. */
   enabled(): boolean;
   /** Writes the per-turn settings file (read-only, in Orcie's data folder) before the batch is typed in. */
@@ -39,6 +42,7 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
           d.freshSettings(input.agentId);
           const onAbort = () => { void d.turn.bridge.interrupt(input.agentId); };
           input.signal?.addEventListener("abort", onAbort, { once: true });
+          const end = d.turns?.begin(input.agentId, input.decide);
           try {
             const r = await runHostTurn(d.turn, input.agentId, input.prompt, d.turnMs ?? 30 * 60_000);
             if (!r.ok) {
@@ -47,7 +51,7 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
               throw new Error(`the host session did not answer (${r.reason})`);
             }
             yield { type: "text", text: r.text };
-          } finally { input.signal?.removeEventListener("abort", onAbort); }
+          } finally { end?.(); input.signal?.removeEventListener("abort", onAbort); }
         } finally { done(ref); }
       }
       return Object.assign(run(), { session });
