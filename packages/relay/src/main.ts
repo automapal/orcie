@@ -9,6 +9,8 @@
 //   ORCIE_RELAY_KEY           the relay's own Ed25519 private key (PEM); its public half is pinned in the cloud's config
 //   ORCIE_RELAY_CERT, ORCIE_RELAY_CERT_KEY   the *.orcie.automapal.com certificate chain and key (reloaded on change)
 //   ORCIE_RELAY_STATE_DIR     where the traffic count is kept (mode 700)
+//   ORCIE_RELAY_TERMINATE     D97(a): "0" refuses tunnels without `passthrough` and names whose tunnel has none (default: mixed mode, where
+//                             they are still ended here with the certificate above). The relay always routes by the ClientHello's SNI.
 //   ORCIE_RELAY_PORT          default 443;  ORCIE_RELAY_HOST  default 0.0.0.0
 //   ORCIE_RELAY_CAP_MB        default 900; a name's share is a third of it unless ORCIE_RELAY_NAME_SHARE_MB is set
 //
@@ -64,7 +66,7 @@ const cap = new TrafficCap({ file: join(stateDir, "traffic.json"), cfg, warn: (s
   relay?.notice(scope, pct);
 } });
 cap.sampleIface();
-relay = createRelay({ tunnelHost: need("ORCIE_RELAY_TUNNEL_HOST"), lookups: createLookups({ cloud, key: key! }), cap, tls: { certFile, keyFile: certKey }, ...(api ? { api } : {}) });
+relay = createRelay({ tunnelHost: need("ORCIE_RELAY_TUNNEL_HOST"), lookups: createLookups({ cloud, key: key! }), cap, tls: { certFile, keyFile: certKey }, sni: { terminate: process.env["ORCIE_RELAY_TERMINATE"] !== "0" }, ...(api ? { api } : {}) });
 // The interface is sampled and the count written every 30 s, and on the way out, so a restart or reboot loses at most that.
 const tick = setInterval(() => { try { cap.sampleIface(); cap.save(); } catch (e) { console.error(`orcie-relay: traffic count not saved: ${(e as Error).message}`); } }, 30_000);
 const stop = () => { clearInterval(tick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
