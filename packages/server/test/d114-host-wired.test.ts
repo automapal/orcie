@@ -3,7 +3,7 @@
 // session key, never the owner's sign-in), the reply reaching the DM, Restart, lay-off and the switch ending the session.
 import { DatabaseSync } from "node:sqlite";
 import { execFile } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,6 +14,7 @@ import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { HostRunner } from "../src/domain/host-agents.js";
+import { HOST_TOOLS } from "../src/adapters/host-hook.js";
 import { ownerSession } from "./browser-auth.js";
 
 let srv: RunningServer | undefined; const dirs: string[] = [];
@@ -212,5 +213,62 @@ describe("D114 host agents wired through the server", () => {
     const audit = ((await (await call("GET", "/api/audit?kind=host.tool")).json()) as { entries: Array<{ detail: string }> }).entries.map((e) => e.detail);
     expect(audit.some((d) => d.startsWith("refused Bash:"))).toBe(true);
     expect(audit.join(" ")).not.toContain('"x"');
+  }, 30_000);
+
+  it("slice 2b: Orcie's tools over MCP: listed to the session's key, run through the turn's handler inside a turn only", async () => {
+    type Cfg = { mcpServers: { orcie: { type: string; url: string; headers: { Authorization: string } } } };
+    const cfgOf = (sess: { command: string[] }) => JSON.parse(readFileSync(sess.command[sess.command.indexOf("--mcp-config") + 1]!, "utf8")) as Cfg;
+    const rpc = async (sess: { command: string[] }, method: string, params?: unknown, auth?: string) => {
+      const o = cfgOf(sess).mcpServers.orcie;
+      const r = await fetch(o.url, { method: "POST", headers: { authorization: auth ?? o.headers.Authorization, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) }) });
+      return { status: r.status, body: (r.status === 202 ? undefined : await r.json()) as { result?: { tools?: Array<{ name: string }>; content?: Array<{ text: string }>; isError?: boolean }; error?: { message: string } } | undefined };
+    };
+    const seen: Record<string, unknown> = {};
+    const tmux = fakeClaudeTmux({ answer: async (sess) => {
+      seen["init"] = await rpc(sess, "initialize", { protocolVersion: "2025-06-18" });
+      seen["list"] = await rpc(sess, "tools/list");
+      seen["remember"] = await rpc(sess, "tools/call", { name: "remember", arguments: { text: "the Mac note" } });
+      seen["vault"] = await rpc(sess, "tools/call", { name: "vault_get", arguments: { service: "x" } });
+      seen["hire"] = await rpc(sess, "tools/call", { name: "hire_agent", arguments: { name: "x" } });
+      return "used tools";
+    } });
+    const { call, url, dir } = await boot(tmux);
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; dmId: string };
+    expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "go", clientMessageId: "m1" })).status).toBe(201);
+    const msgs = async () => ((await (await call("GET", `/api/conversations/${a.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    await until(async () => (await msgs()).some((m) => m.senderRole === "agent"));
+    const sess = tmux.sessions.get(`orcie-${a.id}`)!;
+    // The launch: strict MCP config naming only Orcie's endpoint, with this session's key, in a read-only file
+    expect(sess.command).toContain("--strict-mcp-config");
+    const path = sess.command[sess.command.indexOf("--mcp-config") + 1]!;
+    expect(statSync(path).mode & 0o777).toBe(0o400);
+    const cfg = cfgOf(sess);
+    expect(Object.keys(cfg.mcpServers)).toEqual(["orcie"]);
+    expect(cfg.mcpServers.orcie).toMatchObject({ type: "http", url: `${url}/host-mcp`, headers: { Authorization: `Bearer ${sess.env["ANTHROPIC_API_KEY"]}` } });
+    expect(seen["init"]).toMatchObject({ status: 200, body: { result: { protocolVersion: "2025-06-18", capabilities: { tools: {} } } } });
+    const names = (seen["list"] as { body: { result: { tools: Array<{ name: string }> } } }).body.result.tools.map((t) => t.name);
+    expect(names).toEqual(HOST_TOOLS.filter((t) => t.startsWith("mcp__orcie__")).map((t) => t.slice("mcp__orcie__".length)));
+    expect(seen["remember"]).toMatchObject({ status: 200, body: { result: { isError: false } } });
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    try { expect(String((db.prepare("SELECT notes FROM agent_notes WHERE agent_id = ?").get(a.id) as { notes: string }).notes)).toContain("the Mac note"); } finally { db.close(); }
+    expect(seen["vault"]).toMatchObject({ body: { error: { message: "unknown tool" } } });
+    expect(seen["hire"]).toMatchObject({ body: { error: { message: "unknown tool" } } });
+    // Outside a turn (the owner typing into the pane): listed, but a call is refused and nothing is saved
+    const after = await rpc(sess, "tools/call", { name: "remember", arguments: { text: "typed by hand" } });
+    expect(after.body).toMatchObject({ result: { isError: true, content: [{ text: "tools run only inside an Orcie turn" }] } });
+    const db2 = new DatabaseSync(join(dir, "orcie.db"));
+    try { expect(String((db2.prepare("SELECT notes FROM agent_notes WHERE agent_id = ?").get(a.id) as { notes: string }).notes)).not.toContain("typed by hand"); } finally { db2.close(); }
+    // Another key, a browser (Origin), a GET, a batch: refused
+    expect((await rpc(sess, "tools/list", undefined, "Bearer orcie-host-" + "1".repeat(64))).status).toBe(401);
+    const k = sess.env["ANTHROPIC_API_KEY"]!;
+    const post = (headers: Record<string, string>, body: string) => fetch(`${url}/host-mcp`, { method: "POST", headers: { authorization: `Bearer ${k}`, "content-type": "application/json", ...headers }, body });
+    expect((await post({ origin: "http://evil.example" }, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).status).toBe(404);
+    expect((await fetch(`${url}/host-mcp`, { headers: { authorization: `Bearer ${k}` } })).status).toBe(405);
+    expect((await post({}, JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/list" }]))).status).toBe(400);
+    expect((await post({}, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
+    // The switch off: no tools listed
+    expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200);
+    expect((await rpc(sess, "tools/list")).body?.result).toBeUndefined();
   }, 30_000);
 });

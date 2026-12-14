@@ -44,7 +44,7 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
           d.freshSettings(input.agentId);
           const onAbort = () => { void d.turn.bridge.interrupt(input.agentId); };
           input.signal?.addEventListener("abort", onAbort, { once: true });
-          const end = d.turns?.begin(input.agentId, input.decide);
+          const end = d.turns?.begin(input.agentId, input.decide, input.onToolCall);
           try {
             const r = await runHostTurn(d.turn, input.agentId, input.prompt, d.turnMs ?? 30 * 60_000);
             if (!r.ok) {
