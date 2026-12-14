@@ -312,18 +312,19 @@ describe("D114 one host turn", () => {
   });
 });
 
-import { createHostProvider, HOST_OFF } from "../src/adapters/host-provider.js";
+import { createHostProvider, HOST_BUSY, HOST_OFF } from "../src/adapters/host-provider.js";
+import { createHostTurns, type HostTurns } from "../src/adapters/host-hook.js";
 import { RESTRICTED_UNSUPPORTED } from "../src/domain/turns.js";
 
 describe("D114 host provider", () => {
-  const mk = (on = true) => {
+  const mk = (on = true, o: { turns?: HostTurns; hold?: Promise<void> } = {}) => {
     const f = fakeTmux(); const bridge = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
     let transcript = ""; const fresh: string[] = [];
     const sessions = createHostSessions({ bridge: { ...bridge, start: async (...a) => { const ok = await bridge.start(...a); f.screens.set("orcie-ag", ["> "]); return ok; } }, launch: () => ({ folder: "/p", command: ["claude"], env: {} }), audit: () => undefined });
     // the agent answers as soon as the prompt is typed
-    const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
+    const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); if (text.includes("first")) await o.hold; f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
     let t = 0;
-    const p = createHostProvider({ sessions, enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
+    const p = createHostProvider({ sessions, ...(o.turns ? { turns: o.turns } : {}), enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
     return { p, f, fresh };
   };
   const drain = async (it: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of it) out.push(e); return out; };
@@ -336,6 +337,22 @@ describe("D114 host provider", () => {
     const second = p.runTurn(input({ prompt: "again" }));
     expect(await drain(second)).toEqual([{ type: "text", text: "re: again" }]);
     expect(await second.session).toEqual({ providerId: "host", value: "orcie-ag" });
+  });
+  it("QA on 025dcd19: a second conversation's turn while one runs is refused as busy and leaves the first turn's handler in place", async () => {
+    const turns = createHostTurns(); let release: () => void = () => undefined;
+    const { p, fresh } = mk(true, { turns, hold: new Promise<void>((r) => { release = r; }) });
+    const firstCall = async () => "first's handler"; const secondCall = async () => "second's handler";
+    const first = drain(p.runTurn(input({ prompt: "first", onToolCall: firstCall, decide: () => ({ allow: true }) })));
+    for (let i = 0; i < 50 && !turns.current("ag"); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(turns.current("ag")?.call).toBe(firstCall);
+    await expect(drain(p.runTurn(input({ prompt: "second", onToolCall: secondCall, decide: () => ({ allow: false }) })))).rejects.toThrow(HOST_BUSY);
+    expect(turns.current("ag")?.call).toBe(firstCall); // the first turn's MCP calls still run through its own handler and decision
+    expect(fresh).toEqual(["ag"]); // the running session's settings were not rewritten by the refused turn
+    release();
+    expect(await first).toEqual([{ type: "text", text: "re: first" }]);
+    expect(turns.current("ag")).toBeUndefined();
+    expect(await drain(p.runTurn(input({ prompt: "third", onToolCall: secondCall })))).toEqual([{ type: "text", text: "re: third" }]);
+    expect(turns.current("ag")).toBeUndefined();
   });
   it("refuses a restricted turn (tainted, or a guest turn) before anything runs, and every turn while the switch is off", async () => {
     const r = mk();
