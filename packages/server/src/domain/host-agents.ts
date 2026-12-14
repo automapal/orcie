@@ -54,6 +54,10 @@ const pane = (agentId: string) => `${target(agentId)}:`;
 
 /** Claude Code prints this while a turn runs; when it is gone and the screen holds still, the session is idle. */
 export const BUSY_MARK = "esc to interrupt";
+/** Claude Code's input prompt ("> ", maybe inside its box): the session is ready for typed text. */
+export const READY_PROMPT = /^[\s\u2502|]*>(\s|$)/m;
+/** The prompt still holds a paste: Claude Code's placeholder in the input, the screen's last lines. */
+export const holdsPaste = (screen: string) => screen.split("\n").filter((l) => l.trim()).slice(-6).some((l) => /\[Pasted text #\d+/.test(l));
 
 export interface TmuxBridge {
   alive(agentId: string): Promise<boolean>;
@@ -77,6 +81,9 @@ export interface TmuxBridgeDeps {
   sleep(ms: number): Promise<void>;
   /** The tmux program (default "tmux"). */
   tmux?: string;
+  /** How long type() waits for the ready prompt (default 30 s), and its polling step (default 100 ms). */
+  readyMs?: number;
+  typeStepMs?: number;
 }
 
 export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
@@ -90,14 +97,29 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       return (await t(["new-session", "-d", "-s", sessionName(agentId), "-c", folder, "-x", "200", "-y", "50", ...e, "--", ...command])).code === 0;
     },
     async stop(agentId) { await t(["kill-session", "-t", target(agentId)]); },
+    // Commander's walk on 6077e4a2: Enter right after the paste was taken as part of it (a long or multi-line message sat in the
+    // prompt as "[Pasted text #1 +16 lines]" and the turn hung), and a session just restarted wasn't ready for it. So: wait for
+    // the ready prompt, paste, wait until the paste shows, then Enter, and Enter again while the prompt still holds it.
     async type(agentId, text) {
+      const look = (n = 60) => bridge.screen(agentId, n);
+      const step = d.typeStepMs ?? 100;
+      const waitFor = async (ok: (s: string) => boolean, ms: number) => { for (let i = 0; i * step <= ms; i++) { const s = await look(); if (ok(s)) return s; await d.sleep(step); } return undefined; };
+      if (!(await waitFor((s) => READY_PROMPT.test(s), d.readyMs ?? 30_000))) return false;
+      const before = await look();
       const buf = `orcie-in-${agentId}`;
       const file = d.tempFile.write(text);
       try {
         if ((await t(["load-buffer", "-b", buf, file])).code !== 0) return false;
         if ((await t(["paste-buffer", "-d", "-p", "-b", buf, "-t", pane(agentId)])).code !== 0) return false;
-        return (await t(["send-keys", "-t", pane(agentId), "Enter"])).code === 0;
       } finally { d.tempFile.remove(file); }
+      const pasted = await waitFor((s) => s !== before, 5_000);
+      if (pasted === undefined) return false; // the paste never showed
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if ((await t(["send-keys", "-t", pane(agentId), "Enter"])).code !== 0) return false;
+        const sent = await waitFor((s) => s.includes(BUSY_MARK) || (s !== pasted && !holdsPaste(s)), 2_000);
+        if (sent !== undefined) return true;
+      }
+      return false;
     },
     async screen(agentId, lines = 200) {
       const r = await t(["capture-pane", "-p", "-J", "-S", `-${lines}`, "-t", pane(agentId)]);

@@ -38,7 +38,7 @@ function fakeClaudeTmux(o: { answer?: (s: { env: Record<string, string>; command
         }
         case "kill-session": { const s = sess(flag("-t")); if (sessions.delete(s)) killed.push(s); return ok(); }
         case "load-buffer": buffers.set(flag("-b"), readFileSync(a.at(-1)!, "utf8")); return ok();
-        case "paste-buffer": { const s = sessions.get(sess(flag("-t"))); if (!s) return no; (s as { typed?: string }).typed = buffers.get(flag("-b")); return ok(); }
+        case "paste-buffer": { const s = sessions.get(sess(flag("-t"))); if (!s) return no; (s as { typed?: string }).typed = buffers.get(flag("-b")); (s as { pane?: string }).pane = "> [Pasted text #1]"; return ok(); }
         case "send-keys": {
           const s = sessions.get(sess(flag("-t"))); if (!s) return no;
           if (a.at(-1) === "Enter") {
@@ -47,10 +47,11 @@ function fakeClaudeTmux(o: { answer?: (s: { env: Record<string, string>; command
             appendFileSync(f, JSON.stringify({ type: "user", message: { role: "user", content: (s as { typed?: string }).typed ?? "" } }) + "\n");
             const text = o.answer ? await o.answer(s) : "hello from the Mac";
             appendFileSync(f, JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } }) + "\n");
+            (s as { pane?: string }).pane = `\u23fa ${text}\n> `;
           }
           return ok();
         }
-        case "capture-pane": return sessions.has(sess(flag("-t"))) ? ok("> ") : no;
+        case "capture-pane": { const s = sessions.get(sess(flag("-t"))); return s ? ok((s as { pane?: string }).pane ?? "> ") : no; }
       }
       return no;
     },
