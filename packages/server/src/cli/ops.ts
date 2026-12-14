@@ -60,6 +60,8 @@ export interface Deps {
   readonly portFree: (port: number) => Promise<boolean>;
   /** D107: whether this process runs as root (`orcie` refuses; only its `tailscale` calls may use sudo). */
   readonly isRoot?: () => boolean;
+  /** D107: a command's absolute path on PATH (tests give their own). */
+  readonly which?: (name: string) => string | undefined;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
   /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
   readonly post: (url: string, headers?: Record<string, string>, o?: { json?: unknown; timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;

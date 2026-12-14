@@ -3,12 +3,21 @@
 // that port; the server opens its Tailscale listener there at the next restart. `orcie` itself never runs as root: when
 // tailscaled refuses a non-root caller (a Linux server install), only the `tailscale` call is retried with sudo, so the saved
 // settings stay owned by the user Orcie runs as.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { readSettings, url, writeSettings, type Deps } from "./ops.js";
 
-/** Where the tailscale CLI may be: on PATH, else inside the Mac app. */
-const TAILSCALE_BINS = ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"];
+/** The Mac app's CLI, when no `tailscale` is on PATH. */
+const MAC_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+/** QA on 198d98e5: the absolute path of `tailscale` on PATH, resolved once, so sudo runs exactly that file. */
+function onPath(name: string): string | undefined {
+  for (const dir of (process.env["PATH"] ?? "").split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const p = join(dir, name);
+    try { if (statSync(p).isFile()) return p; } catch { /* not here */ }
+  }
+  return undefined;
+}
 const NEEDS_ROOT = /access denied|permission denied|must be root|use 'sudo|run as root|requires root/i;
 const TS_NAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/;
 
@@ -22,9 +31,10 @@ const REFUSAL_TEXT: Record<TailscaleRefusal, string> = {
 
 interface Ts { bin: string; run(args: readonly string[], interactive?: boolean): Promise<{ code: number; stdout: string; stderr: string }> }
 
-/** Finds the tailscale CLI; its calls retry with sudo only when tailscaled asks for root. */
+/** Finds the tailscale CLI by absolute path; its calls retry with sudo (that same path) only when tailscaled asks for root. */
 async function findTailscale(d: Deps): Promise<Ts | undefined> {
-  for (const bin of TAILSCALE_BINS) {
+  const bins = [(d.which ?? onPath)("tailscale"), MAC_APP_CLI].filter((b): b is string => b !== undefined && isAbsolute(b));
+  for (const bin of bins) {
     const v = await d.run(bin, ["version"], { timeoutMs: 10_000 });
     if (v.code === 127) continue;
     return {

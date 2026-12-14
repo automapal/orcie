@@ -35,11 +35,11 @@ function world(o: { missing?: boolean; state?: string; serve?: Record<string, un
     log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f,
     run: async (cmd, args) => {
       calls.push([cmd, ...args].join(" "));
-      if (cmd === "sudo") return ts(args.slice(1), true);
-      if (o.missing || cmd !== "tailscale") return { code: 127, stdout: "", stderr: "" };
+      if (cmd === "sudo") return args[0] === "/usr/bin/tailscale" ? ts(args.slice(1), true) : { code: 127, stdout: "", stderr: "" };
+      if (o.missing || cmd !== "/usr/bin/tailscale") return { code: 127, stdout: "", stderr: "" };
       return ts(args, false);
     },
-    portFree: async () => o.portFree ?? true, isRoot: () => o.root === true,
+    portFree: async () => o.portFree ?? true, isRoot: () => o.root === true, which: (n) => (n === "tailscale" && !o.missing ? "/usr/bin/tailscale" : undefined),
     get: async () => undefined, post: async () => ({ status: 200, body: { link: `https://${NAME}/api/public-signin?token=t` } }),
     spawnServer: () => 1, alive: () => false, signal: () => {}, sleep: async () => {}, signInClaude: async () => {},
   };
@@ -51,7 +51,7 @@ describe("orcie public tailscale", () => {
     const w = world();
     expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(0);
     expect(readSettings(w.deps)).toMatchObject({ tailscaleHost: NAME, tailscalePort: 8091 });
-    expect(w.calls).toContain("tailscale serve --bg --https=443 http://127.0.0.1:8091");
+    expect(w.calls).toContain("/usr/bin/tailscale serve --bg --https=443 http://127.0.0.1:8091");
     expect(w.calls.some((c) => c.includes("funnel"))).toBe(false);
     expect(w.out.join("\n")).toMatch(/two-step sign-in is required[\s\S]*orcie restart/);
     // Twice is fine: serve already points at us, nothing new is run
@@ -61,7 +61,7 @@ describe("orcie public tailscale", () => {
     expect(await publicCommand(w.deps, ["tailscale", "status"])).toBe(0);
     expect(w.out.at(-1)).toMatch(/https:\/\/mac\.tail1234\.ts\.net.*serve points at it/);
     expect(await publicCommand(w.deps, ["tailscale", "off"])).toBe(0);
-    expect(w.calls).toContain("tailscale serve --https=443 off");
+    expect(w.calls).toContain("/usr/bin/tailscale serve --https=443 off");
     expect(w.serve()).toEqual({});
     expect(readSettings(w.deps)?.tailscaleHost).toBeUndefined();
     expect(readSettings(w.deps)?.tailscalePort).toBeUndefined();
@@ -92,7 +92,7 @@ describe("orcie public tailscale", () => {
     const w = world({ needsRoot: true });
     expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(0);
     const sudo = w.calls.filter((c) => c.startsWith("sudo "));
-    expect(sudo).toEqual(["sudo tailscale serve --bg --https=443 http://127.0.0.1:8091"]);
+    expect(sudo).toEqual(["sudo /usr/bin/tailscale serve --bg --https=443 http://127.0.0.1:8091"]);
     expect(readSettings(w.deps)).toMatchObject({ tailscaleHost: NAME });
   });
 
