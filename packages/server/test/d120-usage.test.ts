@@ -114,3 +114,12 @@ describe("D120: the view", () => {
     expect(usageFromDay("30d", at)).toBe("2026-11-15");
   });
 });
+
+describe("D120 (2229b0a2): a host agent's cost", () => {
+  it("takes Claude's rule (the provider behind its model tunnel): included on a subscription", () => {
+    const v = usageView("today", [{ day: "2026-12-14", personKey: "p_mia", agentId: "mac", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 0 }], undefined,
+      () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
+    expect(v.agents[0]).toMatchObject({ included: true });
+    expect(v.agents[0]).not.toHaveProperty("costUsd");
+  });
+});

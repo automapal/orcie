@@ -24,6 +24,8 @@ describe("D120 words", () => {
     expect(costText({ costUsd: null })).toBe("no price");
     expect(costText({ costUsd: 0.42, included: true })).toBe("$0.42 + included");
     expect(costText({})).toBe("—");
+    expect(costText({ costUsd: 1.5, estTurns: 2 })).toBe("$1.50 (est.)");
+    expect(costText({ included: true, estTurns: 2 })).toBe("included");
   });
 });
 
@@ -35,11 +37,11 @@ describe("D120 section", () => {
     expect(usage).toHaveBeenCalledWith("today");
     expect(screen.getByTestId("usage-range-today")).toHaveAttribute("aria-checked", "true");
     const rows = screen.getAllByTestId("usage-people-row");
-    expect(rows[0]).toHaveTextContent("Mia (member)313k in · 900 out (est.)$0.42 + included");
+    expect(rows[0]).toHaveTextContent("Mia (member)313k in · 900 out (est.)$0.42 (est.) + included");
     expect(screen.getByTestId("usage-agents-row")).toHaveTextContent("Ada4");
     fireEvent.click(screen.getAllByTestId("usage-people-open")[0]!);
     expect(screen.getAllByTestId("usage-people-open")[0]).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("usage-people-detail")).toHaveTextContent("Ada313k in · 900 out (est.)$0.42");
+    expect(screen.getByTestId("usage-people-detail")).toHaveTextContent("Ada313k in · 900 out (est.)$0.42 (est.)");
     fireEvent.click(screen.getByTestId("usage-agents-open"));
     expect(screen.getAllByTestId("usage-agents-detail").map((r) => r.querySelector("th")!.textContent)).toEqual(["Mia (member)", "Agents and reminders"]);
     fireEvent.click(screen.getByTestId("usage-range-30d"));

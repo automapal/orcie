@@ -11,6 +11,8 @@ import { utcDay } from "./budget.js";
 
 export const USAGE_SYSTEM = "system";
 export const USAGE_KEEP_DAYS = 31;
+/** D114's host agents' provider id; their model tunnel goes to Claude. */
+export const USAGE_HOST_PROVIDER = "host";
 
 export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
 export interface UsageRow { readonly day: string; readonly personKey: string; readonly agentId: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number }
@@ -90,7 +92,8 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
   }
   for (const p of pairs.values()) {
     const ag = agent(p.agent);
-    const c = ag ? usageCost(ag.providerId, ag.model, p.inputTokens, p.outputTokens) : null;
+    // A host agent (D114) takes the cost rule of the provider behind its model tunnel: Claude (2229b0a2).
+    const c = ag ? usageCost(ag.providerId === USAGE_HOST_PROVIDER ? "claude" : ag.providerId, ag.model, p.inputTokens, p.outputTokens) : null;
     if (c === "included") p.included = true; else if (c === null) { p.noPrice = true; p.billed = true; } else { p.cost += c; p.billed = true; }
   }
   const add = (into: Acc, p: Acc) => { into.turns += p.turns; into.inputTokens += p.inputTokens; into.outputTokens += p.outputTokens; into.estTurns += p.estTurns; into.cost += p.cost; into.noPrice ||= p.noPrice; into.included ||= p.included; into.billed ||= p.billed; };

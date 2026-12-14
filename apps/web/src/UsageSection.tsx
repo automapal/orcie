@@ -25,8 +25,10 @@ export function compact(n: number): string {
 export function tokensText(l: { inputTokens: number; outputTokens: number; estTurns: number }): string {
   return `${compact(l.inputTokens)} in · ${compact(l.outputTokens)} out${l.estTurns > 0 ? " (est.)" : ""}`;
 }
-export function costText(l: { costUsd?: number | null; included?: boolean }): string {
-  const money = l.costUsd === undefined ? undefined : l.costUsd === null ? "no price" : l.costUsd < 0.01 && l.costUsd > 0 ? "under $0.01" : `$${l.costUsd.toFixed(2)}`;
+/** D120: a cost from estimated tokens is marked "est." too. */
+export function costText(l: { costUsd?: number | null; included?: boolean; estTurns?: number }): string {
+  const est = (l.estTurns ?? 0) > 0 ? " (est.)" : "";
+  const money = l.costUsd === undefined ? undefined : l.costUsd === null ? "no price" : (l.costUsd < 0.01 && l.costUsd > 0 ? "under $0.01" : `$${l.costUsd.toFixed(2)}`) + est;
   if (money && l.included) return `${money} + included`;
   return money ?? (l.included ? "included" : "—");
 }
