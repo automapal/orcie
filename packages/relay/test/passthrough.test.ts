@@ -4,7 +4,7 @@
 // Author: automapal-backend-dev-2.
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as httpServer, type Server as HttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect as netConnect, type Socket } from "node:net";
@@ -164,6 +164,40 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     seenIp = "";
     expect((await https(DOMAIN)).status).toBe(200);
     expect(seenIp).toBe("127.0.0.1"); // the TLS wrapper of the replay stream has no address of its own
+  });
+
+  it("a renewed certificate is served to new connections, and a connection with no address is answered 502 and forwards nothing", async () => {
+    const files = { certFile: join(dir, "live.pem"), keyFile: join(dir, "live.key") };
+    copyFileSync(join(dir, "relay.pem"), files.certFile); copyFileSync(join(dir, "relay.key"), files.keyFile);
+    const logs: Array<Record<string, unknown>> = [];
+    const r2 = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => logs.push(l), sni: {}, tlsReloadMs: 50, api: { host: DOMAIN, port: (cloud.address() as { port: number }).port },
+      tls: files, lookups: { get: async () => ({ kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true } });
+    const port = await new Promise<number>((r) => r2.server.listen(0, "127.0.0.1", () => r((r2.server.address() as { port: number }).port)));
+    const sock = join(dir, "r2.sock");
+    try {
+      const handshake = (servername: string) => new Promise<string>((resolve) => {
+        const sk = tlsConnect({ host: "127.0.0.1", port, servername, ca, checkServerIdentity: () => undefined }, () => { resolve(sk.getPeerCertificate().serialNumber); sk.destroy(); });
+        sk.on("error", (e) => resolve(e.message));
+      });
+      expect(await handshake(DOMAIN)).toBe("0A");
+      leaf("renewed", "0x0C", [`*.${DOMAIN}`, DOMAIN]);
+      copyFileSync(join(dir, "renewed.key"), files.keyFile); copyFileSync(join(dir, "renewed.pem"), files.certFile);
+      await until(() => logs.some((l) => l["ev"] === "tls_reloaded"), 4000);
+      expect(await handshake(DOMAIN)).toBe("0C");
+      // no remote address (a unix socket has none): nothing is forwarded, the visitor gets the 502 page and the relay logs it
+      const r3 = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => logs.push(l), sni: {}, api: { host: DOMAIN, port: (cloud.address() as { port: number }).port },
+        tls: { certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") }, lookups: { get: async () => ({ kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true } });
+      await new Promise<void>((r) => r3.server.listen(sock, () => r()));
+      seenIp = "untouched";
+      const res = await new Promise<number | string>((resolve) => {
+        const q = httpsRequest({ socketPath: sock, path: "/", servername: DOMAIN, headers: { host: DOMAIN }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => { x.resume(); resolve(x.statusCode ?? 0); });
+        q.on("error", (e) => resolve(e.message)); q.end();
+      });
+      expect(res).toBe(502);
+      expect(seenIp).toBe("untouched");
+      expect(logs.some((l) => l["ev"] === "ip_unknown")).toBe(true);
+      r3.close();
+    } finally { r2.close(); }
   });
 
   it("mixed mode leaves today's behavior: the relay's own hosts, an offline name, an unknown name, a bad name and no SNI are all ended at the relay with its certificate", async () => {

@@ -229,6 +229,8 @@ export function createRelay(o: RelayOptions): Relay {
 
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
     const ip = visitorIp(req.socket);
+    // Behind the SNI front every socket has a recorded address; a blank one is a bug, and nothing is forwarded without it.
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); stopReading(req, res); return page(res, "instance_offline"); }
     if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
@@ -336,6 +338,7 @@ export function createRelay(o: RelayOptions): Relay {
   async function onNameUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer) {
     sock.on("error", () => {});
     const ip = visitorIp(req.socket);
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "instance_offline"); }
     // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
     if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
     const r = await route(req.headers.host, req.rawHeaders, ip);
@@ -396,6 +399,7 @@ export function createRelay(o: RelayOptions): Relay {
     sock.on("error", () => {});
     if (req.url !== "/tunnel" || String(req.headers.upgrade ?? "").toLowerCase() !== "orcie-tunnel") { sock.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n"); return; }
     const ip = visitorIp(req.socket);
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "bad_host"); }
     // Unfinished handshakes from one address are few at a time: each HELLO may cost a lookup at the cloud.
     if ((shakes.get(ip) ?? 0) >= HANDSHAKES_PER_IP) return rawPage(sock, "rate_limited");
     bump(shakes, ip);
