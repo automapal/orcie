@@ -76,7 +76,7 @@ function throwawayRelayCert(dir: string): { ca: string; certFile: string; keyFil
  * `ratePerMinute`: the cloud's per-address limit. Every instance here shares 127.0.0.1, so the production 60 a minute would be
  * spent by a few instances polling; the default, 100000, is never reached here. A spec that tests the limit itself passes its own.
  */
-export async function startLocalCloud(o: { ratePerMinute?: number; /** Slice 3: the cloud orders certificates for names, from the throwaway CA, with no DNS or ACME server; instances are told to order. */ certs?: boolean } = {}): Promise<LocalCloud> {
+export async function startLocalCloud(o: { ratePerMinute?: number; /** Slice 3: the cloud orders certificates for names, from the throwaway CA, with no DNS or ACME server; instances are told to order. */ certs?: boolean | { /** The stand-in CA answers this long after the order, so a spec can see the tunnel up (without a certificate) first. */ delayMs: number } } = {}): Promise<LocalCloud> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d101-cloud-"));
   const db = join(dir, "cloud.db");
   // Keys: a root, a sealed signing key under it, and the relay's own key the cloud checks lookups with.
@@ -95,12 +95,13 @@ export async function startLocalCloud(o: { ratePerMinute?: number; /** Slice 3: 
   let certOrders: CertOrders | undefined;
   const certs = throwawayRelayCert(dir);
   if (o.certs) {
-    let n = 0;
+    let n = 0; const certDelay = typeof o.certs === "object" ? o.certs.delayMs : 0;
     certOrders = new CertOrders({
       dns: { addTxt: async () => "rec", removeRecord: async () => undefined },
       // The ACME stand-in: signs the instance's CSR with the throwaway CA, for exactly the name asked (a random serial: the relay's own certificate is 0A).
       acme: {
         order: async (name, csr) => {
+          if (certDelay) await new Promise((r) => setTimeout(r, certDelay));
           const f = `o${++n}`;
           writeFileSync(join(dir, `${f}.csr`), csr); writeFileSync(join(dir, `${f}.cnf`), `subjectAltName=DNS:${name}\n`);
           execFileSync("openssl", ["x509", "-req", "-in", `${f}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", `${f}.cnf`, "-out", `${f}.pem`], { cwd: dir, stdio: "pipe" });
