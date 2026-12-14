@@ -322,9 +322,13 @@ export async function printStatus(d: Deps): Promise<number> {
   let cloud: string | undefined;
   try { cloud = d.cloudName?.(); } catch { cloud = undefined; } // status must print even when the cloud read fails (QA on 9ff24770)
   if (cloud) {
-    d.log(`Cloud:     ${cloud}`); d.log(`           ${RELAY_TRUST_LINE}`);
+    d.log(`Cloud:     ${cloud}`);
     let cert: { fingerprint: string; notAfter: string } | undefined; try { cert = d.cloudCert?.(); } catch { cert = undefined; }
-    if (cert) d.log(`Certificate: SPKI sha256 ${cert.fingerprint}, until ${cert.notAfter.slice(0, 10)}`);
+    // D97(a): while a certificate for this address is valid, the cloud only carries encrypted traffic it cannot read; otherwise the plain warning stays.
+    if (cert && Date.parse(cert.notAfter) > Date.now()) {
+      d.log(`           Encrypted to this Orcie until ${cert.notAfter.slice(0, 10)}: the Automapal cloud carries it and cannot read it.`);
+      d.log(`Certificate: SPKI sha256 ${cert.fingerprint}`);
+    } else d.log(`           ${RELAY_TRUST_LINE}`);
   }
   const vm = readVmHardening(d.dataDir);
   if (vm?.own && vm.gateway !== "on") d.log("Warning:   agents can reach this computer's localhost (Orcie's VM firewall rule isn't set). Run `orcie doctor`.");
