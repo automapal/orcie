@@ -71,6 +71,7 @@ describe("D97(a) the ClientHello parser", () => {
     expect(parseClientHello(helloWith([sniExt("a.example")]))).toEqual({ kind: "ok", sni: "a.example" });
     expect(parseClientHello(helloWith([sniExt("a.example", "b.example")])).kind).toBe("bad");
     expect(parseClientHello(helloWith([sniExt("a.example"), sniExt("b.example")])).kind).toBe("bad");
+    expect(parseClientHello(helloWith([sniExt(), sniExt("a.example")])).kind).toBe("bad"); // an empty one first, then one with a name
   });
   it("reads the server name, and nothing when there is none", async () => {
     expect(parseClientHello(await clientHello("ann.user.orcie.automapal.com"))).toEqual({ kind: "ok", sni: "ann.user.orcie.automapal.com" });
@@ -130,7 +131,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined });
     cloud = httpServer((_q, r) => r.end("cloud answered"));
     const cloudPort = await new Promise<number>((r) => cloud.listen(0, "127.0.0.1", () => r((cloud.address() as { port: number }).port)));
-    relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400 }, api: { host: DOMAIN, port: cloudPort },
+    relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400, windowMs: 1500, sweepMs: 200 }, api: { host: DOMAIN, port: cloudPort },
       tls: { certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") },
       lookups: { get: async (n) => (n === NAME ? { kind: "ok", rec: { name: n, instanceId: "i1", publicKey: key.publicKey, revoked: false } } : { kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true } });
     relayPort = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
@@ -228,6 +229,13 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
       expect(await closed(Buffer.from("GET / HTTP/1.1\r\n\r\n"))).toBe(true);
       expect(await closed(Buffer.from([0x16, 0x03, 0x03, 0x4e, 0x21, 1, 2, 3]))).toBe(true);
     });
+    it("forgets an address once its window is up and nothing of it is open", async () => {
+      await until(() => relay.trackedAddresses() === 0, 6000);
+      const r = await visit(HOST);
+      expect(r.error).toBeUndefined();
+      expect(relay.trackedAddresses()).toBeGreaterThan(0);
+      await until(() => relay.trackedAddresses() === 0, 6000);
+    });
     it("limits open connections per address, then new ones per minute", async () => {
       const held: TLSSocket[] = [];
       for (let i = 0; i < PASSTHROUGH_OPEN_PER_IP; i++) { const r = await visit(HOST, { hold: true }); expect(r.error).toBeUndefined(); held.push(r.sock); }
@@ -236,9 +244,8 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
       for (const s of held) s.destroy();
       await sleep(100);
       // the minute's budget is spent by now (the open-limit run above counted PASSTHROUGH_OPEN_PER_IP + 1 attempts)
-      let refused = 0;
-      for (let i = 0; i < PASSTHROUGH_PER_MINUTE; i++) { const r = await visit(HOST); if (r.error) refused++; }
-      expect(refused).toBeGreaterThan(0);
+      const burst = await Promise.all(Array.from({ length: PASSTHROUGH_PER_MINUTE + 5 }, () => visit(HOST)));
+      expect(burst.filter((r) => r.error).length).toBeGreaterThan(0);
     });
   });
 });
