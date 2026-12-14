@@ -62,9 +62,18 @@ an agent to that member's own use by default.
 | | Who may wake the agent | Data on the member's account | Effort |
 |---|---|---|---|
 | **A. Off** (today) | n/a: every agent uses the owner's sign-in | none | none |
-| **B. Personal agent** | only that member: their DM with it, and rooms where they are the only person. Never reminders set by others, chains started by others, guests or shared rooms (D119 forced on) | only what that member and the agent's own notes put in | small: credential kind, per-agent binding, a wake rule like host agents' `ownerWakesOnly` with the member in the owner's place |
+| **B. Personal agent** | only that member: their DM with it, and rooms where they are the only person. Never reminders set by others, chains started by others, guests or shared rooms (D119 forced on) | only what that member and the agent's own notes put in, provided the read limits below hold | small to medium: credential kind, per-agent binding, a wake rule like host agents' `ownerWakesOnly` with the member in the owner's place, and the read limits |
 | **C. Member-funded agent** | anyone who can reach it, like any agent | everything the agent sees, including other people's messages and the owner's rooms | small code, large consent question |
 | **D. Bring-your-own per turn** | anyone; each turn runs on the sign-in of the person it counts to (D120 payer), else the owner's | each person's own turns only | larger: per-turn credential choice, and an agent's session history spans several accounts |
+
+**What B must also limit (QA on 0e56303b):**
+- **What it can read, not only who can wake it.** The agent is in no conversation but the member's own: no other rooms, and it
+  can't be added to one. Its tools reach only those conversations: `read_room`, `recall` and `send_message` to anything else,
+  and messages to other agents, are refused. Otherwise the owner's rooms reach the member's account through the tools.
+- **The member's DM with it is visible to the owners**, as every conversation is today. The sign-in screen says so, beside
+  "the server holds your token".
+- **No rebinding.** Removing the member lays the agent off, and its sign-in is deleted. It is never moved to the owner's
+  sign-in, which would send the member's history to the owner's account (and the reverse).
 
 **Recommendation: B as the default, with A until the owner chooses.** B keeps a member's plan to the member's own use and keeps
 the owner's data off it except what the member already sees. It also reuses rules that already exist (the host-agent wake
@@ -76,6 +85,7 @@ rule and D119). C and D need the owner's explicit choice, and D also needs a rul
   the turn, with no fallback.
 - The owner's message, another member's, a reminder set by someone else, an agent chain started by someone else and a guest
   line each wake nothing.
-- Vault grants to a member-bound agent are refused. Removing the member removes their sign-in and lays off, or rebinds, the
-  agent, as the owner chooses.
+- Vault grants to a member-bound agent are refused. Adding it to a room the member isn't the only person in is refused.
+  Its `read_room`, `recall` and `send_message` reach only the member's conversations, and agent-to-agent messages are refused.
+- Removing the member deletes their sign-in and lays the agent off; nothing rebinds it.
 - The member's token is in no API answer, log, audit line or usage row.
