@@ -126,6 +126,15 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(holdsPaste(pane("\u276f\u00a0", ["\u276f [Pasted text #1 +16 lines]", "\u23fa done"]))).toBe(false);
     expect(readyPrompt(pane("", ["> quoted", "\u276f old"]))).toBe(false);
     expect(readyPrompt(banner.join("\n"))).toBe(false); // still starting: no box yet
+    // QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't count; the dialog itself (no box) does
+    const { firstRunDialog } = await import("../src/domain/host-agents.js");
+    const talk = pane("\u276f\u00a0", ["\u23fa It stopped on \"Detected a custom API key... use this API key?\" and asked to trust this folder"]);
+    expect(readyPrompt(talk)).toBe(true);
+    expect(firstRunDialog(talk)).toBe(false);
+    const dialog = [...banner, "", "Detected a custom API key in your environment", "Do you want to use this API key?", "\u276f 1. Yes", "  2. No (recommended)", "", "Enter to confirm \u00b7 Esc to cancel"].join("\n");
+    expect(firstRunDialog(dialog)).toBe(true);
+    expect(readyPrompt(dialog)).toBe(false); // its "\u276f 1. Yes" is a choice, not the empty prompt
+    expect(readyPrompt(pane("\u276f 1. Yes"))).toBe(false);
     // QA on 0553373d: a rule in the transcript above the box; only the last two rules frame the input
     expect(holdsPaste(pane("\u276f\u00a0", [rule, "\u276f [Pasted text #2 +3 lines]", rule.slice(0, 50), "\u23fa ok"]))).toBe(false);
     expect(holdsPaste(pane("\u276f [Pasted text #3 +9 lines]", [rule, "\u276f\u00a0"]))).toBe(true);
@@ -157,6 +166,17 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(calls).not.toContain("paste-buffer");
     expect(calls).not.toContain("send-keys");
     expect(calls).toContain("kill-session");
+  });
+  it("QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't end the session; the message is typed", async () => {
+    const rule = "\u2500".repeat(80); const calls: string[] = []; let screen = ["\u23fa you'd see \"use this API key?\" and \"trust this folder\"", rule, "\u276f\u00a0", rule, "  footer"].join("\n");
+    const runner: HostRunner = { async run(_c, args) {
+      calls.push(args[0]!);
+      if (args[0] === "paste-buffer") screen = screen.replace("\u276f\u00a0", "\u276f [Pasted text #1 +2 lines]");
+      if (args[0] === "send-keys") screen = screen.replace("\u276f [Pasted text #1 +2 lines]", `\u276f\u00a0\n${BUSY_MARK}`);
+      return { code: 0, stdout: args[0] === "capture-pane" ? screen : "", stderr: "" };
+    } };
+    expect(await createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "a\nb")).toBe(true);
+    expect(calls).not.toContain("kill-session");
   });
   it("a gone session: typing fails, the screen is empty, and the file is still removed", async () => {
     const f = fakeTmux(); const b = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
