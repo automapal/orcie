@@ -181,6 +181,13 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     // the relay ends TLS (its wildcard, serial 0x0A), then the plain HTTP request is its own business: it answers or closes, never the instance
     expect(r.serial ?? "").not.toMatch(/0B$/);
     expect(instanceStreams).toBe(0);
+    // the new per-address limits are for what is carried raw: a name still ended here keeps the limits it always had
+    const handshake = () => new Promise<string>((resolve) => { // TLS only: this stand-in instance doesn't answer terminated HTTP
+      const sk = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined }, () => { resolve(sk.getPeerCertificate().serialNumber); sk.destroy(); });
+      sk.on("error", (e) => resolve(String((e as NodeJS.ErrnoException).code ?? e.message)));
+    });
+    const burst = await Promise.all(Array.from({ length: PASSTHROUGH_PER_MINUTE + 5 }, handshake));
+    expect(burst.filter((x) => x !== "0A")).toEqual([]); // every one ended at the relay, none refused
     stop(); await until(() => !relay.tunnels().includes(NAME));
   });
 

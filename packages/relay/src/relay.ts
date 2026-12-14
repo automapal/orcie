@@ -512,15 +512,16 @@ export function createRelay(o: RelayOptions): Relay {
     if (sni === o.tunnelHost || sni === o.api?.host) return terminateHere(sock, buf);
     const name = nameOfHost(sni, domain);
     if (name === undefined) return notCarried(sock, buf);
-    // Per address: new passthrough connections a minute and open ones at once, closed right after the ClientHello.
-    const now = Date.now();
-    const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < 60_000);
-    if (recent.length >= PASSTHROUGH_PER_MINUTE || (tlsOpen.get(ip) ?? 0) >= PASSTHROUGH_OPEN_PER_IP) { tlsRecent.set(ip, recent); return void sock.destroy(); }
-    recent.push(now); tlsRecent.set(ip, recent);
     const r = await routeName(name, ip);
     if (typeof r === "string") return notCarried(sock, buf);
     const { t } = r;
     if (!t.passthrough) return notCarried(sock, buf);
+    // Per address: new passthrough connections a minute and open ones at once, closed right after the ClientHello. Only for what is
+    // carried raw: a name still ended here (today's instances) has the limits it always had.
+    const now = Date.now();
+    const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < 60_000);
+    if (recent.length >= PASSTHROUGH_PER_MINUTE || (tlsOpen.get(ip) ?? 0) >= PASSTHROUGH_OPEN_PER_IP) { tlsRecent.set(ip, recent); return void sock.destroy(); }
+    recent.push(now); tlsRecent.set(ip, recent);
     const s: TlsStream = { kind: "tls", sock, ip };
     const id = t.open(s);
     bump(tlsOpen, ip);
