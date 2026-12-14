@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { createServer as httpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as httpsServer } from "node:https";
+import { createSecureContext, TLSSocket, type SecureContext } from "node:tls";
 import { createServer as netServer, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
@@ -227,7 +228,9 @@ export function createRelay(o: RelayOptions): Relay {
   }
 
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
+    // Behind the SNI front every socket has a recorded address; a blank one is a bug, and nothing is forwarded without it.
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); stopReading(req, res); return page(res, "instance_offline"); }
     if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
@@ -334,7 +337,8 @@ export function createRelay(o: RelayOptions): Relay {
 
   async function onNameUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer) {
     sock.on("error", () => {});
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "instance_offline"); }
     // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
     if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
     const r = await route(req.headers.host, req.rawHeaders, ip);
@@ -394,7 +398,8 @@ export function createRelay(o: RelayOptions): Relay {
   function onTunnel(req: IncomingMessage, sock: Duplex) {
     sock.on("error", () => {});
     if (req.url !== "/tunnel" || String(req.headers.upgrade ?? "").toLowerCase() !== "orcie-tunnel") { sock.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n"); return; }
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
+    if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "bad_host"); }
     // Unfinished handshakes from one address are few at a time: each HELLO may cost a lookup at the cloud.
     if ((shakes.get(ip) ?? 0) >= HANDSHAKES_PER_IP) return rawPage(sock, "rate_limited");
     bump(shakes, ip);
@@ -492,6 +497,10 @@ export function createRelay(o: RelayOptions): Relay {
     sock.resume(); // the server was made with pauseOnConnect, so nothing is read before this
     sock.on("close", () => clearTimeout(timer));
   }
+  // The replay stream is wrapped in a TLSSocket, which has no remoteAddress of its own: the TLS socket is made here (public API) and
+  // its visitor recorded against it, so the HTTP server's `req.socket` finds it. Plain connections use their own address.
+  const visitors = new WeakMap<object, string>();
+  const visitorIp = (s: Duplex & { remoteAddress?: string }): string => s.remoteAddress ?? visitors.get(s) ?? "";
   // A socket's own TLS wrapper reads its handle, not what was pushed back with unshift, so the ClientHello would be lost. The
   // connection goes to the HTTPS server as a stream that replays what was read, then carries on with the socket.
   const terminateHere = (sock: Socket, buf: Buffer) => {
@@ -508,7 +517,12 @@ export function createRelay(o: RelayOptions): Relay {
     sock.on("end", () => through.push(null));
     sock.on("close", () => through.destroy());
     sock.resume();
-    inner.emit("connection", through);
+    const ts = new TLSSocket(through, { isServer: true, secureContext: secure });
+    visitors.set(ts, sock.remoteAddress ?? "");
+    ts.on("error", () => {});
+    const hs = setTimeout(() => ts.destroy(), o.sni?.helloMs ?? 10_000); hs.unref();
+    ts.once("secure", () => clearTimeout(hs)); ts.once("close", () => clearTimeout(hs));
+    inner.emit("connection", ts);
   };
   // Anything the relay won't carry as raw bytes: in mixed mode (the rollout) it is ended here as it is today, so a visitor still
   // gets the relay's own page (offline, unknown name, bad host); with `terminate: false` it gets the TLS alert and a close.
@@ -542,7 +556,9 @@ export function createRelay(o: RelayOptions): Relay {
 
   const handler = (req: IncomingMessage, res: ServerResponse) => { void onRequest(req, res).catch(() => page(res, "instance_offline")); };
   const readTls = () => ({ cert: readFileSync(o.tls!.certFile), key: readFileSync(o.tls!.keyFile) });
-  const inner: Server = o.tls ? httpsServer(readTls(), handler) : httpServer(handler);
+  // With the SNI front the relay makes each TLS socket itself (terminateHere), so the HTTP server underneath is a plain one.
+  let secure: SecureContext = o.tls ? createSecureContext(readTls()) : (undefined as unknown as SecureContext);
+  const inner: Server = o.tls && !o.sni ? httpsServer(readTls(), handler) : httpServer(handler);
   // (Callers only listen, ask the address and close, which a net server does the same: the type stays the HTTP server's.)
   const server: Server = o.sni && o.tls ? (netServer({ pauseOnConnect: true }, onFront) as unknown as Server) : inner;
   // A slow visitor can't hold a connection open by trickling its request head.
@@ -554,7 +570,7 @@ export function createRelay(o: RelayOptions): Relay {
   });
   // The certificate and key are reloaded when either file changes (the wildcard is renewed in place).
   if (o.tls) {
-    const reload = () => { try { (inner as unknown as { setSecureContext(c: object): void }).setSecureContext(readTls()); log({ ev: "tls_reloaded" }); } catch { log({ ev: "tls_reload_failed" }); } };
+    const reload = () => { try { { const c = readTls(); if (o.sni) secure = createSecureContext(c); else (inner as unknown as { setSecureContext(c: object): void }).setSecureContext(c); } log({ ev: "tls_reloaded" }); } catch { log({ ev: "tls_reload_failed" }); } };
     const interval = o.tlsReloadMs ?? 30_000;
     watchFile(o.tls.certFile, { interval }, reload); watchFile(o.tls.keyFile, { interval }, reload);
   }
