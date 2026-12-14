@@ -3857,6 +3857,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const before = store.agent(id!);
           if (!before) return notFound(res);
+          // D114: a host agent's web stays off. The tunnel lets the model's own web search through when `web` is on, and that is
+          // a server tool the PreToolUse hook never sees (commander's 1280/390 check of cea8e0c6 found the Profile offering it).
+          if (before.providerId === HOST_PROVIDER && (parsed.value.web === true || parsed.value.browser === true)) return send(res, 400, { error: "a host agent has no web access or browser yet", code: "host_no_container_options" });
           if (parsed.value.browser === true) {
             if (!browserAvailable) return send(res, 409, BROWSER_HELD);
             if (!hasContainer(before)) return send(res, 409, NO_CONTAINER(before));
