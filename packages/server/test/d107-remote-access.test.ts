@@ -102,4 +102,25 @@ describe("D107: GET /api/remote-access/tailscale", () => {
     // Nobody signed in gets nothing.
     expect((await fetch(`${srv.url}/api/remote-access/tailscale`)).status).toBeGreaterThanOrEqual(400);
   });
+  it("a member or viewer gets nothing (QA on a0056511)", async () => {
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true });
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const login = async (as: object) => {
+      const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(as) });
+      return (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    };
+    const owner = await login({ as: "owner" });
+    const ocsrf = ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie: owner } })).json()) as { csrfToken: string }).csrfToken;
+    const ocall = (m: string, path: string, b: unknown) => fetch(`${srv!.url}${path}`, { method: m, headers: { "content-type": "application/json", cookie: owner, "x-csrf-token": ocsrf }, body: JSON.stringify(b) });
+    expect((await fetch(`${srv.url}/api/remote-access/tailscale`, { headers: { cookie: owner } })).status).toBe(200);
+    for (const [email, role] of [["mia@example.com", "member"], ["vic@example.com", "viewer"]] as const) {
+      const cookie = await login({ as: "person", email });
+      const me = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { personId: string };
+      expect((await ocall("PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+      expect((await ocall("PUT", `/api/people/${me.personId}/access`, { role, canSend: role === "member", rooms: [], agents: [] })).status).toBe(200);
+      const r = await fetch(`${srv.url}/api/remote-access/tailscale`, { headers: { cookie } });
+      expect(r.status, role).toBeGreaterThanOrEqual(400);
+      expect(await r.text(), role).not.toContain("\"on\"");
+    }
+  });
 });
