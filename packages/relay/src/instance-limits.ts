@@ -1,6 +1,8 @@
 // D97(a) slice 2, piece 3: the limits the relay used to enforce on traffic without a session, now kept by the instance that ends the
 // TLS itself (the relay sees only encrypted bytes for such a name). Same numbers as the relay's TrafficCap: 30 API requests and 120
 // page loads a minute per address, 256 KB per response (hashed assets excepted), 50 MB a month per name. Author: automapal-backend-dev-2.
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { DEFAULT_CAP, DEFAULT_UNAUTH_PAGE_PER_MINUTE } from "./cap.js";
 
 /** A body without a session goes at most this far before the listener says it is a session's; the same figures the relay used. */
@@ -14,6 +16,10 @@ export interface InstanceLimitsOptions {
   readonly pagePerMinute?: number;
   readonly responseBytes?: number;
   readonly monthlyBytes?: number;
+  /** Where the month's count is kept, so a restart doesn't hand a name its budget back (the relay kept it in traffic.json). */
+  readonly file?: string;
+  /** At most one write this often (default 5 s); `flush()` writes at once. */
+  readonly saveMs?: number;
 }
 
 export class InstanceLimits {
@@ -22,6 +28,10 @@ export class InstanceLimits {
   private month = "";
   private used = 0;
   private readonly now: () => Date;
+  private readonly file: string | undefined;
+  private readonly saveMs: number;
+  private lastSave = 0;
+  private dirty = false;
   private readonly apiMax: number;
   private readonly pageMax: number;
   private readonly monthMax: number;
@@ -31,6 +41,24 @@ export class InstanceLimits {
     this.pageMax = o.pagePerMinute ?? DEFAULT_UNAUTH_PAGE_PER_MINUTE;
     this.responseBytes = o.responseBytes ?? DEFAULT_CAP.unauthResponseBytes;
     this.monthMax = o.monthlyBytes ?? DEFAULT_CAP.unauthNameBytes;
+    this.file = o.file; this.saveMs = o.saveMs ?? 5_000;
+    if (this.file) {
+      try {
+        const v = JSON.parse(readFileSync(this.file, "utf8")) as { month?: unknown; used?: unknown };
+        if (typeof v.month === "string" && /^\d{4}-\d{2}$/.test(v.month) && typeof v.used === "number" && Number.isFinite(v.used) && v.used >= 0) { this.month = v.month; this.used = v.used; }
+      } catch { /* no file, or one that isn't ours: start from zero */ }
+    }
+  }
+  /** Writes the count now (atomically, mode 600). */
+  flush(): void {
+    if (!this.file || !this.dirty) return;
+    this.dirty = false; this.lastSave = this.now().getTime();
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ month: this.month, used: this.used }), { mode: 0o600 });
+      chmodSync(tmp, 0o600); renameSync(tmp, this.file);
+    } catch { this.dirty = true; /* try again at the next add */ }
   }
   private roll() { const m = this.now().toISOString().slice(0, 7); if (m !== this.month) { this.month = m; this.used = 0; } }
   /** One request without a session from `ip`. True: allowed (and counted). */
@@ -45,5 +73,9 @@ export class InstanceLimits {
   }
   /** Whether traffic without a session may still be answered this month. */
   open(): boolean { this.roll(); return this.used < this.monthMax; }
-  add(bytes: number): void { if (bytes > 0) { this.roll(); this.used += bytes; } }
+  add(bytes: number): void {
+    if (bytes <= 0) return;
+    this.roll(); this.used += bytes; this.dirty = true;
+    if (this.now().getTime() - this.lastSave >= this.saveMs) this.flush();
+  }
 }
