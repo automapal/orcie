@@ -674,10 +674,12 @@ export function createRouter(d: RouterDeps): Router {
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
         if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
-        // A retry adds only what goes beyond earlier attempts, as agent_usage does (backend on d43bb5eb), split in and out pro rata.
+        // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
+        // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
         const inT = sawUsage ? usageIn : estimateTokens(prompt.length), outT = sawUsage ? usageOut : estimateTokens(text.length);
-        const share = priorT > 0 && inT + outT > 0 ? Math.max(0, inT + outT - priorT) / (inT + outT) : 1;
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, inputTokens: Math.round(inT * share), outputTokens: Math.round(outT * share), estimated: !sawUsage, turn: attempt === 1 });
+        const total = Math.max(priorT, inT + outT), scale = inT + outT > 0 ? total / (inT + outT) : 0;
+        const inC = inT + outT > 0 ? Math.round(inT * scale) : total;
+        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, inputTokens: inC, outputTokens: total - inC, estimated: !sawUsage, turn: true });
         d.usage?.ended(agentId, conversationId);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
