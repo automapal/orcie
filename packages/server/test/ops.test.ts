@@ -234,9 +234,9 @@ describe("up, down, status", () => {
     // D97(a): the installed certificate's SPKI fingerprint shows under the name, and a failing read changes nothing.
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme", cloudCert: () => ({ fingerprint: "ab".repeat(32), notAfter: "2027-03-01T00:00:00.000Z" }) });
     expect(w.logs.join("\n")).toContain(`Certificate: SPKI sha256 ${"ab".repeat(32)}`);
-    expect(w.logs.join("\n")).toContain("Encrypted to this Orcie until 2027-03-01"); expect(w.logs.join("\n")).not.toContain("could read or change");
+    expect(w.logs.join("\n")).toContain("encrypted from your browser to this Orcie; the Automapal cloud passes it on but can't read it."); expect(w.logs.join("\n")).toContain("Certificate until 2027-03-01"); expect(w.logs.join("\n")).not.toContain("could read or change");
     w.logs.length = 0; await ops.printStatus({ ...w.deps, cloudName: () => "acme", cloudCert: () => ({ fingerprint: "ab".repeat(32), notAfter: "2020-03-01T00:00:00.000Z" }) });
-    expect(w.logs.join("\n")).toContain("could read or change"); expect(w.logs.join("\n")).not.toContain("Encrypted to this Orcie"); // an expired cert doesn't count
+    expect(w.logs.join("\n")).toContain("could read or change"); expect(w.logs.join("\n")).not.toContain("encrypted from your browser"); // an expired cert doesn't count
     w.logs.length = 0; expect(await ops.printStatus({ ...w.deps, cloudName: () => "acme", cloudCert: () => { throw new Error("x"); } })).toBe(0);
     expect(w.logs.join("\n")).not.toMatch(/Certificate:/);
   });

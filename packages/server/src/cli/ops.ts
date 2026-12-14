@@ -326,7 +326,8 @@ export async function printStatus(d: Deps): Promise<number> {
     let cert: { fingerprint: string; notAfter: string } | undefined; try { cert = d.cloudCert?.(); } catch { cert = undefined; }
     // D97(a): while a certificate for this address is valid, the cloud only carries encrypted traffic it cannot read; otherwise the plain warning stays.
     if (cert && Date.parse(cert.notAfter) > Date.now()) {
-      d.log(`           Encrypted to this Orcie until ${cert.notAfter.slice(0, 10)}: the Automapal cloud carries it and cannot read it.`);
+      d.log("           Your public address is encrypted from your browser to this Orcie; the Automapal cloud passes it on but can't read it.");
+      d.log(`           Certificate until ${cert.notAfter.slice(0, 10)}`);
       d.log(`Certificate: SPKI sha256 ${cert.fingerprint}`);
     } else d.log(`           ${RELAY_TRUST_LINE}`);
   }
