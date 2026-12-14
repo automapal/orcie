@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { HARDENING, SERVER_DATA, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
+import { openServerKey, defaultKeyPath } from "../src/adapters/server-key.js";
+import { HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string } = {}) {
@@ -45,6 +46,13 @@ describe("D117 the unit and env file", () => {
     expect(e.trim().split("\n").map((l) => l.split("=")[0])).toEqual(["ORCIE_DATA_DIR", "ORCIE_WORKSPACE", "ORCIE_PORT", "ORCIE_SERVER_MODE"]);
     expect(e).not.toMatch(/KEY|TOKEN|SECRET|PASS|ORCIE_HOST/);
   });
+  it("the server key's path under the unit's environment is outside the data folder, so the server starts", () => {
+    const u = serverUnit("/opt/orcie/orcie", "/usr/bin:/bin");
+    const xdg = /Environment="XDG_CONFIG_HOME=([^"]+)"/.exec(u)![1]!;
+    const dataDir = /^ORCIE_DATA_DIR=(.+)$/m.exec(serverEnvFile(8088))![1]!;
+    expect(() => openServerKey({ path: defaultKeyPath({ XDG_CONFIG_HOME: xdg }), dataDir, repoDir: "/opt/orcie" })).not.toThrow();
+    expect(() => openServerKey({ path: defaultKeyPath({ XDG_CONFIG_HOME: `${dataDir}/config` }), dataDir })).toThrow(/outside the data folder/);
+  });
   it("supports Ubuntu 22.04/24.04 and Debian 12 only", () => {
     expect(supportedOs('ID=ubuntu\nVERSION_ID="22.04"')).toBe(true);
     expect(supportedOs("ID=debian\nVERSION_ID=\"12\"")).toBe(true);
@@ -59,8 +67,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.ran).toContain("useradd --system --user-group --home-dir /var/lib/orcie --no-create-home --shell /usr/sbin/nologin orcie");
     expect(w.ran).toContain("usermod -aG docker orcie");
-    expect(w.ran).toContain(`chown orcie:orcie ${SERVER_DATA}`);
-    expect(w.modes.get(SERVER_DATA)).toBe(0o700);
+    for (const d of [SERVER_HOME, SERVER_DATA, SERVER_CONFIG]) { expect(w.ran).toContain(`chown orcie:orcie ${d}`); expect(w.modes.get(d)).toBe(0o700); }
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
@@ -161,7 +168,7 @@ describe("D117 the launcher re-runs commands as orcie", () => {
       fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
       fake("runuser", 'echo "RUNUSER $*"'); fake("systemctl", 'echo "SYSTEMCTL $*"');
       fake("sh", 'echo "INSTALLER $* BIN=$ORCIE_BIN_DIR"');
-      const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie\n");
+      const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie/data\n");
       const r = spawnSync("bash", [join(rel, "orcie"), ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile, ...(o.launcherEnv ? { ORCIE_LAUNCHER: o.launcherEnv } : {}) } });
       return { out: r.stdout, err: r.stderr, code: r.status };
     } finally { rmSync(d, { recursive: true, force: true }); }
@@ -186,6 +193,14 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     const up = run({ envFile: true, user: "root", id: "0", args: ["up"] }).out.trim().split("\n");
     expect(up[0]).toMatch(/^RUNUSER -u orcie -- env .* up$/);
     expect(up[1]).toBe("SYSTEMCTL start orcie.service");
+  });
+  it("the service user's own down and up fall through to the normal path (what root's re-run lands on), not the sudo refusal", () => {
+    for (const c of ["down", "up"]) {
+      const r = run({ envFile: true, user: "orcie", id: "999", args: [c] });
+      expect(r.err).not.toContain("use sudo"); expect(r.out).not.toContain("SYSTEMCTL"); expect(r.out).not.toContain("RUNUSER");
+    }
+    const up = run({ envFile: true, user: "orcie", id: "999", args: ["upgrade"] });
+    expect(up.code).toBe(1); expect(up.err).toContain("use sudo orcie upgrade.");
   });
   it("restart is systemctl restart, as root", () => {
     expect(run({ envFile: true, user: "root", id: "0", args: ["restart"] }).out.trim()).toBe("SYSTEMCTL restart orcie.service");

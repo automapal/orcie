@@ -6,7 +6,11 @@
 import { dirname } from "node:path";
 
 export const SERVER_USER = "orcie";
-export const SERVER_DATA = "/var/lib/orcie";
+/** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
+ *  the server refuses a key file inside the data folder, so a backup of the data never carries the key. */
+export const SERVER_HOME = "/var/lib/orcie";
+export const SERVER_DATA = `${SERVER_HOME}/data`;
+export const SERVER_CONFIG = `${SERVER_HOME}/config`;
 export const SERVER_ENV_FILE = "/etc/orcie/orcie.env";
 export const SERVER_UNIT_FILE = "/etc/systemd/system/orcie.service";
 const DEFAULT_PORT = 8088;
@@ -38,7 +42,7 @@ export interface ServerIo {
 export interface ServerFlags { readonly yes?: boolean; readonly name?: string; readonly port?: number; readonly purge?: boolean }
 
 /** The unit's hardening, one per line, so a test fails when any is dropped. */
-export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWritePaths=${SERVER_DATA}`, "ProtectHome=yes", "PrivateTmp=yes"] as const;
+export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWritePaths=${SERVER_HOME}`, "ProtectHome=yes", "PrivateTmp=yes"] as const;
 
 /** A value systemd would read differently than written (quotes, escapes, specifiers, variables, white space, line breaks). */
 const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
@@ -60,8 +64,8 @@ Type=simple
 User=${SERVER_USER}
 Group=${SERVER_USER}
 EnvironmentFile=${SERVER_ENV_FILE}
-Environment="HOME=${SERVER_DATA}"
-Environment="XDG_CONFIG_HOME=${SERVER_DATA}/config"
+Environment="HOME=${SERVER_HOME}"
+Environment="XDG_CONFIG_HOME=${SERVER_CONFIG}"
 Environment="PATH=${path}"
 ExecStart="${launcher}" watch
 Restart=always
@@ -110,7 +114,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   // (1) the service user, in the docker group
   if (!(await step(`system user ${SERVER_USER}`, async () => {
     if ((await io.run("id", ["-u", SERVER_USER])).code === 0) return "kept  ";
-    return sh("useradd", ["--system", "--user-group", "--home-dir", SERVER_DATA, "--no-create-home", "--shell", "/usr/sbin/nologin", SERVER_USER]);
+    return sh("useradd", ["--system", "--user-group", "--home-dir", SERVER_HOME, "--no-create-home", "--shell", "/usr/sbin/nologin", SERVER_USER]);
   }))) return 1;
   if (!(await step(`${SERVER_USER} in the docker group`, async () => {
     if ((await io.run("getent", ["group", "docker"])).code !== 0) return false;
@@ -122,9 +126,12 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
 
   // (2) the data folder and the env file
   const port = flags.port ?? Number(/^ORCIE_PORT=(\d+)$/m.exec(io.read(SERVER_ENV_FILE) ?? "")?.[1] ?? DEFAULT_PORT);
-  if (!(await step(`data folder ${SERVER_DATA} (0700, ${SERVER_USER})`, async () => {
-    io.mkdir(SERVER_DATA, 0o700);
-    return (await sh("chown", [`${SERVER_USER}:${SERVER_USER}`, SERVER_DATA])) && (await sh("chmod", ["700", SERVER_DATA]));
+  if (!(await step(`data folder ${SERVER_DATA} and config folder ${SERVER_CONFIG} (0700, ${SERVER_USER})`, async () => {
+    for (const d of [SERVER_HOME, SERVER_DATA, SERVER_CONFIG]) {
+      io.mkdir(d, 0o700);
+      if (!(await sh("chown", [`${SERVER_USER}:${SERVER_USER}`, d])) || !(await sh("chmod", ["700", d]))) return false;
+    }
+    return true;
   }))) return 1;
   const env = serverEnvFile(port);
   if (!(await step(`env file ${SERVER_ENV_FILE} (0600, ${SERVER_USER})`, async () => {
@@ -144,7 +151,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   }))) return 1;
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
-  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_DATA}`, `XDG_CONFIG_HOME=${SERVER_DATA}/config`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
   await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }
@@ -164,7 +171,7 @@ export async function serverUninstall(io: ServerIo, flags: ServerFlags = {}): Pr
   if (!io.exists(SERVER_ENV_FILE) && !io.exists(SERVER_UNIT_FILE)) { say("There is no server install here. Nothing changed."); return 1; }
   if (flags.purge === true) {
     if (!io.interactive) { say("--purge asks you to type the user name, and there is no terminal. Nothing changed."); return 1; }
-    if ((await io.ask(`This deletes ${SERVER_DATA} (every agent, memory and key) and the ${SERVER_USER} user. Type ${SERVER_USER} to go on`)).trim() !== SERVER_USER) { say("Not confirmed. Nothing changed."); return 1; }
+    if ((await io.ask(`This deletes ${SERVER_HOME} (every agent, memory and key) and the ${SERVER_USER} user. Type ${SERVER_USER} to go on`)).trim() !== SERVER_USER) { say("Not confirmed. Nothing changed."); return 1; }
   }
   if (io.exists(SERVER_UNIT_FILE)) {
     await io.run("systemctl", ["disable", "--now", "orcie.service"]);
@@ -173,8 +180,8 @@ export async function serverUninstall(io: ServerIo, flags: ServerFlags = {}): Pr
   }
   if (io.exists(SERVER_ENV_FILE)) { io.remove(SERVER_ENV_FILE); say(`removed ${SERVER_ENV_FILE}`); }
   if (flags.purge === true) {
-    io.remove(SERVER_DATA, true); say(`removed ${SERVER_DATA}`);
+    io.remove(SERVER_HOME, true); say(`removed ${SERVER_HOME}`);
     if ((await io.run("userdel", [SERVER_USER])).code === 0) say(`removed user ${SERVER_USER}`);
-  } else say(`kept ${SERVER_DATA} and the ${SERVER_USER} user (add --purge to remove them).`);
+  } else say(`kept ${SERVER_HOME} and the ${SERVER_USER} user (add --purge to remove them).`);
   return 0;
 }

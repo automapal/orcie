@@ -60,7 +60,9 @@ case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
 # then the agent containers; `up` starts the server, then the unit; `upgrade` runs the installer from this release as root (the
 # program folder is root's, never writable by the service user), then restarts the unit.
 if [ "$cmd" = upgrade ] && [ ! -f "$server_env" ]; then echo "orcie upgrade is for a server install (sudo orcie setup --headless --server); run the install command again to upgrade this one." >&2; exit 1; fi
-if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = restart ] || [ "$cmd" = upgrade ]; }; then
+# (The service user itself, which root's re-run below becomes, falls through to the normal path; `upgrade` is root's alone.)
+if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = restart ] || [ "$cmd" = upgrade ]; } \
+   && { [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ] || [ "$cmd" = upgrade ]; }; then
   if [ "$(id -u)" != 0 ]; then echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1; fi
   as_service() { runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
   case "$cmd" in
