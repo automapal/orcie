@@ -105,6 +105,9 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
         if (f.stream === 0 && f.type === FRAME.CHALLENGE) {
           const c = String(json(f.payload)?.["challenge"]);
           send(FRAME.HELLO, 0, { instance_id: "i1", name: NAME, signature: signWith(key.privateKey, tunnelMessage(c)), ...(o.passthrough ? { passthrough: true } : {}) });
+        } else if (f.type === FRAME.REQUEST) {
+          requestIps.push(String(json(f.payload)?.["ip"]));
+          send(FRAME.RESPONSE, f.stream, { status: 200, headers: {} }); send(FRAME.END, f.stream);
         } else if (f.type === FRAME.OPEN_TLS) {
           instanceStreams++;
           const local = netConnect(instPort, "127.0.0.1"); streams.set(f.stream, local);
@@ -141,7 +144,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
   });
   afterAll(() => { relay.close(); inst.close(); cloud.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  let seenIp = "";
+  let seenIp = ""; const requestIps: string[] = [];
   const visit = (servername: string | undefined, o: { ca?: Buffer; hold?: boolean } = {}) => new Promise<{ serial?: string; echo?: string; error?: string; sock: TLSSocket }>((resolve) => {
     const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, ...(servername ? { servername } : {}), ca: o.ca ?? ca, checkServerIdentity: () => undefined });
     sock.on("secureConnect", () => { sock.write("hi"); });
@@ -194,6 +197,10 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
       const sk = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined }, () => { resolve(sk.getPeerCertificate().serialNumber); sk.destroy(); });
       sk.on("error", (e) => resolve(String((e as NodeJS.ErrnoException).code ?? e.message)));
     });
+    // the frame to the instance carries the visitor's real address (it was "" once the relay ended TLS behind the front door)
+    requestIps.length = 0;
+    expect((await https(HOST)).error).toBeUndefined();
+    expect(requestIps).toEqual(["127.0.0.1"]);
     const burst = await Promise.all(Array.from({ length: PASSTHROUGH_PER_MINUTE + 5 }, handshake));
     expect(burst.filter((x) => x !== "0A")).toEqual([]); // every one ended at the relay, none refused
     stop(); await until(() => !relay.tunnels().includes(NAME));
