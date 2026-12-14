@@ -8,13 +8,18 @@ import { join } from "node:path";
 import type { CloudSignIn } from "./cloud-client.js";
 import { buildCsr } from "./instance-tls-csr.js";
 import { TLS_KEY_FILE } from "./instance-tls-key.js";
-import { TLS_CERT_FILE } from "./instance-tls-cert.js";
+import { TLS_CERT_FILE, defaultTlsDir } from "./instance-tls-cert.js";
 
 export const GIVE_UP_MS = 20 * 60_000;          // the cloud's own limit is 15 minutes; without an answer in 20 the instance ends the wait too
 export const RETRY_MS = 3_600_000;               // hourly retry after a failure, doubling to 6 hours
 export type CertState = { state: "none" | "ordering" | "active" | "renewing" | "waiting" | "error"; fingerprint?: string; notAfter?: string; retryAt?: string; error?: string };
 
 export const spkiFingerprint = (certPem: string): string => createHash("sha256").update(new X509Certificate(certPem).publicKey.export({ type: "spki", format: "der" })).digest("hex");
+
+/** The certificate on disk beside the server key, for `orcie status` (no server needed): its SPKI fingerprint and end date, or undefined. */
+export function readInstanceCert(dir: string = defaultTlsDir()): { fingerprint: string; notAfter: string } | undefined {
+  try { const pem = readFileSync(join(dir, TLS_CERT_FILE), "utf8"); return { fingerprint: spkiFingerprint(pem), notAfter: new Date(new X509Certificate(pem).validTo).toISOString() }; } catch { return undefined; }
+}
 
 export function createCertOrderer(o: {
   dir: string;
