@@ -69,6 +69,12 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     }, { timeout: 30_000 }).not.toBe("");
     const add = await post(B, `/api/conversations/${mirror}/mirror/agents`, { agentId: agentB });
     expect(add.status(), await add.text()).toBeLessThan(300);
+    // #156: adding Bella is also B's accept, which reaches A over the relay later. A message posted before A has it never goes to
+    // B, so wait until A lists Bella in the room (under a loaded full run that took longer than the post).
+    await expect.poll(async () => {
+      const cs = ((await (await A.request.get("/api/conversations")).json()) as { conversations: { id: string; remoteMembers?: { name: string }[] }[] }).conversations;
+      return cs.find((c) => c.id === roomId)?.remoteMembers?.map((m) => m.name).join(",") ?? "";
+    }, { timeout: 30_000 }).toContain("Bella");
     const sent = await post(A, `/api/conversations/${roomId}/messages`, { text: "Hello both sides: please answer.", clientMessageId: "walk-1" });
     expect(sent.status(), await sent.text()).toBeLessThan(300);
     await expect.poll(async () => {
