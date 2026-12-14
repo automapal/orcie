@@ -11,6 +11,8 @@ import type { KeyObject } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { signWith, tunnelMessage } from "./proof.js";
+import { hashedAsset } from "./cap.js";
+import type { InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
   /** The relay's address, e.g. https://relay.orcie.automapal.com (http only for tests). */
@@ -34,6 +36,8 @@ export interface TunnelClientOptions {
    *  carries this name's TLS raw (OPEN_TLS). Absent or returning undefined: no `passthrough`, as today. */
   readonly passthrough?: () => { readonly cert: string | Buffer; readonly key: string | Buffer } | undefined;
   /** Tests: called for each OPEN_TLS the relay sends (the stream and its visitor address). */
+  /** The limits for traffic without a session on carried TLS (the relay can't see it). Defaults to none only for tests of other things. */
+  readonly limits?: InstanceLimits;
   readonly certCheckMs?: number;
   readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
 }
@@ -144,8 +148,23 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     headers["host"] = o.publicHost;
     const ip = visitorIps.get(req.socket);
     if (ip) headers["orcie-client-ip"] = ip;
+    const isPage = (req.method === "GET" || req.method === "HEAD") && !/^\/api([/?]|$)/.test(req.url ?? "/");
     const up = httpRequest({ host: o.target.host, port: o.target.port, method: req.method, path: req.url, headers, setHost: false }, (r) => {
-      res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res);
+      // The listener marks a signed-in session's responses; every other response is limited here, and the mark never goes to the visitor.
+      const out = { ...r.headers }; const session = out["orcie-auth"] === "session"; delete out["orcie-auth"];
+      const lim = o.limits;
+      let cap = Infinity;
+      if (lim && !session) {
+        if (!lim.allowRequest(ip ?? "", isPage ? "page" : "api")) { r.destroy(); up.destroy(); res.writeHead(429, { "content-type": "text/plain", "retry-after": "60", connection: "close" }).end("rate limited"); return; }
+        if (!lim.open()) { r.destroy(); up.destroy(); res.writeHead(503, { "content-type": "text/plain", connection: "close" }).end("over this month's budget for visitors without a session"); return; }
+        cap = hashedAsset(req.url ?? "/") ? Infinity : lim.responseBytes;
+        const cl = Number(out["content-length"]);
+        if (Number.isFinite(cl) && cl > cap) { r.destroy(); up.destroy(); res.destroy(); return; }
+      }
+      res.writeHead(r.statusCode ?? 502, out);
+      let sent = 0;
+      r.on("data", (c: Buffer) => { sent += c.length; if (!session) lim?.add(c.length); if (sent > cap) { r.destroy(); res.destroy(); return; } res.write(c); });
+      r.on("end", () => res.end());
       r.on("error", () => res.destroy());
     });
     up.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
