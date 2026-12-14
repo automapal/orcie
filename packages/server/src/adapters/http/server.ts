@@ -443,7 +443,7 @@ export function cloudWiring(o: Pick<ServerOptions, "testLogin" | "relay" | "clou
   if (o.localCloud && !o.testLogin) throw new Error("refusing to start: a local test cloud needs test login");
   const root = o.cloudSignIn ? "injected" : o.localCloud ? "local" : o.testLogin ? "test" : "pinned";
   // D101 gate e2e: a local test cloud brings its own relay, under the pinned tunnel host name.
-  const relay = o.relay ?? (o.localCloud ? { url: o.localCloud.relay, tunnelHost: new URL(RELAY_URL).host } : o.testLogin ? undefined : { url: RELAY_URL });
+  const relay = o.relay ?? (o.localCloud ? { url: o.localCloud.relay, tunnelHost: new URL(RELAY_URL).host, ...(o.localCloud.relayCa ? { ca: o.localCloud.relayCa } : {}) } : o.testLogin ? undefined : { url: RELAY_URL });
   return { root, ...(relay ? { relay } : {}), peerKey: "data_dir" };
 }
 

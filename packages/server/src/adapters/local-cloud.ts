@@ -9,13 +9,15 @@ export interface LocalCloud {
   readonly base: string;
   /** The cloud's root public key (Ed25519), in place of the pinned CLOUD_ROOT_PUBLIC. */
   readonly root: KeyObject;
-  /** The relay's origin, http://127.0.0.1:<port>. */
+  /** The relay's origin, http://127.0.0.1:<port>, or https://127.0.0.1:<port> when `relayCa` is given (D97(a): the relay's TLS front). */
   readonly relay: string;
+  /** A throwaway CA (PEM) the test relay's certificate is signed by, trusted for the relay only. */
+  readonly relayCa?: string;
   /** Where the test Google serves its key list, http://127.0.0.1:<port>/<path>. */
   readonly googleCerts: string;
 }
 
-const LOOPBACK = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})(\/[A-Za-z0-9/_.-]*)?$/;
+const LOOPBACK = /^https?:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})(\/[A-Za-z0-9/_.-]*)?$/;
 
 /** ORCIE_TEST_LOCAL_CLOUD: JSON `{ cloud, root, relay, googleCerts }`, every URL on 127.0.0.1. Undefined when unset; throws when
  *  set without test login, or when anything in it is off. */
@@ -30,9 +32,17 @@ export function parseLocalCloud(raw: string | undefined, testLogin: boolean): Lo
     if (!m || Number(m[1]) > 65535 || (!path && m[2] && m[2] !== "/")) throw new Error(`ORCIE_TEST_LOCAL_CLOUD.${k} must be http://127.0.0.1:<port>${path ? "/<path>" : ""}`);
     return path ? (u as string) : (u as string).replace(/\/$/, "");
   };
+  // D97(a): the relay may run its TLS front. Then its origin is https and the CA that signed its certificate comes with it; an https
+  // relay without a CA, or a CA with an http relay, is refused (the CA is for the relay only, and only the test login gets here).
+  const ca = v?.["relayCa"];
+  const relayUrl = url("relay", false);
+  const tls = relayUrl.startsWith("https:");
+  if (tls !== (ca !== undefined)) throw new Error("ORCIE_TEST_LOCAL_CLOUD.relay is https only together with relayCa");
+  if (ca !== undefined && (typeof ca !== "string" || ca.length > 8192 || !/^-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*$/.test(ca))) throw new Error("ORCIE_TEST_LOCAL_CLOUD.relayCa must be a PEM certificate");
+  for (const k of ["cloud", "googleCerts"]) if (String(v?.[k] ?? "").startsWith("https:")) throw new Error(`ORCIE_TEST_LOCAL_CLOUD.${k} must be http://127.0.0.1:<port>`);
   const x = v?.["root"];
   if (typeof x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(x)) throw new Error("ORCIE_TEST_LOCAL_CLOUD.root must be a base64url Ed25519 public key");
-  return { base: url("cloud", false), relay: url("relay", false), googleCerts: url("googleCerts", true), root: createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }) };
+  return { base: url("cloud", false), relay: relayUrl, ...(ca !== undefined ? { relayCa: ca as string } : {}), googleCerts: url("googleCerts", true), root: createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" }) };
 }
 
 /** A fetch for the Google key list that reads the test Google's list in place of Google's; nothing else is fetched through it. */
