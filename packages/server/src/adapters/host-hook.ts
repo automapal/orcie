@@ -61,7 +61,7 @@ export function createHostTurns(): HostTurns {
 }
 
 const inside = (child: string, parent: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
-// .native: the disk's own spelling, so on a Mac (letter case ignored) "/Users/Me/SITE" compares equal to the folder it names.
+// .native: the disk's own spelling, so on a Mac (letter case ignored) a path typed in other letter case compares equal to the folder it names.
 const realOr = (p: string) => { try { return realpathSync.native(p); } catch { return undefined; } };
 
 /**
