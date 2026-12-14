@@ -14,6 +14,8 @@ import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
+export const SIGN_CERT = "orcie-c1-cert\n";
+export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
 export const HOLD_S = 30 * 24 * 3600;
 /** After a Disconnect the name is held like a rename's: 30 days against every other key; the same key can reconnect at once. */
 export const DISCONNECT_HOLD_S = HOLD_S;
@@ -287,6 +289,28 @@ export class Names {
     // After the commit: the registry has its own connection, and a retry after a failure here finds the instance and finishes.
     this.o.registry.remove(s.instanceId);
     return reply(200, { deleted: true });
+  }
+
+  /** D97(a) slice 3: a signed cert order. The instance's signature over `orcie-c1-cert\n` + the raw body, a fresh `iat`, an unused nonce.
+   *  Anything unsigned or unknown is the bare 404; the name is the instance's active approved one, or 409 `name_not_active`. */
+  certAuth(raw: Buffer, sigHeader: unknown): { ok: true; instanceId: string; name: string; body: Record<string, unknown> } | { ok: false; reply: Reply } {
+    const s = this.signed(raw, sigHeader, SIGN_CERT);
+    if (!s) return { ok: false, reply: NOT_FOUND };
+    const f = this.fresh(s.instanceId, s.body);
+    if (f !== "ok") return { ok: false, reply: reply(400, { error: f }) };
+    const active = this.activeName(s.instanceId);
+    if (typeof s.body["name"] !== "string" || active !== s.body["name"] || !this.approvedName(s.instanceId)) return { ok: false, reply: reply(409, { error: "name_not_active" }) };
+    return { ok: true, instanceId: s.instanceId, name: active, body: s.body };
+  }
+  /** A signed poll: `orcie-c1-cert-get\n{instance_id}\n{order_id}\n{iat}`. Reads only, so no nonce. */
+  certPollAuth(instanceId: unknown, orderId: string, iat: unknown, sigHeader: unknown): boolean {
+    if (typeof instanceId !== "string" || !INSTANCE_ID.test(instanceId) || typeof iat !== "string" || !/^\d{1,12}$/.test(iat) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return false;
+    if (Math.abs(this.nowS() - Number(iat)) > SKEW_S) return false;
+    const inst = this.o.registry.instanceAny(instanceId), pub = inst ? ed25519FromRaw(inst.publicKey) : undefined, sig = Buffer.from(sigHeader, "base64url");
+    return !!inst && !inst.revoked && !!pub && sig.length === 64 && verify(null, Buffer.from(`${SIGN_CERT_GET}${instanceId}\n${orderId}\n${iat}`), pub, sig);
+  }
+  private approvedName(instanceId: string): boolean {
+    return ((this.db.prepare("SELECT approved FROM names WHERE instance_id = ?").get(instanceId) as { approved: number } | undefined)?.approved ?? 0) > 0;
   }
 
   activeName(instanceId: string): string | undefined {
