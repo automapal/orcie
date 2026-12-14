@@ -126,6 +126,37 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(holdsPaste(pane("\u276f\u00a0", ["\u276f [Pasted text #1 +16 lines]", "\u23fa done"]))).toBe(false);
     expect(readyPrompt(pane("", ["> quoted", "\u276f old"]))).toBe(false);
     expect(readyPrompt(banner.join("\n"))).toBe(false); // still starting: no box yet
+    // QA on 0553373d: a rule in the transcript above the box; only the last two rules frame the input
+    expect(holdsPaste(pane("\u276f\u00a0", [rule, "\u276f [Pasted text #2 +3 lines]", rule.slice(0, 50), "\u23fa ok"]))).toBe(false);
+    expect(holdsPaste(pane("\u276f [Pasted text #3 +9 lines]", [rule, "\u276f\u00a0"]))).toBe(true);
+  });
+  it("commander's walk on 0553373d: stop waits for Claude Code to exit (it writes its config as it goes), and kills it if it won't", async () => {
+    const order: string[] = []; let lives = 3; const killed: string[] = [];
+    const runner: HostRunner = { async run(_c, args) {
+      order.push(args[0]!);
+      if (args[0] === "display-message") return { code: 0, stdout: "4242\n", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    } };
+    const tempFile = { write: () => "/tmp/x", remove: () => undefined };
+    const pidAlive = (pid: number) => { expect(pid).toBe(4242); order.push("alive?"); return lives-- > 0; };
+    await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, pidAlive, kill: (p, sig) => killed.push(`${p} ${sig}`) }).stop("ag");
+    expect(order).toEqual(["display-message", "kill-session", "alive?", "alive?", "alive?", "alive?"]); // returns only once it's gone
+    expect(killed).toEqual([]);
+    // still running after exitMs: killed, and waited for
+    lives = 1e9; order.length = 0;
+    await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, pidAlive: (pid) => { order.push("alive?"); return killed.length === 0 || pid < 0; }, kill: (p, sig) => killed.push(`${p} ${sig}`), exitMs: 300, typeStepMs: 100 }).stop("ag");
+    expect(killed).toEqual(["4242 SIGKILL"]);
+    expect(order.filter((x) => x === "alive?").length).toBe(4); // 3 waits, then gone after the kill
+  });
+  it("commander's walk on 0553373d: a first-run dialog on screen is never typed into; the session is ended instead", async () => {
+    const calls: string[] = [];
+    const dialog = "Detected a custom API key in your environment\n\u276f 1. Yes\n  2. No (recommended)";
+    const runner: HostRunner = { async run(_c, args) { calls.push(args[0]!); return { code: 0, stdout: args[0] === "capture-pane" ? dialog : "", stderr: "" }; } };
+    const b = createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 });
+    expect(await b.type("ag", "hi")).toBe(false);
+    expect(calls).not.toContain("paste-buffer");
+    expect(calls).not.toContain("send-keys");
+    expect(calls).toContain("kill-session");
   });
   it("a gone session: typing fails, the screen is empty, and the file is still removed", async () => {
     const f = fakeTmux(); const b = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });

@@ -54,6 +54,9 @@ const pane = (agentId: string) => `${target(agentId)}:`;
 
 /** Claude Code prints this while a turn runs; when it is gone and the screen holds still, the session is idle. */
 export const BUSY_MARK = "esc to interrupt";
+/** Claude Code's first-run questions, which the pre-seeded config answers; one on screen means the seed didn't hold. */
+export const FIRST_RUN_DIALOG = /Detected a custom API key|use this API key|Do you trust the files|trust this folder/i;
+const defaultPidAlive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e) { return (e as { code?: string }).code === "EPERM"; } };
 /**
  * Claude Code's input line. On a real pane (2.1.346, commander's capture) it is the line between the last two rules of "\u2500":
  * "\u276f" and a no-break space when empty, "\u276f [Pasted text #1 +16 lines]" while a paste waits; the transcript is above the
@@ -94,6 +97,11 @@ export interface TmuxBridgeDeps {
   sleep(ms: number): Promise<void>;
   /** The tmux program (default "tmux"). */
   tmux?: string;
+  /** Whether a process is still running (default: signal 0), and how to end one (default: process.kill). */
+  pidAlive?(pid: number): boolean;
+  kill?(pid: number, signal: "SIGTERM" | "SIGKILL"): void;
+  /** How long stop() waits for Claude Code to exit before it is killed (default 10 s). */
+  exitMs?: number;
   /** How long type() waits for the ready prompt (default 30 s), and its polling step (default 100 ms). */
   readyMs?: number;
   typeStepMs?: number;
@@ -109,7 +117,20 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       const e = Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
       return (await t(["new-session", "-d", "-s", sessionName(agentId), "-c", folder, "-x", "200", "-y", "50", ...e, "--", ...command])).code === 0;
     },
-    async stop(agentId) { await t(["kill-session", "-t", target(agentId)]); },
+    // Commander's walk on 0553373d: Claude Code writes its config (.claude.json) as it exits, so an old session still exiting
+    // after kill-session overwrote the next start's seed (the new key unapproved: a "use this API key?" dialog). stop() waits
+    // for the pane's own process to be gone, and kills it if it is still there after `exitMs`.
+    async stop(agentId) {
+      const r = await t(["display-message", "-p", "-t", pane(agentId), "#{pane_pid}"]);
+      const pid = r.code === 0 && /^\d{1,10}$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : undefined;
+      await t(["kill-session", "-t", target(agentId)]);
+      if (pid === undefined || pid <= 1) return;
+      const alive = d.pidAlive ?? defaultPidAlive, kill = d.kill ?? ((p: number, s: "SIGTERM" | "SIGKILL") => { try { process.kill(p, s); } catch { /* gone */ } });
+      const step = d.typeStepMs ?? 100;
+      for (let i = 0; i * step < (d.exitMs ?? 10_000); i++) { if (!alive(pid)) return; await d.sleep(step); }
+      kill(pid, "SIGKILL");
+      for (let i = 0; i < 20 && alive(pid); i++) await d.sleep(step);
+    },
     // Commander's walk on 6077e4a2: Enter right after the paste was taken as part of it (a long or multi-line message sat in the
     // prompt as "[Pasted text #1 +16 lines]" and the turn hung), and a session just restarted wasn't ready for it. So: wait for
     // the ready prompt, paste, wait until the paste shows, then Enter, and Enter again while the prompt still holds it.
@@ -117,7 +138,11 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       const look = (n = 60) => bridge.screen(agentId, n);
       const step = d.typeStepMs ?? 100;
       const waitFor = async (ok: (s: string) => boolean, ms: number) => { for (let i = 0; i * step <= ms; i++) { const s = await look(); if (ok(s)) return s; await d.sleep(step); } return undefined; };
-      if (!(await waitFor(readyPrompt, d.readyMs ?? 30_000))) return false;
+      const first = await waitFor((s) => readyPrompt(s) || FIRST_RUN_DIALOG.test(s), d.readyMs ?? 30_000);
+      if (first === undefined) return false;
+      // A first-run dialog (a key or a folder Orcie didn't pre-seed) is never typed into: the session ends, and the next turn
+      // starts it fresh with a fresh seed (commander's walk on 0553373d).
+      if (FIRST_RUN_DIALOG.test(first)) { await bridge.stop(agentId); return false; }
       const before = await look();
       const buf = `orcie-in-${agentId}`;
       const file = d.tempFile.write(text);
