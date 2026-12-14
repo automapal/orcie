@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { notShareableText } from "./NoSharedRooms";
 import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
@@ -46,7 +47,9 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust }: {
+export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote }: {
+  /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
+  hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
   sharing?: ReactNode;
   title: string; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
@@ -70,7 +73,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
 
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
-    try { await f(); } catch (e) { setError(roomErrorText(e)); } finally { setBusy(undefined); }
+    try { await f(); } catch (e) { setError(notShareableText(e, agents.find((a) => a.id === key)?.name) ?? roomErrorText(e)); } finally { setBusy(undefined); }
   }
   function rename(e: FormEvent) {
     e.preventDefault();
@@ -98,6 +101,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
           <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">
             <p className="pop-hint">Ticked agents are in the room. An agent you add sees messages from now on.</p>
             {agents.length === 0 ? <p className="pop-hint">No agents yet.</p> : null}
+            {hiddenNote ? <p className="pop-hint" data-testid="room-agents-hidden">{hiddenNote}</p> : null}
             <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents"
               onToggle={(id) => {
                 const on = memberIds.includes(id);

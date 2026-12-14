@@ -75,7 +75,9 @@ export type RoomRouteRefusal =
   /** D105: the host refused the post: over its 20 a minute for this Orcie. Nothing was stored here. */
   | "room_post_rate"
   /** D105: the host refused the post: the room is no longer shared with this Orcie. Nothing was stored here. */
-  | "not_shared";
+  | "not_shared"
+  /** D119: the agent is set to "Don't add to shared rooms" (or, for POST …/peers, one of the room's agents is); see AgentNotShareable. */
+  | "agent_not_shareable";
 
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
