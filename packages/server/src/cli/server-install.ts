@@ -157,6 +157,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }
   if (flags.name !== undefined && (await asUser(["public", "on", flags.name])).code !== 0) { say(`Could not set the name ${flags.name}. Run \`sudo orcie public on <name>\` later.`); }
   await asUser(["down"]); // setup started it for the first-run steps; the unit takes over from here
+  io.remove(`${SERVER_DATA}/stopped`); // `down` leaves the owner-stopped mark, and the watchdog would then never start the server
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
   say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, \`sudo orcie provider signin claude --paste\`.`);

@@ -24,6 +24,7 @@ function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: 
       if (cmd === "id" && args[0] === "-u") return { code: users.has(args[1]!) ? 0 : 1, stdout: "", stderr: "" };
       if (cmd === "id" && args[0] === "-nG") return { code: 0, stdout: groups.has("docker") ? "orcie docker" : "orcie", stderr: "" };
       if (cmd === "getent") return { code: 0, stdout: "docker:x:1", stderr: "" };
+      if (cmd === "runuser" && args.at(-1) === "down") files.set(`${SERVER_DATA}/stopped`, ""); // orcie down leaves its owner-stopped mark
       if (cmd === "useradd") users.add(args.at(-1)!);
       if (cmd === "usermod") groups.add("docker");
       return { code: 0, stdout: "", stderr: "" };
@@ -74,6 +75,12 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.ran.at(-1)).toBe("systemctl enable --now orcie.service");
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
     expect(w.out.join("\n")).toMatch(/127\.0\.0\.1:8088 only/);
+  });
+  it("ends with no owner-stopped mark, so the watchdog the unit starts brings the server up", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.ran.some((c) => c.startsWith("runuser") && c.endsWith(" down"))).toBe(true);
+    expect(w.files.has(`${SERVER_DATA}/stopped`)).toBe(false);
   });
   it("run twice changes nothing: no second user, group change or file rewrite", async () => {
     const users = new Set<string>(); const w = world({ users });
