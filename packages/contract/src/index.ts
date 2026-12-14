@@ -62,6 +62,7 @@ export * from "./room-views.js";
 export * from "./browser.js";
 export * from "./providers.js";
 export * from "./names.js";
+export * from "./usage.js";
 export * from "./invite-request.js";
 export * from "./seal-vector.js";
 export * from "./pair-vector.js";

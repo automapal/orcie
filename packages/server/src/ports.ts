@@ -555,7 +555,7 @@ export interface MemoryStore {
   touch(agentId: string, conversationId: string, at: Date): void;
 }
 
-export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }> }
+export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string }
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {

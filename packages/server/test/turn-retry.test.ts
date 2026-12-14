@@ -190,6 +190,23 @@ describe("G4: retrying a turn after a restart", () => {
     // count, 3, goes one past the 2 already charged, so the batch costs 3 in all, not 5.
     expect(USAGE(dir)).toEqual({ actions: 3 });
   });
+  it("D120: the retried batch counts one turn to its person, with the tokens agent_usage charged for it (backend on d43bb5eb)", async () => {
+    const a = await boot();
+    await startHeld(a, "count me once", [{ name: "remember", args: { text: "one" } }]);
+    const b = await boot([{ text: "retried and a much longer reply than the first attempt's, so this attempt goes past it", tools: [] }]);
+    await b.until(async () => (await b.turns()).length >= 1);
+    await b.srv.idle();
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    try {
+      const per = db.prepare("SELECT person_key AS p, SUM(turns) AS t, SUM(input_tokens + output_tokens) AS n FROM usage_by_person WHERE agent_id='echo' GROUP BY person_key").all() as any[];
+      const charged = (db.prepare("SELECT SUM(tokens) AS n FROM agent_usage WHERE agent_id='echo'").get() as any).n as number;
+      expect(per).toHaveLength(1);
+      expect(per[0].t).toBe(1);
+      expect(per[0].p).not.toBe("system");
+      expect(charged).toBeGreaterThan(0);
+      expect(Math.abs(per[0].n - charged)).toBeLessThanOrEqual(1);
+    } finally { db.close(); }
+  });
 });
 
 /** Like startHeld, for a turn that is not the agent's first. */
@@ -261,7 +278,7 @@ function USAGE(d: string) {
   const db = new DatabaseSync(join(d, "orcie.db"));
   try {
     const t = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%usage%'").all() as any[]).map((r) => r.name);
-    const r = db.prepare(`SELECT SUM(actions) AS a FROM ${t[0]} WHERE agent_id='echo'`).get() as any;
+    const r = db.prepare(`SELECT SUM(actions) AS a FROM ${t.includes("agent_usage") ? "agent_usage" : t[0]} WHERE agent_id='echo'`).get() as any;
     return { actions: r.a as number };
   } finally { db.close(); }
 }

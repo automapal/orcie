@@ -4,6 +4,7 @@
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
+import { USAGE_RANGES, type UsageRange } from "./contract";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
@@ -161,6 +162,24 @@ const MEMBER_SEND_CODES = ["cannot_send"] as const;
 const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended", "rate_limited", "cloud_unreachable", "no_name", "invites_unavailable"] as const;
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
+
+/** D120: the usage view as the page may trust it. */
+export interface UsageLine { readonly key: string; readonly name: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsagePair { readonly person: string; readonly agent: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
+const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+const money = (o: Record<string, unknown>) => ({ ...("costUsd" in o ? { costUsd: typeof o["costUsd"] === "number" && Number.isFinite(o["costUsd"]) && o["costUsd"] >= 0 ? o["costUsd"] : null } : {}), ...(o["included"] === true ? { included: true } : {}) });
+const nums = (o: Record<string, unknown>) => ({ turns: count(o["turns"]), inputTokens: count(o["inputTokens"]), outputTokens: count(o["outputTokens"]), estTurns: count(o["estTurns"]) });
+export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : []).filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
+  const line = (r: Record<string, unknown>): UsageLine[] => typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r) }] : [];
+  const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
+  const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
+  const since = day(o["since"]);
+  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap(line), agents: list(o["agents"]).flatMap(line), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
+}
 
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
 export interface SharedRoomRef { readonly id: string; readonly title: string }
@@ -1068,6 +1087,11 @@ export class Api {
   async setAgentSharedRooms(agentId: string, on: boolean, leave = false): Promise<AgentView> {
     if (typeof on !== "boolean" || (leave && on)) throw new Error("invalid sharedRooms");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { confirmLeave: true } : {}) }));
+  }
+  /** D120, owners only: who used which agent for a range. Anything malformed is dropped; numbers are whole and not negative. */
+  async usage(range: UsageRange): Promise<UsageReport> {
+    if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
+    return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");
