@@ -1,6 +1,7 @@
 // D114 wired end to end through the real server (Author: automapal-backend-dev), with a fake tmux that plays Claude Code: it
 // writes the reply into the transcript under the session's own CLAUDE_CONFIG_DIR. Checks the session env (the tunnel and a
 // session key, never the owner's sign-in), the reply reaching the DM, Restart, lay-off and the switch ending the session.
+import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,6 +113,20 @@ describe("D114 host agents wired through the server", () => {
     // the switch off ends the session
     expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200);
     expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(false);
+  }, 30_000);
+  it("a host agent stored with web on (0.1.29/0.1.30 allowed it) still gets web search refused by the tunnel (QA on 122b1a99)", async () => {
+    const { call, tmux, dir, url } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string };
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    db.prepare("UPDATE agents SET web_on=1 WHERE id=?").run(a.id); db.close();
+    expect(((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; web: boolean }> }).agents.find((x) => x.id === a.id)?.web).toBe(true);
+    expect((await call("POST", `/api/agents/${a.id}/restart`, {})).status).toBe(200);
+    const key = tmux.sessions.get(`orcie-${a.id}`)!.env["ANTHROPIC_API_KEY"]!;
+    const body = { model: "claude-sonnet-4-5", max_tokens: 100, messages: [{ role: "user", content: "search" }], tools: [{ type: "web_search_20250305", name: "web_search" }] };
+    const r = await fetch(`${url}/host-model/v1/messages`, { method: "POST", headers: { "x-api-key": key, "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: { message: string } }).error.message).toBe("web search is off for this turn");
   }, 30_000);
   it("lay-off ends the session, its key stops working, and the folder is left", async () => {
     const { call, tmux, url } = await boot();
