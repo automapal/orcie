@@ -37,6 +37,7 @@ describe("D114 Hire: Run on this Mac", () => {
     expect(r.status).toBe(201);
     const a = await r.json() as { id: string; providerId: string; host?: { folder: string; state: string; off?: true }; web: boolean; browser: boolean };
     expect(a.providerId).toBe("host");
+    expect((a as { kind?: string }).kind).toBe("host"); // slice 2's first commit (lead): not "container"
     expect(a.host?.folder.endsWith(join("projects", "site"))).toBe(true);
     expect(a.host?.folder.startsWith("/")).toBe(true);
     expect(a.host?.state).toBe("stopped");
