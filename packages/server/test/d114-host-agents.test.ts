@@ -114,6 +114,19 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     const stuck: HostRunner = { run: async (c, args) => { const r = await runner.run(c, args); if (args[0] === "paste-buffer") swallow = 99; return r; } };
     expect(await createTmuxBridge({ runner: stuck, tempFile, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "x\ny")).toBe(false);
   });
+  it("commander's real pane (Claude Code 2.1.346): the input line between the last two rules, with \u276f and a no-break space", async () => {
+    const { readyPrompt, holdsPaste } = await import("../src/domain/host-agents.js");
+    const rule = "\u2500".repeat(200);
+    const banner = [" \u2590\u259b\u2588\u2588\u2588\u259b\u2588   Claude Code v2.1.346", "\u259d\u259c\u2588\u2588\u2588\u2588\u2588\u2588\u2580  Sonnet 5.5 \u00b7 API Usage Billing", " \u259d\u259d   \u259d\u259d   ~/site"];
+    const pane = (input: string, above: string[] = []) => [...banner, ...Array(43 - above.length).fill(""), ...above, rule, input, rule, "  \u23f5\u23f5 don't ask on (shift+tab to cycle)"].join("\n");
+    expect(readyPrompt(pane("\u276f\u00a0"))).toBe(true);
+    expect(holdsPaste(pane("\u276f\u00a0"))).toBe(false);
+    expect(holdsPaste(pane("\u276f [Pasted text #1 +16 lines]"))).toBe(true);
+    // a reply above the box that quotes a prompt or a placeholder is not the input
+    expect(holdsPaste(pane("\u276f\u00a0", ["\u276f [Pasted text #1 +16 lines]", "\u23fa done"]))).toBe(false);
+    expect(readyPrompt(pane("", ["> quoted", "\u276f old"]))).toBe(false);
+    expect(readyPrompt(banner.join("\n"))).toBe(false); // still starting: no box yet
+  });
   it("a gone session: typing fails, the screen is empty, and the file is still removed", async () => {
     const f = fakeTmux(); const b = createTmuxBridge({ runner: f.runner, tempFile: f.tempFile, sleep: async () => undefined });
     expect(await b.type("ag", "hi")).toBe(false);

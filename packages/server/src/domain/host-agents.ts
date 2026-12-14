@@ -54,12 +54,23 @@ const pane = (agentId: string) => `${target(agentId)}:`;
 
 /** Claude Code prints this while a turn runs; when it is gone and the screen holds still, the session is idle. */
 export const BUSY_MARK = "esc to interrupt";
-/** Claude Code's input prompt ("> ", maybe inside its box), among the screen's last lines: the session is ready for typed text. */
-const READY_LINE = /^[\s\u2502|]*>(\s|$)/;
-/** QA on 7a229137: only the last lines count, where the input box is, not a "> " quoted higher up in the agent's output. */
-export const readyPrompt = (screen: string) => screen.split("\n").filter((l) => l.trim()).slice(-6).some((l) => READY_LINE.test(l));
-/** The prompt still holds a paste: Claude Code's placeholder in the input, the screen's last lines. */
-export const holdsPaste = (screen: string) => screen.split("\n").filter((l) => l.trim()).slice(-6).some((l) => /\[Pasted text #\d+/.test(l));
+/**
+ * Claude Code's input line. On a real pane (2.1.346, commander's capture) it is the line between the last two rules of "\u2500":
+ * "\u276f" and a no-break space when empty, "\u276f [Pasted text #1 +16 lines]" while a paste waits; the transcript is above the
+ * first rule. Without the rules (an older or narrower screen), the last 6 non-empty lines are looked at instead.
+ */
+const RULE = /^\s*\u2500{10,}\s*$/;
+const PROMPT_LINE = /^[\s\u2502|]*[>\u276f](\s|$)/; // \s covers the no-break space
+export function inputLines(screen: string): string[] {
+  const lines = screen.split("\n");
+  const rules = lines.map((l, i) => (RULE.test(l) ? i : -1)).filter((i) => i >= 0);
+  if (rules.length >= 2) { const [a, b] = rules.slice(-2) as [number, number]; return lines.slice(a + 1, b); }
+  return lines.filter((l) => l.trim()).slice(-6);
+}
+/** QA on 7a229137: the prompt counts only in the input box, not a "> " quoted in the agent's output above it. */
+export const readyPrompt = (screen: string) => inputLines(screen).some((l) => PROMPT_LINE.test(l));
+/** The prompt still holds a paste: Claude Code's placeholder in the input box. */
+export const holdsPaste = (screen: string) => inputLines(screen).some((l) => /\[Pasted text #\d+/.test(l));
 
 export interface TmuxBridge {
   alive(agentId: string): Promise<boolean>;
