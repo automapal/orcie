@@ -41,7 +41,7 @@ export interface RelayOptions {
    * `terminate` (default true, the rollout's mixed mode): a name whose tunnel has no `passthrough` is still ended here; false
    * refuses such tunnels at HELLO and such names at the ClientHello.
    */
-  readonly sni?: { readonly terminate?: boolean; readonly helloMs?: number };
+  readonly sni?: { readonly terminate?: boolean; readonly helloMs?: number; readonly windowMs?: number; readonly sweepMs?: number };
 }
 /** D97(a): per visitor address, new passthrough connections a minute and open ones at once. */
 export const PASSTHROUGH_PER_MINUTE = 60;
@@ -114,6 +114,8 @@ export interface Relay {
   readonly server: Server;
   close(): void;
   tunnels(): string[];
+  /** D97(a): addresses the passthrough limits still remember (tests: it empties once their minute is up). */
+  trackedAddresses(): number;
   /** The 80% warning, down the tunnel(s) it concerns: "global" for every tunnel, or one name. */
   notice(scope: string, pct: number): void;
 }
@@ -466,6 +468,10 @@ export function createRelay(o: RelayOptions): Relay {
   // down a passthrough tunnel untouched, or gives it, bytes and all, to the HTTPS server that ends TLS for the relay's own hosts.
   const tlsOpen = new Map<string, number>();
   const tlsRecent = new Map<string, number[]>();
+  const window = o.sni?.windowMs ?? 60_000;
+  // An address is forgotten once its minute is up and it has nothing open, even if its last connection closed inside the minute.
+  const sweep = setInterval(() => { const now = Date.now(); for (const [ip, ts] of tlsRecent) if (!ts.some((x) => now - x < window) && !tlsOpen.has(ip)) tlsRecent.delete(ip); }, o.sni?.sweepMs ?? 60_000);
+  sweep.unref();
   const refuseTls = (sock: Socket) => { sock.end(ALERT_UNRECOGNIZED_NAME); setTimeout(() => sock.destroy(), 1000).unref(); };
   function onFront(sock: Socket) {
     sock.on("error", () => {});
@@ -519,7 +525,7 @@ export function createRelay(o: RelayOptions): Relay {
     // Per address: new passthrough connections a minute and open ones at once, closed right after the ClientHello. Only for what is
     // carried raw: a name still ended here (today's instances) has the limits it always had.
     const now = Date.now();
-    const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < 60_000);
+    const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < window);
     if (recent.length >= PASSTHROUGH_PER_MINUTE || (tlsOpen.get(ip) ?? 0) >= PASSTHROUGH_OPEN_PER_IP) { tlsRecent.set(ip, recent); return void sock.destroy(); }
     recent.push(now); tlsRecent.set(ip, recent);
     const s: TlsStream = { kind: "tls", sock, ip };
@@ -530,7 +536,7 @@ export function createRelay(o: RelayOptions): Relay {
     toInstance(buf);
     sock.on("data", toInstance);
     sock.on("end", () => { if (t.streams.has(id)) t.send(FRAME.END, id); sock.end(); });
-    sock.on("close", () => { drop(tlsOpen, ip); if (!tlsOpen.has(ip) && !(tlsRecent.get(ip) ?? []).some((x) => Date.now() - x < 60_000)) tlsRecent.delete(ip); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
+    sock.on("close", () => { drop(tlsOpen, ip); if (!tlsOpen.has(ip) && !(tlsRecent.get(ip) ?? []).some((x) => Date.now() - x < window)) tlsRecent.delete(ip); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
     sock.resume();
   }
 
@@ -564,12 +570,13 @@ export function createRelay(o: RelayOptions): Relay {
   return {
     server,
     tunnels: () => [...tunnels.keys()],
+    trackedAddresses: () => new Set([...tlsRecent.keys(), ...tlsOpen.keys()]).size,
     notice(scope, pct) {
       const msg = { kind: "traffic_warning", scope: scope === "global" ? "global" : "name", pct };
       for (const [n, t] of tunnels) if (scope === "global" || scope === n) t.send(FRAME.NOTICE, 0, msg);
     },
     close() {
-      clearInterval(recheck);
+      clearInterval(recheck); clearInterval(sweep);
       if (o.tls) { unwatchFile(o.tls.certFile); unwatchFile(o.tls.keyFile); }
       for (const n of [...tunnels.keys()]) closeTunnel(n, "relay_stopping");
       server.close();
