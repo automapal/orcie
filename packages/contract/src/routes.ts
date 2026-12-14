@@ -50,6 +50,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/system/vm", access: "owner" },
   { method: "PUT", pattern: "/api/system/vm", access: "owner" },
   { method: "GET", pattern: "/api/cloud", access: "owner" },
+  /** D107: Settings → Remote access, read-only: the tailnet name, the listener's port, whether tailscale serve still points at it. */
+  { method: "GET", pattern: "/api/remote-access/tailscale", access: "owner" },
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
   /** D94: is this name free at the cloud? The Connect screen asks as the owner types (30 a minute per session). Owner. */
   { method: "GET", pattern: "/api/connect/name", access: "owner" },

@@ -1539,3 +1539,15 @@ select:disabled { opacity: .55; cursor: default; }
 .person-reset-made label { display: flex; flex-direction: column; gap: 6px; }
 .link-made.person-reset-made input.person-reset-url { flex: none; width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; min-height: 44px; }
 .person-reset-made button { min-height: 44px; }
+
+/* D107: Settings → Remote access, read-only. The address wraps at dots on a phone; commands are copyable blocks. */
+.remote-access-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; max-width: 640px; }
+.remote-access-facts dt { color: var(--muted); }
+.remote-access-facts dd { margin: 0; overflow-wrap: anywhere; }
+.remote-access-facts a { color: var(--accent); }
+.remote-access .admin-code { max-width: 640px; user-select: all; }
+@media (max-width: 640px) {
+  .remote-access-facts { grid-template-columns: 1fr; gap: 0; }
+  .remote-access-facts dd { margin-bottom: 8px; }
+  .remote-access-facts dd a { display: inline-block; padding-block: 12px; margin-block: -12px; }
+}

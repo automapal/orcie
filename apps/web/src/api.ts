@@ -162,6 +162,18 @@ const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_op
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
+/** D107: the Tailscale address, as the server reports it. */
+export interface TailscaleStatus { readonly on: true; readonly name: string; readonly port: number; readonly serve: "ours" | "none" | "funnel" | "other" | "unknown" }
+const TS_NAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/;
+const SERVE = ["ours", "none", "funnel", "other", "unknown"] as const;
+/** Anything malformed reads as off, or as "unknown" for serve; a name that isn't a tailnet name is never linked. */
+export function tailscaleStatusOf(v: unknown): TailscaleStatus | { on: false } {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  if (o["on"] !== true || typeof o["name"] !== "string" || !TS_NAME.test(o["name"]) || typeof o["port"] !== "number" || !Number.isInteger(o["port"]) || o["port"] < 1 || o["port"] > 65535) return { on: false };
+  const serve = SERVE.find((x) => x === o["serve"]) ?? "unknown";
+  return { on: true, name: o["name"], port: o["port"], serve };
+}
+
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
 export interface SharedRoomRef { readonly id: string; readonly title: string }
 const sharedRoomsOf = (v: unknown): SharedRoomRef[] | undefined => Array.isArray(v)
@@ -1281,6 +1293,10 @@ export class Api {
   }
   /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
    *  shows "Owner"). `undefined` when not served. */
+  /** D107: Settings → Remote access, read-only (owner). */
+  async tailscaleStatus(): Promise<TailscaleStatus | { on: false }> {
+    return tailscaleStatusOf(await this.call<unknown>("GET", "/api/remote-access/tailscale"));
+  }
   async sharedName(): Promise<string | undefined> {
     try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/room-name"); return typeof v?.name === "string" ? v.name : ""; }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }

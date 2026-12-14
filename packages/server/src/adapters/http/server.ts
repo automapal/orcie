@@ -22,6 +22,7 @@ import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type V
 import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
+import { createServeStatus, type ServeStatus } from "../tailscale-serve.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
@@ -190,6 +191,8 @@ export interface ServerOptions {
    */
   readonly tailscaleHost?: string;
   readonly tailscalePort?: number;
+  /** D107, tests: what `tailscale serve status` says, instead of running the binary. */
+  readonly tailscaleServe?: (name: string, port: number) => Promise<ServeStatus>;
   /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
@@ -479,6 +482,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (opts.tailscalePort === undefined || !Number.isInteger(opts.tailscalePort) || opts.tailscalePort < 0 || opts.tailscalePort > 65535) throw new Error("refusing to start: ORCIE_TAILSCALE_PORT must be the port tailscale serve points at");
   }
   const isTs = (req: IncomingMessage) => tsReqs.has(req);
+  /** D107: Settings → Remote access reads serve's status as the user Orcie runs as, never sudo; anything that fails is "unknown". */
+  const tsServe = opts.tailscaleServe ?? createServeStatus({ now: () => Date.now() });
   const isPub = (req: IncomingMessage) => publicReqs.has(req) || tsReqs.has(req);
   /** The one name a public request must carry: the tailnet name on the Tailscale listener, else the public (or cloud) name. */
   const pubHostOf = (req: IncomingMessage) => (isTs(req) ? tsHost : publicHost);
@@ -2814,6 +2819,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!flow || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@")) return send(res, 400, { error: "bad_request" });
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
+        }
+        case "GET /api/remote-access/tailscale": {
+          // D107: read-only; the CLI turns it on and off. The name and port only: nothing of what else serve forwards.
+          if (!tsHost) return send(res, 200, { on: false });
+          const port = tsPortBound ?? opts.tailscalePort!;
+          return send(res, 200, { on: true, name: tsHost, port, serve: await tsServe(tsHost, port) });
         }
         case "GET /api/cloud": {
           // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.

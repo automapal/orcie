@@ -3,21 +3,13 @@
 // that port; the server opens its Tailscale listener there at the next restart. `orcie` itself never runs as root: when
 // tailscaled refuses a non-root caller (a Linux server install), only the `tailscale` call is retried with sudo, so the saved
 // settings stay owned by the user Orcie runs as.
-import { readFileSync, statSync } from "node:fs";
-import { delimiter, isAbsolute, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { readSettings, url, writeSettings, type Deps } from "./ops.js";
+// Finding the binary and reading the serve config are shared with the server (Settings → Remote access); sudo stays here.
+import { MAC_APP_CLI, onPath, serveState } from "../adapters/tailscale-serve.js";
+export { serveState };
 
-/** The Mac app's CLI, when no `tailscale` is on PATH. */
-const MAC_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
-/** QA on 198d98e5: the absolute path of `tailscale` on PATH, resolved once, so sudo runs exactly that file. */
-function onPath(name: string): string | undefined {
-  for (const dir of (process.env["PATH"] ?? "").split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
-    const p = join(dir, name);
-    try { if (statSync(p).isFile()) return p; } catch { /* not here */ }
-  }
-  return undefined;
-}
 const NEEDS_ROOT = /access denied|permission denied|must be root|use 'sudo|run as root|requires root/i;
 const TS_NAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/;
 
@@ -71,22 +63,6 @@ async function tailnetName(ts: Ts): Promise<string | TailscaleRefusal> {
   if (j.BackendState !== "Running") return "tailscale_logged_out";
   const name = typeof j.Self?.DNSName === "string" ? j.Self.DNSName.replace(/\.$/, "").toLowerCase() : "";
   return TS_NAME.test(name) ? name : "tailscale_logged_out";
-}
-
-type ServeState = { kind: "none" } | { kind: "ours" } | { kind: "funnel" } | { kind: "other"; what: string };
-/** What port 443 of the name serves now: nothing, our listener, something else, or anything with Funnel on. */
-export function serveState(json: string, name: string, port: number): ServeState {
-  let c: { TCP?: Record<string, unknown>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>; AllowFunnel?: Record<string, unknown> } = {};
-  try { c = (JSON.parse(json || "{}") ?? {}) as typeof c; } catch { return { kind: "other", what: "a serve config Orcie couldn't read" }; }
-  const hp = `${name}:443`;
-  if (c.AllowFunnel && Object.entries(c.AllowFunnel).some(([k, v]) => v === true && k.endsWith(":443"))) return { kind: "funnel" };
-  const web = c.Web?.[hp];
-  const tcp = c.TCP?.["443"];
-  if (!web && !tcp) return { kind: "none" };
-  const handlers = Object.entries(web?.Handlers ?? {});
-  const target = `http://127.0.0.1:${port}`;
-  if (handlers.length === 1 && handlers[0]![0] === "/" && (handlers[0]![1].Proxy === target || handlers[0]![1].Proxy === `${target}/`)) return { kind: "ours" };
-  return { kind: "other", what: handlers.map(([p, h]) => `${p} → ${String(h.Proxy ?? "?")}`).join(", ") || "a TCP forward" };
 }
 
 export async function tailscaleCommand(d: Deps, args: readonly string[]): Promise<number> {
