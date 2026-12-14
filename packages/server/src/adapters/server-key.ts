@@ -14,7 +14,7 @@ export function defaultKeyPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(base, "automapal-orcie", "server.key");
 }
 
-const inside = (child: string, parent: string) => { const r = relative(resolve(parent), resolve(child)); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
+export const inside = (child: string, parent: string) => { const r = relative(resolve(parent), resolve(child)); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 
 export interface ServerKey {
   /** The key bytes, or undefined when it cannot be had without making a new one and `create` is false. */
