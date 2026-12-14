@@ -207,7 +207,7 @@ export interface CreateAgentBody {
  * D114: why a host agent's folder is refused. The folder is absolute or starts with `~/` (expanded on the server to the
  * owner's home); it must exist, be inside the home folder, not be the home folder itself, and not be in Orcie's data folder.
  */
-export const HOST_FOLDER_CODES = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data"] as const;
+export const HOST_FOLDER_CODES = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe"] as const;
 export type HostFolderCode = (typeof HOST_FOLDER_CODES)[number];
 /** D114: a host agent's session. "crashed": it died twice; POST /api/agents/:id/restart starts it again. */
 export type HostSessionState = "running" | "stopped" | "crashed";

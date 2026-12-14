@@ -54,8 +54,9 @@ import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
-import { HOST_PROVIDER } from "../host-provider.js";
+import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
+import { hostHookDecide } from "../host-hook.js";
 import { createHostWiring } from "../host-wiring.js";
 import { MODEL_BODY_MAX } from "../model-proxy.js";
 import { Readable } from "node:stream";
@@ -367,6 +368,8 @@ const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
   pattern === "/api/auth/google/link" || pattern.startsWith("/api/auth/google/link/") || pattern === "/api/auth/google/unlink";
 /** D114: where a host agent's ANTHROPIC_BASE_URL points, on the loopback listener. */
 export const HOST_TUNNEL_PREFIX = "/host-model";
+/** D114 slice 2: the PreToolUse hook's decision endpoint, on the same loopback listener as the tunnel. */
+export const HOST_HOOK_PATH = "/host-hook/decide";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
 async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: HostTunnelDeps, path: string): Promise<void> {
   const ac = new AbortController();
@@ -383,6 +386,8 @@ async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: H
   if (!r.body) { res.end(); return; }
   Readable.fromWeb(r.body as import("node:stream/web").ReadableStream).on("error", () => res.destroy()).pipe(res);
 }
+/** D114: a folder's real path (the disk's own spelling), or undefined when it is no folder. */
+const hostRealDir = (p: string) => { try { return statSync(p).isDirectory() ? realpathSync.native(p) : undefined; } catch { return undefined; } };
 /** D114: the folder refusals in words (the web shows its own sentence per code). */
 const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
   folder_not_absolute: "the folder must be a full path, or start with ~/",
@@ -390,6 +395,7 @@ const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
   folder_outside_home: "the folder must be inside your home folder",
   folder_is_home: "the folder can't be your whole home folder; pick a folder inside it",
   folder_in_data: "the folder can't be in Orcie's data folder",
+  folder_unsafe: "the folder can't be in ~/Library, ~/Applications or a folder whose name starts with a dot: files there can run as you later",
 };
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
@@ -472,11 +478,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // QA on 122b1a99: never from the stored row; 0.1.29/0.1.30 could store web on for a host agent. Slice 2 opens it on purpose.
     credential: () => credentials.get("provider", "claude") ?? undefined,
     baseUrl: () => hostTunnelBase,
+    folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
+    hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
   if (hostWiring) providers.register(hostWiring.provider);
   const hostSessions = opts.hostSessions ?? hostWiring?.sessions;
   const hostTunnel = opts.hostTunnel ?? hostWiring?.tunnel;
+  const hostHook = hostWiring?.hook;
   if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
   if (opts.testLogin && opts.fakeBlockFirstTurn) defaultFake?.blockNext();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
@@ -1284,8 +1293,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
     const home = opts.hostHome ?? homedir();
     const folder = expandHome(v.host.folder, home);
-    const realpath = (p: string) => { try { return statSync(p).isDirectory() ? realpathSync(p) : undefined; } catch { return undefined; } };
-    const why = hostFolderRefusal(folder, { home, dataDir: opts.dataDir, realpath });
+    const why = hostFolderRefusal(folder, { home, dataDir: opts.dataDir, realpath: hostRealDir });
     if (why) return send(res, 400, { error: HOST_FOLDER_TEXT[why], code: why });
     const offered = await providers.models("claude");
     const model = v.model ?? offered[0] ?? defaultModel("claude") ?? "sonnet";
@@ -1296,7 +1304,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const capped = hireCapHit(store, clock.now(), opts.hireCaps);
     if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
     const created = store.createAgent({ name: v.name, providerId: HOST_PROVIDER, model, web: false, browser: false, ...(v.profile ? { profile: v.profile } : {}) });
-    control.setHostFolder(created.id, realpath(folder) ?? folder);
+    control.setHostFolder(created.id, hostRealDir(folder) ?? folder);
     audit.record({ kind: "agent.hired_host", agentId: created.id, detail: "a host agent (Run on this Mac)" }, clock.now());
     return send(res, 201, agentView(created));
   };
@@ -1870,6 +1878,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
         if (pub || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         return hostTunnelRequest(req, res, hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
+      }
+      // Slice 2: the hook's decision, under the same rules (loopback only, no Origin), with the session's own tunnel key.
+      if (path === HOST_HOOK_PATH) {
+        if (pub || !hostHook || req.headers.origin !== undefined || req.method !== "POST") { req.resume(); return notFound(res); }
+        const auth = req.headers.authorization ?? "";
+        const body = await readJson(req);
+        if (!body.ok) return send(res, body.status, { allow: false, reason: "the call could not be read" });
+        const r = hostHookDecide(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
@@ -4019,6 +4036,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // D114: a host agent's tmux session ends and starts fresh (a crash is cleared); refused while the switch is off.
             if (!control.hostAgentsSince?.() || !hostSessions) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
             await hostSessions.stop(a.id).catch(() => undefined);
+            // QA on 6077e4a2: hired before the folder rule, in a folder it now refuses: no session, and the owner is told why.
+            const hostFolderNow = control.hostFolder?.(a.id);
+            if (hostFolderNow && hostFolderRefusal(hostFolderNow, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }) === "folder_unsafe") return send(res, 409, { error: HOST_FOLDER_UNSAFE, code: "host_folder_unsafe" });
             if ((await hostSessions.start(a.id)) !== "running") return send(res, 503, { error: "the agent's session on this Mac could not be started" });
             audit.record({ kind: "agent.restarted", agentId: a.id, detail: "host" }, clock.now());
             return send(res, 200, { restarted: true });
