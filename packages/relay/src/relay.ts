@@ -227,7 +227,7 @@ export function createRelay(o: RelayOptions): Relay {
   }
 
   async function onRequest(req: IncomingMessage, res: ServerResponse) {
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
     if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
@@ -334,7 +334,7 @@ export function createRelay(o: RelayOptions): Relay {
 
   async function onNameUpgrade(req: IncomingMessage, sock: Duplex, head: Buffer) {
     sock.on("error", () => {});
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
     // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
     if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
     const r = await route(req.headers.host, req.rawHeaders, ip);
@@ -394,7 +394,7 @@ export function createRelay(o: RelayOptions): Relay {
   function onTunnel(req: IncomingMessage, sock: Duplex) {
     sock.on("error", () => {});
     if (req.url !== "/tunnel" || String(req.headers.upgrade ?? "").toLowerCase() !== "orcie-tunnel") { sock.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n"); return; }
-    const ip = req.socket.remoteAddress ?? "";
+    const ip = visitorIp(req.socket);
     // Unfinished handshakes from one address are few at a time: each HELLO may cost a lookup at the cloud.
     if ((shakes.get(ip) ?? 0) >= HANDSHAKES_PER_IP) return rawPage(sock, "rate_limited");
     bump(shakes, ip);
@@ -492,6 +492,12 @@ export function createRelay(o: RelayOptions): Relay {
     sock.resume(); // the server was made with pauseOnConnect, so nothing is read before this
     sock.on("close", () => clearTimeout(timer));
   }
+  // The HTTPS server wraps the replay stream in a TLSSocket, which has no remoteAddress of its own: look the visitor up by the
+  // stream it wraps (Node keeps it on the handle; a test guards that), and use the socket's own address for plain connections.
+  const visitors = new WeakMap<object, string>();
+  type Wrapped = Duplex & { remoteAddress?: string; _handle?: { _parentWrap?: { stream?: object } } | null };
+  const visitorIp = (s: Wrapped): string =>
+    s.remoteAddress ?? (s._handle?._parentWrap?.stream ? visitors.get(s._handle._parentWrap.stream) : undefined) ?? "";
   // A socket's own TLS wrapper reads its handle, not what was pushed back with unshift, so the ClientHello would be lost. The
   // connection goes to the HTTPS server as a stream that replays what was read, then carries on with the socket.
   const terminateHere = (sock: Socket, buf: Buffer) => {
@@ -502,6 +508,7 @@ export function createRelay(o: RelayOptions): Relay {
       destroy(e, cb) { sock.destroy(); cb(e); },
     });
     Object.assign(through, { remoteAddress: sock.remoteAddress, remotePort: sock.remotePort, remoteFamily: sock.remoteFamily });
+    visitors.set(through, sock.remoteAddress ?? "");
     through.push(buf);
     sock.on("data", (c: Buffer) => { if (!through.push(c)) sock.pause(); });
     through.on("drain", () => sock.resume());

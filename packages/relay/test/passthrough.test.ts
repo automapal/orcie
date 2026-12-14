@@ -129,7 +129,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
     leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
     leaf("inst", "0x0B", [HOST]);
     cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined });
-    cloud = httpServer((_q, r) => r.end("cloud answered"));
+    cloud = httpServer((q, r) => { seenIp = String(q.headers["orcie-client-ip"] ?? ""); r.end("cloud answered"); });
     const cloudPort = await new Promise<number>((r) => cloud.listen(0, "127.0.0.1", () => r((cloud.address() as { port: number }).port)));
     relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400, windowMs: 1500, sweepMs: 200 }, api: { host: DOMAIN, port: cloudPort },
       tls: { certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") },
@@ -141,6 +141,7 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
   });
   afterAll(() => { relay.close(); inst.close(); cloud.close(); rmSync(dir, { recursive: true, force: true }); });
 
+  let seenIp = "";
   const visit = (servername: string | undefined, o: { ca?: Buffer; hold?: boolean } = {}) => new Promise<{ serial?: string; echo?: string; error?: string; sock: TLSSocket }>((resolve) => {
     const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, ...(servername ? { servername } : {}), ca: o.ca ?? ca, checkServerIdentity: () => undefined });
     sock.on("secureConnect", () => { sock.write("hi"); });
@@ -154,6 +155,12 @@ describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without endi
       let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode, body: b, serial: (x.socket as TLSSocket).getPeerCertificate().serialNumber }));
     });
     q.on("error", (e) => resolve({ body: "", error: (e as NodeJS.ErrnoException).code ?? e.message })); q.end();
+  });
+
+  it("a request ended at the relay behind the front door still carries the visitor's address", async () => {
+    seenIp = "";
+    expect((await https(DOMAIN)).status).toBe(200);
+    expect(seenIp).toBe("127.0.0.1"); // the TLS wrapper of the replay stream has no address of its own
   });
 
   it("mixed mode leaves today's behavior: the relay's own hosts, an offline name, an unknown name, a bad name and no SNI are all ended at the relay with its certificate", async () => {
