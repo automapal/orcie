@@ -21,15 +21,28 @@ function onPath(name: string): string | undefined {
 const NEEDS_ROOT = /access denied|permission denied|must be root|use 'sudo|run as root|requires root/i;
 const TS_NAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/;
 
-export type TailscaleRefusal = "tailscale_missing" | "tailscale_logged_out" | "tailscale_funnel_on" | "tailscale_port_busy";
+export type TailscaleRefusal = "tailscale_missing" | "tailscale_logged_out" | "tailscale_funnel_on" | "tailscale_port_busy" | "tailscale_serve_disabled";
 const REFUSAL_TEXT: Record<TailscaleRefusal, string> = {
   tailscale_missing: "Tailscale isn't installed here (no `tailscale` command). Install it and sign in, then try again.",
   tailscale_logged_out: "Tailscale isn't connected on this machine. Run `tailscale up` (or open the Tailscale app) and sign in, then try again.",
   tailscale_funnel_on: "Port 443 of this machine's tailnet name is open to the internet with Tailscale Funnel. Orcie only uses `serve`, inside your tailnet: turn Funnel off first (`tailscale funnel --https=443 off`).",
+  tailscale_serve_disabled: "Serve isn't enabled on your tailnet yet. The tailnet's admin turns it on once in the Tailscale admin console (the link below, if Tailscale gave one), then run `orcie public tailscale on` again.",
   tailscale_port_busy: "Port 443 of this machine's tailnet name already serves something else. Remove it first (`tailscale serve status` shows it), then try again.",
 };
 
-interface Ts { bin: string; run(args: readonly string[], interactive?: boolean): Promise<{ code: number; stdout: string; stderr: string }> }
+/**
+ * Commander's walk on 8f10ef9e: a Homebrew CLI talking to the Mac app's daemon prints "Warning: client version ... != tailscaled
+ * server version ..." first, which hid the real reason. Warning lines are dropped from what Orcie reports.
+ */
+export function tailscaleText(r: { stdout: string; stderr: string }): string {
+  return `${r.stderr}\n${r.stdout}`.split("\n").filter((l) => l.trim() !== "" && !/^\s*warning:/i.test(l)).map((l) => l.trim()).join("\n");
+}
+const SERVE_DISABLED = /serve is not enabled on your tailnet/i;
+const ADMIN_LINK = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/;
+/** How long `serve --bg` may take: when Serve is off on the tailnet it prints a link and waits for the admin instead of exiting. */
+const SERVE_WAIT_MS = 15_000;
+
+interface Ts { bin: string; run(args: readonly string[], interactive?: boolean, timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }> }
 
 /** Finds the tailscale CLI by absolute path; its calls retry with sudo (that same path) only when tailscaled asks for root. */
 async function findTailscale(d: Deps): Promise<Ts | undefined> {
@@ -39,9 +52,9 @@ async function findTailscale(d: Deps): Promise<Ts | undefined> {
     if (v.code === 127) continue;
     return {
       bin,
-      async run(args, interactive = false) {
-        const r = await d.run(bin, args, { timeoutMs: 30_000 });
-        if (r.code === 0 || !NEEDS_ROOT.test(r.stderr + r.stdout)) return r;
+      async run(args, interactive = false, timeoutMs = 30_000) {
+        const r = await d.run(bin, args, { timeoutMs });
+        if (r.code === 0 || !NEEDS_ROOT.test(tailscaleText(r))) return r;
         d.log("Tailscale needs administrator rights for this; asking sudo for the `tailscale` command only.");
         return d.run("sudo", [bin, ...args], interactive ? { inherit: true, timeoutMs: 120_000 } : { timeoutMs: 120_000 });
       },
@@ -97,10 +110,16 @@ export async function tailscaleCommand(d: Deps, args: readonly string[]): Promis
       if (s.tailscalePort === undefined && !(await d.portFree(port))) { d.log(`Port ${port} is in use by something else, so the Tailscale listener can't use it.`); return 1; }
       writeSettings(d, { ...s, tailscaleHost: name, tailscalePort: port });
       if (st.kind === "none") {
-        const r = await ts.run(["serve", "--bg", "--https=443", `http://127.0.0.1:${port}`], true);
+        const r = await ts.run(["serve", "--bg", "--https=443", `http://127.0.0.1:${port}`], true, SERVE_WAIT_MS);
         if (r.code !== 0) {
           writeSettings(d, s);
-          d.log(`tailscale serve refused: ${(r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.code}`}. Nothing changed.`);
+          const why = tailscaleText(r);
+          if (SERVE_DISABLED.test(why)) {
+            const link = ADMIN_LINK.exec(why)?.[0];
+            d.log(`${REFUSAL_TEXT.tailscale_serve_disabled} (tailscale_serve_disabled)${link ? `\n${link}` : ""}`);
+            return 1;
+          }
+          d.log(`tailscale serve refused: ${why.slice(0, 300) || (r.code === 124 ? "it didn't finish in time" : `exit ${r.code}`)}. Nothing changed.`);
           return 1;
         }
       }
@@ -119,7 +138,7 @@ export async function tailscaleCommand(d: Deps, args: readonly string[]): Promis
         const st = typeof now === "string" && !now.startsWith("tailscale_") ? serveState((await ts.run(["serve", "status", "--json"])).stdout, now, port) : { kind: "none" as const };
         if (st.kind === "ours") {
           const r = await ts.run(["serve", "--https=443", "off"], true);
-          if (r.code !== 0) d.log(`tailscale serve didn't remove the entry: ${(r.stderr || r.stdout).trim().slice(0, 300)}. Remove it with \`tailscale serve --https=443 off\`.`);
+          if (r.code !== 0) d.log(`tailscale serve didn't remove the entry: ${tailscaleText(r).slice(0, 300)}. Remove it with \`tailscale serve --https=443 off\`.`);
         } else if (st.kind !== "none") d.log("Port 443 of the tailnet name no longer points at Orcie; it was left as it is.");
       } else d.log("No `tailscale` command found: if a serve entry for Orcie is left, remove it with `tailscale serve --https=443 off`.");
       writeSettings(d, rest);

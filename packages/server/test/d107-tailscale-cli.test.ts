@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { publicCommand, readSettings, type Deps } from "../src/cli/ops.js";
-import { serveState } from "../src/cli/tailscale.js";
+import { serveState, tailscaleText } from "../src/cli/tailscale.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
@@ -18,7 +18,7 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 /** A fake tailscale: its state, and every call made (with or without sudo). */
-function world(o: { missing?: boolean; state?: string; serve?: Record<string, unknown>; needsRoot?: boolean; root?: boolean; portFree?: boolean } = {}) {
+function world(o: { missing?: boolean; state?: string; serve?: Record<string, unknown>; needsRoot?: boolean; root?: boolean; portFree?: boolean; serveOff?: boolean } = {}) {
   const out: string[] = []; const calls: string[] = [];
   let serve: Record<string, unknown> = o.serve ?? {};
   const ts = (args: readonly string[], sudo: boolean) => {
@@ -26,6 +26,8 @@ function world(o: { missing?: boolean; state?: string; serve?: Record<string, un
     if (args[0] === "version") return { code: 0, stdout: "1.90.0\n", stderr: "" };
     if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ BackendState: o.state ?? "Running", Self: { DNSName: `${NAME}.` } }), stderr: "" };
     if (args.join(" ") === "serve status --json") return { code: 0, stdout: JSON.stringify(serve), stderr: "" };
+    // Shaped like the commander's capture (version numbers and node id are made up): Serve off on the tailnet, Homebrew CLI vs app daemon.
+    if (o.serveOff && args[0] === "serve" && args[1] === "--bg") return { code: 124, stdout: "Serve is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nTESTNODE11CNTRL\n\n", stderr: "Warning: client version \"1.90.1-t0000000\" != tailscaled server version \"1.88.3-t1111111\"\n" };
     if (args[0] === "serve" && args[1] === "--bg") { serve = { TCP: { "443": { HTTPS: true } }, Web: { [`${NAME}:443`]: { Handlers: { "/": { Proxy: args[3] } } } } }; return { code: 0, stdout: "", stderr: "" }; }
     if (args.join(" ") === "serve --https=443 off") { serve = {}; return { code: 0, stdout: "", stderr: "" }; }
     return { code: 1, stdout: "", stderr: "unknown" };
@@ -96,6 +98,16 @@ describe("orcie public tailscale", () => {
     expect(readSettings(w.deps)).toMatchObject({ tailscaleHost: NAME });
   });
 
+  it("commander's walk on 8f10ef9e: Serve off on the tailnet gives tailscale_serve_disabled with the link; a version Warning is not the reason", async () => {
+    const w = world({ serveOff: true });
+    expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(1);
+    const said = w.out.join("\n");
+    expect(said).toMatch(/tailscale_serve_disabled/);
+    expect(said).toContain("https://login.tailscale.com/f/serve?node=nTESTNODE11CNTRL");
+    expect(said).not.toMatch(/Warning|client version/);
+    expect(readSettings(w.deps)?.tailscaleHost).toBeUndefined(); // nothing saved
+  });
+
   it("off leaves port 443 alone when it no longer points at Orcie", async () => {
     const w = world();
     await publicCommand(w.deps, ["tailscale", "on"]);
@@ -115,6 +127,10 @@ describe("orcie public tailscale", () => {
     expect(w.out.at(-1)).toContain(`https://${NAME}/api/public-signin`);
   });
 
+  it("tailscaleText drops Warning lines and keeps the rest", () => {
+    expect(tailscaleText({ stdout: "real reason\n", stderr: "Warning: client version \"a\" != tailscaled server version \"b\"\n" })).toBe("real reason");
+    expect(tailscaleText({ stdout: "", stderr: "  warning: x\n" })).toBe("");
+  });
   it("serveState reads tailscale's serve config", () => {
     expect(serveState("{}", NAME, 8091)).toEqual({ kind: "none" });
     expect(serveState("", NAME, 8091)).toEqual({ kind: "none" });
