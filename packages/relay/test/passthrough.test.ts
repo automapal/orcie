@@ -329,13 +329,19 @@ describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carr
       expect((await own(TUNNEL_HOST)).serial).toBe("0A");
       cloud2.close();
       // and in this mode what the relay won't carry gets the TLS alert, never a page: a name with no tunnel, a bad name, no SNI
-      for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, "127.0.0.1", undefined]) {
+      for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, undefined]) {
         const err = await new Promise<string>((resolve) => {
           const sk = tlsConnect({ host: "127.0.0.1", port, ...(sn ? { servername: sn } : {}), ca: ca2, checkServerIdentity: () => undefined }, () => { resolve("connected"); sk.destroy(); });
           sk.on("error", (e) => resolve(String((e as NodeJS.ErrnoException).code ?? e.message)));
         });
         expect(err, String(sn)).toMatch(/UNRECOGNIZED_NAME/i);
       }
+      // an IP address as the SNI (newer Node refuses to send one, so the hello is built by hand): the same alert
+      const raw = await new Promise<Buffer>((resolve) => {
+        const sk = netConnect(port, "127.0.0.1", () => sk.write(helloWith([sniExt("127.0.0.1")])));
+        const got: Buffer[] = []; sk.on("data", (b: Buffer) => got.push(b)); sk.on("error", () => {}); sk.on("close", () => resolve(Buffer.concat(got)));
+      });
+      expect(raw.toString("hex")).toBe(ALERT_UNRECOGNIZED_NAME.toString("hex"));
       t.close(); relay.close(); ca = prevCa;
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
