@@ -6,7 +6,7 @@
 //   - the tool is on HOST_TOOLS, by exact name;
 //   - the turn's own decision allows it (the guest refusal and the D69 post-vault_get egress lockdown, as for a container agent).
 // Anything else refuses, and so does the hook on any error, timeout or malformed answer (it allows only on `allow: true`).
-import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DecideTool, ToolDecisionResult } from "../ports.js";
 import type { HostKeys } from "./host-tunnel.js";
@@ -16,14 +16,23 @@ import type { HostKeys } from "./host-tunnel.js";
  * (or of its nearest existing parent, for a new file) must be inside the folder's real path and not in Orcie's data folder.
  * Bash stays refused: it can't be confined to a folder, and on a host agent it runs with the owner's full rights (request #128).
  */
-export const HOST_FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit"];
+export const HOST_FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"];
+/** The file tools that change files: also refused under .git/, .claude/ and on .mcp.json (lead, 2026-12-14). */
+export const HOST_WRITE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+/**
+ * The search tools, with the same folder check on their `path` (lead, 2026-12-14): the pattern (and Grep's `glob`) may not be
+ * absolute or hold `..`, and the search folder is walked first: a symlink in it that leads out of the folder, a file with another
+ * hard link, or more than HOST_SEARCH_MAX entries refuses the call (the hook sees the call, never its results).
+ */
+export const HOST_SEARCH_TOOLS: readonly string[] = ["Glob", "Grep"];
+export const HOST_SEARCH_MAX = 10_000;
 
 /**
  * The tools a host agent may call, by exact name: the file tools above (inside its folder) and Orcie's own tools. No Bash, no
  * vault (its lockdown is a guard against mistakes on the Mac, not a wall), no hiring, no Orcie files, no web and no browser.
  */
 export const HOST_TOOLS: readonly string[] = [
-  ...HOST_FILE_TOOLS,
+  ...HOST_FILE_TOOLS, ...HOST_SEARCH_TOOLS,
   "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",
@@ -52,7 +61,8 @@ export function createHostTurns(): HostTurns {
 }
 
 const inside = (child: string, parent: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
-const realOr = (p: string) => { try { return realpathSync(p); } catch { return undefined; } };
+// .native: the disk's own spelling, so on a Mac (letter case ignored) "/Users/Me/SITE" compares equal to the folder it names.
+const realOr = (p: string) => { try { return realpathSync.native(p); } catch { return undefined; } };
 
 /**
  * Why a file tool's path is refused, or undefined when it is inside the folder. A relative path is taken from the folder (Claude
@@ -75,6 +85,59 @@ export function hostFileRefusal(path: unknown, o: { folder: string; dataDir: str
   if (inside(real, data)) return "Orcie's data folder is not available to agents";
   if (rest.length === 0) { try { const st = statSync(real); if (st.isFile() && st.nlink > 1) return "a file with another name elsewhere (a hard link) is not available"; } catch { return "the file could not be checked"; } }
   return undefined;
+}
+/**
+ * Why a write is refused inside the folder: under a `.git` or `.claude` folder at any depth (git hooks; the Claude Code settings
+ * and hooks that launch isolation locks out), or a `.mcp.json`. Compared without letter case (a Mac's disk usually ignores it).
+ * The accepted risk (lead): .envrc, package.json scripts and Makefiles can still run as the owner later; the Hire warning says so.
+ */
+export function hostProtectedWrite(path: string, folder: string): string | undefined {
+  const parts = relative(realOr(folder) ?? folder, path).split(sep).map((x) => x.toLowerCase());
+  if (parts.slice(0, -1).some((x) => x === ".git" || x === ".claude") || parts.at(-1) === ".git" || parts.at(-1) === ".claude") return "files under .git or .claude are not available to agents on this Mac";
+  if (parts.at(-1) === ".mcp.json") return ".mcp.json is not available to agents on this Mac";
+  return undefined;
+}
+
+/** Why a search pattern is refused: absolute, from home, or with a `..` part. */
+function patternRefusal(p: unknown): string | undefined {
+  if (p === undefined) return undefined;
+  if (typeof p !== "string" || p.length > 2000 || p.includes("\0")) return "the search pattern could not be read";
+  if (isAbsolute(p) || p.startsWith("~") || p.split(/[\\/]/).includes("..")) return "a search pattern must stay inside this agent's folder";
+  return undefined;
+}
+
+/** Walks the search folder without following links: a link out, a hard-linked file or too many entries refuses the search. */
+export function hostSearchRefusal(input: Record<string, unknown>, tool: string, o: { folder: string; dataDir: string }, max = HOST_SEARCH_MAX): string | undefined {
+  const pat = tool === "Glob" ? patternRefusal(input["pattern"] ?? "") : patternRefusal(input["glob"]);
+  if (pat) return pat;
+  const dir = input["path"] === undefined || input["path"] === null || input["path"] === "" ? o.folder : input["path"];
+  const why = hostFileRefusal(dir, o);
+  if (why) return why;
+  const folder = realOr(o.folder)!; const data = realOr(o.dataDir) ?? resolve(o.dataDir);
+  const start = realOr(resolve(folder, dir as string))!;
+  let seen = 0; const todo = [start];
+  while (todo.length) {
+    const at = todo.pop()!;
+    let names: string[]; try { names = readdirSync(at); } catch { continue; }
+    for (const n of names) {
+      if (++seen > max) return `the search folder has more than ${max} entries; search a smaller folder`;
+      const p = join(at, n);
+      let st; try { st = lstatSync(p); } catch { continue; }
+      if (st.isSymbolicLink()) {
+        const real = realOr(p);
+        if (real && (!inside(real, folder) || inside(real, data))) return "the search folder holds a link that leads out of this agent's folder";
+      } else if (st.isDirectory()) todo.push(p);
+      else if (st.isFile() && st.nlink > 1) return "the search folder holds a file with another name elsewhere (a hard link)";
+    }
+  }
+  return undefined;
+}
+
+/** The target's real path for the protected-path check (its nearest existing parent's, for a new file). */
+function resolvedTarget(path: string, folder: string): string {
+  let at = resolve(realOr(folder) ?? folder, path); const rest: string[] = [];
+  while (!existsSync(at)) { const up = dirname(at); if (up === at) break; rest.unshift(at.slice(up.length + (up.endsWith(sep) ? 0 : 1))); at = up; }
+  return join(realOr(at) ?? at, ...rest);
 }
 const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
 
@@ -105,15 +168,27 @@ export function hostHookDecide(d: HostHookDeps, key: string | undefined, body: u
   const turn = d.turns.current(agentId);
   if (!turn) return refuse("tools run only inside an Orcie turn");
   if (!HOST_TOOLS.includes(tool)) return refuse(`${label} is not available to agents on this Mac`);
-  if (HOST_FILE_TOOLS.includes(tool)) {
+  const inp = (typeof b["input"] === "object" && b["input"] !== null && !Array.isArray(b["input"]) ? b["input"] : {}) as Record<string, unknown>;
+  if (HOST_FILE_TOOLS.includes(tool) || HOST_SEARCH_TOOLS.includes(tool)) {
     const where = d.files(agentId);
-    const inp = b["input"];
-    const path = typeof inp === "object" && inp !== null ? (inp as Record<string, unknown>)["file_path"] : undefined;
-    const why = where ? hostFileRefusal(path, where) : "this agent's folder is missing";
-    if (why) return refuse(why);
+    if (!where) return refuse("this agent's folder is missing");
+    if (HOST_SEARCH_TOOLS.includes(tool)) {
+      const why = hostSearchRefusal(inp, tool, where);
+      if (why) return refuse(why);
+    } else {
+      const path = tool === "NotebookEdit" ? inp["notebook_path"] : inp["file_path"];
+      const why = hostFileRefusal(path, where);
+      if (why) return refuse(why);
+      if (HOST_WRITE_TOOLS.includes(tool)) {
+        const prot = hostProtectedWrite(resolvedTarget(path as string, where.folder), where.folder);
+        if (prot) return refuse(prot);
+      }
+    }
   }
+  // QA on b3f8d5fd: no decision function (a wiring slip) refuses; the router always passes one.
+  if (!turn.decide) return refuse("the platform could not decide");
   let r: ToolDecisionResult;
-  try { r = turn.decide ? turn.decide(tool, b["input"] ?? null) : { allow: true }; } catch { r = { allow: false, reason: "the platform could not decide" }; }
+  try { r = turn.decide(tool, b["input"] ?? null); } catch { r = { allow: false, reason: "the platform could not decide" }; }
   if (r.allow !== true) return refuse(typeof r.reason === "string" ? r.reason.slice(0, 300) : "refused by the platform");
   return { status: 200, allow: true };
 }
