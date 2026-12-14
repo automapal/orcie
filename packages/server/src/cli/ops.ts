@@ -58,6 +58,8 @@ export interface Deps {
   /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
   readonly post: (url: string, headers?: Record<string, string>, o?: { json?: unknown; timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;
   readonly spawnServer: (env: Record<string, string>) => number;
+  /** D117: a reason this process may not start the server (a server install lets only its system unit do it). */
+  readonly mayNotStart?: () => string | undefined;
   readonly alive: (pid: number) => boolean;
   readonly signal: (pid: number, sig: "SIGTERM" | "SIGKILL") => void;
   readonly sleep: (ms: number) => Promise<void>;
@@ -408,6 +410,8 @@ export async function up(d: Deps): Promise<number> {
   // A live server already holds this data directory: say so and leave its pid file alone (D87).
   const holder = lockHolder(d);
   if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down" first.`); return 1; }
+  const refused = d.mayNotStart?.();
+  if (refused !== undefined) { d.log(refused); return 1; }
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
   for (let i = 0; i < 100; i++) {
