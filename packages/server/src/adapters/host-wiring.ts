@@ -1,0 +1,102 @@
+// D114: everything a host agent needs, built from the server's own store and switch. Author: automapal-backend-dev.
+// The server builds this when it is given `hostAgents` (main.ts, on a Mac with tmux and Claude Code): the tmux sessions, the
+// session-bound tunnel keys, the host provider and the tunnel's checks. A session's key is made when the session starts and
+// dropped when it stops, so a session from an earlier server run (whose key this run never made) is ended and started fresh.
+// Until the hook decision endpoint lands, the PreToolUse hook refuses every tool: a host agent can talk, and run nothing.
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createHostSessions, createTmuxBridge, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
+import { createHostProvider } from "./host-provider.js";
+import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, writeHostSettings } from "./host-tmux.js";
+import { anthropicRules, createModelLimiter } from "./model-proxy.js";
+import type { AiProvider } from "../ports.js";
+
+export interface HostAgentsConfig {
+  /** Absolute paths: the Claude Code CLI and the node that runs the hook scripts. */
+  readonly claude: string;
+  readonly node: string;
+  readonly tmux?: string;
+  /** Tests: a fake tmux. */
+  readonly runner?: HostRunner;
+}
+
+export interface HostWiringDeps {
+  dataDir: string;
+  cfg: HostAgentsConfig;
+  /** The Settings switch. */
+  enabled(): boolean;
+  /** The agent's folder and hired model, or undefined when it is no host agent. */
+  agent(agentId: string): { folder: string; model: string; webAllowed: boolean } | undefined;
+  /** The owner's Claude sign-in, used upstream only. */
+  credential(): string | undefined;
+  /** The tunnel's base URL on the loopback listener (known once the server listens). */
+  baseUrl(): string;
+  audit(kind: string, agentId: string, detail?: string): void;
+}
+
+export interface HostWiring { sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps }
+
+/** The interim hooks: the pre-hook refuses every tool (exit 2, Claude Code shows its stderr to the model); the post-hook does nothing. */
+export const DENY_ALL_PRE_HOOK = `process.stderr.write("Orcie: tools are not available to agents on this Mac yet.\\n"); process.exit(2);\n`;
+const NO_OP_POST_HOOK = "process.exit(0);\n";
+
+function writeHookScripts(dataDir: string): { pre: string; post: string } {
+  const dir = join(dataDir, "host-agents", "hooks");
+  mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
+  const put = (name: string, text: string) => { const p = join(dir, name); rmSync(p, { force: true }); writeFileSync(p, text, { mode: 0o400, flag: "wx" }); return p; };
+  return { pre: put("pre-tool.cjs", DENY_ALL_PRE_HOOK), post: put("post-tool.cjs", NO_OP_POST_HOOK) };
+}
+
+export function createHostWiring(d: HostWiringDeps): HostWiring {
+  const keys = createHostKeys();
+  const hooks = writeHookScripts(d.dataDir);
+  const issued = new Set<string>();
+  const runner = d.cfg.runner ?? execRunner();
+  const tmpFor = (agentId: string) => privateTempFiles(join(hostAgentDir(d.dataDir, agentId), "tmp"));
+  // One bridge per call site is cheap; the temp files go in the typing agent's own folder.
+  const bridgeFor = (agentId: string) => createTmuxBridge({ runner, tempFile: tmpFor(agentId), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...(d.cfg.tmux ? { tmux: d.cfg.tmux } : {}) });
+  const bridge = new Proxy({} as ReturnType<typeof createTmuxBridge>, { get: (_t, prop: string) => (agentId: string, ...rest: unknown[]) => (bridgeFor(agentId) as unknown as Record<string, (...a: unknown[]) => unknown>)[prop]!(agentId, ...rest) });
+  const settings = (agentId: string) => writeHostSettings(hostAgentDir(d.dataDir, agentId), { node: d.cfg.node, preHook: hooks.pre, postHook: hooks.post });
+  const inner = createHostSessions({
+    bridge,
+    launch(agentId) {
+      const a = d.agent(agentId);
+      if (!a || !d.enabled()) return undefined;
+      const dir = hostAgentDir(d.dataDir, agentId);
+      const key = keys.issue(agentId); issued.add(agentId);
+      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model });
+      return { folder: a.folder, command: l.command, env: l.env };
+    },
+    audit: (kind, agentId) => d.audit(kind, agentId),
+  });
+  const sessions: HostSessions = {
+    state: (id) => inner.state(id),
+    async start(id) {
+      // A session left by an earlier run has a key this run never made: end it, so the new one gets a key of its own.
+      if (!issued.has(id) && await bridge.alive(id)) await bridge.stop(id);
+      return inner.start(id);
+    },
+    async stop(id) { await inner.stop(id); keys.revoke(id); issued.delete(id); },
+    check: (id) => inner.check(id),
+    known: () => inner.known(),
+  };
+  const turn: HostTurnDeps = {
+    bridge,
+    transcript: (agentId) => readTranscript(join(hostAgentDir(d.dataDir, agentId), "config")),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: () => Date.now(),
+  };
+  const provider = createHostProvider({ sessions, turn, enabled: d.enabled, freshSettings: (id) => { settings(id); } });
+  const rules = anthropicRules();
+  const tunnel: HostTunnelDeps = {
+    keys,
+    fetch: (...a) => fetch(...a),
+    agent: (id) => { const a = d.agent(id); return a ? { hiredModel: a.model, rules, webAllowed: a.webAllowed } : undefined; },
+    enabled: d.enabled,
+    credential: d.credential,
+    limiter: createModelLimiter(),
+    audit: (id, detail) => d.audit("model.call", id, detail),
+  };
+  return { sessions, provider, tunnel };
+}

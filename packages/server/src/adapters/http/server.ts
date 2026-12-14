@@ -56,6 +56,7 @@ import { cpus, homedir, totalmem } from "node:os";
 import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
 import { HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
+import { createHostWiring } from "../host-wiring.js";
 import { MODEL_BODY_MAX } from "../model-proxy.js";
 import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
@@ -239,6 +240,8 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
+  /** D114: host agents on this Mac (main.ts sets it where tmux and Claude Code are found); builds the sessions, provider and tunnel. */
+  readonly hostAgents?: import("../host-wiring.js").HostAgentsConfig;
   /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
   readonly hostTunnel?: HostTunnelDeps;
   /** D114: the owner's home folder for the host-agent folder rule (default: this process's home). Tests set it. */
@@ -458,6 +461,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
     if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
     return r; })();
+  // D114: host agents (main.ts on a Mac with tmux and Claude Code). Built here from the server's own store and switch.
+  let hostTunnelBase = "";
+  const hostWiring = opts.hostAgents && !opts.hostSessions ? createHostWiring({
+    dataDir: opts.dataDir, cfg: opts.hostAgents,
+    enabled: () => control.hostAgentsSince?.() !== undefined,
+    agent: (id) => { const a = store.agent(id); const folder = a?.providerId === HOST_PROVIDER ? control.hostFolder?.(id) : undefined; return a && folder ? { folder, model: a.model, webAllowed: a.web } : undefined; },
+    credential: () => credentials.get("provider", "claude") ?? undefined,
+    baseUrl: () => hostTunnelBase,
+    audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
+  }) : undefined;
+  if (hostWiring) providers.register(hostWiring.provider);
+  const hostSessions = opts.hostSessions ?? hostWiring?.sessions;
+  const hostTunnel = opts.hostTunnel ?? hostWiring?.tunnel;
   if (opts.testLogin && opts.fakeScript) defaultFake?.script(opts.fakeScript);
   if (opts.testLogin && opts.fakeBlockFirstTurn) defaultFake?.blockNext();
   // The echo test agent exists only where the fake provider does; a real setup starts with HR alone (D33).
@@ -1089,7 +1105,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     };
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
-  const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])];
+  // D114: "host" is never hired by id: a host agent comes only from an owner's POST /api/agents with `host` (it sets the provider).
+  const hireableProviderIds = () => [...new Set([...Object.keys(PROVIDERS), ...providers.ids()])].filter((p) => p !== HOST_PROVIDER);
   const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
     plans: hirePlans,
@@ -1282,7 +1299,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
     const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
     // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
-    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", state: opts.hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
@@ -1363,7 +1380,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ review, restricted: restrictedFor, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
+  const router = createRouter({ review, restricted: restrictedFor, ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
@@ -1843,8 +1860,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D114: the host agents' model tunnel, on this loopback listener only (never the public one), for Claude Code on this Mac.
       // A browser never calls it, so a request with an Origin is refused.
       if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
-        if (pub || !opts.hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
-        return hostTunnelRequest(req, res, opts.hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
+        if (pub || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        return hostTunnelRequest(req, res, hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
@@ -3169,7 +3186,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
-          const list = await Promise.all(providers.ids().map(async (pid) => {
+          const list = await Promise.all(providers.ids().filter((pid) => pid !== HOST_PROVIDER).map(async (pid) => {
             const ok = (await providers.resolve(pid)).ok; const kind = ok ? opts.providerKeys?.[pid]?.kind() : undefined;
             return { id: pid, signedIn: ok, ...(kind ? { kind } : {}) };
           }));
@@ -3377,7 +3394,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (control.setHostAgents(b["on"], clock.now())) {
             audit.record({ kind: b["on"] ? "safety.host_agents_on" : "safety.host_agents_off", detail: `by ${session!.person.role}` }, clock.now());
-            if (!b["on"]) for (const id of opts.hostSessions?.known() ?? []) await opts.hostSessions!.stop(id).catch(() => undefined);
+            if (!b["on"]) for (const id of hostSessions?.known() ?? []) await hostSessions!.stop(id).catch(() => undefined);
           }
           const since = control.hostAgentsSince?.();
           return send(res, 200, since ? { on: true, since } : { on: false });
@@ -3986,6 +4003,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!a) return notFound(res);
           if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container to restart", code: "no_container" });
           router.stop(a.id); // running turns end and the queue is cleared first
+          if (a.providerId === HOST_PROVIDER) {
+            // D114: a host agent's tmux session ends and starts fresh (a crash is cleared); refused while the switch is off.
+            if (!control.hostAgentsSince?.() || !hostSessions) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
+            await hostSessions.stop(a.id).catch(() => undefined);
+            if ((await hostSessions.start(a.id)) !== "running") return send(res, 503, { error: "the agent's session on this Mac could not be started" });
+            audit.record({ kind: "agent.restarted", agentId: a.id, detail: "host" }, clock.now());
+            return send(res, 200, { restarted: true });
+          }
           if (opts.containers) {
             try { await opts.containers.recreate(a.id); } catch { return send(res, 503, { error: "the agent's container could not be restarted" }); }
           }
@@ -4011,8 +4036,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           try {
             router.stop(a.id);
             for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++) await new Promise((r) => setTimeout(r, 50));
+            // D114: laying off a host agent ends its tmux session and leaves its folder (the owner's own files) as it is.
+            if (a.providerId === HOST_PROVIDER) await hostSessions?.stop(a.id).catch(() => undefined);
             let archive: string | undefined;
-            if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER) { // an external agent has nothing to archive
+            if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER) { // an external agent has nothing to archive
               // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
               // never a shell string, and the archive is listed back before the agent is retired, so a broken archive stops it.
               const dir = opts.containers?.storageDir(a.id) ?? join(opts.dataDir, "agents", a.id);
@@ -4396,6 +4423,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   keepAlive(server);
   await new Promise<void>((ok, bad) => { server.once("error", bad); server.listen(opts.port, host, ok); });
   const addr = server.address() as AddressInfo;
+  hostTunnelBase = `http://127.0.0.1:${addr.port}${HOST_TUNNEL_PREFIX}`;
   const urlHost = host === "::1" ? "[::1]" : host;
   linkHost = () => `${urlHost}:${addr.port}`;
   uiPort = addr.port;
@@ -4692,6 +4720,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     async idle() { do { while (pending.size > 0) await Promise.allSettled([...pending]); await router.idle(); } while (pending.size > 0); },
     browserSweep: () => sidecars.sweep(),
     async stop() {
+      // D114: `orcie down` ends every host agent's tmux session (`up` starts them fresh on their next turn).
+      if (hostWiring) for (const id of hostWiring.sessions.known()) await hostWiring.sessions.stop(id).catch(() => undefined);
       for (const d of deviceSignIns.values()) d.close();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
