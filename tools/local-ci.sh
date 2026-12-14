@@ -10,6 +10,12 @@ set -eu
 cd "$(dirname "$0")/.."
 fail() { echo "local CI FAILED: $*" >&2; exit 1; }
 
+# The release Node (.nvmrc) is the one the tests must pass on: a different major fails here (the release gate), so a Node-version
+# difference shows up before a release, not in it. ORCIE_CI_ANY_NODE=1 lets a container on another Node run the rest of the checks.
+want=$(tr -d 'v\r\n ' < .nvmrc); have=$(node -p 'process.versions.node.split(".")[0]')
+if [ "$have" != "$want" ]; then
+  [ "${ORCIE_CI_ANY_NODE:-}" = 1 ] && echo "warning: Node $have, the release uses $want (.nvmrc); ORCIE_CI_ANY_NODE=1" >&2 || fail "Node $have, but the release Node is $want (.nvmrc); use it, or ORCIE_CI_ANY_NODE=1 for a dev run"
+fi
 [ -z "$(git status --porcelain)" ] || fail "uncommitted or untracked changes; commit or stash them first"
 # One run per checkout (QA, after two sessions shared one checkout and one reinstalled node_modules mid-run). The lock is a
 # symlink in this worktree's own git dir; a lock whose process is gone is taken over. Use one git
