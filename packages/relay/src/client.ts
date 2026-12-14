@@ -1,13 +1,18 @@
 // C1, the instance's side of the tunnel. It connects out to the relay, proves it holds the name's key over the relay's
 // challenge, then carries each stream to the instance's own public listener (L2.5 public mode) with Host set to the public name,
 // so the listener's own checks (Host, __Host- cookies, 2FA, member approval) decide who gets in. Nothing listens on a public port.
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import { createServer as httpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { connect, isIP, type Socket } from "node:net";
+import { createSecureContext, TLSSocket } from "node:tls";
+import { Duplex as DuplexStream } from "node:stream";
+import { X509Certificate } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { signWith, tunnelMessage } from "./proof.js";
+import { hashedAsset } from "./cap.js";
+import { PRE_SESSION_BODY, PRE_SESSION_UPGRADE, PRE_SESSION_WAIT_MS, type InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
   /** The relay's address, e.g. https://relay.orcie.automapal.com (http only for tests). */
@@ -27,6 +32,16 @@ export interface TunnelClientOptions {
   /** Tests: a CA to trust for the relay. */
   readonly ca?: string | Buffer;
   readonly pingMs?: number;
+  /** D97(a): the instance's own TLS certificate, when it has an active one. Only then does HELLO say `passthrough`, so the relay
+   *  carries this name's TLS raw (OPEN_TLS). Absent or returning undefined: no `passthrough`, as today. */
+  readonly passthrough?: () => { readonly cert: string | Buffer; readonly key: string | Buffer } | undefined;
+  /** Tests: called for each OPEN_TLS the relay sends (the stream and its visitor address). */
+  /** The limits for traffic without a session on carried TLS (the relay can't see it). Defaults to none only for tests of other things. */
+  readonly limits?: InstanceLimits;
+  readonly certCheckMs?: number;
+  /** Tests: the clock the certificate's validity is read against (epoch ms). */
+  readonly now?: () => number;
+  readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
 }
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
 
@@ -51,19 +66,28 @@ const clientIp = (v: unknown): string | undefined => {
 export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>; close(): void } {
   const url = new URL(o.relay);
   const secure = url.protocol === "https:";
-  const streams = new Map<number, { req?: ReturnType<typeof httpRequest>; sock?: Socket; res?: IncomingMessage }>();
+  const streams = new Map<number, { req?: ReturnType<typeof httpRequest>; sock?: Socket; res?: IncomingMessage; wire?: DuplexStream; ts?: TLSSocket }>();
   let tunnel: Duplex | undefined;
   let state: TunnelState = { kind: "connecting" };
   let settle: (s: TunnelState) => void = () => {};
+  /** The certificate to serve, or nothing: one past its `notAfter` (a renewal that keeps failing) counts as none. */
+  const activeCert = () => {
+    const c = o.passthrough?.();
+    if (!c) return undefined;
+    try { if (new Date(new X509Certificate(c.cert).validTo).getTime() <= (o.now ?? Date.now)()) return undefined; } catch { return undefined; }
+    return c;
+  };
+  let saidPassthrough = false;
   const done = new Promise<TunnelState>((r) => { settle = r; });
   const set = (s: TunnelState) => { state = s; o.onState?.(s); };
   const send = (type: number, stream: number, payload?: Buffer | string | object) => { if (tunnel && !tunnel.destroyed) tunnel.write(encode(type, stream, payload)); };
   const data = (stream: number, b: Buffer) => { for (let i = 0; i < b.length; i += DATA_CHUNK) send(FRAME.DATA, stream, b.subarray(i, i + DATA_CHUNK)); };
   const finish = (why: string) => {
     if (state.kind !== "refused") set({ kind: "closed", why });
-    for (const [, s] of streams) { s.req?.destroy(); s.sock?.destroy(); }
+    for (const [, s] of streams) { s.req?.destroy(); s.sock?.destroy(); s.ts?.destroy(); s.wire?.destroy(); }
+    local.close();
     streams.clear();
-    clearInterval(ping);
+    clearInterval(ping); clearInterval(watch);
     settle(state);
   };
 
@@ -112,12 +136,107 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     sock.on("error", () => { if (streams.delete(id)) send(FRAME.RESET, id); });
     sock.on("close", () => { if (streams.delete(id)) send(FRAME.RESET, id); });
   };
+  // D97(a): the relay carries a visitor's TLS to this instance unopened. It is ended here, with this instance's own key, then the
+  // plain request goes to the public listener as any tunnel request does (Host forced, the address only from the frame).
+  const visitorIps = new WeakMap<object, string | undefined>();
+  const rightName = (req: IncomingMessage) => {
+    const sni = (req.socket as unknown as { servername?: string | false }).servername;
+    return typeof sni === "string" && sni.toLowerCase() === o.publicHost.toLowerCase() && String(req.headers.host ?? "").toLowerCase() === o.publicHost.toLowerCase();
+  };
+  const served = (req: IncomingMessage, res: ServerResponse) => {
+    if (!rightName(req)) { res.writeHead(421, { connection: "close" }).end("misdirected request"); return; } // the hello's name and the Host must be this instance's
+    const headers: Record<string, string | string[]> = {};
+    for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && k !== "orcie-client-ip" && k !== "expect" && k !== "connection") headers[k] = v;
+    headers["host"] = o.publicHost;
+    const ip = visitorIps.get(req.socket);
+    if (ip) headers["orcie-client-ip"] = ip;
+    // Traffic without a session: a body past PRE_SESSION_BODY is held until the listener's own 100 (a session's) lets it on; the listener
+    // only sends that for a signed-in session, and a visitor's own Expect is never passed. Otherwise the request is refused.
+    const bodyLimited = o.limits !== undefined && (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0"));
+    if (bodyLimited) headers["expect"] = "100-continue";
+    const isPage = (req.method === "GET" || req.method === "HEAD") && !/^\/api([/?]|$)/.test(req.url ?? "/");
+    const up = httpRequest({ host: o.target.host, port: o.target.port, method: req.method, path: req.url, headers, setHost: false }, (r) => {
+      // The listener marks a signed-in session's responses; every other response is limited here, and the mark never goes to the visitor.
+      const out = { ...r.headers }; const session = out["orcie-auth"] === "session"; delete out["orcie-auth"];
+      const lim = o.limits;
+      let cap = Infinity;
+      if (lim && !session) {
+        if (!lim.allowRequest(ip ?? "", isPage ? "page" : "api")) { r.destroy(); up.destroy(); res.writeHead(429, { "content-type": "text/plain", "retry-after": "60", connection: "close" }).end("rate limited"); return; }
+        if (!lim.open()) { r.destroy(); up.destroy(); res.writeHead(503, { "content-type": "text/plain", connection: "close" }).end("over this month's budget for visitors without a session"); return; }
+        cap = hashedAsset(req.url ?? "/") ? Infinity : lim.responseBytes;
+        const cl = Number(out["content-length"]);
+        if (Number.isFinite(cl) && cl > cap) { r.destroy(); up.destroy(); res.destroy(); return; }
+      }
+      res.writeHead(r.statusCode ?? 502, out);
+      let sent = 0;
+      r.on("data", (c: Buffer) => { sent += c.length; if (!session) lim?.add(c.length); if (sent > cap) { r.destroy(); res.destroy(); return; } res.write(c); });
+      r.on("end", () => res.end());
+      r.on("error", () => res.destroy());
+    });
+    up.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
+    res.on("close", () => { if (!res.writableFinished) up.destroy(); });
+    if (!bodyLimited) req.pipe(up);
+    else {
+      let sent = 0, session = false, ended = false; let pending: Buffer[] = []; let timer: NodeJS.Timeout | undefined;
+      const refuse = () => { clearTimeout(timer); up.destroy(); req.unpipe(); if (!res.headersSent) res.writeHead(413, { "content-type": "text/plain", connection: "close" }).end("too large without a session"); else res.destroy(); };
+      const flush = () => { clearTimeout(timer); for (const c of pending) up.write(c); pending = []; if (ended) up.end(); else req.resume(); };
+      up.on("continue", () => { session = true; flush(); });
+      req.on("data", (c: Buffer) => {
+        if (session || sent + c.length <= PRE_SESSION_BODY) { sent += c.length; up.write(c); return; }
+        pending.push(c); req.pause();
+        timer ??= setTimeout(refuse, PRE_SESSION_WAIT_MS);
+      });
+      req.on("end", () => { ended = true; if (pending.length === 0) up.end(); });
+      req.on("error", () => up.destroy());
+      res.on("close", () => clearTimeout(timer));
+    }
+  };
+  const local = httpServer(served);
+  local.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
+    if (!rightName(req)) { sock.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n"); return; }
+    const ip = visitorIps.get(req.socket);
+    // Before the listener's 101 nobody is known to be signed in: every upgrade counts against the address's allowance, as at the relay.
+    if (o.limits && !o.limits.allowRequest(ip ?? "", "api")) { sock.end("HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\nconnection: close\r\n\r\n"); return; }
+    const up: Record<string, unknown> = { ...req.headers }; delete up["orcie-client-ip"];
+    if (ip) up["orcie-client-ip"] = ip;
+    const t = connect(o.target.port, o.target.host);
+    t.on("error", () => sock.destroy()); sock.on("error", () => t.destroy());
+    t.write(rawHead(req.method ?? "GET", req.url ?? "/", up, o.publicHost)); if (head.length) t.write(head);
+    if (!o.limits) { sock.pipe(t); t.pipe(sock); return; }
+    // What the visitor sends before the listener's 101 is at most PRE_SESSION_UPGRADE: nobody is known to be signed in yet.
+    let answered = false, pre = 0;
+    t.once("data", () => { answered = true; });
+    sock.on("data", (c: Buffer) => { if (!answered && (pre += c.length) > PRE_SESSION_UPGRADE) { t.destroy(); sock.destroy(); return; } t.write(c); });
+    sock.on("end", () => t.end());
+    t.pipe(sock);
+  });
+  local.on("clientError", (_e, s) => { try { s.destroy(); } catch { /* gone */ } });
+  const onOpenTls = (id: number, ip: string | undefined) => {
+    o.onOpenTls?.(id, ip);
+    const c = activeCert();
+    if (!c) return send(FRAME.RESET, id); // no certificate (or it ran out): nothing to serve with
+    const wire = new DuplexStream({
+      read() { /* fed by DATA frames */ },
+      write(chunk: Buffer, _e, cb) { data(id, chunk); cb(); },
+      final(cb) { send(FRAME.END, id); cb(); },
+      destroy(e, cb) { if (streams.delete(id)) send(FRAME.RESET, id); cb(e); },
+    });
+    // Each connection builds its context from the certificate as it is now, so a renewal serves new streams and leaves open ones.
+    const ts = new TLSSocket(wire, { isServer: true, secureContext: createSecureContext({ cert: c.cert, key: c.key }) });
+    visitorIps.set(ts, ip);
+    ts.on("error", () => wire.destroy());
+    const hs = setTimeout(() => ts.destroy(), 10_000); hs.unref();
+    ts.once("secure", () => clearTimeout(hs)); ts.once("close", () => { clearTimeout(hs); wire.destroy(); });
+    streams.set(id, { wire, ts });
+    local.emit("connection", ts);
+  };
   const onFrame = (f: Frame) => {
     if (f.stream === 0) {
       if (f.type === FRAME.CHALLENGE && state.kind === "connecting") {
         const c = json(f.payload)?.["challenge"];
         if (typeof c !== "string") return tunnel?.destroy();
-        return send(FRAME.HELLO, 0, { instance_id: o.instanceId, name: o.name, signature: signWith(o.key, tunnelMessage(c)) });
+        saidPassthrough = activeCert() !== undefined;
+        return send(FRAME.HELLO, 0, { instance_id: o.instanceId, name: o.name, signature: signWith(o.key, tunnelMessage(c)), ...(saidPassthrough ? { passthrough: true } : {}) });
       }
       if (f.type === FRAME.READY) return set({ kind: "ready" });
       if (f.type === FRAME.NOTICE) {
@@ -128,10 +247,17 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
       return;
     }
     if (state.kind !== "ready") return;
+    if (f.type === FRAME.OPEN_TLS) return onOpenTls(f.stream, clientIp(json(f.payload)?.["ip"]));
     if (f.type === FRAME.REQUEST) return onRequest(f.stream, f);
     if (f.type === FRAME.UPGRADE) return onUpgrade(f.stream, f);
     const s = streams.get(f.stream);
     if (!s) return;
+    if (s.wire) {
+      if (f.type === FRAME.DATA) s.wire.push(f.payload);
+      else if (f.type === FRAME.END) s.wire.push(null);
+      else if (f.type === FRAME.RESET) { streams.delete(f.stream); s.wire.destroy(); }
+      return;
+    }
     if (f.type === FRAME.DATA) { s.req?.write(f.payload); s.sock?.write(f.payload); return; }
     if (f.type === FRAME.END) { s.req?.end(); s.sock?.end(); return; }
     if (f.type === FRAME.RESET) { streams.delete(f.stream); s.req?.destroy(); s.res?.destroy(); s.sock?.destroy(); }
@@ -157,6 +283,10 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   req.end();
   const ping = setInterval(() => send(FRAME.PING, 0, Buffer.alloc(0)), o.pingMs ?? 25_000);
   ping.unref();
+  // `passthrough` is said once, at HELLO: when the certificate goes away or runs out, the tunnel closes so the caller reconnects and
+  // the next HELLO has none (the relay would otherwise keep carrying raw TLS to an instance that can't serve it).
+  const watch = setInterval(() => { if (saidPassthrough && !activeCert()) { set({ kind: "closed", why: "certificate_gone" }); tunnel?.destroy(); } }, o.certCheckMs ?? 5_000);
+  watch.unref();
   set(state);
   return { done, close: () => { tunnel?.destroy(); req.destroy(); } };
 }

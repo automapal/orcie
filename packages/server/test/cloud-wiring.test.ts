@@ -74,6 +74,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   hostSessions: "D114: tests only; the server builds the sessions itself from hostAgents",
   hostHome: "D114: tests only; production uses this process's home folder",
   hostTunnel: "D114: tests only; the server builds the tunnel itself from hostAgents",
+  instanceTlsDir: "D97(a): tests only; production keeps the instance TLS key and certificate beside the server key",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
   browserReadyMs: "defaults to 20 s",
   clock: "test injection; production uses the system clock (test login adds only the /api/test/clock offset)",
@@ -163,6 +164,21 @@ describe("ORCIE_TEST_LOCAL_CLOUD (D101 gate e2e)", () => {
     expect(bad({ root: "short" })).toThrow(/root/);
     expect(() => parseLocalCloud("{", true)).toThrow(/JSON/);
     expect(parseLocalCloud(undefined, false)).toBeUndefined();
+  });
+  it("D97(a): an https relay comes only with a CA, the CA only with an https relay, and the CA reaches the relay wiring and nothing else", () => {
+    const ca = "-----BEGIN CERTIFICATE-----\nMIIBkTCB+wIJAKHBfpegPjMCMA0GCSqGSIb3DQEBCwUAMBQxEjAQBgNVBAMMCXRl\n-----END CERTIFICATE-----\n";
+    const tls = (o: Record<string, unknown>) => () => parseLocalCloud(JSON.stringify({ ...JSON.parse(raw), ...o }), true);
+    expect(tls({ relay: "https://127.0.0.1:4101" })).toThrow(/only together with relayCa/);
+    expect(tls({ relayCa: ca })).toThrow(/only together with relayCa/);
+    expect(tls({ relay: "https://127.0.0.1:4101", relayCa: "not a certificate" })).toThrow(/PEM certificate/);
+    expect(tls({ relay: "https://127.0.0.1:4101", relayCa: 5 })).toThrow(/PEM certificate/);
+    expect(tls({ cloud: "https://127.0.0.1:4100" })).toThrow(/cloud/);
+    expect(tls({ googleCerts: "https://127.0.0.1:4102/certs" })).toThrow(/googleCerts/);
+    const lc = tls({ relay: "https://127.0.0.1:4101", relayCa: ca })()!;
+    expect([lc.relay, lc.relayCa]).toEqual(["https://127.0.0.1:4101", ca]);
+    expect(() => parseLocalCloud(JSON.stringify({ ...JSON.parse(raw), relay: "https://127.0.0.1:4101", relayCa: ca }), false)).toThrow(/needs ORCIE_TEST_LOGIN=1/);
+    expect(cloudWiring({ testLogin: true, localCloud: lc }).relay).toEqual({ url: "https://127.0.0.1:4101", tunnelHost: new URL(RELAY_URL).host, ca });
+    expect(() => cloudWiring({ testLogin: false, localCloud: lc })).toThrow(/needs test login/);
   });
   it("the Google key fetch reads only Google's key list from it; any other address is refused", async () => {
     const certs = localCloudCerts(parseLocalCloud(raw, true)!);

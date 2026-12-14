@@ -8,8 +8,10 @@
 //   lc.journal();                    // the relay's log lines (tunnel_up and so on)
 //   await lc.stop();
 import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,9 +50,25 @@ export interface LocalCloud {
    * 2FA step, and a link needs no fresh step of its own.
    */
   link(srv: OwnServer, name: string, account?: { sub?: string; email?: string }, session?: { request: APIRequestContext; csrf: string }): Promise<void>;
+  /** A visitor's HTTPS request to `<name>` through the relay's TLS front door (the production entry point), as a stranger would send it. */
+  visit(name: string, path?: string): Promise<{ status: number; body: string }>;
   /** The relay's log lines so far (each a parsed JSON line). */
   journal(): readonly Record<string, unknown>[];
   stop(): Promise<void>;
+}
+
+/**
+ * D97(a): a throwaway CA and one certificate for the relay's own hosts and every name under the name domain, so the e2e relay runs
+ * the way production does: TLS with the SNI front door, no plain HTTP. The first deploy of that front lost the visitor's address
+ * and no test noticed, because this relay used to run without TLS. Needs `openssl` (the CI image and the dev machines have it).
+ */
+function throwawayRelayCert(dir: string): { ca: string; certFile: string; keyFile: string } {
+  const run = (...a: string[]) => execFileSync("openssl", a, { cwd: dir, stdio: "pipe" });
+  run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=orcie e2e throwaway CA", "-days", "2", "-out", "ca.pem");
+  run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "relay.key", "-subj", `/CN=*.${NAME_DOMAIN}`, "-out", "relay.csr");
+  writeFileSync(join(dir, "relay.cnf"), `subjectAltName=DNS:${TUNNEL_HOST},DNS:${NAME_DOMAIN},DNS:*.${NAME_DOMAIN}\n`);
+  run("x509", "-req", "-in", "relay.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "0x0A", "-days", "2", "-extfile", "relay.cnf", "-out", "relay.pem");
+  return { ca: readFileSync(join(dir, "ca.pem"), "utf8"), certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") };
 }
 
 /**
@@ -89,20 +107,29 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
   const certsPort = await listen(certsHttp);
 
   const lines: Record<string, unknown>[] = [];
+  const certs = throwawayRelayCert(dir);
   const relay = createRelay({
     tunnelHost: TUNNEL_HOST, domain: NAME_DOMAIN, recheckMs: 1_000,
+    tls: { certFile: certs.certFile, keyFile: certs.keyFile }, sni: {},
     lookups: createLookups({ cloud: base, key: relayKey.privateKey }),
     cap: new TrafficCap({ file: join(dir, "traffic.json"), readIface: () => undefined }),
     log: (l) => { lines.push({ t: new Date().toISOString(), ...l }); },
   });
   const relayPort = await listen(relay.server as Server);
 
-  const env = { ORCIE_TEST_LOCAL_CLOUD: JSON.stringify({ cloud: base, root: rawX(root.publicKey), relay: `http://127.0.0.1:${relayPort}`, googleCerts: `http://127.0.0.1:${certsPort}/certs` }) };
+  const env = { ORCIE_TEST_LOCAL_CLOUD: JSON.stringify({ cloud: base, root: rawX(root.publicKey), relay: `https://127.0.0.1:${relayPort}`, relayCa: certs.ca, googleCerts: `http://127.0.0.1:${certsPort}/certs` }) };
 
   return {
     base,
     env: () => ({ ...env }),
     journal: () => lines.slice(),
+    visit: (name, path = "/") => new Promise((resolve, reject) => {
+      const host = `${name}.${NAME_DOMAIN}`;
+      const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path, servername: host, headers: { host }, ca: certs.ca, agent: false }, (x) => {
+        let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode ?? 0, body: b }));
+      });
+      q.on("error", reject); q.end();
+    }),
     async link(srv, name, account = {}, session) {
       const { request, csrf } = session ?? await srv.owner();
       const r = await request.post("/api/cloud/register", { data: { name }, headers: { "x-csrf-token": csrf } });
