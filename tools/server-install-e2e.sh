@@ -20,7 +20,8 @@ systemctl is-active --quiet orcie.service; ok "the unit is active and answers on
 ! ss -ltnH | awk '{print $4}' | grep -E "(^|:)$port$" | grep -vE '^(127\.0\.0\.1|\[::1\]):' || { echo "FAIL a listener beyond loopback"; exit 1; }
 ok "nothing listens beyond loopback"
 for d in /var/lib/orcie /var/lib/orcie/data /var/lib/orcie/config; do [ "$(stat -c '%a %U' $d)" = "700 orcie" ] || { echo "FAIL $d: $(stat -c '%a %U' $d)"; exit 1; }; done
-[ -f /var/lib/orcie/config/automapal-orcie/server.key ] && [ ! -e /var/lib/orcie/data/server.key ] || { echo "FAIL the server key is not in the config folder"; exit 1; }
+# (server.key is made on first 2FA or vault use, so a fresh box has none: only that it is never in data/)
+[ ! -e /var/lib/orcie/data/server.key ] && ! find /var/lib/orcie/data -name server.key | grep -q . || { echo "FAIL a server key is in the data folder"; exit 1; }
 [ "$(stat -c '%a %U' /etc/orcie/orcie.env)" = "600 orcie" ] || { echo "FAIL env file mode"; exit 1; }
 ok "data folder 0700 and env file 0600, owned by orcie"
 ! sudo -u nobody orcie status >/dev/null 2>&1 || { echo "FAIL a plain user ran orcie status"; exit 1; }
@@ -34,6 +35,9 @@ orcie down </dev/null; sleep 70
 ok "down stays down past the watchdog's checks"
 orcie up </dev/null; wait_for health || { echo "FAIL up did not bring it back"; exit 1; }
 ok "up brings it back"
+orcie up </dev/null; orcie up </dev/null; sleep 5
+[ "$(pgrep -fc 'packages/server/dist/main.js')" = 1 ] || { echo "FAIL more than one server after up twice: $(pgrep -fc 'packages/server/dist/main.js')"; exit 1; }
+ok "up twice leaves one server"
 orcie upgrade ${version:+--version "$version"} </dev/null
 wait_for health || { echo "FAIL not answering after upgrade"; journalctl -u orcie --no-pager | tail -30; exit 1; }
 [ ! -w /opt/orcie ] || sudo -u orcie test ! -w /opt/orcie || { echo "FAIL orcie can write the program folder"; exit 1; }

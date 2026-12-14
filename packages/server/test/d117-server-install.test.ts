@@ -163,7 +163,7 @@ describe("D117 sudo orcie uninstall --server", () => {
 
 describe("D117 the launcher re-runs commands as orcie", () => {
   const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
-  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean }) {
+  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean; nothing?: boolean }) {
     const d = mkdtempSync(join(tmpdir(), "d117-"));
     try {
       // a release folder of its own (releases/<v>/orcie beside install.sh), as the package lays it out
@@ -173,10 +173,10 @@ describe("D117 the launcher re-runs commands as orcie", () => {
       const bin = join(d, "bin"); mkdirSync(bin);
       const fake = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
       fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
-      fake("runuser", 'echo "RUNUSER $*"'); fake("systemctl", 'echo "SYSTEMCTL $*"');
+      fake("runuser", 'echo "RUNUSER $*"; if [ -n "${NOTHING:-}" ]; then echo "Nothing was running for x."; exit 1; fi'); fake("systemctl", 'echo "SYSTEMCTL $*"');
       fake("sh", 'echo "INSTALLER $* BIN=$ORCIE_BIN_DIR"');
       const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie/data\n");
-      const r = spawnSync("bash", [join(rel, "orcie"), ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile, ...(o.launcherEnv ? { ORCIE_LAUNCHER: o.launcherEnv } : {}) } });
+      const r = spawnSync("bash", [join(rel, "orcie"), ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile, ...(o.nothing ? { NOTHING: "1" } : {}), ...(o.launcherEnv ? { ORCIE_LAUNCHER: o.launcherEnv } : {}) } });
       return { out: r.stdout, err: r.stderr, code: r.status };
     } finally { rmSync(d, { recursive: true, force: true }); }
   }
@@ -208,6 +208,10 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     }
     const up = run({ envFile: true, user: "orcie", id: "999", args: ["upgrade"] });
     expect(up.code).toBe(1); expect(up.err).toContain("use sudo orcie upgrade.");
+  });
+  it("down succeeds when the stop already ended the server (nothing left to stop), but a real failure still fails", () => {
+    const r = run({ envFile: true, user: "root", id: "0", args: ["down"], nothing: true });
+    expect(r.code).toBe(0); expect(r.out).toContain("Nothing was running");
   });
   it("restart is systemctl restart, as root", () => {
     expect(run({ envFile: true, user: "root", id: "0", args: ["restart"] }).out.trim()).toBe("SYSTEMCTL restart orcie.service");

@@ -66,7 +66,11 @@ if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = 
   if [ "$(id -u)" != 0 ]; then echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1; fi
   as_service() { runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
   case "$cmd" in
-    down) systemctl stop orcie.service && as_service down; exit $? ;;
+    down) systemctl stop orcie.service || exit $?
+      # the stop already ended the server, so `down` may find nothing running: that is the goal reached, not a failure
+      rc=0; out="$(as_service down 2>&1)" || rc=$?; printf '%s\n' "$out"
+      case "$out" in *"Nothing was running"*) rc=0 ;; esac
+      exit $rc ;;
     restart) systemctl restart orcie.service; exit $? ;;
     up) as_service up && systemctl start orcie.service; exit $? ;;
     upgrade)
