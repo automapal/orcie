@@ -1,0 +1,28 @@
+// D97(a): the instance's own TLS key. An ECDSA P-256 key made here, kept in the data folder with mode 600, and never sent anywhere:
+// the cloud sees only a CSR (its public half) when a certificate is ordered. Made once; the same file after a restart.
+// Author: automapal-backend-dev-2.
+import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export const TLS_KEY_FILE = "instance-tls.key";
+
+/** The key in `<dataDir>/instance-tls.key`, made if there is none. A file that isn't a P-256 key, or that others can read, is refused
+ *  (or tightened to 600 when it is only the mode that is off) instead of being replaced: an overwritten key would orphan the certificate. */
+export function ensureInstanceTlsKey(dataDir: string): { key: KeyObject; pem: string; created: boolean } {
+  const path = join(dataDir, TLS_KEY_FILE);
+  if (existsSync(path)) {
+    if ((statSync(path).mode & 0o077) !== 0) chmodSync(path, 0o600);
+    const pem = readFileSync(path, "utf8");
+    let key: KeyObject;
+    try { key = createPrivateKey(pem); } catch { throw new Error(`${TLS_KEY_FILE} is not a private key`); }
+    const d = key.asymmetricKeyDetails;
+    if (key.asymmetricKeyType !== "ec" || d?.namedCurve !== "prime256v1") throw new Error(`${TLS_KEY_FILE} is not an ECDSA P-256 key`);
+    return { key, pem, created: false };
+  }
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+  writeFileSync(path, pem, { mode: 0o600, flag: "wx" }); // wx: never over another process's key
+  return { key: privateKey, pem, created: true };
+}
