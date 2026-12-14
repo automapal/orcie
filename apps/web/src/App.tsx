@@ -12,6 +12,7 @@ import { DetailLoader } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
 import { MirrorBar, type MirrorView } from "./MirrorBar";
+import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart } from "./OrgChart";
 import { GetStarted, getStartedProgress } from "./GetStarted";
@@ -546,6 +547,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   knownIds.current = useMemo(() => ({ agents: new Set(allAgents.map((a) => a.id)), conversations: new Set(conversations.map((x) => x.id)) }), [allAgents, conversations]);
   switchingIds.current = useMemo(() => new Set(allAgents.filter((a) => (a as { providerSwitch?: unknown }).providerSwitch).map((a) => a.id)), [allAgents]);
   const agentsLive = useMemo(() => allAgents.map((a) => ({ ...a, status: state.agents[a.id] ?? a.status, workingIn: state.agentWorkingIn[a.id] ?? a.workingIn, browserStatus: state.agentBrowser?.[a.id] ?? a.browserStatus })), [allAgents, state.agents, state.agentWorkingIn, state.agentBrowser]);
+  // D119: in a room another Orcie shares, agents set to "Don't add to shared rooms" aren't offered (members stay listed so they
+  // can be taken out); the server refuses such an add anyway.
+  const sharedPick = (room: ConversationView) => {
+    const all = roomPickable(room, agentsLive, retiredNames);
+    const s = sharingOf(room);
+    const members = (room as { memberIds?: readonly string[] }).memberIds ?? [];
+    if (s.sharedWith.length === 0 && s.remoteMembers.length === 0) return { agents: all, hiddenNote: undefined };
+    const off = new Set(allAgents.filter((a) => a.sharedRooms === false && !members.includes(a.id)).map((a) => a.id));
+    return { agents: all.filter((a) => !off.has(a.id)), hiddenNote: off.size ? NO_SHARED_TEXT.pickerHidden(off.size) : undefined };
+  };
   const workingIn = useMemo(() => {
     const set = new Set(Object.entries(state.typing).filter(([, ids]) => ids.length > 0).map(([cid]) => cid));
     for (const a of agentsLive) for (const at of workingPlaces(a as StatusAgent)) set.add(at);
@@ -1003,7 +1014,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const r = resourcesOf(a as AgentView);
     return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
   };
-  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
+  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent,
+    // D119: the switch; after it, the agents (its flag) and the rooms (it may have left some) are fetched again.
+    onSharedRooms: async (id: string, on: boolean, leave: boolean) => { await api.setAgentSharedRooms(id, on, leave); await loadAgentsRef.current(); await refreshConversations(); }, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
     external: {
       rotate: (id: string) => api.rotateExternalToken(id),
       revoke: (id: string) => api.revokeExternalToken(id),
@@ -1124,7 +1137,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
@@ -1158,7 +1171,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
                 <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
-                  agents={roomPickable(selected, agentsLive, retiredNames)}
+                  agents={sharedPick(selected).agents}
+                  hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
                   onAdd={async (id) => { await api.addRoomMember(selected.id, id); await refreshConversations(); }}
                   onRemove={async (id) => { await api.removeRoomMember(selected.id, id); await refreshConversations(); }}
@@ -1166,12 +1180,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   trusted={(selected as { trusted?: boolean }).trusted === true}
                   onTrust={async (on) => { await api.setRoomTrust(selected.id, on); await refreshConversations(); }}
                   sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
+                    notShareable={allAgents.find((a) => a.sharedRooms === false && ((selected as { memberIds?: readonly string[] }).memberIds ?? []).includes(a.id))?.name}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
                     onRemoveAgent={async (peerId, agentId) => { await api.removeRemoteAgent(selected.id, peerId, agentId); await refreshConversations(); }} />} />
               ) : undefined}
               onOpenSettings={isOwner && ownerPages ? () => openPage("settings") : undefined}
-              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
+              agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser, noSharedRooms: openAgent.sharedRooms === false }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
             {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
@@ -1200,7 +1215,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+              hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
