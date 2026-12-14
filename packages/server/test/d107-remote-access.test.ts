@@ -57,7 +57,11 @@ describe("D107: the server's serve status", () => {
   it("takes tailscale on PATH by absolute path only, else the Mac app's CLI", () => {
     expect(serverTailscaleBin(() => "/usr/bin/tailscale", () => false)).toBe("/usr/bin/tailscale");
     expect(serverTailscaleBin(() => "rel/tailscale", () => false)).toBeUndefined();
-    expect(serverTailscaleBin(() => undefined, () => true)).toBe("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+    expect(serverTailscaleBin(() => undefined, (p) => p.startsWith("/Applications/"), "darwin")).toBe("/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+    // launchd's PATH usually lacks Homebrew's folders: they're looked in on a Mac, before the app's CLI (backend on a0056511).
+    expect(serverTailscaleBin(() => undefined, () => true, "darwin")).toBe("/opt/homebrew/bin/tailscale");
+    expect(serverTailscaleBin(() => undefined, (p) => p === "/usr/local/bin/tailscale", "darwin")).toBe("/usr/local/bin/tailscale");
+    expect(serverTailscaleBin(() => undefined, (p) => p === "/opt/homebrew/bin/tailscale", "linux")).toBeUndefined();
   });
 });
 

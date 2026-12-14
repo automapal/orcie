@@ -5,6 +5,7 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
+import { BREW_BIN_DIRS } from "../cli/engine.js";
 
 /** The Mac app's CLI, when no `tailscale` is on PATH. */
 export const MAC_APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
@@ -48,10 +49,15 @@ export function readServeConfig(bin: string, timeoutMs: number): Promise<string 
   });
 }
 
-/** The binary the server may run: `tailscale` on PATH, else the Mac app's CLI; absolute paths only. */
-export function serverTailscaleBin(which: (name: string) => string | undefined = onPath, exists: (p: string) => boolean = (p) => { try { return statSync(p).isFile(); } catch { return false; } }): string | undefined {
+/**
+ * The binary the server may run: `tailscale` on PATH, else (on a Mac) Homebrew's, as findCommand looks (launchd's PATH usually
+ * lacks /opt/homebrew/bin: backend on a0056511), else the Mac app's CLI; absolute paths only.
+ */
+export function serverTailscaleBin(which: (name: string) => string | undefined = onPath, exists: (p: string) => boolean = (p) => { try { return statSync(p).isFile(); } catch { return false; } }, platform: string = process.platform): string | undefined {
   const b = which("tailscale");
   if (b && isAbsolute(b)) return b;
+  const brew = platform === "darwin" ? BREW_BIN_DIRS.map((d) => join(d, "tailscale")).find(exists) : undefined;
+  if (brew) return brew;
   return exists(MAC_APP_CLI) ? MAC_APP_CLI : undefined;
 }
 
