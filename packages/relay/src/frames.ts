@@ -17,6 +17,7 @@ export const FRAME = {
   RESET: 15,    // either way: the stream is gone (abort)
   SESSION: 16,  // instance -> relay, before RESPONSE: this request is a signed-in session's, so its body may go past the
                 // relay's pre-answer limit (the instance's own listener said so, with a 100 Continue only it can send)
+  OPEN_TLS: 17, // relay -> instance (D97a): {ip}; a raw TLS stream the relay never decrypts, then DATA both ways, then END or RESET
 } as const;
 export type FrameType = (typeof FRAME)[keyof typeof FRAME];
 

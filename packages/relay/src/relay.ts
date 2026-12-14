@@ -5,13 +5,15 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { createServer as httpServer, request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as httpsServer } from "node:https";
-import type { Duplex } from "node:stream";
+import { createServer as netServer, type Socket } from "node:net";
+import { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { errorPage, nameOfHost, type RelayError } from "./host.js";
 import { hashedAsset, type TrafficCap } from "./cap.js";
 import type { Lookups } from "./lookup.js";
 import { rawOf, tunnelMessage, verifyWith } from "./proof.js";
+import { ALERT_UNRECOGNIZED_NAME, HELLO_MAX, parseClientHello } from "./sni.js";
 
 export interface RelayOptions {
   readonly tunnelHost: string;
@@ -33,7 +35,17 @@ export interface RelayOptions {
    * visitor's real address in `orcie-client-ip`. Absent: that host is refused like any other bad host.
    */
   readonly api?: { readonly host: string; readonly port: number };
+  /**
+   * D97(a): route by the TLS ClientHello's SNI before any TLS work. An instance's name whose tunnel said `passthrough` is carried
+   * as raw bytes the relay never decrypts; the cloud's own host and the tunnel host are ended here with `tls`. Needs `tls`.
+   * `terminate` (default true, the rollout's mixed mode): a name whose tunnel has no `passthrough` is still ended here; false
+   * refuses such tunnels at HELLO and such names at the ClientHello.
+   */
+  readonly sni?: { readonly terminate?: boolean; readonly helloMs?: number };
 }
+/** D97(a): per visitor address, new passthrough connections a minute and open ones at once. */
+export const PASSTHROUGH_PER_MINUTE = 60;
+export const PASSTHROUGH_OPEN_PER_IP = 20;
 
 /** Hop-by-hop headers (RFC 9110 7.6.1) and the relay's own: never passed on either way. */
 const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "expect", "orcie-auth", "orcie-client-ip"]);
@@ -84,12 +96,13 @@ export const PRE_SESSION_WAIT_MS = 10_000;
 export const PRE_SESSION_STREAMS_PER_IP = 8;
 /** Tunnel connections from one address that haven't finished their handshake, open at once. */
 export const HANDSHAKES_PER_IP = 8;
-type Stream = HttpStream | UpStream;
+type TlsStream = { kind: "tls"; sock: Socket; ip: string };
+type Stream = HttpStream | UpStream | TlsStream;
 
 class Tunnel {
   readonly streams = new Map<number, Stream>();
   private next = 1;
-  name = ""; instanceId = ""; key = ""; ready = false; ip = ""; shaken: () => void = () => {};
+  name = ""; instanceId = ""; key = ""; ready = false; passthrough = false; ip = ""; shaken: () => void = () => {};
   constructor(readonly sock: Duplex, readonly challenge: string) {}
   send(type: number, stream: number, payload?: Buffer | string | object) { if (!this.sock.destroyed) this.sock.write(encode(type, stream, payload)); }
   data(stream: number, b: Buffer) { for (let i = 0; i < b.length; i += DATA_CHUNK) this.send(FRAME.DATA, stream, b.subarray(i, i + DATA_CHUNK)); }
@@ -97,6 +110,7 @@ class Tunnel {
 }
 
 export interface Relay {
+  /** The listening server: with `sni` it is the raw front that reads each ClientHello, else the HTTP(S) server itself. */
   readonly server: Server;
   close(): void;
   tunnels(): string[];
@@ -137,6 +151,9 @@ export function createRelay(o: RelayOptions): Relay {
   async function route(host: unknown, rawHeaders: string[], ip: string): Promise<{ t: Tunnel; name: string } | RelayError> {
     const name = hostCount(rawHeaders) === 1 ? nameOfHost(host, domain) : undefined;
     if (!name) return "bad_host";
+    return routeName(name, ip);
+  }
+  async function routeName(name: string, ip: string): Promise<{ t: Tunnel; name: string } | RelayError> {
     // A name not in the cache costs a request to the cloud: each visitor gets only a few of those a minute.
     if (!o.lookups.cached(name) && !o.lookups.allowNew(ip)) return "rate_limited";
     const l = await o.lookups.get(name);
@@ -419,9 +436,11 @@ export function createRelay(o: RelayOptions): Relay {
       if (l.kind === "unknown") return no("name_unknown");
       // A claim stored at the cloud is not enough: the instance proves it holds that exact key, over this connection's challenge.
       if (l.rec.instanceId !== instanceId || !verifyWith(l.rec.publicKey, tunnelMessage(t.challenge), h?.["signature"])) return no("bad_proof");
+      const passthrough = h?.["passthrough"] === true;
+      if (o.sni?.terminate === false && !passthrough) return no("passthrough_required");
       if (!o.cap.open(name)) return no("cap_reached");
       clearTimeout(timer); t.shaken();
-      Object.assign(t, { instanceId, key: rawOf(l.rec.publicKey), ready: true });
+      Object.assign(t, { instanceId, key: rawOf(l.rec.publicKey), ready: true, passthrough });
       const old = tunnels.get(name);
       if (old) { tunnels.delete(name); old.send(FRAME.NOTICE, 0, { kind: "closed", why: "replaced" }); old.sock.end(); log({ ev: "tunnel_replaced", name }); }
       tunnels.set(name, t);
@@ -433,22 +452,99 @@ export function createRelay(o: RelayOptions): Relay {
     if (!t.ready) return;
     const s = t.streams.get(f.stream);
     if (!s) return;
-    if (s.kind === "http") onHttpFrame(t, f, s); else onUpFrame(t, f, s);
+    if (s.kind === "http") onHttpFrame(t, f, s); else if (s.kind === "tls") onTlsFrame(t, f, s); else onUpFrame(t, f, s);
+  }
+
+  /** A passthrough stream's frames: raw bytes for the visitor, counted for the name's share and the global cap, never read. */
+  function onTlsFrame(t: Tunnel, f: Frame, s: TlsStream) {
+    if (f.type === FRAME.DATA) { o.cap.add(t.name, f.payload.length, true); afterCount(t.name); s.sock.write(f.payload); return; }
+    if (f.type === FRAME.END) { t.streams.delete(f.stream); s.sock.end(); return; }
+    if (f.type === FRAME.RESET) { t.streams.delete(f.stream); s.sock.destroy(); }
+  }
+
+  // D97(a): the raw front. Reads only the ClientHello (at most HELLO_MAX bytes, within helloMs), then either carries the connection
+  // down a passthrough tunnel untouched, or gives it, bytes and all, to the HTTPS server that ends TLS for the relay's own hosts.
+  const tlsOpen = new Map<string, number>();
+  const tlsRecent = new Map<string, number[]>();
+  const refuseTls = (sock: Socket) => { sock.end(ALERT_UNRECOGNIZED_NAME); setTimeout(() => sock.destroy(), 1000).unref(); };
+  function onFront(sock: Socket) {
+    sock.on("error", () => {});
+    const ip = sock.remoteAddress ?? "";
+    let buf = Buffer.alloc(0);
+    const timer = setTimeout(() => sock.destroy(), o.sni?.helloMs ?? 10_000);
+    timer.unref();
+    const onData = (c: Buffer) => {
+      buf = Buffer.concat([buf, c]);
+      if (buf.length > HELLO_MAX + 5) { clearTimeout(timer); sock.destroy(); return; }
+      const h = parseClientHello(buf);
+      if (h.kind === "need_more") return;
+      clearTimeout(timer); sock.off("data", onData); sock.pause();
+      if (h.kind === "bad") return void sock.destroy();
+      void decide(sock, ip, h.sni, buf).catch(() => sock.destroy());
+    };
+    sock.on("data", onData);
+    sock.resume(); // the server was made with pauseOnConnect, so nothing is read before this
+    sock.on("close", () => clearTimeout(timer));
+  }
+  // A socket's own TLS wrapper reads its handle, not what was pushed back with unshift, so the ClientHello would be lost. The
+  // connection goes to the HTTPS server as a stream that replays what was read, then carries on with the socket.
+  const terminateHere = (sock: Socket, buf: Buffer) => {
+    const through = new Duplex({
+      read() { /* fed below */ },
+      write(c: Buffer, _e, cb) { if (sock.destroyed) cb(); else sock.write(c, () => cb()); },
+      final(cb) { sock.end(); cb(); },
+      destroy(e, cb) { sock.destroy(); cb(e); },
+    });
+    Object.assign(through, { remoteAddress: sock.remoteAddress, remotePort: sock.remotePort, remoteFamily: sock.remoteFamily });
+    through.push(buf);
+    sock.on("data", (c: Buffer) => { if (!through.push(c)) sock.pause(); });
+    through.on("drain", () => sock.resume());
+    sock.on("end", () => through.push(null));
+    sock.on("close", () => through.destroy());
+    sock.resume();
+    inner.emit("connection", through);
+  };
+  async function decide(sock: Socket, ip: string, sni: string | undefined, buf: Buffer) {
+    if (sni === undefined) return refuseTls(sock);
+    if (sni === o.tunnelHost || sni === o.api?.host) return terminateHere(sock, buf);
+    const name = nameOfHost(sni, domain);
+    if (name === undefined) return refuseTls(sock);
+    // Per address: new passthrough connections a minute and open ones at once, closed right after the ClientHello.
+    const now = Date.now();
+    const recent = (tlsRecent.get(ip) ?? []).filter((x) => now - x < 60_000);
+    if (recent.length >= PASSTHROUGH_PER_MINUTE || (tlsOpen.get(ip) ?? 0) >= PASSTHROUGH_OPEN_PER_IP) { tlsRecent.set(ip, recent); return void sock.destroy(); }
+    recent.push(now); tlsRecent.set(ip, recent);
+    const r = await routeName(name, ip);
+    if (typeof r === "string") return refuseTls(sock);
+    const { t } = r;
+    if (!t.passthrough) return o.sni?.terminate === false ? refuseTls(sock) : terminateHere(sock, buf);
+    const s: TlsStream = { kind: "tls", sock, ip };
+    const id = t.open(s);
+    bump(tlsOpen, ip);
+    t.send(FRAME.OPEN_TLS, id, { ip: plainAddress(ip) });
+    const toInstance = (c: Buffer) => { o.cap.add(t.name, c.length, true); afterCount(t.name); t.data(id, c); };
+    toInstance(buf);
+    sock.on("data", toInstance);
+    sock.on("end", () => { if (t.streams.has(id)) t.send(FRAME.END, id); sock.end(); });
+    sock.on("close", () => { drop(tlsOpen, ip); if (t.streams.delete(id)) t.send(FRAME.RESET, id); });
+    sock.resume();
   }
 
   const handler = (req: IncomingMessage, res: ServerResponse) => { void onRequest(req, res).catch(() => page(res, "instance_offline")); };
   const readTls = () => ({ cert: readFileSync(o.tls!.certFile), key: readFileSync(o.tls!.keyFile) });
-  const server: Server = o.tls ? httpsServer(readTls(), handler) : httpServer(handler);
+  const inner: Server = o.tls ? httpsServer(readTls(), handler) : httpServer(handler);
+  // (Callers only listen, ask the address and close, which a net server does the same: the type stays the HTTP server's.)
+  const server: Server = o.sni && o.tls ? (netServer({ pauseOnConnect: true }, onFront) as unknown as Server) : inner;
   // A slow visitor can't hold a connection open by trickling its request head.
-  server.headersTimeout = HEADERS_MS;
-  server.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
+  inner.headersTimeout = HEADERS_MS;
+  inner.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     const host = String(req.headers.host ?? "");
     if (host === o.tunnelHost && hostCount(req.rawHeaders) === 1) return onTunnel(req, sock);
     void onNameUpgrade(req, sock, head).catch(() => sock.destroy());
   });
   // The certificate and key are reloaded when either file changes (the wildcard is renewed in place).
   if (o.tls) {
-    const reload = () => { try { (server as unknown as { setSecureContext(c: object): void }).setSecureContext(readTls()); log({ ev: "tls_reloaded" }); } catch { log({ ev: "tls_reload_failed" }); } };
+    const reload = () => { try { (inner as unknown as { setSecureContext(c: object): void }).setSecureContext(readTls()); log({ ev: "tls_reloaded" }); } catch { log({ ev: "tls_reload_failed" }); } };
     const interval = o.tlsReloadMs ?? 30_000;
     watchFile(o.tls.certFile, { interval }, reload); watchFile(o.tls.keyFile, { interval }, reload);
   }

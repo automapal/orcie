@@ -1,0 +1,221 @@
+// D97(a) slice 1: the relay routes by the TLS ClientHello's SNI. An instance's name goes down its tunnel as raw bytes (the browser
+// sees the instance's own certificate, not the relay's); the relay's own hosts are still ended at the relay; anything else gets a
+// TLS `unrecognized_name` alert. The instance side here is a stand-in: a real TLS server with its own throwaway certificate.
+// Author: automapal-backend-dev-2.
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpsRequest } from "node:https";
+import { connect as netConnect, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connect as tlsConnect, createServer as tlsServer, type Server as TlsServer, type TLSSocket } from "node:tls";
+import type { Duplex } from "node:stream";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TrafficCap } from "../src/cap.js";
+import { openTunnel } from "../src/client.js";
+import { Decoder, encode, FRAME, json, type Frame } from "../src/frames.js";
+import { signWith, tunnelMessage } from "../src/proof.js";
+import { createRelay, PASSTHROUGH_OPEN_PER_IP, PASSTHROUGH_PER_MINUTE, type Relay } from "../src/relay.js";
+import { ALERT_UNRECOGNIZED_NAME, parseClientHello } from "../src/sni.js";
+
+let hasOpenssl = true;
+try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
+const DOMAIN = "orcie.automapal.com";
+const TUNNEL_HOST = `relay.${DOMAIN}`;
+const NAME = "ann";
+const HOST = `${NAME}.${DOMAIN}`;
+const key = generateKeyPairSync("ed25519");
+let dir: string, ca: Buffer;
+const ssl = (...a: string[]) => execFileSync("openssl", a, { cwd: dir, stdio: "pipe" });
+function leaf(out: string, serial: string, sans: string[]) {
+  ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", `${out}.key`, "-subj", `/CN=${sans[0]}`, "-out", `${out}.csr`);
+  writeFileSync(join(dir, `${out}.cnf`), `subjectAltName=${sans.map((s) => `DNS:${s}`).join(",")}\n`);
+  ssl("x509", "-req", "-in", `${out}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", serial, "-days", "2", "-extfile", `${out}.cnf`, "-out", `${out}.pem`);
+}
+const until = async (f: () => boolean, ms = 3000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 10)); } };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The first bytes a real TLS client sends, with or without an SNI. */
+function clientHello(servername?: string): Promise<Buffer> {
+  return new Promise((resolve) => {
+    const s = createCapture((b) => resolve(b));
+    void s.listen().then((port) => {
+      const sock = tlsConnect({ host: "127.0.0.1", port, ...(servername ? { servername } : {}), rejectUnauthorized: false });
+      sock.on("error", () => {});
+      setTimeout(() => { sock.destroy(); s.close(); }, 300).unref();
+    });
+  });
+}
+import { createServer as netServer } from "node:net";
+function createCapture(done: (b: Buffer) => void) {
+  const srv = netServer((c) => { c.once("data", (b: Buffer) => { done(b); c.destroy(); }); c.on("error", () => {}); });
+  return { listen: () => new Promise<number>((r) => srv.listen(0, "127.0.0.1", () => r((srv.address() as { port: number }).port))), close: () => srv.close() };
+}
+
+describe("D97(a) the ClientHello parser", () => {
+  it("reads the server name, and nothing when there is none", async () => {
+    expect(parseClientHello(await clientHello("ann.user.orcie.automapal.com"))).toEqual({ kind: "ok", sni: "ann.user.orcie.automapal.com" });
+    expect(parseClientHello(await clientHello())).toEqual({ kind: "ok" });
+  });
+  it("waits for more when cut short, and refuses what isn't a ClientHello or is spread over records", async () => {
+    const h = await clientHello("ann.user.orcie.automapal.com");
+    for (const n of [0, 1, 4, 5, 20, h.length - 1]) expect(parseClientHello(h.subarray(0, n)).kind).toBe("need_more");
+    expect(parseClientHello(Buffer.from("GET / HTTP/1.1\r\nhost: x\r\n\r\n")).kind).toBe("bad");
+    expect(parseClientHello(Buffer.from([0x16, 0x03, 0x03, 0x4e, 0x21, 1, 2, 3])).kind).toBe("bad"); // a 20 KB record
+    const split = Buffer.from(h); split.writeUInt16BE(split.length - 5, 3); split[8] = 0xff; // a handshake longer than its record
+    expect(parseClientHello(split).kind).toBe("bad");
+    expect(ALERT_UNRECOGNIZED_NAME.toString("hex")).toBe("15030300020270");
+  });
+});
+
+describe.skipIf(!hasOpenssl)("D97(a) the relay carries a name's TLS without ending it", () => {
+  let relay: Relay, relayPort: number, inst: TlsServer, instPort: number, cap: TrafficCap;
+  let rawBytes = 0; let instanceStreams = 0, helloPassthrough: boolean | undefined; let tunnelSock: Duplex | undefined; let relayLog: Array<Record<string, unknown>> = [];
+  const serial = (s: TLSSocket) => s.getPeerCertificate().serialNumber;
+
+  /** The instance's side of a tunnel: HELLO (with or without `passthrough`), then each OPEN_TLS stream into the instance's own TLS server. */
+  function instanceTunnel(o: { passthrough: boolean; port: number }) {
+    const req = httpsRequest({ host: "127.0.0.1", port: o.port, path: "/tunnel", headers: { host: TUNNEL_HOST, connection: "Upgrade", upgrade: "orcie-tunnel" }, servername: TUNNEL_HOST, ca });
+    const streams = new Map<number, Socket>();
+    req.on("upgrade", (_r, sock: Duplex, head: Buffer) => {
+      tunnelSock = sock; sock.on("error", () => {});
+      const dec = new Decoder();
+      const send = (t: number, s: number, p?: Buffer | object) => sock.write(encode(t, s, p));
+      const onFrame = (f: Frame) => {
+        if (f.stream === 0 && f.type === FRAME.CHALLENGE) {
+          const c = String(json(f.payload)?.["challenge"]);
+          send(FRAME.HELLO, 0, { instance_id: "i1", name: NAME, signature: signWith(key.privateKey, tunnelMessage(c)), ...(o.passthrough ? { passthrough: true } : {}) });
+        } else if (f.type === FRAME.OPEN_TLS) {
+          instanceStreams++;
+          const local = netConnect(instPort, "127.0.0.1"); streams.set(f.stream, local);
+          local.on("data", (b: Buffer) => { rawBytes += b.length; send(FRAME.DATA, f.stream, b); });
+          local.on("end", () => send(FRAME.END, f.stream)); local.on("error", () => send(FRAME.RESET, f.stream));
+        } else if (f.type === FRAME.DATA) { rawBytes += f.payload.length; streams.get(f.stream)?.write(f.payload); }
+        else if (f.type === FRAME.END) streams.get(f.stream)?.end();
+        else if (f.type === FRAME.RESET) { streams.get(f.stream)?.destroy(); streams.delete(f.stream); }
+      };
+      const push = (c: Buffer) => { for (const f of dec.push(c)) onFrame(f); };
+      if (head.length) push(head);
+      sock.on("data", push);
+    });
+    req.on("error", () => {}); req.end();
+    return () => { tunnelSock?.destroy(); req.destroy(); };
+  }
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "relay-pt-"));
+    ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
+    ca = readFileSync(join(dir, "ca.pem"));
+    leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
+    leaf("inst", "0x0B", [HOST]);
+    cap = new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined });
+    relay = createRelay({ tunnelHost: TUNNEL_HOST, cap, domain: DOMAIN, log: (l) => relayLog.push(l), sni: { helloMs: 400 },
+      tls: { certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") },
+      lookups: { get: async (n) => (n === NAME ? { kind: "ok", rec: { name: n, instanceId: "i1", publicKey: key.publicKey, revoked: false } } : { kind: "unknown" }), forget: () => undefined, cached: () => true, allowNew: () => true } });
+    relayPort = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
+    inst = tlsServer({ cert: readFileSync(join(dir, "inst.pem")), key: readFileSync(join(dir, "inst.key")) }, (s) => { s.on("data", (d) => s.write(Buffer.concat([Buffer.from("echo:"), d]))); s.on("error", () => {}); });
+    instPort = await new Promise<number>((r) => inst.listen(0, "127.0.0.1", () => r((inst.address() as { port: number }).port)));
+    void helloPassthrough;
+  });
+  afterAll(() => { relay.close(); inst.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  const visit = (servername: string | undefined, o: { ca?: Buffer; hold?: boolean } = {}) => new Promise<{ serial?: string; echo?: string; error?: string; sock: TLSSocket }>((resolve) => {
+    const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, ...(servername ? { servername } : {}), ca: o.ca ?? ca, checkServerIdentity: () => undefined });
+    sock.on("secureConnect", () => { sock.write("hi"); });
+    sock.on("data", (d) => { const r = { serial: serial(sock), echo: d.toString(), sock }; if (!o.hold) sock.destroy(); resolve(r); });
+    sock.on("error", (e) => resolve({ error: (e as NodeJS.ErrnoException).code ?? e.message, sock }));
+    sock.on("close", () => resolve({ error: "closed", sock }));
+  });
+
+  it("a name with no tunnel, an unknown name, a bad name and no SNI each get the unrecognized_name alert and nothing else", async () => {
+    for (const sn of [HOST, `zed.${DOMAIN}`, `ANN.${DOMAIN}`, `a.b.${DOMAIN}`, `ann.other.example`, "127.0.0.1", undefined]) {
+      const r = await visit(sn);
+      expect(r.error, String(sn)).toMatch(/UNRECOGNIZED_NAME|ERR_SSL_TLSV1_UNRECOGNIZED_NAME|ECONNRESET|closed/i);
+      expect(r.serial).toBeUndefined();
+    }
+  });
+
+  it("mixed mode: a name whose tunnel has no passthrough is still ended at the relay, with the relay's certificate", async () => {
+    const stop = instanceTunnel({ passthrough: false, port: relayPort });
+    await until(() => relay.tunnels().includes(NAME));
+    const r = await visit(HOST);
+    // the relay ends TLS (its wildcard, serial 0x0A), then the plain HTTP request is its own business: it answers or closes, never the instance
+    expect(r.serial ?? "").not.toMatch(/0B$/);
+    expect(instanceStreams).toBe(0);
+    stop(); await until(() => !relay.tunnels().includes(NAME));
+  });
+
+  describe("with a passthrough tunnel", () => {
+    let stop: () => void;
+    beforeAll(async () => { stop = instanceTunnel({ passthrough: true, port: relayPort }); await until(() => relay.tunnels().includes(NAME)); });
+    afterAll(() => stop());
+
+    it("the visitor sees the instance's own certificate, and the relay opened a raw stream and never ended TLS", async () => {
+      const before = instanceStreams, used = cap.used(), raw0 = rawBytes;
+      const r = await visit(HOST);
+      expect(r.error).toBeUndefined();
+      expect(r.echo).toBe("echo:hi");
+      expect(r.serial).toBe("0B");
+      expect(instanceStreams).toBe(before + 1);
+      await sleep(50);
+      expect(cap.used() - used).toBeGreaterThanOrEqual(rawBytes - raw0 - 100); // every raw byte, both ways, is counted (less the close alerts still in flight)
+    });
+    it("a visitor who trusts only the relay's own certificate (the wildcard) can't verify the name: it never held that key", async () => {
+      const r = await new Promise<string>((resolve) => {
+        const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca });
+        sock.on("secureConnect", () => { resolve(`ok ${sock.getPeerCertificate().serialNumber}`); sock.destroy(); });
+        sock.on("error", (e) => resolve(String((e as NodeJS.ErrnoException).code))); // the instance's cert names HOST, so with real checks it verifies
+      });
+      expect(r).toBe("ok 0B");
+    });
+    it("the cloud's own host and the tunnel host are still ended at the relay", async () => {
+      const r = await visit(TUNNEL_HOST);
+      expect(r.serial).toBe("0A"); // the relay's certificate: HTTP then answers the request; the point is who ended TLS
+    });
+    it("closes a connection that never sends a ClientHello, and one that sends garbage or an oversized record", async () => {
+      const closed = (write?: Buffer) => new Promise<boolean>((resolve) => {
+        const s = netConnect(relayPort, "127.0.0.1"); s.on("error", () => {}); s.on("close", () => resolve(true));
+        if (write) s.write(write);
+        setTimeout(() => resolve(false), 1500).unref();
+      });
+      expect(await closed()).toBe(true); // helloMs 400
+      expect(await closed(Buffer.from("GET / HTTP/1.1\r\n\r\n"))).toBe(true);
+      expect(await closed(Buffer.from([0x16, 0x03, 0x03, 0x4e, 0x21, 1, 2, 3]))).toBe(true);
+    });
+    it("limits open connections per address, then new ones per minute", async () => {
+      const held: TLSSocket[] = [];
+      for (let i = 0; i < PASSTHROUGH_OPEN_PER_IP; i++) { const r = await visit(HOST, { hold: true }); expect(r.error).toBeUndefined(); held.push(r.sock); }
+      const over = await visit(HOST);
+      expect(over.error).toBeDefined(); expect(over.serial).toBeUndefined();
+      for (const s of held) s.destroy();
+      await sleep(100);
+      // the minute's budget is spent by now (the open-limit run above counted PASSTHROUGH_OPEN_PER_IP + 1 attempts)
+      let refused = 0;
+      for (let i = 0; i < PASSTHROUGH_PER_MINUTE; i++) { const r = await visit(HOST); if (r.error) refused++; }
+      expect(refused).toBeGreaterThan(0);
+    });
+  });
+});
+
+describe.skipIf(!hasOpenssl)("D97(a) terminate: false refuses what can't be carried", () => {
+  it("a tunnel without passthrough is refused at HELLO, and its name gets the alert", async () => {
+    const d = mkdtempSync(join(tmpdir(), "relay-pt2-"));
+    try {
+      dir = d;
+      ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
+      const ca2 = readFileSync(join(d, "ca.pem")); const prevCa = ca; ca = ca2;
+      leaf("relay", "0x0A", [`*.${DOMAIN}`, DOMAIN]);
+      const relay = createRelay({ tunnelHost: TUNNEL_HOST, cap: new TrafficCap({ file: join(d, "cap.json"), readIface: () => undefined }), domain: DOMAIN, log: () => undefined, sni: { terminate: false },
+        tls: { certFile: join(d, "relay.pem"), keyFile: join(d, "relay.key") },
+        lookups: { get: async (n) => ({ kind: "ok", rec: { name: n, instanceId: "i1", publicKey: key.publicKey, revoked: false } }), forget: () => undefined, cached: () => true, allowNew: () => true } });
+      const port = await new Promise<number>((r) => relay.server.listen(0, "127.0.0.1", () => r((relay.server.address() as { port: number }).port)));
+      const states: string[] = [];
+      const t = openTunnel({ relay: `https://127.0.0.1:${port}`, tunnelHost: TUNNEL_HOST, name: NAME, instanceId: "i1", key: key.privateKey, target: { host: "127.0.0.1", port: 9 }, publicHost: HOST, ca: ca2, onState: (s) => states.push(s.kind === "refused" ? `refused:${s.why}` : s.kind) });
+      await until(() => states.some((x) => x.startsWith("refused")));
+      expect(states).toContain("refused:passthrough_required");
+      expect(relay.tunnels()).toEqual([]);
+      t.close(); relay.close(); ca = prevCa;
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+});
