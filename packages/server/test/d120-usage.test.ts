@@ -70,6 +70,18 @@ describe("D120: the counter", () => {
     u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
     expect(store.rows("2000-01-01").map((r) => r.day)).toEqual(["2026-11-01", "2026-12-01"]);
   });
+  it("a person's name goes once their last row is pruned; a name still in use stays", () => {
+    now = new Date("2026-10-01T10:00:00Z");
+    const { store, u } = setup();
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    now = new Date("2026-10-20T10:00:00Z");
+    u.count({ agentId: "ada", payer: "p_owner", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    expect([...store.names().keys()].sort()).toEqual(["p_mia", "p_owner"]);
+    now = new Date("2026-11-05T10:00:00Z"); // Mia's 10-01 row is past 31 days; the owner's 10-20 row is not
+    u.count({ agentId: "ada", payer: "system", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    expect(store.names().has("p_mia")).toBe(false);
+    expect(store.names().get("p_owner")).toBe("Owner");
+  });
   it("the table holds no text and no conversation id (schema)", () => {
     const { dir, store } = setup();
     store.close();

@@ -27,7 +27,11 @@ export function openSqliteUsage(dataDir: string, workspaceId: string): UsageStor
         .map((r) => ({ day: r.day, personKey: r.person_key, agentId: r.agent_id, turns: Number(r.turns), inputTokens: Number(r.input_tokens), outputTokens: Number(r.output_tokens), estTurns: Number(r.est_turns) }));
     },
     firstDay() { const r = db.prepare("SELECT MIN(day) AS d FROM usage_by_person WHERE workspace_id=?").get(workspaceId) as { d: string | null } | undefined; return r?.d ?? undefined; },
-    prune(beforeDay) { db.prepare("DELETE FROM usage_by_person WHERE workspace_id=? AND day<?").run(workspaceId, beforeDay); },
+    prune(beforeDay) {
+      db.prepare("DELETE FROM usage_by_person WHERE workspace_id=? AND day<?").run(workspaceId, beforeDay);
+      // A name goes with its last row (QA on d43bb5eb): the 31-day rule covers names too.
+      db.prepare("DELETE FROM usage_names WHERE workspace_id=? AND person_key NOT IN (SELECT person_key FROM usage_by_person WHERE workspace_id=?)").run(workspaceId, workspaceId);
+    },
     setName(key, name) { db.prepare("INSERT INTO usage_names (workspace_id, person_key, name) VALUES (?,?,?) ON CONFLICT (workspace_id, person_key) DO UPDATE SET name=excluded.name").run(workspaceId, key, name.slice(0, 80)); },
     names() { return new Map((db.prepare("SELECT person_key, name FROM usage_names WHERE workspace_id=?").all(workspaceId) as Array<{ person_key: string; name: string }>).map((r) => [r.person_key, r.name])); },
     close() { db.close(); },
