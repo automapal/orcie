@@ -41,3 +41,17 @@ export const CLOUD_ERROR_CODES = [
   "wrapping_key_retired",
 ] as const;
 export type CloudErrorCode = (typeof CLOUD_ERROR_CODES)[number];
+
+// D118: the words for a suggested cloud name, word-word-NN. Plain, neutral, a-z, 3 to 8 letters, so every suggestion passes
+// checkName (no "--" at 3 and 4, at most 20 characters, and no reserved name has digits). The client picks with
+// crypto.getRandomValues; nothing about the owner or the machine goes in.
+export const NAME_SUGGEST_ADJECTIVES = [
+  "amber", "brave", "bright", "calm", "clever", "cosy", "crisp", "eager", "fair", "gentle", "golden", "happy", "honest", "jolly",
+  "keen", "kind", "lively", "lucky", "mellow", "merry", "mighty", "misty", "nimble", "noble", "plucky", "polite", "proud", "quick",
+  "quiet", "rapid", "ready", "rosy", "silver", "sleek", "smart", "snug", "steady", "sunny", "swift", "tidy", "witty", "zesty",
+] as const;
+export const NAME_SUGGEST_NOUNS = [
+  "acorn", "badger", "beacon", "birch", "brook", "canyon", "cedar", "comet", "coral", "falcon", "fern", "fjord", "garden", "harbor",
+  "heron", "island", "lagoon", "lantern", "maple", "meadow", "meteor", "otter", "owl", "panda", "pebble", "pine", "planet", "puffin",
+  "quartz", "raven", "reef", "river", "robin", "sparrow", "summit", "thistle", "tiger", "tulip", "valley", "walrus", "willow", "zebra",
+] as const;

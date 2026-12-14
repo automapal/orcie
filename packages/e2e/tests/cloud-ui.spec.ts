@@ -82,7 +82,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
 });
 
 // Owner's small-UX item: once linked, the name step comes prefilled with a random word-word-NN name (the name is public in
-// the address, so it says nothing about the owner), with "Get another". Nothing is claimed here, so both sizes see the step.
+// the address, so it says nothing about the owner), with "New suggestion". Nothing is claimed here, so both sizes see the step.
 const suggestSrv = ownServer("qa-cloud-suggest");
 
 test.describe("Settings: the cloud name step suggests a random name", () => {
@@ -120,7 +120,7 @@ test.describe("Settings: the cloud name step suggests a random name", () => {
       await expect(page.getByTestId("cloud-name-claim")).toBeEnabled();
       // Typing your own replaces the suggestion; the line then offers one instead.
       await field.fill("my-own-name");
-      await expect(page.getByTestId("cloud-name-suggested")).toContainText("Suggest one");
+      await expect(page.getByTestId("cloud-name-suggested")).toContainText("Want a random name");
       await another.click();
       await expect(field).toHaveValue(/^[a-z]+-[a-z]+-[1-9][0-9]$/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

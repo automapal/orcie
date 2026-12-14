@@ -201,7 +201,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
   const availability = useAvailability(name, nameCheck);
   // A suggestion the cloud says is taken is swapped for another by itself, a few times at most; a typed name never is.
   useEffect(() => {
-    if (!suggested || availability?.available !== false || suggestTries.current >= 5) return;
+    if (!suggested || availability?.available !== false || suggestTries.current >= 3) return;
     suggestTries.current += 1;
     newSuggestion();
   }, [suggested, availability, newSuggestion]);
@@ -250,7 +250,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
               <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} />
               <div className="cloud-suggest" data-testid="cloud-name-suggested">
                 <p className="admin-sub">{suggested ? "A random name, so your address says nothing about you. Keep it or change it." : "Want a random name that says nothing about you?"}</p>
-                <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>{suggested ? "Get another" : "Suggest one"}</button>
+                <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>New suggestion</button>
               </div>
               <div className="row"><button type="button" className="primary" data-testid="cloud-name-claim" disabled={busy || !nameOk} onClick={() => void claim()}>{busy ? "Claiming…" : "Claim name"}</button></div>
             </div>
