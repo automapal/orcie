@@ -92,7 +92,9 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
   return {
     // QA on 7fd9f653: only the agent's own config (`user` is its CLAUDE_CONFIG_DIR) and the --settings file are read, never the
     // folder's .claude/settings*.json (their hooks would run on the Mac without the PreToolUse gate), and no .mcp.json from it.
-    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", ...(o.model ? ["--model", o.model] : [])],
+    // Commander's walk on 9f1176ed: Claude Code 2.1.346 starts in auto mode, whose afk beta the tunnel refuses (auto mode runs its
+    // own classifier calls). dontAsk: no prompts, and anything not allowed is denied.
+    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk", ...(o.model ? ["--model", o.model] : [])],
     env: {
       CLAUDE_CONFIG_DIR: join(o.dir, "config"),
       ANTHROPIC_BASE_URL: o.baseUrl,

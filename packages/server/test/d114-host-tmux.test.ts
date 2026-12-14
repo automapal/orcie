@@ -50,7 +50,7 @@ describe("D114 host tmux adapter", () => {
   });
   it("the launch line uses the agent's own config and the tunnel's session key, never a key of the owner's", () => {
     const l = hostLaunch({ claude: "/bin/claude", dir: "/d/host-agents/a-1", settingsPath: "/d/host-agents/a-1/settings.json", baseUrl: "http://127.0.0.1:9/host/a-1", sessionKey: "hk_x" });
-    expect(l.command).toEqual(["/bin/claude", "--settings", "/d/host-agents/a-1/settings.json", "--setting-sources", "user", "--strict-mcp-config"]);
+    expect(l.command).toEqual(["/bin/claude", "--settings", "/d/host-agents/a-1/settings.json", "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk"]);
     expect(l.env).toMatchObject({ CLAUDE_CONFIG_DIR: "/d/host-agents/a-1/config", ANTHROPIC_BASE_URL: "http://127.0.0.1:9/host/a-1", ANTHROPIC_API_KEY: "hk_x" });
     expect(Object.keys(l.env)).not.toContain("HOME");
   });
