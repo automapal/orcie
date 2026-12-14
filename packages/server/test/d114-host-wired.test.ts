@@ -9,6 +9,8 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { createAgentContainers } from "../src/domain/agent-containers.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { HostRunner } from "../src/domain/host-agents.js";
 import { ownerSession } from "./browser-auth.js";
 
@@ -58,9 +60,12 @@ async function boot() {
   mkdirSync(join(home, "site"));
   const providers = createProviderRegistry();
   providers.register(new FakeProvider("claude"));
-  openFileCredentials(dir, "default").put("provider", "claude", "owner-claude-signin-not-a-secret");
+  const credentials = openFileCredentials(dir, "default");
+  credentials.put("provider", "claude", "owner-claude-signin-not-a-secret");
   const tmux = fakeClaudeTmux();
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hostHome: home, hostAgents: { claude: "/opt/claude", node: "/opt/node", tmux: "tmux", runner: tmux.runner } });
+  // Real agent containers on a fake Docker (commander's walk on 0683090d): a host agent's turn must not ask them for a container.
+  const containers = createAgentContainers({ runtime: new FakeRuntime(), credentials, image: "orcie-agent:1", dataDir: dir });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, containers, credentials, hostHome: home, hostAgents: { claude: "/opt/claude", node: "/opt/node", tmux: "tmux", runner: tmux.runner } });
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   return { call, tmux, dir, url: srv.url };
@@ -72,7 +77,7 @@ describe("D114 host agents wired through the server", () => {
   it("the owner's message starts the session in its folder, with the tunnel and a session key, and the reply reaches the DM", async () => {
     const { call, tmux, dir, url } = await boot();
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
-    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; dmId: string };
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site/" } })).json() as { id: string; dmId: string; host: { folder: string } };
     expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "hi there", clientMessageId: "m1" })).status).toBe(201);
     const msgs = async () => ((await (await call("GET", `/api/conversations/${a.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
     await until(async () => (await msgs()).some((m) => m.senderRole === "agent"));
@@ -84,6 +89,12 @@ describe("D114 host agents wired through the server", () => {
     expect(s.env["ANTHROPIC_API_KEY"]).toMatch(/^orcie-host-[0-9a-f]{64}$/);
     expect(s.env["CLAUDE_CONFIG_DIR"]!.startsWith(dir)).toBe(true);
     expect(JSON.stringify(s)).not.toContain("owner-claude-signin-not-a-secret");
+    // QA on 0683090d: the first-run answers are written before the start, keyed by the folder's real path (no trailing slash)
+    const seeded = JSON.parse(readFileSync(join(s.env["CLAUDE_CONFIG_DIR"]!, ".claude.json"), "utf8")) as { hasCompletedOnboarding: boolean; projects: Record<string, { hasTrustDialogAccepted: boolean }> };
+    expect(seeded.hasCompletedOnboarding).toBe(true);
+    expect(a.host.folder.endsWith("/")).toBe(false);
+    expect(s.folder).toBe(a.host.folder);
+    expect(seeded.projects[a.host.folder]?.hasTrustDialogAccepted).toBe(true);
     // the settings file is read-only and its pre-hook refuses every tool until the hook endpoint lands
     const settings = JSON.parse(readFileSync(s.command[2]!, "utf8")) as { hooks: { PreToolUse: Array<{ hooks: Array<{ command: string }> }> } };
     const pre = settings.hooks.PreToolUse[0]!.hooks[0]!.command;
