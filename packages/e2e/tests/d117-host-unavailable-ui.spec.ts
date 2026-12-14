@@ -19,5 +19,6 @@ test.describe("host agents on a server install", () => {
     await page.getByTestId("hire-top").click();
     await expect(page.getByTestId("hire-form")).toBeVisible();
     await expect(page.getByTestId("hire-where")).toHaveCount(0);
+    await expect(page.getByTestId("hire-where-host")).toHaveCount(0);
   });
 });
