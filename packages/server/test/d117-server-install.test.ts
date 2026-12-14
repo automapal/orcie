@@ -1,6 +1,6 @@
 // D117: the server install (system user, data folder, env file, hardened unit) and the launcher's re-run as `orcie`.
 // Author: automapal-backend-dev-2.
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -134,15 +134,20 @@ describe("D117 sudo orcie uninstall --server", () => {
 
 describe("D117 the launcher re-runs commands as orcie", () => {
   const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
-  function run(o: { envFile: boolean; user: string; id: string; args: string[] }) {
+  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean }) {
     const d = mkdtempSync(join(tmpdir(), "d117-"));
     try {
+      // a release folder of its own (releases/<v>/orcie beside install.sh), as the package lays it out
+      const rel = join(d, "install", "releases", "1.0.0"); mkdirSync(rel, { recursive: true });
+      writeFileSync(join(rel, "orcie"), readFileSync(launcher)); chmodSync(join(rel, "orcie"), 0o755);
+      if (o.installer) writeFileSync(join(rel, "install.sh"), "");
       const bin = join(d, "bin"); mkdirSync(bin);
       const fake = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
       fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
-      fake("runuser", 'echo "RUNUSER $*"');
+      fake("runuser", 'echo "RUNUSER $*"'); fake("systemctl", 'echo "SYSTEMCTL $*"');
+      fake("sh", 'echo "INSTALLER $* BIN=$ORCIE_BIN_DIR"');
       const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie\n");
-      const r = spawnSync("bash", [launcher, ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile } });
+      const r = spawnSync("bash", [join(rel, "orcie"), ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile, ...(o.launcherEnv ? { ORCIE_LAUNCHER: o.launcherEnv } : {}) } });
       return { out: r.stdout, err: r.stderr, code: r.status };
     } finally { rmSync(d, { recursive: true, force: true }); }
   }
@@ -158,5 +163,26 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     for (const a of [["setup", "--headless", "--server"], ["uninstall", "--server"]]) expect(run({ envFile: true, user: "root", id: "0", args: a }).out).not.toContain("RUNUSER");
     expect(run({ envFile: true, user: "alex", id: "1000", args: ["help"] }).err).not.toContain("sudo");
     expect(run({ envFile: false, user: "alex", id: "1000", args: ["status"] }).err).not.toContain("system service");
+  });
+  it("down stops the unit first, then the containers as orcie; up starts the server as orcie, then the unit", () => {
+    const down = run({ envFile: true, user: "root", id: "0", args: ["down"] }).out.trim().split("\n");
+    expect(down[0]).toBe("SYSTEMCTL stop orcie.service");
+    expect(down[1]).toMatch(/^RUNUSER -u orcie -- env .* down$/);
+    const up = run({ envFile: true, user: "root", id: "0", args: ["up"] }).out.trim().split("\n");
+    expect(up[0]).toMatch(/^RUNUSER -u orcie -- env .* up$/);
+    expect(up[1]).toBe("SYSTEMCTL start orcie.service");
+  });
+  it("down, up and upgrade are for root only, and a launcher path the installer set is kept for the unit", () => {
+    for (const c of ["down", "up", "upgrade"]) { const r = run({ envFile: true, user: "alex", id: "1000", args: [c] }); expect(r.code).toBe(1); expect(r.err).toContain(`use sudo orcie ${c}.`); expect(r.out).toBe(""); }
+    expect(run({ envFile: true, user: "root", id: "0", args: ["status"], launcherEnv: "/usr/local/bin/orcie" }).out).toContain("ORCIE_LAUNCHER=/usr/local/bin/orcie /usr/local/bin/orcie status");
+  });
+  it("upgrade runs this release's installer as root, then restarts the unit; on a plain install it says what to do", () => {
+    const r = run({ envFile: true, user: "root", id: "0", args: ["upgrade", "--version", "1.2.3"], launcherEnv: "/usr/local/bin/orcie", installer: true });
+    const lines = r.out.trim().split("\n");
+    expect(lines[0]).toMatch(/^INSTALLER \.\/install\.sh --yes --dir \S+ --version 1\.2\.3 BIN=\/usr\/local\/bin$/);
+    expect(lines[1]).toBe("SYSTEMCTL restart orcie.service");
+    expect(r.out).not.toContain("RUNUSER");
+    const plain = run({ envFile: false, user: "alex", id: "1000", args: ["upgrade"] });
+    expect(plain.code).toBe(1); expect(plain.err).toMatch(/server install/);
   });
 });

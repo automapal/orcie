@@ -4,7 +4,8 @@
 # setup and up install dependencies and build first; the other commands use what is already built.
 set -euo pipefail
 # The path as called (a brew link stays valid across upgrades): `orcie autostart on` puts it in the login item.
-case "${BASH_SOURCE[0]}" in /*) ORCIE_LAUNCHER="${BASH_SOURCE[0]}" ;; *) ORCIE_LAUNCHER="$PWD/${BASH_SOURCE[0]}" ;; esac
+# (install.sh's `orcie` command sets it to itself, so a unit or login item names that stable path, not one release's folder.)
+if [ -z "${ORCIE_LAUNCHER:-}" ]; then case "${BASH_SOURCE[0]}" in /*) ORCIE_LAUNCHER="${BASH_SOURCE[0]}" ;; *) ORCIE_LAUNCHER="$PWD/${BASH_SOURCE[0]}" ;; esac; fi
 export ORCIE_LAUNCHER
 # Follow a symlink (a package manager links this script into PATH) to the real install folder.
 self="${BASH_SOURCE[0]}"
@@ -23,6 +24,7 @@ Usage: ./orcie <command>
   logs [-n N] [-f]                              the server log's last lines; -f follows it
   doctor [--vault-leaks]                        check the install and the running stack; --vault-leaks: any vault password in plain text?
   autostart on | off | status                   start Orcie at login and keep it up (macOS); off leaves it running
+  upgrade                                       (server install, sudo) download the newest release, check it, restart the service
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link
   2fa setup-code                                print a one-time code (10 minutes) that lets the owner set up two-step sign-in from the public address
@@ -46,7 +48,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|images|browser-profile|uninstall|reset) ;;
+  setup|up|down|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|images|browser-profile|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -54,6 +56,21 @@ esac
 # data folder are never written as root: root (sudo) re-runs itself as `orcie`; anyone else is told to use sudo.
 server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
+# On a server install `down`, `up` and `upgrade` go through systemd, so the unit and the service user agree: `down` stops the unit,
+# then the agent containers; `up` starts the server, then the unit; `upgrade` runs the installer from this release as root (the
+# program folder is root's, never writable by the service user), then restarts the unit.
+if [ "$cmd" = upgrade ] && [ ! -f "$server_env" ]; then echo "orcie upgrade is for a server install (sudo orcie setup --headless --server); run the install command again to upgrade this one." >&2; exit 1; fi
+if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = upgrade ]; }; then
+  if [ "$(id -u)" != 0 ]; then echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1; fi
+  as_service() { runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"; }
+  case "$cmd" in
+    down) systemctl stop orcie.service && as_service down; exit $? ;;
+    up) as_service up && systemctl start orcie.service; exit $? ;;
+    upgrade)
+      [ -f install.sh ] || { echo "orcie upgrade: this release has no installer; run the install command again." >&2; exit 1; }
+      ORCIE_BIN_DIR="$(dirname "$ORCIE_LAUNCHER")" sh ./install.sh --yes --dir "$(dirname "$(dirname "$PWD")")" "${@:2}" && systemctl restart orcie.service; exit $? ;;
+  esac
+fi
 if [ -f "$server_env" ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
   if [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ]; then
     if [ "$(id -u)" = 0 ]; then

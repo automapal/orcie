@@ -120,6 +120,7 @@ rm -rf "$dest"; mv "$dest.new" "$dest"
 cat > "$BIN/orcie.new" <<LAUNCH
 #!/bin/sh
 ${NODE_DIR:+PATH="$NODE_DIR:\$PATH"; export PATH}
+ORCIE_LAUNCHER="$BIN/orcie"; export ORCIE_LAUNCHER
 exec "$dest/orcie" "\$@"
 LAUNCH
 chmod +x "$BIN/orcie.new"; mv "$BIN/orcie.new" "$BIN/orcie"

@@ -14,6 +14,7 @@ npm run --silent build -w @orcie/web
 
 rm -rf "$out"; mkdir -p "$out"
 cp orcie LICENSE tsconfig.base.json "$out/"
+cp scripts/install.sh "$out/install.sh" # `sudo orcie upgrade` (D117) runs the installer of the release already on the box
 cp .dockerignore "$out/" 2>/dev/null || true
 printf '%s\n' "$version" > "$out/RELEASE"
 
