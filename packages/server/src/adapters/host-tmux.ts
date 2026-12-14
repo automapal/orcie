@@ -90,7 +90,9 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
   command: readonly string[]; env: Readonly<Record<string, string>>;
 } {
   return {
-    command: [o.claude, "--settings", o.settingsPath, ...(o.model ? ["--model", o.model] : [])],
+    // QA on 7fd9f653: only the agent's own config (`user` is its CLAUDE_CONFIG_DIR) and the --settings file are read, never the
+    // folder's .claude/settings*.json (their hooks would run on the Mac without the PreToolUse gate), and no .mcp.json from it.
+    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", ...(o.model ? ["--model", o.model] : [])],
     env: {
       CLAUDE_CONFIG_DIR: join(o.dir, "config"),
       ANTHROPIC_BASE_URL: o.baseUrl,
@@ -99,4 +101,26 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
       DISABLE_AUTOUPDATER: "1",
     },
   };
+}
+
+/**
+ * QA on 7fd9f653: a fresh CLAUDE_CONFIG_DIR shows Claude Code's first-run screens (onboarding, "use this API key?", trust this
+ * folder), which would take the typed batch. The agent's own `.claude.json` is written before each start with those answered:
+ * onboarding done, this session's key approved (Claude Code keeps its last 20 characters), and the folder trusted. Other
+ * fields an earlier run wrote are kept.
+ */
+export function seedClaudeConfig(configDir: string, folder: string, sessionKey: string): string {
+  const p = join(configDir, ".claude.json");
+  let cur: Record<string, unknown> = {};
+  try { const v = JSON.parse(readFileSync(p, "utf8")) as unknown; if (v && typeof v === "object" && !Array.isArray(v)) cur = v as Record<string, unknown>; } catch { /* none yet */ }
+  const projects = (cur["projects"] && typeof cur["projects"] === "object" ? cur["projects"] : {}) as Record<string, Record<string, unknown>>;
+  const next = {
+    ...cur,
+    hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: [sessionKey.slice(-20)], rejected: [] },
+    projects: { ...projects, [folder]: { ...(projects[folder] ?? {}), hasTrustDialogAccepted: true } },
+  };
+  writeFileSync(p, JSON.stringify(next, null, 2), { mode: 0o600 });
+  chmodSync(p, 0o600);
+  return p;
 }

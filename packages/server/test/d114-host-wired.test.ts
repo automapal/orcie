@@ -102,14 +102,26 @@ describe("D114 host agents wired through the server", () => {
     expect((await call("PUT", "/api/safety/host-agents", { on: false })).status).toBe(200);
     expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(false);
   }, 30_000);
-  it("lay-off ends the session and leaves the folder", async () => {
-    const { call, tmux } = await boot();
+  it("lay-off ends the session, its key stops working, and the folder is left", async () => {
+    const { call, tmux, url } = await boot();
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
     const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; name: string };
     expect((await call("POST", `/api/agents/${a.id}/restart`, {})).status).toBe(200);
-    expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(true);
+    const key = tmux.sessions.get(`orcie-${a.id}`)!.env["ANTHROPIC_API_KEY"]!;
+    const probe = () => fetch(`${url}/host-model/v1/files`, { method: "POST", headers: { "x-api-key": key }, body: "{}" });
+    expect((await probe()).status).toBe(403); // a live key: refused by D46's path rule, not as unknown
     const r = await call("POST", `/api/agents/${a.id}/layoff`, { confirm: a.name });
     expect(r.status).toBeLessThan(300);
     expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(false);
+    expect((await probe()).status).toBe(401); // QA on 7fd9f653: the key goes with the session
+  }, 30_000);
+  it("a session left by an earlier server run is ended and started fresh with this run's key", async () => {
+    const { call, tmux } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; dmId: string };
+    tmux.sessions.set(`orcie-${a.id}`, { env: { ANTHROPIC_API_KEY: "orcie-host-" + "0".repeat(64), CLAUDE_CONFIG_DIR: "/nowhere" }, command: ["claude"], folder: "/old" });
+    expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "hi", clientMessageId: "m1" })).status).toBe(201);
+    await until(async () => tmux.killed.includes(`orcie-${a.id}`) && tmux.sessions.get(`orcie-${a.id}`)?.folder !== "/old");
+    expect(tmux.sessions.get(`orcie-${a.id}`)!.env["ANTHROPIC_API_KEY"]).not.toBe("orcie-host-" + "0".repeat(64));
   }, 30_000);
 });

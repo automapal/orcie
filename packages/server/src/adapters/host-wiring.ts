@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createHostSessions, createTmuxBridge, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
-import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, writeHostSettings } from "./host-tmux.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostSettings } from "./host-tmux.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
 import type { AiProvider } from "../ports.js";
 
@@ -65,6 +65,7 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
       if (!a || !d.enabled()) return undefined;
       const dir = hostAgentDir(d.dataDir, agentId);
       const key = keys.issue(agentId); issued.add(agentId);
+      seedClaudeConfig(join(dir, "config"), a.folder, key);
       const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model });
       return { folder: a.folder, command: l.command, env: l.env };
     },

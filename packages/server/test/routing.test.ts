@@ -810,6 +810,15 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     expect(pairOf()).toHaveLength(1);
     expect(await t(ada.id)("read_room", { conversationId: pairs[0]!.id })).toContain("and the time?");
   });
+  it("D114 (QA on 7fd9f653): another agent's message in an agent pair never wakes a host agent", async () => {
+    buildRouter({ ownerWakesOnly: (id: string) => id === "bo" });
+    const { ada } = world(); withPairs();
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("ask Bo")
+      ? { text: "asked", tools: [["send_message", { to: "bo", text: "what is the launch date?" }]] } : "Friday";
+    owner(ada.dmId, "ask Bo the date"); await router.idle();
+    expect(pairOf()).toHaveLength(1);
+    expect(who()).toEqual(["ada"]);
+  });
   it("is private to the two: a third agent cannot read or post into it", async () => {
     const { ada, bo, cy } = world(); withPairs();
     await tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false })("send_message", { to: "Bo", text: "secret" });
