@@ -55,6 +55,19 @@ for (const w of [1280, 390]) {
       expect(site?.providerId).toBe("host");
       expect(site?.host?.folder).toBe(fs.realpathSync(path.join(srv.home(), "projects", "site")));
       await expect(page).toHaveURL(new RegExp(`/c/${site!.dmId}$`));
+
+      // In the chat: where it runs; in the list: the Mac tag. With host agents off: greyed out, and the chat says so.
+      await expect(page.getByTestId("host-agent-folder")).toContainText("projects/site");
+      await expect(page.getByTestId("host-agent-off")).toHaveCount(0);
+      expect(await noOverflow(page)).toBe(0);
+      await page.screenshot({ path: test.info().outputPath(`host-chat-${w}.png`) });
+      expect((await request.put("/api/safety/host-agents", { data: { on: false }, headers: { [CSRF]: csrf } })).status()).toBe(200);
+      await page.goto(`${srv.base()}/c/${site!.dmId}`);
+      await expect(page.getByTestId("host-agent-off")).toContainText("Host agents are off");
+      await page.goto(`${srv.base()}/`);
+      const row = page.getByTestId("conversation-item").filter({ hasText: "Site" });
+      await expect(row.getByTestId("host-tag")).toHaveText("Mac · off");
+      await expect(row).toHaveAttribute("data-off", "true");
     });
   });
 }

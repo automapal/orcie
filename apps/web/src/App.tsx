@@ -24,6 +24,7 @@ import { DoctorHomeBanner } from "./Doctor";
 import { useFirstChatStage } from "./firstChat";
 import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
+import { HostAgentBar } from "./HostAgent";
 import { HireForm, type HostHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
@@ -792,7 +793,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       try { await api.updateAgent(made.id, { org: { ...(h.team ? { team: h.team } : {}), ...(manager ? { manager } : {}), ...(h.purpose ? { responsibilities: h.purpose } : {}) } }); }
       catch (e) { if (e instanceof SignedOutError) { goSignedOut(); return; } }
     }
-    await loadAgentsRef.current();
+    // Its DM is new: read the agents and the conversations again before opening it, or it opens as "not found".
+    await Promise.all([loadAgentsRef.current(), refreshConversations()]);
     setPanel("none");
     openById(made.dmId);
   }
@@ -1169,6 +1171,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
+            {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
+              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
