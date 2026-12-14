@@ -9,7 +9,7 @@ import { createHostSessions, createTmuxBridge, type HostRunner, type HostSession
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
 import { createHostTurns, HOST_PRE_HOOK, type HostHookDeps } from "./host-hook.js";
-import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostSettings } from "./host-tmux.js";
+import { execRunner, hostAgentDir, hostLaunch, privateTempFiles, readTranscript, seedClaudeConfig, writeHostMcpConfig, writeHostSettings } from "./host-tmux.js";
 import { anthropicRules, createModelLimiter } from "./model-proxy.js";
 import type { AiProvider } from "../ports.js";
 
@@ -37,6 +37,8 @@ export interface HostWiringDeps {
   folderRefusal?(folder: string): string | undefined;
   /** The hook decision endpoint's URL on the same listener. */
   hookUrl(): string;
+  /** Slice 2b: Orcie's MCP endpoint on the same listener. Absent: the session gets no Orcie tools. */
+  mcpUrl?(): string;
   audit(kind: string, agentId: string, detail?: string): void;
 }
 
@@ -72,7 +74,8 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
       const dir = hostAgentDir(d.dataDir, agentId);
       const key = keys.issue(agentId); issued.add(agentId);
       seedClaudeConfig(join(dir, "config"), a.folder, key);
-      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl() });
+      const mcpConfigPath = d.mcpUrl ? writeHostMcpConfig(dir, { url: d.mcpUrl(), sessionKey: key }) : undefined;
+      const l = hostLaunch({ claude: d.cfg.claude, dir, settingsPath: settings(agentId), baseUrl: d.baseUrl(), sessionKey: key, model: a.model, hookUrl: d.hookUrl(), ...(mcpConfigPath ? { mcpConfigPath } : {}) });
       return { folder: a.folder, command: l.command, env: l.env };
     },
     audit: (kind, agentId) => d.audit(kind, agentId),

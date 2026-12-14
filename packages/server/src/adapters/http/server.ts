@@ -57,6 +57,7 @@ import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/
 import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
+import { hostMcpHandle } from "../host-mcp.js";
 import { createHostWiring } from "../host-wiring.js";
 import { MODEL_BODY_MAX } from "../model-proxy.js";
 import { Readable } from "node:stream";
@@ -370,6 +371,8 @@ const FIRST_OWNER_ONLY = (_method: string, pattern: string) =>
 export const HOST_TUNNEL_PREFIX = "/host-model";
 /** D114 slice 2: the PreToolUse hook's decision endpoint, on the same loopback listener as the tunnel. */
 export const HOST_HOOK_PATH = "/host-hook/decide";
+/** D114 slice 2b: Orcie's tools for host agents over MCP (HTTP), on the same loopback listener. */
+export const HOST_MCP_PATH = "/host-mcp";
 /** One tunnel call: the body read up to MODEL_BODY_MAX, D46's checks in hostModelCall, and the answer streamed back. */
 async function hostTunnelRequest(req: IncomingMessage, res: ServerResponse, d: HostTunnelDeps, path: string): Promise<void> {
   const ac = new AbortController();
@@ -480,6 +483,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     baseUrl: () => hostTunnelBase,
     folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
     hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
+    mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
   if (hostWiring) providers.register(hostWiring.provider);
@@ -1887,6 +1891,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!body.ok) return send(res, body.status, { allow: false, reason: "the call could not be read" });
         const r = hostHookDecide(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
         return send(res, r.status, r.allow ? { allow: true } : { allow: false, reason: r.reason ?? "refused" });
+      }
+      // Slice 2b: Orcie's tools over MCP, under the same rules. No event stream: a GET (or a DELETE) answers 405, as the transport allows.
+      if (path === HOST_MCP_PATH) {
+        if (pub || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST", "Content-Length": 0 }); res.end(); return; }
+        const auth = req.headers.authorization ?? "";
+        const body = await readJson(req);
+        if (!body.ok) return send(res, body.status, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "the request could not be read" } });
+        const r = await hostMcpHandle(hostHook, auth.startsWith("Bearer ") ? auth.slice(7) : undefined, body.value);
+        return send(res, r.status, r.body);
       }
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 

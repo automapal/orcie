@@ -8,7 +8,7 @@
 // Anything else refuses, and so does the hook on any error, timeout or malformed answer (it allows only on `allow: true`).
 import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { DecideTool, ToolDecisionResult } from "../ports.js";
+import type { DecideTool, ToolDecisionResult, ToolHandler } from "../ports.js";
 import type { HostKeys } from "./host-tunnel.js";
 
 /**
@@ -43,16 +43,23 @@ export const HOST_TOOLS: readonly string[] = [
 
 /** The running turn of each host agent: its decision, from the router (taint, guests, the vault lockdown). */
 export interface HostTurns {
-  /** Marks a turn as running; the returned function ends it (only that turn: a later turn's entry is left alone). */
-  begin(agentId: string, decide: DecideTool | undefined): () => void;
-  current(agentId: string): { decide: DecideTool | undefined } | undefined;
+  /**
+   * Marks a turn as running; the returned function ends it. QA on 025dcd19: the router may run turns of one agent in several
+   * conversations at once, but its one tmux session takes one turn at a time; a second begin while a turn is running returns
+   * undefined and leaves the first turn's entry (its handler and decision) alone, so its calls never run in another's context.
+   */
+  begin(agentId: string, decide: DecideTool | undefined, call?: ToolHandler): (() => void) | undefined;
+  /** `call` is the turn's own tool handler (slice 2b: Orcie's tools over MCP run through it, as a container agent's do). */
+  current(agentId: string): HostTurn | undefined;
 }
+export interface HostTurn { readonly decide: DecideTool | undefined; readonly call: ToolHandler | undefined }
 
 export function createHostTurns(): HostTurns {
-  const running = new Map<string, { decide: DecideTool | undefined }>();
+  const running = new Map<string, HostTurn>();
   return {
-    begin(agentId, decide) {
-      const entry = { decide };
+    begin(agentId, decide, call) {
+      if (running.has(agentId)) return undefined;
+      const entry: HostTurn = { decide, call };
       running.set(agentId, entry);
       return () => { if (running.get(agentId) === entry) running.delete(agentId); };
     },

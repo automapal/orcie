@@ -62,6 +62,18 @@ export function writeHostSettings(dir: string, o: { node: string; preHook: strin
 }
 
 /**
+ * D114 slice 2b: the --mcp-config file, naming only Orcie's MCP endpoint with this session's key, written fresh and read-only
+ * (0400) at each start in the agent's own Orcie folder (which the file tools refuse). With --strict-mcp-config no other MCP
+ * server is read (not the folder's .mcp.json, not the user's).
+ */
+export function writeHostMcpConfig(dir: string, o: { url: string; sessionKey: string }): string {
+  const p = join(dir, "mcp.json");
+  rmSync(p, { force: true });
+  writeFileSync(p, JSON.stringify({ mcpServers: { orcie: { type: "http", url: o.url, headers: { Authorization: `Bearer ${o.sessionKey}` } } } }, null, 2), { mode: 0o400, flag: "wx" });
+  return p;
+}
+
+/**
  * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole, with its path
  * (both "" when none yet). Each new session writes a new file, so a turn keys its offset to the path (commander's walk on eb578929).
  * Only the agent's own config folder is looked at.
@@ -87,7 +99,7 @@ export function readTranscript(configDir: string): HostTranscript {
  * The command line and session env for one start. The model goes through Orcie's tunnel with a key bound to this session
  * (`baseUrl`, `sessionKey`); no key of the owner's is set, and the config folder is the agent's own.
  */
-export function hostLaunch(o: { claude: string; dir: string; settingsPath: string; baseUrl: string; sessionKey: string; model?: string; /** D114 slice 2: the hook decision endpoint, for the PreToolUse hook. */ hookUrl?: string }): {
+export function hostLaunch(o: { claude: string; dir: string; settingsPath: string; baseUrl: string; sessionKey: string; model?: string; /** D114 slice 2: the hook decision endpoint, for the PreToolUse hook. */ hookUrl?: string; /** Slice 2b: writeHostMcpConfig's file. */ mcpConfigPath?: string }): {
   command: readonly string[]; env: Readonly<Record<string, string>>;
 } {
   return {
@@ -95,7 +107,7 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
     // folder's .claude/settings*.json (their hooks would run on the Mac without the PreToolUse gate), and no .mcp.json from it.
     // Commander's walk on 9f1176ed: Claude Code 2.1.346 starts in auto mode, whose afk beta the tunnel refuses (auto mode runs its
     // own classifier calls). dontAsk: no prompts, and anything not allowed is denied.
-    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk", ...(o.model ? ["--model", o.model] : [])],
+    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", ...(o.mcpConfigPath ? ["--mcp-config", o.mcpConfigPath] : []), "--permission-mode", "dontAsk", ...(o.model ? ["--model", o.model] : [])],
     env: {
       CLAUDE_CONFIG_DIR: join(o.dir, "config"),
       ANTHROPIC_BASE_URL: o.baseUrl,
