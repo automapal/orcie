@@ -4567,14 +4567,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const certDir = opts.instanceTlsDir ?? defaultTlsDir();
   const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain: NAME_DOMAIN, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
   let c1CertTimer: NodeJS.Timeout | undefined;
+  let c1CertServing = false;
   /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
   const c1CertEnsure = (): void => {
     if (!c1Orderer || c1Stopped) return;
     try { ensureInstanceTlsKey({ dataDir: opts.dataDir, ...(opts.repoDir ? { repoDir: opts.repoDir } : {}), path: join(certDir, TLS_KEY_FILE) }); } catch { return; }
-    void c1Orderer.ensure().then((st) => { if (st.state === "active") audit.record({ kind: "cloud.cert_active", detail: st.fingerprint?.slice(0, 16) ?? "" }, clock.now()); }).catch(() => undefined);
+    void c1Orderer.ensure().then((st) => {
+      if (st.state !== "active" || c1Stopped) return;
+      if (!c1CertServing) {
+        // The first certificate: the open tunnel said no passthrough in its HELLO, so it reconnects to say yes. A renewal needs no reconnect (new connections read the file).
+        c1CertServing = true; audit.record({ kind: "cloud.cert_active", detail: st.fingerprint?.slice(0, 16) ?? "" }, clock.now());
+        if (c1Tunnel) { c1Reset(); void c1Connect(); }
+      }
+    }).catch(() => undefined);
   };
   /** The old name's cert and key go (rename, Disconnect, lost name). */
-  const c1CertForget = (): void => { c1Orderer?.forget(); };
+  const c1CertForget = (): void => { c1Orderer?.forget(); c1CertServing = false; };
   let c1Tunnel: { close(): void } | undefined;
   let c1Tunnel_state: "off" | "connecting" | "ready" | "refused" | "offline" = "off";
   let c1Why = "";
@@ -4589,6 +4597,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const c1Connect = async (): Promise<void> => {
     const name = cloudStore.nameState().active;
     if (c1Stopped || c1Tunnel || !relay || staticPublic || !cloud?.instanceId() || !name) return;
+    c1CertEnsure();                                  // a name just became active (or the tunnel is reconnecting): order or renew if due
     const port = await ensurePublic();
     c1Tunnel_state = "connecting";
     const t = openTunnel({

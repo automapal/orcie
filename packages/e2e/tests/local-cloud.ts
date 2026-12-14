@@ -22,6 +22,7 @@ import { KeyStore } from "../../cloud/src/keystore.js";
 import { Names } from "../../cloud/src/names.js";
 import { Invites } from "../../cloud/src/invites.js";
 import { Registry } from "../../cloud/src/registry.js";
+import { CertOrders } from "../../cloud/src/cert-orders.js";
 import { createCloudServer } from "../../cloud/src/server.js";
 import { FLOW_COOKIE } from "../../cloud/src/web.js";
 import { newWrappingKey, wrappingPublicFromRaw } from "../../cloud/src/seal.js";
@@ -51,7 +52,7 @@ export interface LocalCloud {
    */
   link(srv: OwnServer, name: string, account?: { sub?: string; email?: string }, session?: { request: APIRequestContext; csrf: string }): Promise<void>;
   /** A visitor's HTTPS request to `<name>` through the relay's TLS front door (the production entry point), as a stranger would send it. */
-  visit(name: string, path?: string): Promise<{ status: number; body: string }>;
+  visit(name: string, path?: string): Promise<{ status: number; body: string; serial: string }>;
   /** The relay's log lines so far (each a parsed JSON line). */
   journal(): readonly Record<string, unknown>[];
   stop(): Promise<void>;
@@ -75,7 +76,7 @@ function throwawayRelayCert(dir: string): { ca: string; certFile: string; keyFil
  * `ratePerMinute`: the cloud's per-address limit. Every instance here shares 127.0.0.1, so the production 60 a minute would be
  * spent by a few instances polling; the default, 100000, is never reached here. A spec that tests the limit itself passes its own.
  */
-export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promise<LocalCloud> {
+export async function startLocalCloud(o: { ratePerMinute?: number; /** Slice 3: the cloud orders certificates for names, from the throwaway CA, with no DNS or ACME server; instances are told to order. */ certs?: boolean } = {}): Promise<LocalCloud> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d101-cloud-"));
   const db = join(dir, "cloud.db");
   // Keys: a root, a sealed signing key under it, and the relay's own key the cloud checks lookups with.
@@ -91,11 +92,29 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
   // The approve links carry the cloud's origin, so its port is chosen before the server is built.
   const cloudPort = await new Promise<number>((r) => { const t = createNetServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as AddressInfo).port; t.close(() => r(p)); }); });
   const base = `http://127.0.0.1:${cloudPort}`;
-  const names = new Names({ dbPath: db, registry, origin: base, nameDomain: NAME_DOMAIN, relayPublic: relayKey.publicKey });
+  let certOrders: CertOrders | undefined;
+  const certs = throwawayRelayCert(dir);
+  if (o.certs) {
+    let n = 0;
+    certOrders = new CertOrders({
+      dns: { addTxt: async () => "rec", removeRecord: async () => undefined },
+      // The ACME stand-in: signs the instance's CSR with the throwaway CA, for exactly the name asked (a random serial: the relay's own certificate is 0A).
+      acme: {
+        order: async (name, csr) => {
+          const f = `o${++n}`;
+          writeFileSync(join(dir, `${f}.csr`), csr); writeFileSync(join(dir, `${f}.cnf`), `subjectAltName=DNS:${name}\n`);
+          execFileSync("openssl", ["x509", "-req", "-in", `${f}.csr`, "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", `${f}.cnf`, "-out", `${f}.pem`], { cwd: dir, stdio: "pipe" });
+          return readFileSync(join(dir, `${f}.pem`), "utf8");
+        },
+        revoke: async () => undefined,
+      },
+    });
+  }
+  const names = new Names({ dbPath: db, registry, origin: base, nameDomain: NAME_DOMAIN, relayPublic: relayKey.publicKey, onNameGone: (n) => { void certOrders?.revokeName(`${n}.${NAME_DOMAIN}`); } });
   const invites = new Invites({ dbPath: db, registry, names });
   const secret = randomBytes(16).toString("hex");
   const g = makeFakeGoogle({ clientId: GOOGLE_CLIENT_ID, secret, nowS });
-  const { server: cloudServer } = createCloudServer({ store, registry, names, invites, google: createGoogleClient({ clientId: GOOGLE_CLIENT_ID, clientSecret: () => secret, doFetch: g.doFetch }), subSecret: randomBytes(32), publicOrigin: base, nameDomain: NAME_DOMAIN, ratePerMinute: o.ratePerMinute ?? 100_000 });
+  const { server: cloudServer } = createCloudServer({ store, registry, names, invites, ...(certOrders ? { certs: certOrders } : {}), google: createGoogleClient({ clientId: GOOGLE_CLIENT_ID, clientSecret: () => secret, doFetch: g.doFetch }), subSecret: randomBytes(32), publicOrigin: base, nameDomain: NAME_DOMAIN, ratePerMinute: o.ratePerMinute ?? 100_000 });
   const cloudHttp = cloudServer as Server;
   await new Promise<void>((r) => cloudHttp.listen(cloudPort, "127.0.0.1", r));
 
@@ -107,7 +126,6 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
   const certsPort = await listen(certsHttp);
 
   const lines: Record<string, unknown>[] = [];
-  const certs = throwawayRelayCert(dir);
   const relay = createRelay({
     tunnelHost: TUNNEL_HOST, domain: NAME_DOMAIN, recheckMs: 1_000,
     tls: { certFile: certs.certFile, keyFile: certs.keyFile }, sni: {},
@@ -117,7 +135,7 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
   });
   const relayPort = await listen(relay.server as Server);
 
-  const env = { ORCIE_TEST_LOCAL_CLOUD: JSON.stringify({ cloud: base, root: rawX(root.publicKey), relay: `https://127.0.0.1:${relayPort}`, relayCa: certs.ca, googleCerts: `http://127.0.0.1:${certsPort}/certs` }) };
+  const env = { ...(o.certs ? { ORCIE_INSTANCE_CERTS: "1" } : {}), ORCIE_TEST_LOCAL_CLOUD: JSON.stringify({ cloud: base, root: rawX(root.publicKey), relay: `https://127.0.0.1:${relayPort}`, relayCa: certs.ca, googleCerts: `http://127.0.0.1:${certsPort}/certs` }) };
 
   return {
     base,
@@ -126,7 +144,7 @@ export async function startLocalCloud(o: { ratePerMinute?: number } = {}): Promi
     visit: (name, path = "/") => new Promise((resolve, reject) => {
       const host = `${name}.${NAME_DOMAIN}`;
       const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path, servername: host, headers: { host }, ca: certs.ca, agent: false }, (x) => {
-        let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode ?? 0, body: b }));
+        let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode ?? 0, body: b, serial: (x.socket as import("node:tls").TLSSocket).getPeerCertificate().serialNumber ?? "" }));
       });
       q.on("error", reject); q.end();
     }),

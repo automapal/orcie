@@ -62,7 +62,8 @@ describe.skipIf(!hasOpenssl)("cert order routes", () => {
       const { order_id } = await r.json() as { order_id: string };
       await tick();
       const g = await w.get(order_id);
-      expect(g.status).toBe(200); expect(await g.json()).toEqual({ chain_pem: `CHAIN ann` });
+      expect(g.status).toBe(200); expect(await g.json()).toEqual({ chain_pem: `CHAIN ann.${DOM}` });
+      expect(w.issued).toEqual([`ann.${DOM}`]); // the CA is asked for the full address, not the bare name
       expect((await w.get(order_id, "wrong\n")).status).toBe(404);
     } finally { w.server.close(); }
   });

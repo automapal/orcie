@@ -40,7 +40,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
   let certs: CertOrders | undefined;
-  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(n); }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(`${n}.${cfg.nameDomain}`); }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
   if (cfg.certs) {
     certs = new CertOrders({
       dbPath: `${cfg.dataDir}/cloud.db`,

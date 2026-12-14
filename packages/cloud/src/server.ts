@@ -203,7 +203,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (!a.ok) return json(res, a.reply.status, a.reply.body);
         const csr = a.body["csr"];
         if (typeof csr !== "string" || !checkCsr(csr, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`).ok) return json(res, 400, { error: "csr_invalid" });
-        const r = certs.start(a.instanceId, a.name, csr);
+        const r = certs.start(a.instanceId, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`, csr); // the order, its limits and its revoke are all keyed by the full address
         if (r.ok) return json(res, 202, { order_id: r.orderId });
         if (r.why === "order_in_progress") return json(res, 409, { error: "order_in_progress" });
         return json(res, 429, { error: "rate_limited", retry_after: r.retryAfter ?? 60 }, { "retry-after": String(r.retryAfter ?? 60) });
