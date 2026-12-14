@@ -12,11 +12,13 @@ export const HOST_TEXT = {
   unavailable: "Host agents aren't available on this Orcie's server yet.",
   needs2fa: "Turning host agents on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
   firstOwner: "Only the first owner of this Orcie can change this.",
+  serverInstall: "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
 } as const;
 
 export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api: Pick<Api, "hostAgents" | "setHostAgents">; onSignedOut: () => void; readOnly?: boolean }) {
   const [on, setOn] = useState<boolean | undefined | null>(null); // null: loading; undefined: not served
   const [since, setSince] = useState<string | undefined>(undefined);
+  const [unavailable, setUnavailable] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -25,11 +27,12 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
     if (e instanceof ApiError && e.code === "2fa_required") return;
     if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: HOST_TEXT.needs2fa }); return; }
     if (e instanceof ApiError && e.code === "first_owner_only") { setNote({ ok: false, text: HOST_TEXT.firstOwner }); return; }
+    if (e instanceof ApiError && e.code === "host_agents_unavailable") { setUnavailable(true); setConfirming(false); return; }
     setNote({ ok: false, text: "That didn't work. Try again." });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;
-    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) { setOn(v === undefined ? undefined : v.on); setSince(v?.since); } },
+    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) { setOn(v === undefined ? undefined : v.on); setSince(v?.since); setUnavailable(v?.unavailable === true); } },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setOn(undefined); });
     return () => { live = false; };
   }, [api, onSignedOut]);
@@ -41,6 +44,13 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   }
   // Not served (an older server, or D114 not built in): nothing to show, as before.
   if (on === undefined) return null;
+  // D117: a server install has no Mac to run them on; say so once, with no switch (unless one is somehow still on to turn off).
+  if (unavailable && on !== true) return (
+    <div data-testid="host-agents-section">
+      <p className="sudo-text"><strong>{HOST_TEXT.label}</strong></p>
+      <p className="admin-sub" data-testid="host-agents-unavailable">{HOST_TEXT.serverInstall}</p>
+    </div>
+  );
   return (
     <div data-testid="host-agents-section">
       {on === null ? <p>Loading…</p> : <>
