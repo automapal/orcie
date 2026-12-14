@@ -22,6 +22,8 @@ import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
+import { serverSetup, serverUninstall, type ServerIo } from "./server-install.js";
+import { chmodSync, rmSync as rmSyncFs, writeFileSync } from "node:fs";
 import { cpus, homedir, release, totalmem, userInfo } from "node:os";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
@@ -110,7 +112,7 @@ const deps: Deps = {
       // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
         PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
-        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
     });
@@ -182,9 +184,23 @@ const portFlag = rest.find((a) => a.startsWith("--port="));
 const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;
 if (portValue !== undefined && !validPort(portValue)) { console.error("--port must be 1024 to 65535"); process.exit(1); }
 
+/** D117: the system install's side effects, for `setup --headless --server` and `uninstall --server`. */
+const serverIo = (): ServerIo => ({
+  platform: process.platform, arch: process.arch, uid: process.getuid?.() ?? -1, interactive: process.stdin.isTTY === true,
+  launcher: launcherFrom(process.env, root), root,
+  path: [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", dirname(process.execPath)])].join(":"),
+  exists: (p) => existsSync(p), read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
+  write: (p, c, m) => { writeFileSync(p, c, { mode: m }); chmodSync(p, m); },
+  mkdir: (p, m) => { mkdirSync(p, { recursive: true, mode: m }); },
+  remove: (p, rec) => rmSyncFs(p, { recursive: rec === true, force: true }),
+  run: (c, a, o) => deps.run(c, a, o), log: (l) => console.log(l),
+  ask: async (q) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return await rl.question(`${q}: `); } finally { rl.close(); } },
+});
+const serverFlags = () => { const n = rest.find((a) => a.startsWith("--name=")); return { yes: flag("--yes"), purge: flag("--purge"), ...(n ? { name: n.slice(7) } : {}), ...(portValue !== undefined ? { port: portValue } : {}) }; };
+
 const run = async (): Promise<number> => {
   switch (cmd) {
-    case "setup": return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
+    case "setup": if (flag("--server")) return serverSetup(serverIo(), serverFlags()); return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
     case "up": return up(deps);
     case "down": return down(deps);
     case "status": return printStatus(deps);
@@ -256,7 +272,7 @@ const run = async (): Promise<number> => {
         ...(process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() }),
       }, { yes: flag("--yes"), offline: flag("--offline") });
     }
-    case "uninstall": return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
+    case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
       console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;

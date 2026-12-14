@@ -50,6 +50,20 @@ case "$cmd" in
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
+# D117: on a box set up with `sudo orcie setup --headless --server`, every command runs as the service user `orcie`, so files in its
+# data folder are never written as root: root (sudo) re-runs itself as `orcie`; anyone else is told to use sudo.
+server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
+case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
+if [ -f "$server_env" ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
+  if [ "$(id -un)" != "${ORCIE_SERVER_USER:-orcie}" ]; then
+    if [ "$(id -u)" = 0 ]; then
+      exec runuser -u "${ORCIE_SERVER_USER:-orcie}" -- env HOME=/var/lib/orcie XDG_CONFIG_HOME=/var/lib/orcie/config "ORCIE_LAUNCHER=$ORCIE_LAUNCHER" "$ORCIE_LAUNCHER" "$@"
+    fi
+    echo "This Orcie runs as a system service; use sudo orcie $cmd." >&2; exit 1
+  fi
+  while IFS='=' read -r k v; do case "$k" in ORCIE_DATA_DIR|ORCIE_WORKSPACE|ORCIE_PORT|ORCIE_SERVER_MODE) [ -n "${!k:-}" ] || export "$k=$v" ;; esac; done < "$server_env"
+fi
+
 if ! command -v node >/dev/null 2>&1; then echo "orcie: Node.js 22.13 or newer is required (node not found)." >&2; exit 1; fi
 node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number);console.log(a>22||(a===22&&b>=13)?"yes":"no")')
 if [ "$node_ok" != "yes" ]; then echo "orcie: Node.js 22.13 or newer is required (found $(node -v))." >&2; exit 1; fi

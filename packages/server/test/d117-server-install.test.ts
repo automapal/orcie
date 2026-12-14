@@ -1,0 +1,162 @@
+// D117: the server install (system user, data folder, env file, hardened unit) and the launcher's re-run as `orcie`.
+// Author: automapal-backend-dev-2.
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { HARDENING, SERVER_DATA, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
+
+const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
+function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string } = {}) {
+  const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", ...(o.files ?? {}) }));
+  const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
+  const io: ServerIo = {
+    platform: "linux", arch: "x64", uid: 0, interactive: true, launcher: "/opt/orcie/orcie", root: "/opt/orcie", path: "/usr/local/bin:/usr/bin:/bin",
+    exists: (p) => files.has(p), read: (p) => files.get(p),
+    write: (p, c, m) => { files.set(p, c); modes.set(p, m); }, mkdir: (p, m) => { files.set(p, ""); modes.set(p, m); },
+    remove: (p) => { for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k); },
+    run: async (cmd, args) => {
+      const line = [cmd, ...args].join(" "); ran.push(line);
+      if (o.fail?.(cmd, args)) return { code: 1, stdout: "", stderr: "" };
+      if (cmd === "id" && args[0] === "-u") return { code: users.has(args[1]!) ? 0 : 1, stdout: "", stderr: "" };
+      if (cmd === "id" && args[0] === "-nG") return { code: 0, stdout: groups.has("docker") ? "orcie docker" : "orcie", stderr: "" };
+      if (cmd === "getent") return { code: 0, stdout: "docker:x:1", stderr: "" };
+      if (cmd === "useradd") users.add(args.at(-1)!);
+      if (cmd === "usermod") groups.add("docker");
+      return { code: 0, stdout: "", stderr: "" };
+    },
+    ask: async () => o.typed ?? "", log: (l) => out.push(l), ...o,
+  } as ServerIo;
+  return { io, files, out, ran, modes };
+}
+
+describe("D117 the unit and env file", () => {
+  it("holds every hardening line, runs as orcie and never opens a non-loopback listener", () => {
+    const u = serverUnit("/opt/orcie/orcie", "/usr/bin:/bin");
+    for (const l of ["User=orcie", "Restart=always", `EnvironmentFile=${SERVER_ENV_FILE}`, ...HARDENING]) expect(u.split("\n")).toContain(l);
+    expect(HARDENING).toEqual(["NoNewPrivileges=yes", "ProtectSystem=strict", "ReadWritePaths=/var/lib/orcie", "ProtectHome=yes", "PrivateTmp=yes"]);
+    expect(u).toContain('ExecStart="/opt/orcie/orcie" watch');
+    expect(u).not.toMatch(/0\.0\.0\.0|ORCIE_HOST/);
+  });
+  it("the env file names only the data folder, workspace, port and mode: no secret and no listener address", () => {
+    const e = serverEnvFile(8088);
+    expect(e.trim().split("\n").map((l) => l.split("=")[0])).toEqual(["ORCIE_DATA_DIR", "ORCIE_WORKSPACE", "ORCIE_PORT", "ORCIE_SERVER_MODE"]);
+    expect(e).not.toMatch(/KEY|TOKEN|SECRET|PASS|ORCIE_HOST/);
+  });
+  it("supports Ubuntu 22.04/24.04 and Debian 12 only", () => {
+    expect(supportedOs('ID=ubuntu\nVERSION_ID="22.04"')).toBe(true);
+    expect(supportedOs("ID=debian\nVERSION_ID=\"12\"")).toBe(true);
+    expect(supportedOs('ID=debian\nVERSION_ID="11"')).toBe(false);
+    expect(supportedOs('ID=fedora\nVERSION_ID="40"')).toBe(false);
+  });
+});
+
+describe("D117 sudo orcie setup --headless --server", () => {
+  it("creates the user, group, 0700 data folder, 0600 env file and the unit, then starts it", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.ran).toContain("useradd --system --user-group --home-dir /var/lib/orcie --no-create-home --shell /usr/sbin/nologin orcie");
+    expect(w.ran).toContain("usermod -aG docker orcie");
+    expect(w.ran).toContain(`chown orcie:orcie ${SERVER_DATA}`);
+    expect(w.modes.get(SERVER_DATA)).toBe(0o700);
+    expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
+    expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
+    expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
+    expect(w.ran.at(-1)).toBe("systemctl enable --now orcie.service");
+    expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
+    expect(w.out.join("\n")).toMatch(/127\.0\.0\.1:8088 only/);
+  });
+  it("run twice changes nothing: no second user, group change or file rewrite", async () => {
+    const users = new Set<string>(); const w = world({ users });
+    await serverSetup(w.io, { yes: true });
+    const again = world({ users, files: Object.fromEntries(w.files) });
+    again.io.run = ((orig) => async (cmd: string, args: readonly string[]) => cmd === "id" && args[0] === "-nG" ? { code: 0, stdout: "orcie docker", stderr: "" } : orig(cmd, args))(again.io.run);
+    expect(await serverSetup(again.io, { yes: true })).toBe(0);
+    expect(again.ran.filter((c) => /^(useradd|usermod)/.test(c))).toEqual([]);
+    expect(again.out.filter((l) => /^kept /.test(l)).length).toBe(4);
+    expect(again.modes.has(SERVER_ENV_FILE)).toBe(false);
+    expect(again.ran).not.toContain("systemctl daemon-reload");
+  });
+  it("is refused without root, on a Mac, on another distro, without a terminal or --yes, and from a home folder; nothing changes", async () => {
+    for (const [io, want] of [
+      [world({ uid: 1000 }), /sudo orcie setup/], [world({ platform: "darwin" }), /Linux box/], [world({ arch: "ia32" }), /x86_64 or arm64/],
+      [world({ files: { "/etc/os-release": "ID=fedora\nVERSION_ID=40\n" } }), /Ubuntu 22.04/], [world({ interactive: false }), /--yes/],
+      [world({ root: "/home/me/orcie", launcher: "/home/me/orcie/orcie" }), /system-wide/], [world({ launcher: '/opt/or"cie/orcie' }), /can't hold safely/],
+    ] as const) {
+      expect(await serverSetup(io.io, io.io.interactive ? { yes: true } : {})).toBe(1);
+      expect(io.out.join("\n")).toMatch(want);
+      expect(io.ran.filter((c) => !c.startsWith("docker"))).toEqual([]);
+      expect(io.modes.size).toBe(0);
+    }
+  });
+  it("a Docker or setup failure stops before the service is started", async () => {
+    const noDocker = world({ fail: (c) => c === "docker" });
+    expect(await serverSetup(noDocker.io, { yes: true })).toBe(1);
+    expect(noDocker.out.join("\n")).toMatch(/Docker is not installed/);
+    const failed = world({ fail: (c, a) => c === "runuser" && a.includes("setup") });
+    expect(await serverSetup(failed.io, { yes: true })).toBe(1);
+    expect(failed.ran.join("\n")).not.toContain("enable --now");
+  });
+  it("sets the name through `public on` as orcie, and an explicit port lands in the env file", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true, name: "team.example.com", port: 9100 })).toBe(0);
+    expect(w.ran.some((c) => c.startsWith("runuser") && c.endsWith("public on team.example.com"))).toBe(true);
+    expect(w.files.get(SERVER_ENV_FILE)).toContain("ORCIE_PORT=9100");
+  });
+});
+
+describe("D117 sudo orcie uninstall --server", () => {
+  const installed = () => world({ files: { [SERVER_ENV_FILE]: serverEnvFile(8088), [SERVER_UNIT_FILE]: "u", [`${SERVER_DATA}/orcie.db`]: "x" } });
+  it("removes the unit and env file and keeps the data and the user", async () => {
+    const w = installed();
+    expect(await serverUninstall(w.io)).toBe(0);
+    expect(w.files.has(SERVER_UNIT_FILE) || w.files.has(SERVER_ENV_FILE)).toBe(false);
+    expect(w.files.has(`${SERVER_DATA}/orcie.db`)).toBe(true);
+    expect(w.ran).toContain("systemctl disable --now orcie.service");
+    expect(w.ran.some((c) => c.startsWith("userdel"))).toBe(false);
+  });
+  it("--purge needs the typed name; then it deletes the data and the user", async () => {
+    const wrong = installed(); wrong.io.ask = async () => "yes";
+    expect(await serverUninstall(wrong.io, { purge: true })).toBe(1);
+    expect(wrong.files.has(SERVER_UNIT_FILE)).toBe(true);
+    const ok = installed(); ok.io.ask = async () => "orcie";
+    expect(await serverUninstall(ok.io, { purge: true })).toBe(0);
+    expect(ok.files.has(`${SERVER_DATA}/orcie.db`)).toBe(false);
+    expect(ok.ran).toContain("userdel orcie");
+  });
+  it("is refused without root and where nothing is installed", async () => {
+    expect(await serverUninstall(world({ uid: 1000 }).io)).toBe(1);
+    expect(await serverUninstall(world().io)).toBe(1);
+  });
+});
+
+describe("D117 the launcher re-runs commands as orcie", () => {
+  const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
+  function run(o: { envFile: boolean; user: string; id: string; args: string[] }) {
+    const d = mkdtempSync(join(tmpdir(), "d117-"));
+    try {
+      const bin = join(d, "bin"); mkdirSync(bin);
+      const fake = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
+      fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
+      fake("runuser", 'echo "RUNUSER $*"');
+      const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie\n");
+      const r = spawnSync("bash", [launcher, ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile } });
+      return { out: r.stdout, err: r.stderr, code: r.status };
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  }
+  it("root re-runs the command as orcie, with the service's home", () => {
+    const r = run({ envFile: true, user: "root", id: "0", args: ["status"] });
+    expect(r.out).toMatch(/^RUNUSER -u orcie -- env HOME=\/var\/lib\/orcie XDG_CONFIG_HOME=\/var\/lib\/orcie\/config ORCIE_LAUNCHER=\S+ \S+ status$/m);
+  });
+  it("anyone else is told to use sudo, and nothing runs", () => {
+    const r = run({ envFile: true, user: "alex", id: "1000", args: ["logs"] });
+    expect(r.code).toBe(1); expect(r.err).toContain("This Orcie runs as a system service; use sudo orcie logs."); expect(r.out).not.toContain("RUNUSER");
+  });
+  it("setup --server and uninstall --server stay with root; help and a box with no env file are untouched", () => {
+    for (const a of [["setup", "--headless", "--server"], ["uninstall", "--server"]]) expect(run({ envFile: true, user: "root", id: "0", args: a }).out).not.toContain("RUNUSER");
+    expect(run({ envFile: true, user: "alex", id: "1000", args: ["help"] }).err).not.toContain("sudo");
+    expect(run({ envFile: false, user: "alex", id: "1000", args: ["status"] }).err).not.toContain("system service");
+  });
+});
