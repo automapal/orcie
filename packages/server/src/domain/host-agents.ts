@@ -54,8 +54,10 @@ const pane = (agentId: string) => `${target(agentId)}:`;
 
 /** Claude Code prints this while a turn runs; when it is gone and the screen holds still, the session is idle. */
 export const BUSY_MARK = "esc to interrupt";
-/** Claude Code's input prompt ("> ", maybe inside its box): the session is ready for typed text. */
-export const READY_PROMPT = /^[\s\u2502|]*>(\s|$)/m;
+/** Claude Code's input prompt ("> ", maybe inside its box), among the screen's last lines: the session is ready for typed text. */
+const READY_LINE = /^[\s\u2502|]*>(\s|$)/;
+/** QA on 7a229137: only the last lines count, where the input box is, not a "> " quoted higher up in the agent's output. */
+export const readyPrompt = (screen: string) => screen.split("\n").filter((l) => l.trim()).slice(-6).some((l) => READY_LINE.test(l));
 /** The prompt still holds a paste: Claude Code's placeholder in the input, the screen's last lines. */
 export const holdsPaste = (screen: string) => screen.split("\n").filter((l) => l.trim()).slice(-6).some((l) => /\[Pasted text #\d+/.test(l));
 
@@ -104,7 +106,7 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       const look = (n = 60) => bridge.screen(agentId, n);
       const step = d.typeStepMs ?? 100;
       const waitFor = async (ok: (s: string) => boolean, ms: number) => { for (let i = 0; i * step <= ms; i++) { const s = await look(); if (ok(s)) return s; await d.sleep(step); } return undefined; };
-      if (!(await waitFor((s) => READY_PROMPT.test(s), d.readyMs ?? 30_000))) return false;
+      if (!(await waitFor(readyPrompt, d.readyMs ?? 30_000))) return false;
       const before = await look();
       const buf = `orcie-in-${agentId}`;
       const file = d.tempFile.write(text);

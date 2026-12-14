@@ -79,7 +79,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
   it("commander's walk on 6077e4a2: waits for the ready prompt, then for the paste to show, and presses Enter again while the prompt holds the paste", async () => {
     // A TUI that, like Claude Code, shows a long paste as a placeholder and takes an Enter that comes too soon as part of it.
     const calls: string[] = []; let screen = "Starting\u2026"; let looks = 0; let submitted = ""; let input = "";
-    let swallow = 0; let readyAfter = 3; let rendering = 0; let early = false;
+    let swallow = 0; let readyAfter = 3; let rendering = 0; let early = false; let lines = 16;
     const runner: HostRunner = { async run(_c, args) {
       const a = [...args]; calls.push(a[0]!);
       switch (a[0]) {
@@ -87,7 +87,8 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
         case "paste-buffer": input = "[Pasted text #1 +16 lines]"; rendering = 3; swallow = 2; return { code: 0, stdout: "", stderr: "" };
         case "send-keys":
           if (rendering > 0) early = true; // Enter before the paste even showed
-          if (swallow > 0) { swallow--; return { code: 0, stdout: "", stderr: "" }; } // too soon: part of the paste
+          // too soon: part of the paste, which grows by a line (QA on 7a229137: the screen changes, the placeholder stays)
+          if (swallow > 0) { swallow--; lines++; input = `[Pasted text #1 +${lines} lines]`; screen = `> ${input}\n\u2500\u2500\u2500\u2500\n  ? for shortcuts`; return { code: 0, stdout: "", stderr: "" }; }
           submitted = input; input = ""; screen = `> ${submitted}\n\u23fa working (${BUSY_MARK})\n> `; return { code: 0, stdout: "", stderr: "" };
         case "capture-pane": if (++looks >= readyAfter && screen.startsWith("Starting")) screen = "> "; if (rendering > 0 && --rendering === 0) screen = `> ${input}`; return { code: 0, stdout: screen, stderr: "" };
       }
@@ -96,10 +97,14 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     const tempFile = { write: () => "/tmp/x", remove: () => undefined };
     const b = createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10 });
     expect(await b.type("ag", "line\n".repeat(16))).toBe(true);
-    expect(submitted).toBe("[Pasted text #1 +16 lines]");
+    expect(submitted).toBe("[Pasted text #1 +18 lines]");
     expect(early).toBe(false); // Enter only once the paste showed
     expect(calls.indexOf("paste-buffer")).toBeGreaterThan(calls.indexOf("capture-pane") + readyAfter - 2); // not before the prompt was ready
     expect(calls.filter((c) => c === "send-keys").length).toBe(3); // two swallowed, the third submits
+    // QA on 7a229137: a prompt line quoted high up in the agent's output isn't the input prompt
+    screen = "> quoted line\n" + "output\n".repeat(12) + "Starting\u2026"; looks = -1e9; calls.length = 0;
+    expect(await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10, readyMs: 100 }).type("ag", "hi")).toBe(false);
+    expect(calls).not.toContain("paste-buffer");
     // a session that never shows its prompt gets nothing pasted in
     screen = "Starting\u2026"; looks = -1e9; calls.length = 0;
     expect(await createTmuxBridge({ runner, tempFile, sleep: async () => undefined, typeStepMs: 10, readyMs: 100 }).type("ag", "hi")).toBe(false);
