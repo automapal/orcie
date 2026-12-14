@@ -100,7 +100,9 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     expect((await B.request.put("/api/safety/relaxed", { data: { on: true }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
     const on = await ask("@Bella and now, Judy's favourite gift?", "w2");
     expect(on.restricted).toBe(false); expect(on.prompt).toContain("Bluefin-D104");
-    expect((on.toolResults ?? []).map((t) => `${t.name}:${t.ok}`)).toEqual(["remember:true"]);
+    // The fake records a turn when it starts and fills toolResults as its calls end (fake-provider.ts): wait for the remember call,
+    // not just the prompt, or a fast poll reads [] (the flake on 6077e4a2's e2e).
+    await expect.poll(async () => ((await tB()).find((t) => t.agentId === bella.id && t.prompt.includes("Judy's favourite gift?") && t.prompt === on.prompt)?.toolResults ?? []).map((t) => `${t.name}:${t.ok}`), { timeout: 30_000 }).toEqual(["remember:true"]);
     expect((await B.request.put("/api/safety/relaxed", { data: { on: false }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
     const again = await ask("@Bella once more?", "w3");
     expect(again.restricted).toBe(true); expect(again.prompt).not.toContain("Bluefin-D104");
