@@ -4,7 +4,9 @@
 // Who a turn counts to: the person whose message started it, read from the newest line of the turn's batch that isn't a notice.
 //   - the owner (or a co-owner, D115) or a member: their person key (a member's DM counts to that member);
 //   - a guest's line in a shared room (C4, senderOrg set): "guest:<org>", never a person on our side;
-//   - another agent's line: whoever that agent's latest turn counted to, so a chain counts to the person who started it;
+//   - another agent's line: whoever the turn that posted it counted to, so a chain counts to the person who started it. Kept per
+//     (agent, conversation) in memory: a turn's own reply is exact; a line a tool posts elsewhere takes the agent's turn running
+//     there, else its latest running turn. After a restart an older chain counts to Agents and reminders (backend on d43bb5eb);
 //   - nothing but reminders or wakes: "system" (Agents and reminders).
 import { usageCost, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageView } from "@orcie/contract";
 import { utcDay } from "./budget.js";
@@ -29,30 +31,54 @@ export interface UsageStore {
 }
 
 export interface UsageCounter {
-  /** Who this batch counts to (see above). */
-  payer(agentId: string, lines: readonly UsageLine[]): string;
-  /** A turn of `agentId` counted to `payer` has started: lines it posts from now count the same. */
-  started(agentId: string, payer: string): void;
+  /** Who this batch, in `conversationId`, counts to (see above). */
+  payer(conversationId: string, lines: readonly UsageLine[]): string;
+  /** A turn of `agentId` in `conversationId`, counted to `payer`, has started: its reply there counts the same. */
+  started(agentId: string, conversationId: string, payer: string): void;
+  /** That turn ended. */
+  ended(agentId: string, conversationId: string): void;
+  /** The agent posted in `conversationId` outside its own reply (a tool's message): the line counts to the turn behind it. */
+  posted(agentId: string, conversationId: string): void;
   /** End of a turn: `turn` false for a retry of a turn already counted. Tokens are what this attempt used. */
   count(c: { agentId: string; payer: string; inputTokens: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
 }
 
 /** `personKey` maps a line's sender id to a person key (the first owner's lines carry "owner"). */
 export function createUsageCounter(d: { store: UsageStore; now: () => Date; personKey: (senderId: string) => string; personName?: (personKey: string) => string | undefined }): UsageCounter {
-  const chain = new Map<string, string>();
+  const lineKey = (agentId: string, conversationId: string) => `${agentId}\u0000${conversationId}`;
+  const lines = new Map<string, string>(); // (agent, conversation) → who that agent's latest line there counts to
+  const running = new Map<string, Map<string, string>>(); // agent → its running turns: conversation → payer, in start order
+  const remember = (k: string, v: string) => { lines.delete(k); lines.set(k, v); if (lines.size > 5000) lines.delete(lines.keys().next().value!); };
   let prunedOn = "";
   return {
-    payer(_agentId, lines) {
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const m = lines[i]!;
+    payer(conversationId, batch) {
+      for (let i = batch.length - 1; i >= 0; i--) {
+        const m = batch[i]!;
         if (m.senderRole === "system") continue;
         if (m.senderOrg) return `guest:${m.senderOrg}`;
-        if (m.senderRole === "agent") return chain.get(m.senderId) ?? USAGE_SYSTEM;
+        if (m.senderRole === "agent") return lines.get(lineKey(m.senderId, conversationId)) ?? USAGE_SYSTEM;
         return d.personKey(m.senderId);
       }
       return USAGE_SYSTEM;
     },
-    started(agentId, payer) { chain.set(agentId, payer); },
+    started(agentId, conversationId, payer) {
+      const r = running.get(agentId) ?? new Map<string, string>();
+      r.delete(conversationId); r.set(conversationId, payer);
+      running.set(agentId, r);
+      remember(lineKey(agentId, conversationId), payer);
+    },
+    ended(agentId, conversationId) {
+      const r = running.get(agentId);
+      if (!r) return;
+      r.delete(conversationId);
+      if (r.size === 0) running.delete(agentId);
+    },
+    posted(agentId, conversationId) {
+      const r = running.get(agentId);
+      if (!r || r.size === 0) return;
+      const payer = r.get(conversationId) ?? [...r.values()].pop()!;
+      remember(lineKey(agentId, conversationId), payer);
+    },
     count({ agentId, payer, inputTokens, outputTokens, estimated, turn }) {
       const now = d.now();
       const day = utcDay(now);

@@ -29,12 +29,35 @@ describe("D120: who a turn counts to", () => {
   });
   it("an agent-to-agent chain counts to the person who started it", () => {
     const { u } = setup();
-    u.started("ada", u.payer("ada", [line("p_mia", "member")]));
-    expect(u.payer("bea", [line("ada", "agent")])).toBe("p_mia");
-    u.started("bea", "p_mia");
-    expect(u.payer("cy", [line("bea", "agent")])).toBe("p_mia");
+    u.started("ada", "r1", u.payer("r1", [line("p_mia", "member")]));
+    expect(u.payer("r1", [line("ada", "agent")])).toBe("p_mia");
+    u.started("bea", "r1", "p_mia");
+    expect(u.payer("r1", [line("bea", "agent")])).toBe("p_mia");
     // An agent whose turns nobody started counts to Agents and reminders.
-    expect(u.payer("cy", [line("dan", "agent")])).toBe("system");
+    expect(u.payer("r1", [line("dan", "agent")])).toBe("system");
+  });
+  it("one agent's turns in two conversations at once keep their own payers (backend on d43bb5eb)", () => {
+    const { u } = setup();
+    u.started("ada", "dm_mia", "p_mia");
+    u.started("ada", "dm_owner", "p_owner");
+    expect(u.payer("dm_mia", [line("ada", "agent")])).toBe("p_mia");
+    expect(u.payer("dm_owner", [line("ada", "agent")])).toBe("p_owner");
+    // A line ada never posted in a conversation does not borrow another conversation's payer.
+    expect(u.payer("r9", [line("ada", "agent")])).toBe("system");
+    // A tool post into r9 counts to the turn behind it: the running turn there, else ada's latest running turn.
+    u.posted("ada", "r9");
+    expect(u.payer("r9", [line("ada", "agent")])).toBe("p_owner");
+    u.ended("ada", "dm_owner");
+    u.posted("ada", "r8");
+    expect(u.payer("r8", [line("ada", "agent")])).toBe("p_mia");
+    u.started("ada", "r8", "guest:Beta");
+    u.posted("ada", "r8");
+    expect(u.payer("r8", [line("ada", "agent")])).toBe("guest:Beta");
+    // With no turn running, a post changes nothing.
+    u.ended("ada", "r8"); u.ended("ada", "dm_mia");
+    u.posted("ada", "r7");
+    expect(u.payer("r7", [line("ada", "agent")])).toBe("system");
+    expect(u.payer("dm_mia", [line("ada", "agent")])).toBe("p_mia");
   });
   it("a reminder or wake with no person counts to Agents and reminders; a shared-room guest to Guests from <org>", () => {
     const { u } = setup();

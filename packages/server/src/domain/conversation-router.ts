@@ -508,8 +508,8 @@ export function createRouter(d: RouterDeps): Router {
       const day = utcDay(d.clock.now());
       let sawUsage = false;
       // D120: who this turn counts to, and its input and output tokens as the provider reports them.
-      const payer = d.usage?.payer(agentId, unseen) ?? "system";
-      d.usage?.started(agentId, payer);
+      const payer = d.usage?.payer(conversationId, unseen) ?? "system";
+      d.usage?.started(agentId, conversationId, payer);
       let usageIn = 0, usageOut = 0;
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
@@ -674,7 +674,11 @@ export function createRouter(d: RouterDeps): Router {
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
         if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
-        d.usage?.count({ agentId, payer, inputTokens: sawUsage ? usageIn : estimateTokens(prompt.length), outputTokens: sawUsage ? usageOut : estimateTokens(text.length), estimated: !sawUsage, turn: attempt === 1 });
+        // A retry adds only what goes beyond earlier attempts, as agent_usage does (backend on d43bb5eb), split in and out pro rata.
+        const inT = sawUsage ? usageIn : estimateTokens(prompt.length), outT = sawUsage ? usageOut : estimateTokens(text.length);
+        const share = priorT > 0 && inT + outT > 0 ? Math.max(0, inT + outT - priorT) / (inT + outT) : 1;
+        d.usage?.count({ agentId, payer, inputTokens: Math.round(inT * share), outputTokens: Math.round(outT * share), estimated: !sawUsage, turn: attempt === 1 });
+        d.usage?.ended(agentId, conversationId);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
         if (!completed && ctx.tainted && saved?.ref && rt === undefined) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...new Set([...(saved.taintFresh ? saved.taintOrgs ?? [] : []), ...orgs])]);
@@ -885,6 +889,7 @@ export function createRouter(d: RouterDeps): Router {
     onMessage,
     post(agentId, conversationId, text, tainted = false, attachmentIds) {
       if (!d.delivery.members(conversationId).some((a) => a.id === agentId)) return false;
+      d.usage?.posted(agentId, conversationId); // D120: a tool's line counts to the turn behind it
       return post(agentId, conversationId, text, tainted, undefined, undefined, true, undefined, attachmentIds);
     },
     idle: () => scheduler.idle(),
