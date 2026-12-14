@@ -14,7 +14,7 @@ function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: 
   const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
   const io: ServerIo = {
     platform: "linux", arch: "x64", uid: 0, interactive: true, launcher: "/opt/orcie/orcie", root: "/opt/orcie", path: "/usr/local/bin:/usr/bin:/bin",
-    exists: (p) => files.has(p), read: (p) => files.get(p),
+    exists: (p) => files.has(p), stat: () => ({ uid: 0, mode: 0o755 }), read: (p) => files.get(p),
     write: (p, c, m) => { files.set(p, c); modes.set(p, m); }, mkdir: (p, m) => { files.set(p, ""); modes.set(p, m); },
     remove: (p) => { for (const k of [...files.keys()]) if (k === p || k.startsWith(`${p}/`)) files.delete(k); },
     run: async (cmd, args) => {
@@ -90,6 +90,21 @@ describe("D117 sudo orcie setup --headless --server", () => {
       expect(io.ran.filter((c) => !c.startsWith("docker"))).toEqual([]);
       expect(io.modes.size).toBe(0);
     }
+  });
+  it("refuses a program folder that isn't root's or that others can write", async () => {
+    for (const st of [{ uid: 1001, mode: 0o755 }, { uid: 0, mode: 0o775 }, { uid: 0, mode: 0o757 }, undefined]) {
+      const w = world({ stat: () => st });
+      expect(await serverSetup(w.io, { yes: true })).toBe(1);
+      expect(w.out.join("\n")).toMatch(/owned by root/);
+      expect(w.ran.filter((c) => !c.startsWith("docker"))).toEqual([]);
+    }
+  });
+  it("a re-run on a live install stops the unit before the first-run steps and leaves it started", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    const stop = w.ran.indexOf("systemctl stop orcie.service"), first = w.ran.findIndex((c) => c.startsWith("runuser"));
+    expect(stop).toBeGreaterThan(-1); expect(stop).toBeLessThan(first);
+    expect(w.ran.at(-1)).toBe("systemctl enable --now orcie.service");
   });
   it("a Docker or setup failure stops before the service is started", async () => {
     const noDocker = world({ fail: (c) => c === "docker" });
@@ -172,8 +187,11 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     expect(up[0]).toMatch(/^RUNUSER -u orcie -- env .* up$/);
     expect(up[1]).toBe("SYSTEMCTL start orcie.service");
   });
+  it("restart is systemctl restart, as root", () => {
+    expect(run({ envFile: true, user: "root", id: "0", args: ["restart"] }).out.trim()).toBe("SYSTEMCTL restart orcie.service");
+  });
   it("down, up and upgrade are for root only, and a launcher path the installer set is kept for the unit", () => {
-    for (const c of ["down", "up", "upgrade"]) { const r = run({ envFile: true, user: "alex", id: "1000", args: [c] }); expect(r.code).toBe(1); expect(r.err).toContain(`use sudo orcie ${c}.`); expect(r.out).toBe(""); }
+    for (const c of ["down", "up", "restart", "upgrade"]) { const r = run({ envFile: true, user: "alex", id: "1000", args: [c] }); expect(r.code).toBe(1); expect(r.err).toContain(`use sudo orcie ${c}.`); expect(r.out).toBe(""); }
     expect(run({ envFile: true, user: "root", id: "0", args: ["status"], launcherEnv: "/usr/local/bin/orcie" }).out).toContain("ORCIE_LAUNCHER=/usr/local/bin/orcie /usr/local/bin/orcie status");
   });
   it("upgrade runs this release's installer as root, then restarts the unit; on a plain install it says what to do", () => {

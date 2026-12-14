@@ -23,7 +23,7 @@ import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverUninstall, type ServerIo } from "./server-install.js";
-import { chmodSync, rmSync as rmSyncFs, writeFileSync } from "node:fs";
+import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, totalmem, userInfo } from "node:os";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
@@ -189,7 +189,7 @@ const serverIo = (): ServerIo => ({
   platform: process.platform, arch: process.arch, uid: process.getuid?.() ?? -1, interactive: process.stdin.isTTY === true,
   launcher: launcherFrom(process.env, root), root,
   path: [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", dirname(process.execPath)])].join(":"),
-  exists: (p) => existsSync(p), read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
+  exists: (p) => existsSync(p), stat: (p) => { try { const st = statSync(p); return { uid: st.uid, mode: st.mode }; } catch { return undefined; } }, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
   write: (p, c, m) => { writeFileSync(p, c, { mode: m }); chmodSync(p, m); },
   mkdir: (p, m) => { mkdirSync(p, { recursive: true, mode: m }); },
   remove: (p, rec) => rmSyncFs(p, { recursive: rec === true, force: true }),

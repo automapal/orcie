@@ -24,6 +24,8 @@ export interface ServerIo {
   /** PATH for the unit: the service's own has neither Node nor Docker. */
   readonly path: string;
   readonly exists: (p: string) => boolean;
+  /** Owner id and permission bits of a path (the program folder must be root's and not writable by others). */
+  readonly stat: (p: string) => { uid: number; mode: number } | undefined;
   readonly read: (p: string) => string | undefined;
   readonly write: (p: string, content: string, mode: number) => void;
   readonly mkdir: (p: string, mode: number) => void;
@@ -90,6 +92,8 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if (!io.interactive && flags.yes !== true) { say("There is no terminal to ask on: run it again with --yes to go ahead. Nothing changed."); return 1; }
   if (!io.exists("/run/systemd/system")) { say("This box does not run systemd, which the service needs. Nothing changed."); return 1; }
   if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh install.sh. Nothing changed.`); return 1; }
+  const prog = io.stat(io.root);
+  if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh install.sh). Nothing changed.`); return 1; }
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
@@ -141,6 +145,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
   const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_DATA}`, `XDG_CONFIG_HOME=${SERVER_DATA}/config`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }
   if (flags.name !== undefined && (await asUser(["public", "on", flags.name])).code !== 0) { say(`Could not set the name ${flags.name}. Run \`sudo orcie public on <name>\` later.`); }
