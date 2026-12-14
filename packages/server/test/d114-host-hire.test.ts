@@ -56,6 +56,16 @@ describe("D114 Hire: Run on this Mac", () => {
     const link = await call("POST", "/api/invite-links", { role: "member", canSend: true, agents: [a.id] });
     expect(await code(link)).toEqual([400, "bad_grants"]);
   });
+  it("a host agent has no container: sudo, resources and a provider switch are refused with no_container (QA on 9f1176ed)", async () => {
+    const { call, code } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/projects/site" } })).json() as { id: string };
+    expect(await code(await call("PUT", `/api/agents/${a.id}/sudo`, { on: true, confirm: true }))).toEqual([409, "no_container"]);
+    expect(await code(await call("PUT", `/api/agents/${a.id}/resources`, { cpus: 2 }))).toEqual([409, "no_container"]);
+    expect(await code(await call("PUT", `/api/agents/${a.id}/resources`, { providerId: "fake", model: "fake" }))).toEqual([409, "no_container"]);
+    const after = await (await call("GET", "/api/agents")).json() as { agents: Array<{ id: string; providerId: string }> };
+    expect(after.agents.find((x) => x.id === a.id)).toMatchObject({ providerId: "host" });
+  });
   it("refuses each bad folder with its code, another provider, and container options", async () => {
     const { call, code, home, dir } = await boot();
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);

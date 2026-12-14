@@ -1024,6 +1024,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const providerSwitches = new Map<string, ProviderSwitchView>();
   const publishAgent = (agentId: string) => store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId) });
   const providerName = (pid: string) => PROVIDERS[pid]?.name ?? pid;
+  /** An external agent runs elsewhere and a host agent (D114) in tmux on this Mac: neither has a container. */
+  const hasContainer = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER;
+  const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
   const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
     const to = body["providerId"], model = body["model"];
     if (typeof to !== "string" || typeof model !== "string" || Object.keys(body).some((k) => k !== "providerId" && k !== "model")) {
@@ -1984,7 +1987,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const keys = typeof b === "object" && b !== null && !Array.isArray(b) ? Object.keys(b) : ["?"];
           const one = typeof b?.agent === "string" && keys.length === 1;
           if (!one && !(b?.all === true && keys.length === 1)) return send(res, 400, { error: 'the body must be {"agent": name} or {"all": true}' });
-          const withContainer = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
+          const withContainer = store.agents().filter(hasContainer);
           const targets = one ? withContainer.filter((a) => a.name.toLowerCase() === (b.agent as string).trim().toLowerCase()) : withContainer;
           if (one && targets.length === 0) return send(res, 404, { error: "no agent with that name has a container" });
           const recreated: string[] = [], failed: string[] = [];
@@ -3518,7 +3521,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const a = store.agent(id ?? "");
           if (!a) return notFound(res);
-          if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
+          if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
           const on = b["on"] === true;
           if (on && !a.sudo && b["confirm"] !== true) {
             // Its passwords stop working (grantedTo lists logins only). Code-host tokens keep working with sudo (owner, #59), except
@@ -3723,7 +3726,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!body.ok) return send(res, body.status, { error: "bad_body", code: "bad_resources" });
           const a = store.agents().find((x) => x.id === id);
           if (!a) return notFound(res);
-          if (a.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container", code: "no_container" });
+          if (!hasContainer(a)) return send(res, 409, NO_CONTAINER(a));
           if (touchesProvider(body.value)) {
             // D100: another provider is a switch; the agent's own is no change (dropped, the rest is checked as usual).
             const { providerId, ...rest } = body.value as Record<string, unknown>;
@@ -3851,7 +3854,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!before) return notFound(res);
           if (parsed.value.browser === true) {
             if (!browserAvailable) return send(res, 409, BROWSER_HELD);
-            if (before.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "an external agent has no container for a browser", code: "no_container" });
+            if (!hasContainer(before)) return send(res, 409, NO_CONTAINER(before));
             if (!(parsed.value.web ?? before.web)) return send(res, 400, { error: "the browser needs web access on", code: "needs_web" });
           }
           const updated = store.updateProfile(id!, parsed.value.profile ?? {}, parsed.value.web, org, parsed.value.browser);
