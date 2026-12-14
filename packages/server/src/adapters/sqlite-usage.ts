@@ -1,0 +1,35 @@
+import { createRequire } from "node:module";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { UsageRow, UsageStore } from "../domain/usage.js";
+
+const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+
+/** D120: usage_by_person, counts only (no text, no conversation id). `est_turns` counts the turns whose tokens are estimates;
+ * usage_names keeps a person's last-seen name so a removed person keeps their rows under it. */
+export function openSqliteUsage(dataDir: string, workspaceId: string): UsageStore & { close(): void } {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(join(dataDir, "orcie.db"));
+  db.exec(`PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
+    CREATE TABLE IF NOT EXISTS usage_by_person (workspace_id TEXT NOT NULL, day TEXT NOT NULL, person_key TEXT NOT NULL, agent_id TEXT NOT NULL,
+      turns INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, est_turns INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, day, person_key, agent_id));
+    CREATE TABLE IF NOT EXISTS usage_names (workspace_id TEXT NOT NULL, person_key TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (workspace_id, person_key));`);
+  const add = db.prepare(`INSERT INTO usage_by_person (workspace_id, day, person_key, agent_id, turns, input_tokens, output_tokens, est_turns) VALUES (?,?,?,?,?,?,?,?)
+    ON CONFLICT (workspace_id, day, person_key, agent_id) DO UPDATE SET turns = turns + excluded.turns, input_tokens = input_tokens + excluded.input_tokens,
+    output_tokens = output_tokens + excluded.output_tokens, est_turns = est_turns + excluded.est_turns`);
+  type R = { day: string; person_key: string; agent_id: string; turns: number; input_tokens: number; output_tokens: number; est_turns: number };
+  return {
+    add(r: UsageRow) { add.run(workspaceId, r.day, r.personKey, r.agentId, r.turns, r.inputTokens, r.outputTokens, r.estTurns); },
+    rows(fromDay) {
+      return (db.prepare("SELECT day, person_key, agent_id, turns, input_tokens, output_tokens, est_turns FROM usage_by_person WHERE workspace_id=? AND day>=? ORDER BY day").all(workspaceId, fromDay) as R[])
+        .map((r) => ({ day: r.day, personKey: r.person_key, agentId: r.agent_id, turns: Number(r.turns), inputTokens: Number(r.input_tokens), outputTokens: Number(r.output_tokens), estTurns: Number(r.est_turns) }));
+    },
+    firstDay() { const r = db.prepare("SELECT MIN(day) AS d FROM usage_by_person WHERE workspace_id=?").get(workspaceId) as { d: string | null } | undefined; return r?.d ?? undefined; },
+    prune(beforeDay) { db.prepare("DELETE FROM usage_by_person WHERE workspace_id=? AND day<?").run(workspaceId, beforeDay); },
+    setName(key, name) { db.prepare("INSERT INTO usage_names (workspace_id, person_key, name) VALUES (?,?,?) ON CONFLICT (workspace_id, person_key) DO UPDATE SET name=excluded.name").run(workspaceId, key, name.slice(0, 80)); },
+    names() { return new Map((db.prepare("SELECT person_key, name FROM usage_names WHERE workspace_id=?").all(workspaceId) as Array<{ person_key: string; name: string }>).map((r) => [r.person_key, r.name])); },
+    close() { db.close(); },
+  };
+}

@@ -1,6 +1,7 @@
 import { PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import type { VaultEgress } from "./vault-egress.js";
+import type { UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
@@ -76,6 +77,8 @@ export interface RouterDeps {
   reminders?: ReminderStore | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
+  /** D120: who used which agent (counts only), bumped at the end of each turn beside `control.addUsage`. */
+  usage?: UsageCounter | undefined;
   /** The stored activity feed (U11); every live activity item and its end are also written here. */
   activity?: ActivityLog | undefined;
   /** Turns in flight (G4): a turn a restart interrupted is retried at most twice, told it is a retry (02.7, 09.4). */
@@ -504,6 +507,10 @@ export function createRouter(d: RouterDeps): Router {
       // Usage (spec 06.2): tokens as the runtime reports them, else estimated; one action per tool call, checked as it happens.
       const day = utcDay(d.clock.now());
       let sawUsage = false;
+      // D120: who this turn counts to, and its input and output tokens as the provider reports them.
+      const payer = d.usage?.payer(agentId, unseen) ?? "system";
+      d.usage?.started(agentId, payer);
+      let usageIn = 0, usageOut = 0;
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
       let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
@@ -636,7 +643,7 @@ export function createRouter(d: RouterDeps): Router {
           }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") { const piece = replyStream.push(ev.text); blocks.push(piece); text += piece; }
-          else if (ev.type === "usage") { sawUsage = true; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
+          else if (ev.type === "usage") { sawUsage = true; usageIn += ev.inputTokens || 0; usageOut += ev.outputTokens || 0; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
@@ -667,6 +674,7 @@ export function createRouter(d: RouterDeps): Router {
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
         if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
+        d.usage?.count({ agentId, payer, inputTokens: sawUsage ? usageIn : estimateTokens(prompt.length), outputTokens: sawUsage ? usageOut : estimateTokens(text.length), estimated: !sawUsage, turn: attempt === 1 });
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
         if (!completed && ctx.tainted && saved?.ref && rt === undefined) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...new Set([...(saved.taintFresh ? saved.taintOrgs ?? [] : []), ...orgs])]);

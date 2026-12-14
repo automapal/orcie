@@ -1,0 +1,116 @@
+// D120: who used which agent. Who a turn counts to, the counter (one row per day, person and agent; pruned past 31 days), the view's
+// sums and costs, and that the table holds no text and no conversation id.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { openSqliteUsage } from "../src/adapters/sqlite-usage.js";
+import { createUsageCounter, usageFromDay, usagePersonName, usageView, type UsageRow } from "../src/domain/usage.js";
+
+const dirs: string[] = [];
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-d120-")); dirs.push(d); return d; };
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+let now = new Date("2026-12-14T10:00:00Z");
+const setup = () => {
+  const dir = tmp();
+  const store = openSqliteUsage(dir, "default");
+  const u = createUsageCounter({ store, now: () => now, personKey: (s) => (s === "owner" ? "p_owner" : s), personName: (k) => ({ p_owner: "Owner", p_mia: "Mia (member)" } as Record<string, string>)[k] });
+  return { dir, store, u };
+};
+const line = (senderId: string, senderRole: "owner" | "member" | "agent" | "system", senderOrg?: string) => ({ senderId, senderRole, ...(senderOrg ? { senderOrg } : {}) });
+
+describe("D120: who a turn counts to", () => {
+  it("a member's DM counts to the member; the owner's line to the owner; a room turn to whoever posted the newest line", () => {
+    const { u } = setup();
+    expect(u.payer("a", [line("p_mia", "member")])).toBe("p_mia");
+    expect(u.payer("a", [line("owner", "owner")])).toBe("p_owner");
+    expect(u.payer("a", [line("owner", "owner"), line("p_mia", "member"), line("system", "system")])).toBe("p_mia");
+  });
+  it("an agent-to-agent chain counts to the person who started it", () => {
+    const { u } = setup();
+    u.started("ada", u.payer("ada", [line("p_mia", "member")]));
+    expect(u.payer("bea", [line("ada", "agent")])).toBe("p_mia");
+    u.started("bea", "p_mia");
+    expect(u.payer("cy", [line("bea", "agent")])).toBe("p_mia");
+    // An agent whose turns nobody started counts to Agents and reminders.
+    expect(u.payer("cy", [line("dan", "agent")])).toBe("system");
+  });
+  it("a reminder or wake with no person counts to Agents and reminders; a shared-room guest to Guests from <org>", () => {
+    const { u } = setup();
+    expect(u.payer("a", [line("reminder", "system")])).toBe("system");
+    expect(u.payer("a", [line("wake", "system")])).toBe("system");
+    expect(u.payer("a", [])).toBe("system");
+    expect(u.payer("a", [line("remote", "member", "Beta")])).toBe("guest:Beta");
+    expect(u.payer("a", [line("remote", "agent", "Beta")])).toBe("guest:Beta");
+    expect(usagePersonName("system", () => undefined, new Map())).toBe("Agents and reminders");
+    expect(usagePersonName("guest:Beta", () => undefined, new Map())).toBe("Guests from Beta");
+  });
+});
+
+describe("D120: the counter", () => {
+  it("adds per day, person and agent; a retry adds tokens but no turn; estimates are counted", () => {
+    now = new Date("2026-12-14T10:00:00Z");
+    const { store, u } = setup();
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 100, outputTokens: 20, estimated: false, turn: true });
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 10, outputTokens: 5, estimated: true, turn: true });
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: false });
+    expect(store.rows("2026-12-14")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", turns: 2, inputTokens: 111, outputTokens: 26, estTurns: 1 }]);
+    expect(store.names().get("p_mia")).toBe("Mia (member)");
+    expect(store.firstDay()).toBe("2026-12-14");
+  });
+  it("prunes rows older than 31 days", () => {
+    now = new Date("2026-10-01T10:00:00Z");
+    const { store, u } = setup();
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    now = new Date("2026-11-01T10:00:00Z"); // day 32 after
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    expect(store.rows("2000-01-01").map((r) => r.day)).toEqual(["2026-11-01"]);
+    now = new Date("2026-12-01T10:00:00Z"); // day 31 after 11-01: kept
+    u.count({ agentId: "ada", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: true });
+    expect(store.rows("2000-01-01").map((r) => r.day)).toEqual(["2026-11-01", "2026-12-01"]);
+  });
+  it("the table holds no text and no conversation id (schema)", () => {
+    const { dir, store } = setup();
+    store.close();
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name).sort();
+    expect(cols("usage_by_person")).toEqual(["agent_id", "day", "est_turns", "input_tokens", "output_tokens", "person_key", "turns", "workspace_id"]);
+    expect(cols("usage_names")).toEqual(["name", "person_key", "workspace_id"]);
+    db.close();
+  });
+});
+
+describe("D120: the view", () => {
+  const rows: UsageRow[] = [
+    { day: "2026-12-14", personKey: "p_mia", agentId: "ada", turns: 2, inputTokens: 1_000_000, outputTokens: 100_000, estTurns: 0 },
+    { day: "2026-12-13", personKey: "p_mia", agentId: "bea", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 1 },
+    { day: "2026-12-14", personKey: "system", agentId: "ada", turns: 3, inputTokens: 0, outputTokens: 0, estTurns: 0 },
+    { day: "2026-12-14", personKey: "p_mia", agentId: "cy", turns: 1, inputTokens: 5, outputTokens: 5, estTurns: 0 },
+  ];
+  const agents: Record<string, { name: string; providerId: string; model: string }> = {
+    ada: { name: "Ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" },
+    bea: { name: "Bea", providerId: "claude", model: "sonnet" },
+    cy: { name: "Cy", providerId: "openrouter", model: "some/unpriced" },
+  };
+  it("sums per person, per agent and per pair; cost for API-key providers, included for subscriptions, null when unpriced", () => {
+    const v = usageView("7d", rows, "2026-12-01", (id) => agents[id], (k) => usagePersonName(k, (x) => (x === "p_mia" ? "Mia (member)" : undefined), new Map()));
+    expect(v.since).toBe("2026-12-01");
+    expect(v.people.map((p) => [p.name, p.turns])).toEqual([["Mia (member)", 4], ["Agents and reminders", 3]]);
+    const mia = v.people.find((p) => p.key === "p_mia")!;
+    expect(mia).toMatchObject({ inputTokens: 1_000_015, outputTokens: 100_015, estTurns: 1, included: true, costUsd: null }); // Cy has no price
+    const ada = v.agents.find((a) => a.key === "ada")!;
+    expect(ada).toMatchObject({ name: "Ada", turns: 5, costUsd: 4.5 }); // 1M in × $3 + 0.1M out × $15
+    expect(ada.included).toBeUndefined();
+    const bea = v.agents.find((a) => a.key === "bea")!;
+    expect(bea.included).toBe(true);
+    expect(bea).not.toHaveProperty("costUsd");
+    expect(v.pairs.find((p) => p.person === "p_mia" && p.agent === "ada")).toMatchObject({ turns: 2, costUsd: 4.5 });
+  });
+  it("the range starts today, 6 days back, or 29 days back (UTC)", () => {
+    const at = new Date("2026-12-14T23:59:00Z");
+    expect(usageFromDay("today", at)).toBe("2026-12-14");
+    expect(usageFromDay("7d", at)).toBe("2026-12-08");
+    expect(usageFromDay("30d", at)).toBe("2026-11-15");
+  });
+});

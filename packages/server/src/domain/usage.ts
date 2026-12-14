@@ -1,0 +1,111 @@
+// D120: who used which agent. One counter per (UTC day, person, agent): turns and tokens, bumped once at the end of each turn by
+// the code that bumps agent_usage. Counts only: no message text, no conversation id, no tool arguments.
+//
+// Who a turn counts to: the person whose message started it, read from the newest line of the turn's batch that isn't a notice.
+//   - the owner (or a co-owner, D115) or a member: their person key (a member's DM counts to that member);
+//   - a guest's line in a shared room (C4, senderOrg set): "guest:<org>", never a person on our side;
+//   - another agent's line: whoever that agent's latest turn counted to, so a chain counts to the person who started it;
+//   - nothing but reminders or wakes: "system" (Agents and reminders).
+import { usageCost, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageView } from "@orcie/contract";
+import { utcDay } from "./budget.js";
+
+export const USAGE_SYSTEM = "system";
+export const USAGE_KEEP_DAYS = 31;
+
+export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
+export interface UsageRow { readonly day: string; readonly personKey: string; readonly agentId: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number }
+export interface UsageStore {
+  add(r: UsageRow): void;
+  /** Rows from `fromDay` (inclusive, YYYY-MM-DD) on. */
+  rows(fromDay: string): UsageRow[];
+  /** The first day any row was counted, if any. */
+  firstDay(): string | undefined;
+  prune(beforeDay: string): void;
+  /** A person's name as last seen, so a removed person keeps their rows under it. */
+  setName(personKey: string, name: string): void;
+  names(): ReadonlyMap<string, string>;
+}
+
+export interface UsageCounter {
+  /** Who this batch counts to (see above). */
+  payer(agentId: string, lines: readonly UsageLine[]): string;
+  /** A turn of `agentId` counted to `payer` has started: lines it posts from now count the same. */
+  started(agentId: string, payer: string): void;
+  /** End of a turn: `turn` false for a retry of a turn already counted. Tokens are what this attempt used. */
+  count(c: { agentId: string; payer: string; inputTokens: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
+}
+
+/** `personKey` maps a line's sender id to a person key (the first owner's lines carry "owner"). */
+export function createUsageCounter(d: { store: UsageStore; now: () => Date; personKey: (senderId: string) => string; personName?: (personKey: string) => string | undefined }): UsageCounter {
+  const chain = new Map<string, string>();
+  let prunedOn = "";
+  return {
+    payer(_agentId, lines) {
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const m = lines[i]!;
+        if (m.senderRole === "system") continue;
+        if (m.senderOrg) return `guest:${m.senderOrg}`;
+        if (m.senderRole === "agent") return chain.get(m.senderId) ?? USAGE_SYSTEM;
+        return d.personKey(m.senderId);
+      }
+      return USAGE_SYSTEM;
+    },
+    started(agentId, payer) { chain.set(agentId, payer); },
+    count({ agentId, payer, inputTokens, outputTokens, estimated, turn }) {
+      const now = d.now();
+      const day = utcDay(now);
+      const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+      const name = payer === USAGE_SYSTEM || payer.startsWith("guest:") ? undefined : d.personName?.(payer);
+      if (name) d.store.setName(payer, name);
+      d.store.add({ day, personKey: payer, agentId, turns: turn ? 1 : 0, inputTokens: n(inputTokens), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
+      if (prunedOn !== day) { prunedOn = day; d.store.prune(utcDay(new Date(now.getTime() - (USAGE_KEEP_DAYS - 1) * 86_400_000))); }
+    },
+  };
+}
+
+/** The first day of a range ending today (UTC). */
+export const usageFromDay = (range: UsageRange, now: Date) => utcDay(new Date(now.getTime() - (usageRangeDays(range) - 1) * 86_400_000));
+
+/** A person key's name: Agents and reminders, Guests from <org>, the person's current or last-seen name. */
+export function usagePersonName(key: string, current: (key: string) => string | undefined, lastSeen: ReadonlyMap<string, string>): string {
+  if (key === USAGE_SYSTEM) return "Agents and reminders";
+  if (key.startsWith("guest:")) return `Guests from ${key.slice(6)}`;
+  return current(key) ?? lastSeen.get(key) ?? "A removed person";
+}
+
+/**
+ * The page's view: rows summed per person, per agent and per pair, most turns first. Cost per pair from the agent's provider and
+ * model now (the counter keeps no model); a subscription is "included", a model with no price makes the cost null.
+ */
+export function usageView(range: UsageRange, rows: readonly UsageRow[], since: string | undefined,
+  agent: (id: string) => { name: string; providerId: string; model: string } | undefined, person: (key: string) => string): UsageView {
+  type Acc = { turns: number; inputTokens: number; outputTokens: number; estTurns: number; cost: number; noPrice: boolean; included: boolean; billed: boolean };
+  const zero = (): Acc => ({ turns: 0, inputTokens: 0, outputTokens: 0, estTurns: 0, cost: 0, noPrice: false, included: false, billed: false });
+  const pairs = new Map<string, Acc & { person: string; agent: string }>();
+  for (const r of rows) {
+    const k = `${r.personKey}\u0000${r.agentId}`;
+    const a = pairs.get(k) ?? { ...zero(), person: r.personKey, agent: r.agentId };
+    a.turns += r.turns; a.inputTokens += r.inputTokens; a.outputTokens += r.outputTokens; a.estTurns += r.estTurns;
+    pairs.set(k, a);
+  }
+  for (const p of pairs.values()) {
+    const ag = agent(p.agent);
+    const c = ag ? usageCost(ag.providerId, ag.model, p.inputTokens, p.outputTokens) : null;
+    if (c === "included") p.included = true; else if (c === null) { p.noPrice = true; p.billed = true; } else { p.cost += c; p.billed = true; }
+  }
+  const add = (into: Acc, p: Acc) => { into.turns += p.turns; into.inputTokens += p.inputTokens; into.outputTokens += p.outputTokens; into.estTurns += p.estTurns; into.cost += p.cost; into.noPrice ||= p.noPrice; into.included ||= p.included; into.billed ||= p.billed; };
+  const byPerson = new Map<string, Acc>(), byAgent = new Map<string, Acc>();
+  for (const p of pairs.values()) {
+    add(byPerson.get(p.person) ?? (byPerson.set(p.person, zero()), byPerson.get(p.person)!), p);
+    add(byAgent.get(p.agent) ?? (byAgent.set(p.agent, zero()), byAgent.get(p.agent)!), p);
+  }
+  const money = (a: Acc) => ({ ...(a.billed ? { costUsd: a.noPrice ? null : Math.round(a.cost * 10_000) / 10_000 } : {}), ...(a.included ? { included: true } : {}) });
+  const line = (key: string, name: string, a: Acc): UsageLineView => ({ key, name, turns: a.turns, inputTokens: a.inputTokens, outputTokens: a.outputTokens, estTurns: a.estTurns, ...money(a) });
+  const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
+  return {
+    range, ...(since ? { since } : {}), pricesDate: USAGE_PRICES_DATE,
+    people: [...byPerson].map(([k, a]) => line(k, person(k), a)).sort(order),
+    agents: [...byAgent].map(([k, a]) => line(k, agent(k)?.name ?? "A laid-off agent", a)).sort(order),
+    pairs: [...pairs.values()].map((p): UsagePairView => ({ person: p.person, agent: p.agent, turns: p.turns, inputTokens: p.inputTokens, outputTokens: p.outputTokens, estTurns: p.estTurns, ...money(p) })).sort((x, y) => y.turns - x.turns),
+  };
+}

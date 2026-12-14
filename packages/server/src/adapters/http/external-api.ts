@@ -2,6 +2,7 @@
 // a private-network address, one token per agent. A remote client (for example a Claude Code session on another machine) reads
 // its inbox, says when it is working, replies, reads rooms and sends messages. Adapted under D38 from the earlier Orcie private
 // API (inbox, ack, reply, working, per-address lockout) and its host tools (read_room, send_message).
+import type { UsageCounter } from "../../domain/usage.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { keepAlive } from "./keep-alive.js";
 import { isIP } from "node:net";
@@ -26,6 +27,8 @@ export function allowedExternalHost(h: string): boolean {
 export interface ExternalApiDeps {
   host: string; port: number; uiPort: number;
   store: Store; delivery: DeliveryStore; router: Router; control: ControlStore; external: ExternalStore; audit: AuditLog; clock: Clock;
+  /** D120: who used which agent. */
+  usage?: UsageCounter;
 }
 export interface ExternalApi { readonly host: string; readonly port: number; stop(): Promise<void> }
 
@@ -150,6 +153,8 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       if (!isReply || tx === "NO_REPLY") return out(200, isReply ? { posted: null } : { ok: true });
       const ok = d.router.post(agentId, c, tx!, true); // D43: the platform cannot see what a remote client read; its posts are always tainted
       d.control.addUsage(agentId, day, estimateTokens(tx!.length + handled.reduce((n, x) => n + x.text.length, 0)), 1);
+      // D120: an external agent's reply is one turn, counted to whoever the batch it answered counts to; its tokens are estimates.
+      if (d.usage) { const payer = d.usage.payer(agentId, handled); d.usage.started(agentId, payer); d.usage.count({ agentId, payer, inputTokens: estimateTokens(handled.reduce((n, x) => n + x.text.length, 0)), outputTokens: estimateTokens(tx!.length), estimated: true, turn: true }); }
       if (!ok) { refuse(agentId, "reply refused by the router"); return out(423, { error: "the reply could not be posted (paused, laid off or removed)", code: "blocked" }); }
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
       return out(200, { posted: lastOwn(agentId, c, before) });
