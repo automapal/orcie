@@ -23,6 +23,11 @@ ok "nothing listens beyond loopback"
 [ "$(stat -c '%a %U' /etc/orcie/orcie.env)" = "600 orcie" ] || { echo "FAIL env file mode"; exit 1; }
 ok "data folder 0700 and env file 0600, owned by orcie"
 ! sudo -u nobody orcie status >/dev/null 2>&1 || { echo "FAIL a plain user ran orcie status"; exit 1; }
+# A second setup on the live install must leave the service running (it stops the unit for the first-run steps, then starts it).
+orcie setup --headless --server --yes </dev/null
+wait_for health || { echo "FAIL not answering after a second setup"; exit 1; }
+systemctl is-active --quiet orcie.service || { echo "FAIL the unit is not active after a second setup"; exit 1; }
+ok "a second setup leaves the service active and answering"
 orcie down </dev/null; sleep 70
 ! health || { echo "FAIL down did not stay down"; exit 1; }
 ok "down stays down past the watchdog's checks"
