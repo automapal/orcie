@@ -39,6 +39,8 @@ export interface TunnelClientOptions {
   /** The limits for traffic without a session on carried TLS (the relay can't see it). Defaults to none only for tests of other things. */
   readonly limits?: InstanceLimits;
   readonly certCheckMs?: number;
+  /** Tests: the clock the certificate's validity is read against (epoch ms). */
+  readonly now?: () => number;
   readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
 }
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
@@ -72,7 +74,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const activeCert = () => {
     const c = o.passthrough?.();
     if (!c) return undefined;
-    try { if (new Date(new X509Certificate(c.cert).validTo).getTime() <= Date.now()) return undefined; } catch { return undefined; }
+    try { if (new Date(new X509Certificate(c.cert).validTo).getTime() <= (o.now ?? Date.now)()) return undefined; } catch { return undefined; }
     return c;
   };
   let saidPassthrough = false;

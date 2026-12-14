@@ -12,7 +12,7 @@ import { openTunnel } from "../src/client.js";
 import { Decoder, encode, FRAME, json } from "../src/frames.js";
 
 const key = generateKeyPairSync("ed25519");
-let dir: string; let good: { cert: string; key: string }, expired: { cert: string; key: string };
+let dir: string; let good: { cert: string; key: string };
 const ssl = (...a: string[]) => execFileSync("openssl", a, { cwd: dir, stdio: "pipe" });
 function leaf(out: string, days: string) {
   ssl("req", "-newkey", "rsa:2048", "-nodes", "-keyout", `${out}.key`, "-subj", "/CN=ann.orcie.automapal.com", "-out", `${out}.csr`);
@@ -23,13 +23,13 @@ function leaf(out: string, days: string) {
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "relay-hello-"));
   ssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-subj", "/CN=throwaway test CA", "-days", "2", "-out", "ca.pem");
-  good = leaf("good", "2"); expired = leaf("old", "0");
+  good = leaf("good", "2");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let srv: Server | undefined; let stop: (() => void) | undefined;
 afterEach(() => { stop?.(); srv?.close(); srv = undefined; });
 
-async function hello(passthrough?: () => { cert: string; key: string } | undefined, onOpenTls?: (s: number, ip: string | undefined) => void, certCheckMs?: number, onState?: (k: string) => void): Promise<{ hello: Record<string, unknown>; frames: number[] }> {
+async function hello(passthrough?: () => { cert: string; key: string } | undefined, onOpenTls?: (s: number, ip: string | undefined) => void, certCheckMs?: number, onState?: (k: string) => void, now?: () => number): Promise<{ hello: Record<string, unknown>; frames: number[] }> {
   let sock: Duplex | undefined;
   const got = new Promise<{ hello: Record<string, unknown>; frames: number[] }>((resolve) => {
     srv = createServer();
@@ -42,7 +42,7 @@ async function hello(passthrough?: () => { cert: string; key: string } | undefin
   });
   const port = await new Promise<number>((r) => srv!.listen(0, "127.0.0.1", () => r((srv!.address() as { port: number }).port)));
   const t = openTunnel({ relay: `http://127.0.0.1:${port}`, name: "ann", instanceId: "i1", key: key.privateKey, target: { host: "127.0.0.1", port: 1 }, publicHost: "ann.orcie.automapal.com",
-    ...(passthrough ? { passthrough } : {}), ...(onOpenTls ? { onOpenTls } : {}), ...(certCheckMs ? { certCheckMs } : {}), ...(onState ? { onState: (x) => onState(x.kind + (x.kind === "closed" ? `:${x.why}` : "")) } : {}) });
+    ...(passthrough ? { passthrough } : {}), ...(onOpenTls ? { onOpenTls } : {}), ...(certCheckMs ? { certCheckMs } : {}), ...(now ? { now } : {}), ...(onState ? { onState: (x) => onState(x.kind + (x.kind === "closed" ? `:${x.why}` : "")) } : {}) });
   stop = () => { t.close(); sock?.destroy(); };
   return got;
 }
@@ -53,8 +53,8 @@ describe("HELLO and passthrough", () => {
     stop?.(); srv?.close();
     expect((await hello(() => undefined)).hello).not.toHaveProperty("passthrough");
     stop?.(); srv?.close();
-    await new Promise((r) => setTimeout(r, 1100)); // a certificate past its notAfter is no certificate
-    expect((await hello(() => expired)).hello).not.toHaveProperty("passthrough");
+    // a certificate past its notAfter is no certificate: the client's clock is set 5 days on (no openssl "-days 0": newer OpenSSL refuses it)
+    expect((await hello(() => good, undefined, undefined, undefined, () => Date.now() + 5 * 86_400_000)).hello).not.toHaveProperty("passthrough");
   });
   it("says passthrough when a certificate is active, and each OPEN_TLS is reported", async () => {
     const seen: Array<[number, string | undefined]> = [];
