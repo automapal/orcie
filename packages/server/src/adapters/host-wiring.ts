@@ -102,6 +102,6 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     limiter: createModelLimiter(),
     audit: (id, detail) => d.audit("model.call", id, detail),
   };
-  const hook: HostHookDeps = { keys, turns, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail) };
+  const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail) };
   return { sessions, provider, tunnel, hook };
 }

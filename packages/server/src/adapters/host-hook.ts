@@ -6,15 +6,24 @@
 //   - the tool is on HOST_TOOLS, by exact name;
 //   - the turn's own decision allows it (the guest refusal and the D69 post-vault_get egress lockdown, as for a container agent).
 // Anything else refuses, and so does the hook on any error, timeout or malformed answer (it allows only on `allow: true`).
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DecideTool, ToolDecisionResult } from "../ports.js";
 import type { HostKeys } from "./host-tunnel.js";
 
 /**
- * The tools a host agent may call, by exact name. Orcie's own tools only, for now: Claude Code's built-in Bash, Read, Write and
- * Edit would run as the owner on this Mac, so they open only on the lead's ruling. No vault (its lockdown is a guard against
- * mistakes on the Mac, not a wall), no hiring, no files, no web and no browser.
+ * Claude Code's file tools, allowed only on a path inside the agent's own folder (lead, 2026-12-14): the real path of the target
+ * (or of its nearest existing parent, for a new file) must be inside the folder's real path and not in Orcie's data folder.
+ * Bash stays refused: it can't be confined to a folder, and on a host agent it runs with the owner's full rights (request #128).
+ */
+export const HOST_FILE_TOOLS: readonly string[] = ["Read", "Write", "Edit"];
+
+/**
+ * The tools a host agent may call, by exact name: the file tools above (inside its folder) and Orcie's own tools. No Bash, no
+ * vault (its lockdown is a guard against mistakes on the Mac, not a wall), no hiring, no Orcie files, no web and no browser.
  */
 export const HOST_TOOLS: readonly string[] = [
+  ...HOST_FILE_TOOLS,
   "ToolSearch",
   "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
   "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",
@@ -42,8 +51,37 @@ export function createHostTurns(): HostTurns {
   };
 }
 
+const inside = (child: string, parent: string) => { const r = relative(parent, child); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
+const realOr = (p: string) => { try { return realpathSync(p); } catch { return undefined; } };
+
+/**
+ * Why a file tool's path is refused, or undefined when it is inside the folder. A relative path is taken from the folder (Claude
+ * Code's working folder). Symlinks are followed: an existing target by its own real path, a new one by its nearest existing
+ * parent's (what is left below that parent doesn't exist, so it holds no link). A file with more than one hard link is refused:
+ * its other name may be anywhere on the Mac.
+ */
+export function hostFileRefusal(path: unknown, o: { folder: string; dataDir: string }): string | undefined {
+  if (typeof path !== "string" || path.length === 0 || path.length > 4096 || path.includes("\0")) return "the file path could not be read";
+  const folder = realOr(o.folder);
+  if (!folder) return "this agent's folder is missing";
+  const data = realOr(o.dataDir) ?? resolve(o.dataDir);
+  const want = resolve(folder, path);
+  let at = want; const rest: string[] = [];
+  while (!existsSync(at) && !isLink(at)) { const up = dirname(at); if (up === at) return "the file path could not be read"; rest.unshift(at.slice(up.length + (up.endsWith(sep) ? 0 : 1))); at = up; }
+  const base = realOr(at);
+  if (!base) return "the file path leads nowhere"; // a dangling link
+  const real = rest.length ? join(base, ...rest) : base;
+  if (!inside(real, folder)) return "files outside this agent's folder are not available to it";
+  if (inside(real, data)) return "Orcie's data folder is not available to agents";
+  if (rest.length === 0) { try { const st = statSync(real); if (st.isFile() && st.nlink > 1) return "a file with another name elsewhere (a hard link) is not available"; } catch { return "the file could not be checked"; } }
+  return undefined;
+}
+const isLink = (p: string) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+
 export interface HostHookDeps {
   keys: Pick<HostKeys, "who">;
+  /** The agent's own folder and Orcie's data folder, for the file tools. */
+  files(agentId: string): { folder: string; dataDir: string } | undefined;
   turns: HostTurns;
   enabled(): boolean;
   /** Whether the agent is a host agent now (laid off or not host: refused). */
@@ -67,6 +105,13 @@ export function hostHookDecide(d: HostHookDeps, key: string | undefined, body: u
   const turn = d.turns.current(agentId);
   if (!turn) return refuse("tools run only inside an Orcie turn");
   if (!HOST_TOOLS.includes(tool)) return refuse(`${label} is not available to agents on this Mac`);
+  if (HOST_FILE_TOOLS.includes(tool)) {
+    const where = d.files(agentId);
+    const inp = b["input"];
+    const path = typeof inp === "object" && inp !== null ? (inp as Record<string, unknown>)["file_path"] : undefined;
+    const why = where ? hostFileRefusal(path, where) : "this agent's folder is missing";
+    if (why) return refuse(why);
+  }
   let r: ToolDecisionResult;
   try { r = turn.decide ? turn.decide(tool, b["input"] ?? null) : { allow: true }; } catch { r = { allow: false, reason: "the platform could not decide" }; }
   if (r.allow !== true) return refuse(typeof r.reason === "string" ? r.reason.slice(0, 300) : "refused by the platform");
