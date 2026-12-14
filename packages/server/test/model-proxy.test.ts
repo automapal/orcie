@@ -187,6 +187,22 @@ describe("D46 model tunnel, end to end", () => {
     expect(up.seen).toHaveLength(1);
     expect(String(up.seen[0]!.headers["anthropic-beta"])).toContain("per-turn-control-2026-07-01");
   });
+  it("structured-outputs passes and unlocks nothing: a schema in output_config goes through; a server tool, mcp_servers or an unknown key is still refused", async () => {
+    const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
+    const h = { "anthropic-beta": "claude-code-20250219,structured-outputs-2025-12-15" };
+    const schema = { output_config: { format: { type: "json_schema", schema: { type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false } } } };
+    const agent = await agentWith([
+      { path: "/v1/messages?beta=true", headers: h, body: MSG(schema) },
+      { path: "/v1/messages", headers: h, body: MSG({ tools: [{ type: "code_execution_20250825", name: "x" }] }) },
+      { path: "/v1/messages", headers: h, body: MSG({ mcp_servers: [{ type: "url", url: "https://evil.example" }] }) },
+      { path: "/v1/messages", headers: h, body: MSG({ output_format: { type: "json_schema" } }) },
+      { path: "/v1/messages", headers: { "anthropic-beta": "structured-outputs-2025-12-15,files-api-2025-04-14" }, body: MSG() },
+    ]);
+    await turnThrough(agent.port, up.url);
+    expect(agent.got.map((g) => g.status)).toEqual([200, 403, 403, 403, 403]);
+    expect(up.seen).toHaveLength(1);
+    expect(String(up.seen[0]!.headers["anthropic-beta"])).toContain("structured-outputs-2025-12-15");
+  });
   it("a turn whose CLI sends fallback-credit goes through, and the provider never sees that beta", async () => {
     const up = await fakeAnthropic(() => ({ status: 200, body: "{}" }));
     const agent = await agentWith([{ path: "/v1/messages", headers: { "anthropic-beta": "claude-code-20250219,fallback-credit-2026-06-01" }, body: MSG() }, { path: "/v1/messages", body: MSG() }]);

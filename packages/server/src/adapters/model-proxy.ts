@@ -41,7 +41,10 @@ export function allowedClaudeModel(hired: string, requested: unknown): boolean {
 export const BODY_KEYS: readonly string[] = ["context_management", "max_tokens", "messages", "metadata", "model", "output_config", "stream", "system", "thinking", "tool_choice", "tools",
   "temperature", "top_p", "top_k", "stop_sequences"];
 export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", "claude-code-20250219", "context-management-2025-06-27", "effort-2025-11-24", "interleaved-thinking-2025-05-14",
-  "mid-conversation-tool-changes-2026-07-01", "per-turn-control-2026-07-01", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+  "mid-conversation-tool-changes-2026-07-01", "per-turn-control-2026-07-01", "structured-outputs-2025-12-15", "thinking-display-updates-2026-08-18", "thinking-token-count-2026-05-13"];
+// structured-outputs-2025-12-15 (commander, acceptance 2026-12-14): Claude Code's side calls send it, and every one was refused
+// 403. It only constrains the reply's shape (a JSON schema in output_config, `strict` on a client tool): no server tool, no
+// fetch from Anthropic's side, no new body key. The body checks below still apply unchanged with it on.
 // per-turn-control-2026-07-01: the pinned CLI 2.1.335 started sending it on the owner's 0.0.41 install (2026-12-05), with no
 // CLI change, so the CLI turns it on remotely. Every turn was refused (403) until it was on this list.
 /**
