@@ -1,6 +1,6 @@
 // D97(a) slice 3: certificate order state for instance names. Pure logic behind two small interfaces (a DNS provider and an ACME client), so
 // tests use fakes and nothing here talks to Cloudflare or Let's Encrypt. Off unless the cloud is wired with both. Author: automapal-backend-dev-2.
-import { randomUUID } from "node:crypto";
+import { X509Certificate, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 export interface DnsProvider {
@@ -21,7 +21,7 @@ export const PER_INSTANCE_PER_DAY = 3;
 export const NEW_NAMES_PER_WEEK = 30;
 const DAY = 86_400_000, WEEK = 7 * DAY;
 
-export type OrderState = { id: string; instanceId: string; name: string; status: "pending" | "done" | "error"; chain?: string; error?: "acme_failed" | "acme_timeout"; acmeType?: string; startedAt: number };
+export type OrderState = { id: string; instanceId: string; name: string; status: "pending" | "done" | "error"; chain?: string; error?: "acme_failed" | "acme_timeout" | "name_gone"; acmeType?: string; startedAt: number };
 export type StartResult = { ok: true; orderId: string } | { ok: false; why: "order_in_progress" | "rate_limited"; retryAfter?: number };
 
 export class CertOrders {
@@ -29,22 +29,32 @@ export class CertOrders {
   private starts = new Map<string, number[]>();   // instanceId -> order start times (per-instance daily limit)
   private newNames: number[] = [];                  // start times of orders that were a name's first (weekly global limit)
   private issuedNames = new Set<string>();          // names that have had a cert; a renewal doesn't count globally
-  private chains = new Map<string, string>();       // name -> issued chain, for revoking
+  /** Every unexpired chain issued for a name that has not been revoked yet: a renewal adds one, it never replaces. Kept until its revoke succeeds. */
+  private chains = new Map<string, Array<{ chain: string; notAfter: number; gone: boolean }>>();
+  private cancelled = new Set<string>();             // order ids whose name went while they ran
   private db?: DatabaseSync;
   /** `dbPath`: keeps the issued chains (so a restart can still revoke them) and the order starts (so a restart doesn't reset the limits). No private key is ever here. */
   constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string }) {
     if (!o.dbPath) return;
     const db = this.db = new DatabaseSync(o.dbPath);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
-    db.exec("CREATE TABLE IF NOT EXISTS cert_chains (name TEXT PRIMARY KEY, chain TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cert_starts (instance_id TEXT NOT NULL, at INTEGER NOT NULL, is_new INTEGER NOT NULL)");
+    db.exec("CREATE TABLE IF NOT EXISTS cert_chains2 (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, chain TEXT NOT NULL, not_after INTEGER NOT NULL, gone INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS cert_starts (instance_id TEXT NOT NULL, at INTEGER NOT NULL, is_new INTEGER NOT NULL)");
     const t = this.now();
     db.prepare("DELETE FROM cert_starts WHERE at < ?").run(t - WEEK);
-    for (const r of db.prepare("SELECT name, chain FROM cert_chains").all() as Array<{ name: string; chain: string }>) { this.chains.set(r.name, r.chain); this.issuedNames.add(r.name); }
+    db.prepare("DELETE FROM cert_chains2 WHERE not_after < ?").run(t);
+    for (const r of db.prepare("SELECT name, chain, not_after, gone FROM cert_chains2 ORDER BY id").all() as Array<{ name: string; chain: string; not_after: number; gone: number }>) { this.addChain(r.name, r.chain, r.not_after, r.gone === 1, false); if (r.gone !== 1) this.issuedNames.add(r.name); }
     for (const r of db.prepare("SELECT instance_id, at, is_new FROM cert_starts ORDER BY at").all() as Array<{ instance_id: string; at: number; is_new: number }>) {
       this.starts.set(r.instance_id, [...(this.starts.get(r.instance_id) ?? []), r.at]); if (r.is_new) this.newNames.push(r.at);
     }
   }
   close(): void { this.db?.close(); }
+  private addChain(name: string, chain: string, notAfter: number, gone: boolean, save = true): void {
+    this.chains.set(name, [...(this.chains.get(name) ?? []), { chain, notAfter, gone }]);
+    if (save) this.db?.prepare("INSERT INTO cert_chains2 (name, chain, not_after, gone) VALUES (?, ?, ?, ?)").run(name, chain, notAfter, gone ? 1 : 0);
+  }
+  private notAfterOf(chain: string): number {
+    try { return new Date(new X509Certificate(chain.slice(chain.indexOf("-----BEGIN CERTIFICATE-----"))).validTo).getTime(); } catch { return this.now() + 100 * DAY; } // unreadable: keep it long enough to retry
+  }
   private now() { return (this.o.now ?? Date.now)(); }
 
   start(instanceId: string, name: string, csrPem: string): StartResult {
@@ -69,7 +79,12 @@ export class CertOrders {
     let recordId: string | undefined;
     try {
       const chain = await this.o.acme.order(st.name, csr, async (fqdn, value) => { recordId = await this.o.dns.addTxt(fqdn, value); });
-      if (st.status === "pending") { st.status = "done"; st.chain = chain; this.issuedNames.add(st.name); this.chains.set(st.name, chain); this.db?.prepare("INSERT OR REPLACE INTO cert_chains (name, chain) VALUES (?, ?)").run(st.name, chain); }
+      if (st.status === "pending" && !this.cancelled.has(st.id)) { st.status = "done"; st.chain = chain; this.issuedNames.add(st.name); this.addChain(st.name, chain, this.notAfterOf(chain), false); }
+      else {
+        // The name went (or the order timed out) while the CA was working: the certificate exists, so it is revoked, and the order ends as an error.
+        if (st.status === "pending") { st.status = "error"; st.error = "name_gone"; }
+        this.addChain(st.name, chain, this.notAfterOf(chain), true); await this.revokeChains(st.name);
+      }
     } catch (e) {
       if (st.status === "pending") { st.status = "error"; st.error = "acme_failed"; st.acmeType = e instanceof AcmeError ? e.type : "unknown"; }
     } finally {
@@ -90,10 +105,26 @@ export class CertOrders {
     return s && s.instanceId === instanceId ? s : undefined;
   }
 
-  /** Revokes the cert issued for `name` (rename, release, delete, instance revoke). No-op without one. */
+  /** The name stopped being the instance's (rename, release, delete, instance revoke): every unexpired certificate issued for it is revoked, orders
+   *  still running for it end when they finish (and their certificate is revoked too). A revoke that fails stays queued for `retryRevokes`. */
   async revokeName(name: string): Promise<void> {
-    const chain = this.chains.get(name);
-    this.chains.delete(name); this.issuedNames.delete(name);
-    if (chain) { await this.o.acme.revoke(chain, "cessationOfOperation").catch(() => {}); this.db?.prepare("DELETE FROM cert_chains WHERE name = ?").run(name); }
+    this.issuedNames.delete(name);
+    for (const o of this.orders.values()) if (o.name === name && o.status === "pending") this.cancelled.add(o.id);
+    for (const c of this.chains.get(name) ?? []) c.gone = true;
+    this.db?.prepare("UPDATE cert_chains2 SET gone = 1 WHERE name = ?").run(name);
+    await this.revokeChains(name);
   }
+  private async revokeChains(name: string): Promise<void> {
+    const t = this.now();
+    const keep: Array<{ chain: string; notAfter: number; gone: boolean }> = [];
+    for (const c of this.chains.get(name) ?? []) {
+      if (c.notAfter <= t) { this.db?.prepare("DELETE FROM cert_chains2 WHERE name = ? AND chain = ?").run(name, c.chain); continue; } // expired: nothing left to revoke
+      if (!c.gone) { keep.push(c); continue; }
+      try { await this.o.acme.revoke(c.chain, "cessationOfOperation"); this.db?.prepare("DELETE FROM cert_chains2 WHERE name = ? AND chain = ?").run(name, c.chain); }
+      catch { keep.push(c); } // kept: retryRevokes tries again
+    }
+    if (keep.length) this.chains.set(name, keep); else this.chains.delete(name);
+  }
+  /** Tries again every certificate whose name is gone and whose revoke failed. Called on a timer. */
+  async retryRevokes(): Promise<void> { for (const name of [...this.chains.keys()]) await this.revokeChains(name); }
 }

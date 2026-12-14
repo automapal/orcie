@@ -6,6 +6,7 @@ function fakes() {
   const records = new Map<string, { fqdn: string; value: string }>(); let n = 0;
   const removed: string[] = [], revoked: string[] = [];
   const gates: Array<() => void> = []; let mode: "ok" | "hang" | "fail" = "ok";
+  let revokeFails = false; let seq = 0;
   const dns: DnsProvider = {
     async addTxt(fqdn, value) { const id = `r${++n}`; records.set(id, { fqdn, value }); return id; },
     async removeRecord(id) { removed.push(id); records.delete(id); },
@@ -17,9 +18,9 @@ function fakes() {
       if (mode === "fail") throw new AcmeError("urn:ietf:params:acme:error:dns");
       return `CHAIN-${name}`;
     },
-    async revoke(c) { revoked.push(c); },
+    async revoke(c) { if (revokeFails) throw new Error("ca down"); revoked.push(c); },
   };
-  return { dns, acme, records, removed, revoked, gates, set: (m: typeof mode) => { mode = m; } };
+  return { dns, acme, records, removed, revoked, gates, set: (m: typeof mode) => { mode = m; }, revokeFails: (v: boolean) => { revokeFails = v; }, next: () => ++seq };
 }
 const tick = () => new Promise((r) => setTimeout(r, 5));
 const N = (s: string) => `${s}.user.orcie.automapal.com`;
@@ -90,6 +91,38 @@ describe("CertOrders", () => {
       for (let i = 0; i < 2; i++) { expect(b.start("i1", N("ann"), "c").ok).toBe(true); await tick(); } // 1 before the restart + 2 now = 3 today
       expect(b.start("i1", N("ann"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
       b.close();
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+  it("QA 1: a renewal adds a chain, it doesn't replace; releasing the name revokes every unexpired one (an expired one is not asked for)", async () => {
+    const f = fakes(); let t = 0; const o = new CertOrders({ dns: f.dns, acme: { ...f.acme, order: async (n) => `CHAIN-${n}-${f.next()}` }, now: () => t });
+    for (let i = 0; i < 2; i++) { expect(o.start("i1", N("ann"), "c").ok).toBe(true); await tick(); t += 1000; }
+    await o.revokeName(N("ann"));
+    expect(f.revoked.sort()).toEqual([`CHAIN-${N("ann")}-1`, `CHAIN-${N("ann")}-2`]);
+  });
+  it("QA 2: an order that finishes after its name went is revoked and ends as an error the instance can't install from", async () => {
+    const f = fakes(); f.set("hang"); const o = new CertOrders({ dns: f.dns, acme: f.acme });
+    const r = o.start("i1", N("ann"), "c"); if (!r.ok) throw new Error();
+    await tick(); await o.revokeName(N("ann")); // released while the CA is still working
+    f.gates[0]!(); await tick();
+    expect(o.get("i1", r.orderId)).toMatchObject({ status: "error", error: "name_gone" }); expect(o.get("i1", r.orderId)?.chain).toBeUndefined();
+    expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
+  });
+  it("QA 2b: an order that timed out and then finished at the CA is revoked too", async () => {
+    const f = fakes(); f.set("hang"); let t = 0; const o = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t });
+    o.start("i1", N("ann"), "c"); await tick(); t = 16 * 60_000; o.get("i1", "x"); f.gates[0]!(); await tick();
+    expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
+  });
+  it("QA 3: a failed revoke keeps the chain and retryRevokes tries again until it works; with a database it survives a restart", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+    const d = mkdtempSync(join(tmpdir(), "co2-")), db = join(d, "c.db");
+    try {
+      const f = fakes(); const a = new CertOrders({ dns: f.dns, acme: f.acme, dbPath: db });
+      a.start("i1", N("ann"), "c"); await tick();
+      f.revokeFails(true); await a.revokeName(N("ann")); expect(f.revoked).toEqual([]);
+      await a.retryRevokes(); expect(f.revoked).toEqual([]); a.close();
+      const b = new CertOrders({ dns: f.dns, acme: f.acme, dbPath: db }); // restart: still queued
+      f.revokeFails(false); await b.retryRevokes(); expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
+      await b.retryRevokes(); expect(f.revoked).toHaveLength(1); b.close(); // done: not asked again
     } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });

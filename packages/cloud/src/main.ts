@@ -40,6 +40,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
   let certs: CertOrders | undefined;
+  let revokeTimer: NodeJS.Timeout | undefined;
   const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(`${n}.${cfg.nameDomain}`); }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
   if (cfg.certs) {
     certs = new CertOrders({
@@ -48,6 +49,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
       acme: acmeClient({ directory: cfg.certs.acmeDirectory, accountKey: createPrivateKey(readFileSync(cfg.certs.accountKeyPath, "utf8")), ...(cfg.certs.contact ? { contact: cfg.certs.contact } : {}) }),
     });
     registry.onRevoke = (id) => names.instanceRevoked(id);
+    revokeTimer = setInterval(() => { void certs?.retryRevokes(); }, 10 * 60_000); revokeTimer.unref();
   }
   const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
@@ -56,7 +58,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
   const { server } = createCloudServer({ store, registry, names, invites, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); certs?.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); clearTimeout(revokeTimer); certs?.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
