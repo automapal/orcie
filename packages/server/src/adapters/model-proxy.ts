@@ -99,7 +99,9 @@ const WEB_SEARCH_TOOL = /^web_search_\d{8}$/;
  * spending, so the proxy doesn't opt in on the owner's behalf. Without it, a call at the limit fails with Anthropic's own
  * limit error. Any other unknown beta is still refused.
  */
-export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/i]; // any letter case (QA)
+// redact-thinking (commander's walk on eb578929): the CLI asks for thinking blocks to come back redacted; without it they come back
+// plain, and Orcie posts only text blocks, so dropping it changes no reply.
+export const DROPPED_BETAS: readonly RegExp[] = [/^fallback-credit-\d{4}-\d{2}-\d{2}$/i, /^redact-thinking-\d{4}-\d{2}-\d{2}$/i]; // any letter case (QA)
 const dropped = (b: string) => DROPPED_BETAS.some((r) => r.test(b));
 /** The dropped betas a client header carried, for the audit line (QA: shows whether the CLI starts depending on one). */
 export function droppedBetas(headers: unknown): string[] {

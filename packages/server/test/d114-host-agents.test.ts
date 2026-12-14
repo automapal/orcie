@@ -172,7 +172,7 @@ describe("D114 one host turn", () => {
       interrupt: async () => { interrupted++; },
       idle: async () => { const s = screens[Math.min(i, screens.length - 1)] ?? ""; i++; return !s.includes(BUSY_MARK); },
     };
-    const d = { bridge, transcript: () => transcript, sleep: async (ms: number) => { t += ms; }, now: () => t, pollMs: 100 };
+    const d = { bridge, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms: number) => { t += ms; }, now: () => t, pollMs: 100 };
     return { d, typed, interrupted: () => interrupted };
   }
   it("types the prompt in when idle, waits through the busy screen, and returns the new answer only", async () => {
@@ -186,6 +186,20 @@ describe("D114 one host turn", () => {
     expect(s.typed).toEqual([]);
     const later = scripted([`x (${BUSY_MARK})`, `x (${BUSY_MARK})`, "> ", "> ", "> ", "> "], [said("now")]);
     expect(await runHostTurn({ ...later.d, waitIdleMs: 10_000 }, "ag", "hello", 10_000)).toEqual({ ok: true, text: "now" });
+  });
+  it("after a restart the new session's own, shorter transcript is read from its start (commander's walk on eb578929)", async () => {
+    // The old session's file has many lines; the restarted session writes a new file when the prompt is typed in.
+    const old = { path: "s1.jsonl", text: Array.from({ length: 20 }, (_, i) => (i % 2 ? said(`old ${i}`) : user(`q ${i}`))).join("\n") + "\n" };
+    let now = old; let t = 0;
+    const screens = ["> ", `working (${BUSY_MARK})`, "> ", "> "]; let i = 0;
+    const bridge: TmuxBridge = {
+      alive: async () => true, start: async () => true, stop: async () => undefined, interrupt: async () => undefined,
+      type: async (_id, text) => { now = { path: "s2.jsonl", text: [user(text), said("Fresh answer.")].join("\n") + "\n" }; return true; },
+      screen: async () => screens[Math.min(i++, screens.length - 1)] ?? "",
+      idle: async () => { const s = screens[Math.min(i, screens.length - 1)] ?? ""; i++; return !s.includes(BUSY_MARK); },
+    };
+    const d = { bridge, transcript: () => now, sleep: async (ms: number) => { t += ms; }, now: () => t, pollMs: 100 };
+    expect(await runHostTurn(d, "ag", "hello", 10_000)).toEqual({ ok: true, text: "Fresh answer." });
   });
   it("a turn that never ends is interrupted at the timeout; a dead session is not_running; a failed type is type_failed", async () => {
     const s = scripted(["> ", `x (${BUSY_MARK})`], undefined);
@@ -207,7 +221,7 @@ describe("D114 host provider", () => {
     // the agent answers as soon as the prompt is typed
     const wrapped = { ...bridge, type: async (id: string, text: string) => { const ok = await bridge.type(id, text); f.screens.set("orcie-" + id, ["> "]); transcript += user(text) + "\n" + said(`re: ${text}`) + "\n"; return ok; } };
     let t = 0;
-    const p = createHostProvider({ sessions, enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => transcript, sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
+    const p = createHostProvider({ sessions, enabled: () => on, freshSettings: (id) => fresh.push(id), turn: { bridge: wrapped, transcript: () => ({ path: "s1.jsonl", text: transcript }), sleep: async (ms) => { t += ms; }, now: () => t, pollMs: 10 } });
     return { p, f, fresh };
   };
   const drain = async (it: AsyncIterable<unknown>) => { const out: unknown[] = []; for await (const e of it) out.push(e); return out; };

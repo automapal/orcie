@@ -5,7 +5,7 @@
 // else. The call then gets exactly D46's checks (the hired provider's rules: allow-listed paths, betas, body, the model lock),
 // the per-agent limiter and the audit, and goes upstream with the real credential; redirects are never followed.
 import { createHash, randomBytes } from "node:crypto";
-import { capOutput, MODEL_BODY_MAX, type ModelLimiter, type ModelRules } from "./model-proxy.js";
+import { capOutput, droppedBetas, MODEL_BODY_MAX, type ModelLimiter, type ModelRules } from "./model-proxy.js";
 
 export const HOST_KEY_PREFIX = "orcie-host-";
 
@@ -98,7 +98,8 @@ export async function hostModelCall(d: HostTunnelDeps, c: HostModelCall, signal:
     return refuse(502, "the provider could not be reached");
   }
   if (up.status >= 300 && up.status < 400) { d.limiter.done(agentId); await up.body?.cancel(); return refuse(502, "the provider answered with a redirect, which is refused"); }
-  d.audit(agentId, `${c.method} ${c.path.split("?")[0]} ${up.status} ${Date.now() - started}ms`);
+  const gone = droppedBetas(headers);
+  d.audit(agentId, `${c.method} ${c.path.split("?")[0]} ${up.status} ${Date.now() - started}ms${gone.length ? ` (dropped beta ${gone.join(",")})` : ""}`);
   const shaped = up.body && up.ok && a.rules.transformResponse ? up.body.pipeThrough(a.rules.transformResponse(c.path)) : up.body;
   // The limiter slot is held until the answer has been passed on (or the client went away).
   let released = false;

@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { hostSettings, sessionName, type HostRunner } from "../domain/host-agents.js";
+import { hostSettings, sessionName, type HostRunner, type HostTranscript } from "../domain/host-agents.js";
 
 /** The only variables the tmux client (and so the tmux server and every session) inherits. */
 export const TMUX_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "SHELL"] as const;
@@ -62,12 +62,13 @@ export function writeHostSettings(dir: string, o: { node: string; preHook: strin
 }
 
 /**
- * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole ("" when none yet).
+ * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole, with its path
+ * (both "" when none yet). Each new session writes a new file, so a turn keys its offset to the path (commander's walk on eb578929).
  * Only the agent's own config folder is looked at.
  */
-export function readTranscript(configDir: string): string {
+export function readTranscript(configDir: string): HostTranscript {
   const projects = join(configDir, "projects");
-  if (!existsSync(projects)) return "";
+  if (!existsSync(projects)) return { path: "", text: "" };
   let best: { path: string; at: number } | undefined;
   for (const proj of readdirSync(projects, { withFileTypes: true })) {
     if (!proj.isDirectory()) continue;
@@ -79,7 +80,7 @@ export function readTranscript(configDir: string): string {
       if (!best || at > best.at) best = { path, at };
     }
   }
-  return best ? readFileSync(best.path, "utf8") : "";
+  return best ? { path: best.path, text: readFileSync(best.path, "utf8") } : { path: "", text: "" };
 }
 
 /**

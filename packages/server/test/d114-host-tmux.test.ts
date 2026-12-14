@@ -41,12 +41,12 @@ describe("D114 host tmux adapter", () => {
   });
   it("the transcript is the newest .jsonl in the agent's own config", () => {
     const cfg = join(hostAgentDir(tmp(), "a-1"), "config");
-    expect(readTranscript(cfg)).toBe("");
+    expect(readTranscript(cfg)).toEqual({ path: "", text: "" });
     mkdirSync(join(cfg, "projects", "p"), { recursive: true });
     const old = join(cfg, "projects", "p", "a.jsonl"), neu = join(cfg, "projects", "p", "b.jsonl");
     writeFileSync(old, "old\n"); writeFileSync(neu, "new\n");
     utimesSync(old, new Date(1000), new Date(1000));
-    expect(readTranscript(cfg)).toBe("new\n");
+    expect(readTranscript(cfg)).toEqual({ path: neu, text: "new\n" });
   });
   it("the launch line uses the agent's own config and the tunnel's session key, never a key of the owner's", () => {
     const l = hostLaunch({ claude: "/bin/claude", dir: "/d/host-agents/a-1", settingsPath: "/d/host-agents/a-1/settings.json", baseUrl: "http://127.0.0.1:9/host/a-1", sessionKey: "hk_x" });
