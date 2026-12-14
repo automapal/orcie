@@ -26,7 +26,7 @@ Usage: ./orcie <command>
   autostart on | off | status                   start Orcie at login and keep it up (macOS); off leaves it running
   upgrade                                       (server install, sudo) download the newest release, check it, restart the service
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
-  signin                                        print a fresh one-time sign-in link
+  signin [--tailscale]                          print a fresh one-time sign-in link (--tailscale: for the tailnet name)
   2fa setup-code                                print a one-time code (10 minutes) that lets the owner set up two-step sign-in from the public address
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
   provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
@@ -124,7 +124,7 @@ if [ ! -f packages/server/dist/cli/orcie.js ]; then
 fi
 
 if [ "$cmd" = "signin" ]; then
-  exec node --no-warnings packages/server/dist/cli/signin.js
+  exec node --no-warnings packages/server/dist/cli/signin.js "${@:2}"
 fi
 if [ "$cmd" = "2fa" ]; then
   case "${2:-}" in

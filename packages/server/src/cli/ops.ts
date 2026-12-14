@@ -9,6 +9,7 @@ import { basename, join, relative, isAbsolute, resolve } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
 import { consentQuestion, currentVm, hardenVm, readConsent, readVmHardening, unloadShared, writeConsent } from "./vm-harden.js";
+import { tailscaleCommand } from "./tailscale.js";
 
 export interface Settings {
   readonly version: 1;
@@ -34,6 +35,9 @@ export interface Settings {
   /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
   readonly publicHost?: string;
   readonly publicPort?: number;
+  /** D107: the tailnet name and the loopback port `tailscale serve` forwards to (`orcie public tailscale on`). */
+  readonly tailscaleHost?: string;
+  readonly tailscalePort?: number;
 }
 
 export interface Deps {
@@ -54,6 +58,10 @@ export interface Deps {
   readonly home?: string;
   readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
+  /** D107: whether this process runs as root (`orcie` refuses; only its `tailscale` calls may use sudo). */
+  readonly isRoot?: () => boolean;
+  /** D107: a command's absolute path on PATH (tests give their own). */
+  readonly which?: (name: string) => string | undefined;
   readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
   /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
   readonly post: (url: string, headers?: Record<string, string>, o?: { json?: unknown; timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;
@@ -208,7 +216,7 @@ const lockHolder = (d: Deps): number | undefined => {
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
 /** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */
 export const stoppedMark = (d: Deps) => join(d.dataDir, "stopped");
-const url = (port: number) => `http://127.0.0.1:${port}`;
+export const url = (port: number) => `http://127.0.0.1:${port}`;
 
 export function readSettings(d: Deps): Settings | undefined {
   try {
@@ -217,7 +225,7 @@ export function readSettings(d: Deps): Settings | undefined {
   } catch { /* none yet, or unreadable: treat as not set up */ }
   return undefined;
 }
-function writeSettings(d: Deps, s: Settings) {
+export function writeSettings(d: Deps, s: Settings) {
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   writeFileSync(settingsFile(d), JSON.stringify(s, null, 2) + "\n", { mode: 0o600 });
 }
@@ -404,6 +412,7 @@ export async function up(d: Deps): Promise<number> {
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
+    ...(s.tailscaleHost && s.tailscalePort ? { ORCIE_TAILSCALE_HOST: s.tailscaleHost, ORCIE_TAILSCALE_PORT: String(s.tailscalePort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
@@ -858,6 +867,7 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
   const s = readSettings(d);
   if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const sub = args[0] ?? "status";
+  if (sub === "tailscale") return tailscaleCommand(d, args.slice(1));
   switch (sub) {
     case "on": {
       const host = (args[1] ?? "").toLowerCase();
@@ -890,7 +900,7 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
       return 0;
     }
     default:
-      d.log("Usage: orcie public on <name> [--port=N] | off | status | link");
+      d.log("Usage: orcie public on <name> [--port=N] | off | status | link | tailscale on|off|status|link");
       return 1;
   }
 }

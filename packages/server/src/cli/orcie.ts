@@ -100,6 +100,7 @@ const deps: Deps = {
     child.on("error", () => { clearTimeout(timer); res({ code: 127, stdout, stderr }); });
     child.on("close", (code) => { clearTimeout(timer); res({ code: code ?? 1, stdout, stderr }); });
   }),
+  isRoot: () => typeof process.geteuid === "function" && process.geteuid() === 0,
   portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
   get: (url, headers) => http("GET", url, headers),
   post: (url, headers, o) => http("POST", url, headers, o),
@@ -276,7 +277,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link|tailscale on|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

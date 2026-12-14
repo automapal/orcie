@@ -68,6 +68,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   testCloudKeep: "tests only: the in-process cloud's state across a restart; production has no in-process cloud",
   cloudSignIn: "test injection; production builds the real client with the pinned root (cloudWiring)",
   fakeScript: "test injection; works only with test login",
+  tailscaleServe: "D107 test injection: production runs `tailscale serve status --json` itself (createServeStatus)",
   restricted: "C3/C4: set by the peer DM store once C3 lands; tests set it to exercise the router's restricted turn",
   peerTimers: "default on",
   pairing: "test injection; production builds the real store inside startServer (sqlite record, signed mailbox client)",

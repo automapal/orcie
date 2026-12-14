@@ -9,6 +9,7 @@ import { VmSection } from "./VmSection";
 import { SafetySection } from "./SafetySection";
 import { SharedNameSection } from "./SharedNameSection";
 import { DoctorSection } from "./Doctor";
+import { RemoteAccessSection } from "./RemoteAccessSection";
 import { UsageSection } from "./UsageSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 
@@ -113,6 +114,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
       <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
+      <RemoteAccessSection api={api} onSignedOut={onSignedOut} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
       {/* D120: last, so its late load never moves the sections the Doctor jumps to. */}
       <UsageSection api={api} onSignedOut={onSignedOut} />

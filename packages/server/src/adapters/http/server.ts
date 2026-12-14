@@ -23,6 +23,7 @@ import { USAGE_RANGES, type UsageRange } from "@orcie/contract";
 import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
+import { createServeStatus, type ServeStatus } from "../tailscale-serve.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
 import { openSqliteSessions } from "../sqlite-sessions.js";
 import { openSqliteTurns } from "../sqlite-turns.js";
@@ -189,6 +190,16 @@ export interface ServerOptions {
   readonly publicHost?: string;
   readonly publicPort?: number;
   /**
+   * D107: the machine's tailnet name (`<machine>.<tailnet>.ts.net`) and the loopback port `tailscale serve` forwards to. Requests on
+   * that listener are public requests under this name, exactly like the L2.5 listener's (one Host, Origin, the public routes, the
+   * owner's two-step, never local trust), with their own sessions. Google is not offered there (the cloud returns only to its own
+   * name); the owner signs in with `orcie signin --tailscale`.
+   */
+  readonly tailscaleHost?: string;
+  readonly tailscalePort?: number;
+  /** D107, tests: what `tailscale serve status` says, instead of running the binary. */
+  readonly tailscaleServe?: (name: string, port: number) => Promise<ServeStatus>;
+  /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
    */
@@ -288,6 +299,8 @@ export interface RunningServer {
   readonly url: string;
   /** The public listener's loopback address (L2.5), when public mode is on: where the tunnel points. */
   readonly publicListenUrl?: string | undefined;
+  /** D107: the Tailscale listener (loopback), when on. */
+  readonly tailscaleListenUrl?: string | undefined;
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
@@ -464,9 +477,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // With the test flag and no clock given, the server's clock can be moved from outside (POST /api/test/clock).
   let clockOffsetMs = 0;
   const clock: Clock = opts.clock ?? (opts.testLogin ? { now: () => new Date(Date.now() + clockOffsetMs) } : { now: () => new Date() });
-  /** Requests that came in on the public listener (L2.5). Only membership in this set makes a request public. */
+  /** Requests that came in on the public listener (L2.5). Only membership in this set (or the next) makes a request public. */
   const publicReqs = new WeakSet<IncomingMessage>();
-  const isPub = (req: IncomingMessage) => publicReqs.has(req);
+  /** D107: requests that came in on the Tailscale listener. Public too, under the tailnet name. */
+  const tsReqs = new WeakSet<IncomingMessage>();
+  const tsHost = opts.tailscaleHost?.toLowerCase();
+  if (tsHost !== undefined || opts.tailscalePort !== undefined) {
+    if (opts.testLogin) throw new Error("refusing to start: test login must be off with the Tailscale listener");
+    if (!tsHost || !PUBLIC_HOST_RE.test(tsHost) || !tsHost.endsWith(".ts.net")) throw new Error("refusing to start: ORCIE_TAILSCALE_HOST must be this machine's tailnet name, ending in .ts.net");
+    if (opts.tailscalePort === undefined || !Number.isInteger(opts.tailscalePort) || opts.tailscalePort < 0 || opts.tailscalePort > 65535) throw new Error("refusing to start: ORCIE_TAILSCALE_PORT must be the port tailscale serve points at");
+  }
+  const isTs = (req: IncomingMessage) => tsReqs.has(req);
+  /** D107: Settings → Remote access reads serve's status as the user Orcie runs as, never sudo; anything that fails is "unknown". */
+  const tsServe = opts.tailscaleServe ?? createServeStatus({ now: () => Date.now() });
+  const isPub = (req: IncomingMessage) => publicReqs.has(req) || tsReqs.has(req);
+  /** The one name a public request must carry: the tailnet name on the Tailscale listener, else the public (or cloud) name. */
+  const pubHostOf = (req: IncomingMessage) => (isTs(req) ? tsHost : publicHost);
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
@@ -1578,7 +1604,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!s) return undefined;
     // C1 (QA): only on the Host it was made on. A cookie from an old name fails at the new one even if the instance never heard
     // of the rename; sign-ins from before C1 (no Host) work only on the local address.
-    if ((s.host ?? "") !== (isPub(req) ? publicHost ?? "\u0000" : "")) return undefined;
+    if ((s.host ?? "") !== (isPub(req) ? pubHostOf(req) ?? "\u0000" : "")) return undefined;
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) { sessions.delete(key); return undefined; }
@@ -1591,6 +1617,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** The client address for the 2FA lockout: the socket's, or the trusted tunnel's header when one is configured. */
   /** The relay's client address on a public request, when it sent a well-formed one. */
   const relayClient = (req: IncomingMessage): string | undefined => {
+    // D107 (QA on dc1b85a7): tailscale serve appends the visitor's address to X-Forwarded-For; only that last entry counts, never
+    // an earlier one the visitor sent (which would let them pick their own rate-limit bucket).
+    if (isTs(req)) {
+      const x = req.headers["x-forwarded-for"];
+      const last = typeof x === "string" ? x.split(",").at(-1)!.trim() : "";
+      return /^[0-9A-Fa-f:.]{2,45}$/.test(last) ? last : undefined;
+    }
     // C1's tunnel client sets orcie-client-ip from what the relay saw; a fixed public host (L2.5) keeps its own tunnel's header.
     const h = req.headers[(staticPublic ? opts.clientAddressHeader ?? "CF-Connecting-IP" : "orcie-client-ip").toLowerCase()];
     const v = typeof h === "string" ? h.split(",")[0]!.trim() : "";
@@ -1838,7 +1871,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !isPub(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? pubHostOf(req) ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -1859,13 +1892,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** L2.5: a one-time link for the public listener only, minted locally (`orcie signin --public`). Two-step sign-in still follows. */
   const publicSignInTokens = new Map<string, number>();
-  const mintPublicSignInLink = () => {
+  /** D107: the same for the Tailscale listener (`orcie signin --tailscale`); a link works only on the listener it was made for. */
+  const tsSignInTokens = new Map<string, number>();
+  const mintPublicSignInLink = (ts = false) => {
+    const tokens = ts ? tsSignInTokens : publicSignInTokens;
     const now = clock.now().getTime();
-    for (const [k, exp] of publicSignInTokens) if (exp < now) publicSignInTokens.delete(k);
-    while (publicSignInTokens.size >= MAX_PENDING_LINKS) publicSignInTokens.delete(publicSignInTokens.keys().next().value as string);
+    for (const [k, exp] of tokens) if (exp < now) tokens.delete(k);
+    while (tokens.size >= MAX_PENDING_LINKS) tokens.delete(tokens.keys().next().value as string);
     const token = randomBytes(32).toString("base64url");
-    publicSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
-    return `https://${publicHost}/api/public-signin?token=${token}`;
+    tokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
+    return `https://${ts ? tsHost : publicHost}/api/public-signin?token=${token}`;
   };
   let linkHost = () => "127.0.0.1";
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -1876,7 +1912,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const pub = isPub(req);
       if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
-        if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
+        if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== pubHostOf(req)) return send(res, 421, { error: "bad_host" });
         // HTTPS ends at the tunnel; browsers keep to it from then on.
         res.setHeader("Strict-Transport-Security", "max-age=31536000");
         // Every public request carries the relay's client address. Without it, everyone would share one rate-limit bucket
@@ -1932,7 +1968,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;
-      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
+      if (origin !== undefined && origin !== (pub ? `https://${pubHostOf(req)}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
@@ -2067,6 +2103,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
+          if (url.searchParams.get("tailscale") === "1") {
+            if (!tsHost) return send(res, 409, { error: "the Tailscale address is off", code: "tailscale_off" });
+            audit.record({ kind: "signin.tailscale_link", detail: "a one-time link for the Tailscale address was made" }, clock.now());
+            return send(res, 200, { link: mintPublicSignInLink(true) });
+          }
           if (url.searchParams.get("public") === "1") {
             if (!publicHost) return send(res, 409, { error: "public mode is off", code: "public_off" });
             audit.record({ kind: "signin.public_link", detail: "a one-time link for the public address was made" }, clock.now());
@@ -2079,12 +2120,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!pub) return notFound(res);
           const token = url.searchParams.get("token") ?? "";
           const key = hash(token);
-          const expiry = publicSignInTokens.get(key);
+          const tokens = isTs(req) ? tsSignInTokens : publicSignInTokens;
+          const expiry = tokens.get(key);
           if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
-          publicSignInTokens.delete(key);
+          tokens.delete(key);
           const sid = randomBytes(32).toString("base64url");
           const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
-          audit.record({ kind: "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          audit.record({ kind: isTs(req) ? "signin.tailscale" : "signin.public", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
           res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
           return res.end();
         }
@@ -2366,13 +2408,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const orcieName = opts.instanceName ?? cloudStore.nameState().active;
           return send(res, 200, { ...(orcieName ? { orcieName } : {}), kind });
         }
-        case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
+        // D107: no Google on the tailnet name (the cloud returns a sign-in only to its own name); the page hides the button.
+        case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() && !isTs(req) });
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();
           const client = googleClient();
           const redirect = (where: string) => { res.writeHead(302, { Location: where, "Content-Length": 0 }); return res.end(); };
           const linking = key === "GET /api/auth/google/link";
+          if (isTs(req)) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           const client0 = clientAddress(req);
           if (!linking && limited(`start:${client0}`, 10, 5 * 60_000, true)) return redirect("/?signin=rate_limited");
           const cloudFlow = viaCloud();
@@ -2785,6 +2829,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!flow || !/^[A-Za-z0-9_-]{1,255}$/.test(sub) || !email.includes("@")) return send(res, 400, { error: "bad_request" });
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
+        }
+        case "GET /api/remote-access/tailscale": {
+          // D107: read-only; the CLI turns it on and off. The name and port only: nothing of what else serve forwards.
+          if (!tsHost) return send(res, 200, { on: false });
+          const port = tsPortBound ?? opts.tailscalePort!;
+          return send(res, 200, { on: true, name: tsHost, port, serve: await tsServe(tsHost, port) });
         }
         case "GET /api/cloud": {
           // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
@@ -4464,14 +4514,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
-      if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== pubHostOf(req) : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
       // D80: a paired (or pairing) Orcie through the relay. Not a browser: no Origin check, no cookie read or set. A bad or
       // missing orcie-peer-auth gets exactly what any unknown upgrade path gets, below.
-      if (pub && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
+      if (pub && !isTs(req) && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
-      if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
+      if (req.headers.origin !== (pub ? `https://${pubHostOf(req)}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
@@ -4540,6 +4590,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ps = publicServer;
     await new Promise<void>((ok, bad) => { ps.once("error", bad); ps.listen(opts.publicPort, host, ok); });
     publicPortBound = (ps.address() as AddressInfo).port;
+  }
+  // D107: the Tailscale listener, loopback only, for `tailscale serve`. The same handlers; requests on it are marked Tailscale.
+  let tsServer: ReturnType<typeof createServer> | undefined;
+  let tsPortBound: number | undefined;
+  if (tsHost !== undefined) {
+    const t = createServer((req, res) => { tsReqs.add(req); void handle(req, res); });
+    t.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => { tsReqs.add(req); upgrade(req, sock, head); });
+    keepAlive(t);
+    await new Promise<void>((ok, bad) => { t.once("error", bad); t.listen(opts.tailscalePort, "127.0.0.1", ok); });
+    tsServer = t; tsPortBound = (t.address() as AddressInfo).port;
   }
   // C1: this instance's name and its tunnel to the relay.
   const c1PublicHost = (name: string) => `${name}.${NAME_DOMAIN}`;
@@ -4811,6 +4871,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   return {
     url: `http://${urlHost}:${addr.port}`,
     get externalUrl() { return externalUrlOf(); },
+    get tailscaleListenUrl() { return tsPortBound !== undefined ? `http://127.0.0.1:${tsPortBound}` : undefined; },
     get publicListenUrl() { return publicPortBound !== undefined ? `http://${publicServer === undefined || staticPublic ? urlHost : "127.0.0.1"}:${publicPortBound}` : undefined; },
     ...(testCloud ? { testCloudNames: testCloud.names } : {}),
     ...(opts.testLogin ? { roomsForTest: {
