@@ -63,7 +63,9 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
 }) {
   const [typed, setTyped] = useState("");
   const external = agent.kind === "external";
-  const [archive, setArchive] = useState(!external);
+  // D114: a host agent has no container, so there are no files of its own to archive; its folder is the owner's and stays.
+  const host = agent.kind === "host";
+  const [archive, setArchive] = useState(!external && !host);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
@@ -87,6 +89,8 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
         <h2 id="layoff-title">Lay off {agent.name}?</h2>
         {external ? (
           <p>This revokes {agent.name}'s token now, so the remote client can't connect again, and removes it from every room. Its messages stay. This can't be undone.</p>
+        ) : host ? (
+          <p data-testid="layoff-host">{agent.name}'s session on this Mac ends at once and it is removed from every room. Its messages stay, and its folder is left as it is. This can't be undone.</p>
         ) : (
           <>
             <p>{agent.name} stops working at once and is removed from every room. Its messages stay, and it is never woken again. This can't be undone.</p>
@@ -209,7 +213,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
               <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">Autonomous (later)</button>
             </div>
           ) : null}
-          {actions.onResources && actions.loadResources && agent.size && !external ? (
+          {actions.onResources && actions.loadResources && agent.size && !external && agent.kind !== "host" ? (
             <button type="button" role="menuitem" data-testid="menu-resources" onClick={() => { setOpen(false); setNote(undefined); setResources(true); }}>
               Resources and model ({agent.size.cpus} CPU, {Math.round((agent.size.memoryMb / 1024) * 100) / 100} GB, {agent.size.model})…
             </button>

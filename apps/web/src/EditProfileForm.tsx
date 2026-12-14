@@ -11,8 +11,10 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
  * Turning web access on needs an explicit acknowledgement first (off by default; it opens the internet).
  * The browser (agent-browser B2) needs web: it is disabled while web is off, and turning web off turns it off.
  */
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, onSave, onCancel }: {
   name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
+  /** D114: a host agent has no container, so no web access or browser to switch (the server refuses them). */
+  hostAgent?: boolean;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
@@ -62,6 +64,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         <span className="hint">Groups it with others on the org chart. Up to {ORG_LIMITS.team} characters.</span>
       </label>
       <h2 className="form-section">What it can use</h2>
+      {hostAgent ? <p className="hint" data-testid="profile-host-tools">{name} runs on this Mac with no container, so it has no web access or browser of its own to switch on.</p> : <>
       <label className="check web-toggle">
         <input type="checkbox" data-testid="profile-web" checked={webOn} onChange={(e) => { setWebOn(e.target.checked); setAck(false); if (!e.target.checked) setBrowserOn(false); }} />
         Web access (search and read web pages)
@@ -83,6 +86,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           {browserChanged ? <p className="hint" data-testid="browser-restart" role="note">Saving restarts {name}'s container.</p> : null}
         </>
       ) : null}
+      </>}
       {error ? <p data-testid="form-error" role="alert" className="error">{error.text}</p> : null}
       <div className="actions">
         <button type="button" data-testid="profile-save" disabled={!canSave} onClick={() => void submit()}>{busy ? "Saving…" : "Save"}</button>

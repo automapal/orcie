@@ -32,3 +32,33 @@ describe("D114: host agents shown", () => {
     expect(await screen.findByTestId("host-agent-error")).toHaveTextContent("Host agents are off");
   });
 });
+
+describe("D114 slice 2: kind host", () => {
+  it("normalizeAgent keeps kind host, and anything unknown is a container", async () => {
+    const { normalizeAgent } = await import("../src/api");
+    const base = { id: "a", name: "A", status: "idle", dmId: "dm-a", model: "sonnet", role: "worker" } as never;
+    expect(normalizeAgent({ ...(base as object), kind: "host" } as never).kind).toBe("host");
+    expect(normalizeAgent({ ...(base as object), kind: "weird" } as never).kind).toBe("container");
+    expect(normalizeAgent({ ...(base as object), kind: "external" } as never).kind).toBe("external");
+  });
+  it("lay-off of a host agent: no archive box, and its folder stays", async () => {
+    const { LayoffDialog } = await import("../src/AgentMenu");
+    const onLayoff = vi.fn(async () => ({ archive: undefined }));
+    render(<LayoffDialog agent={{ id: "h1", name: "Site", kind: "host" }} onLayoff={onLayoff} onClose={noop} onDone={noop} />);
+    expect(screen.getByTestId("layoff-host")).toHaveTextContent("its folder is left as it is");
+    expect(screen.queryByTestId("layoff-archive")).toBeNull();
+    fireEvent.change(screen.getByTestId("layoff-confirm"), { target: { value: "Site" } });
+    fireEvent.click(screen.getByTestId("layoff-submit"));
+    await waitFor(() => expect(onLayoff).toHaveBeenCalledWith("h1", "Site", false));
+  });
+});
+
+describe("D114: a host agent's Profile", () => {
+  it("has no web access or browser to switch", async () => {
+    const { EditProfileForm } = await import("../src/EditProfileForm");
+    render(<EditProfileForm name="Site" profile={{ role: "Dev", description: "", instructions: "" }} hostAgent onSave={vi.fn()} onCancel={noop} />);
+    expect(screen.getByTestId("profile-host-tools")).toHaveTextContent("no web access or browser");
+    expect(screen.queryByTestId("profile-web")).toBeNull();
+    expect(screen.queryByTestId("profile-browser")).toBeNull();
+  });
+});

@@ -59,6 +59,18 @@ for (const w of [1280, 390]) {
       // In the chat: where it runs; in the list: the Mac tag. With host agents off: greyed out, and the chat says so.
       await expect(page.getByTestId("host-agent-folder")).toContainText("projects/site");
       await expect(page.getByTestId("host-agent-off")).toHaveCount(0);
+      // Slice 2 (kind "host"): no container, so no size in the header and no Resources in its menu.
+      await expect(page.getByTestId("agent-resources")).toHaveCount(0);
+      await page.getByTestId("agent-menu").click();
+      await expect(page.getByTestId("menu-limits")).toBeVisible();
+      await expect(page.getByTestId("menu-resources")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      // Its Profile has no web access or browser to switch (the server would refuse them).
+      await page.getByTestId("edit-profile").click();
+      await expect(page.getByTestId("profile-host-tools")).toBeVisible();
+      await expect(page.getByTestId("profile-web")).toHaveCount(0);
+      expect(await noOverflow(page)).toBe(0);
+      await page.getByTestId("form-cancel").click();
       expect(await noOverflow(page)).toBe(0);
       await page.screenshot({ path: test.info().outputPath(`host-chat-${w}.png`) });
       expect((await request.put("/api/safety/host-agents", { data: { on: false }, headers: { [CSRF]: csrf } })).status()).toBe(200);
