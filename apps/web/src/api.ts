@@ -13,7 +13,7 @@ import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
-  type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody,
+  type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
@@ -133,6 +133,11 @@ const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.inval
 
 export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
 
+function hostAgentsOf(v: unknown): { on: boolean; since?: string } {
+  const o = v as { on?: unknown; since?: unknown } | undefined;
+  const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
+  return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
+}
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number) { super(`request failed (${status})`); }
@@ -268,6 +273,14 @@ export function relaxedOf(v: unknown): RelaxedView {
   return typeof o.since === "string" && !Number.isNaN(Date.parse(o.since)) ? { relaxed: true, since: o.since } : { relaxed: true };
 }
 
+/** D114: a host agent's session as the page may trust it; undefined for a container agent or a bad answer. */
+export function hostOf(v: unknown): HostAgentView | undefined {
+  const o = v as { folder?: unknown; state?: unknown; off?: unknown } | null | undefined;
+  if (!o || typeof o !== "object" || typeof o.folder !== "string" || o.folder === "") return undefined;
+  const state = o.state === "running" || o.state === "crashed" ? o.state : "stopped";
+  return { folder: o.folder, state, ...(o.off === true ? { off: true as const } : {}) };
+}
+
 /** D108: a conversation's own relaxed setting as the page may trust it; undefined when not sent (members, an older server). */
 export type RelaxedMode = "default" | "on" | "off";
 export interface RelaxedChat { readonly mode: RelaxedMode; readonly effective: boolean; readonly inactive?: true }
@@ -297,6 +310,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
     providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
+    host: hostOf((a as { host?: unknown }).host),
   } as AgentView;
 }
 
@@ -1011,6 +1025,13 @@ export class Api {
       const profile = closedProfile(body.profile);
       if (Object.keys(profile).length > 0) closed["profile"] = profile;
     }
+    if (body.host !== undefined) {
+      // D114: Claude on the owner's Mac. The server checks the folder (and expands ~/); here only its shape.
+      const folder = body.host.folder;
+      if (typeof folder !== "string" || folder.trim() === "" || folder.length > 1024 || /[\0\n\r]/.test(folder)) throw new Error("invalid folder");
+      if (body.providerId !== "claude" || body.resources !== undefined || body.web === true || body.browser === true) throw new Error("invalid host hire");
+      closed["host"] = { folder: folder.trim() };
+    }
     return normalizeAgent(await this.call<AgentView>("POST", "/api/agents", closed));
   }
   /** Owner only: change an agent's profile. A field left out stays; "" clears it. Answers the updated agent. */
@@ -1222,6 +1243,15 @@ export class Api {
    *  turning it off never does. Sending the current state is a no-op. */
   async setSafety(on: boolean): Promise<RelaxedView> {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
+  }
+  /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
+  async hostAgents(): Promise<{ on: boolean; since?: string } | undefined> {
+    try { return hostAgentsOf(await this.call<unknown>("GET", "/api/safety/host-agents")); }
+    catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
+  }
+  /** D114: first owner only (co-owner: 403 first_owner_only); on needs two-step set up and passed (403 2fa_setup_required). Off ends every host session. */
+  async setHostAgents(on: boolean): Promise<{ on: boolean; since?: string }> {
+    return hostAgentsOf(await this.call<unknown>("PUT", "/api/safety/host-agents", { on: on === true }));
   }
   /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */
   async doctor(): Promise<DoctorCheck[] | undefined> {

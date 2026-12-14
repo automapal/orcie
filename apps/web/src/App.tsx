@@ -24,8 +24,9 @@ import { DoctorHomeBanner } from "./Doctor";
 import { useFirstChatStage } from "./firstChat";
 import { grantableAgents } from "./GrantsPicker";
 import { RelaxedChatBar } from "./RelaxedChat";
+import { HostAgentBar } from "./HostAgent";
 import { memberDmOwnersLine } from "./Sidebar";
-import { HireForm } from "./HireForm";
+import { HireForm, type HostHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
 import { TasksPage } from "./TasksPage";
@@ -775,6 +776,29 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (inHrChat && panel === "none") setPanel("hire");
     else if (inHrChat && panel === "hire") setPlanHidden(false);
   }, [hirePlan, inHrChat, panel]);
+  // D114: "Run on this Mac" shows in the plan for any owner (a4a1c94b), while host agents are on (read when the plan opens).
+  const [hostOn, setHostOn] = useState(false);
+  useEffect(() => {
+    if (panel !== "hire" || !isOwner) { setHostOn(false); return; }
+    let live = true;
+    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) setHostOn(v?.on === true); }, () => { if (live) setHostOn(false); });
+    return () => { live = false; };
+  }, [panel, isOwner, api]);
+  // The owner hires a host agent directly (HR's hire tool never makes one), then its org place, then opens its DM.
+  async function hireHost(h: HostHire) {
+    const made = await api.createAgent({ name: h.name, providerId: "claude", ...(h.model ? { model: h.model } : {}), host: { folder: h.folder },
+      profile: { role: h.role, ...(h.skills ? { skills: h.skills } : {}), ...(h.startingMemory ? { startingMemory: h.startingMemory } : {}) } });
+    const manager = h.managerName ? allAgents.find((a) => a.name === h.managerName)?.id : undefined;
+    if (h.team || h.purpose || manager) {
+      // The agent exists by now: a refused org change mustn't read as a failed hire, so it is left for Profile.
+      try { await api.updateAgent(made.id, { org: { ...(h.team ? { team: h.team } : {}), ...(manager ? { manager } : {}), ...(h.purpose ? { responsibilities: h.purpose } : {}) } }); }
+      catch (e) { if (e instanceof SignedOutError) { goSignedOut(); return; } }
+    }
+    // Its DM is new: read the agents and the conversations again before opening it, or it opens as "not found".
+    await Promise.all([loadAgentsRef.current(), refreshConversations()]);
+    setPanel("none");
+    openById(made.dmId);
+  }
   async function sendPlan(text: string) {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
@@ -1148,6 +1172,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               agentMenu={openAgent && isOwner ? <AgentMenu key={openAgent.id} agent={{ id: openAgent.id, name: openAgent.name, role: agentRole(openAgent), autonomy: openAgent.autonomy, size: sizeOf(openAgent), kind: openAgent.kind, providerId: openAgent.providerId, providerSwitch: (openAgent as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: openAgent.browser }} actions={menuActions} onLaidOff={(a) => laidOff(openAgent.name, a, openAgent.kind)} showRestart /> : undefined} />
             {browserAgent ? <BrowserPanel key={browserAgent.id} api={api} agentId={browserAgent.id} agentName={browserAgent.name} streamState={browsers?.[browserAgent.id]}
               onClose={closeBrowser} onSignedOut={goSignedOut} /> : null}
+            {isOwner && openAgent?.host ? <HostAgentBar key={`host-${openAgent.id}`} host={openAgent.host} onSignedOut={goSignedOut}
+              onRestart={async () => { await api.restartAgent(openAgent.id); await loadAgentsRef.current(); }} /> : null}
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
@@ -1186,7 +1212,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan" hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

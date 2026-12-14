@@ -5,6 +5,37 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
+import { ApiError, SignedOutError } from "./api";
+
+/** D114: a hire that runs Claude Code on the owner's Mac. The owner makes it directly (HR's hire tool never makes one). */
+export interface HostHire {
+  name: string; folder: string; model?: string | undefined;
+  role: string; skills: string; startingMemory: string;
+  /** For the org chart, set right after the hire: team, who it reports to (an agent name, "" for you), what it is for. */
+  team: string; managerName: string; purpose: string;
+}
+
+/** D114: the plain sentence for a refused host hire. */
+export function hostHireErrorText(e: unknown): string {
+  const code = e instanceof ApiError ? e.code : undefined;
+  switch (code) {
+    case "folder_not_absolute": return "Give the full folder path, starting with / or ~/.";
+    case "folder_missing": return "That folder doesn't exist on this Mac. Create it first, or pick another.";
+    case "folder_outside_home": return "The folder must be inside your home folder.";
+    case "folder_is_home": return "Pick a folder inside your home folder, not the home folder itself.";
+    case "folder_in_data": return "That folder is inside Orcie's own data. Pick another.";
+    case "host_agents_off": return "Host agents are off. Turn them on under Settings → Safety first.";
+    case "first_owner_only": return "Only the first owner of this Orcie can hire an agent on this Mac.";
+    case "host_claude_only": return "An agent on this Mac runs on Claude only.";
+    case "host_no_container_options": return "An agent on this Mac has no size, web access or browser to set.";
+    case "name_taken": return "An agent already has that name.";
+    case "provider_not_signed_in": return "Claude isn't signed in on this Orcie. Sign in under Settings → AI providers first.";
+    default: return "The hire didn't work. Try again.";
+  }
+}
+const FOLDER_MAX = 1024;
+/** A folder the server may accept: absolute, or ~/ and more. The server does the real checks. */
+export const hostFolderOk = (f: string): boolean => { const t = f.trim(); return t.length <= FOLDER_MAX && !/[\0\n\r]/.test(t) && (/^\/./.test(t) || /^~\/./.test(t)); };
 
 export interface HireDraft {
   name: string; role: string; purpose: string; team: string; managerName: string;
@@ -44,7 +75,10 @@ export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] 
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal }: {
+export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut }: {
+  /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
+  onHireHost?: ((h: HostHire) => Promise<void>) | undefined;
+  onSignedOut?: (() => void) | undefined;
   /** HR's latest proposed plan (propose_plan). Each new one fills the fields HR gave; the owner can still edit them all. */
   proposal?: HirePlanView | undefined;
   /** The onboarding window (legacy parity): the plan sits beside HR's chat and Send posts it to HR straight away. */
@@ -98,6 +132,14 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
     if (prov) setD((o) => ({ ...o, provider: { id: prov.id, name: prov.name }, model: wantAi.model !== undefined && prov.models.includes(wantAi.model) ? wantAi.model : prov.defaultModel }));
     setWantAi(undefined);
   }, [wantAi, providers, d.provider?.id]);
+  // D114: where it runs. "host" only while onHireHost is given; the folder is sent as typed (the server expands ~/).
+  const [where, setWhere] = useState<"container" | "host">("container");
+  const host = where === "host" && onHireHost !== undefined;
+  const [folder, setFolder] = useState("");
+  const [hostModel, setHostModel] = useState<string | undefined>(undefined);
+  const [hiring, setHiring] = useState(false);
+  const [hostError, setHostError] = useState<string | undefined>(undefined);
+  const claude = known.find((p) => p.id === "claude" && p.models.length > 0);
   const chosen = providers?.find((p) => p.id === d.provider?.id);
   const noProvider = providers !== undefined && providers.length === 0;
   const name = d.name.trim();
@@ -105,11 +147,21 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   const taken = name !== "" && takenNames.some((n) => n.toLowerCase() === name.toLowerCase());
   const valid = name !== "" && !nameBad && !taken && d.role.trim() !== "" && d.role.length <= LIMITS.role && d.purpose.length <= LIMITS.purpose
     && d.team.length <= LIMITS.team && d.notes.length <= LIMITS.notes
-    && (d.skills ?? "").length <= LIMITS.skills && (d.startingMemory ?? "").length <= LIMITS.startingMemory;
+    && (d.skills ?? "").length <= LIMITS.skills && (d.startingMemory ?? "").length <= LIMITS.startingMemory
+    && (!host || hostFolderOk(folder));
 
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (valid) onDone(hirePrompt(d));
+    if (!valid || hiring) return;
+    if (!host) { onDone(hirePrompt(d)); return; }
+    setHiring(true); setHostError(undefined);
+    try {
+      await onHireHost!({ name, folder: folder.trim(), model: claude ? (hostModel ?? claude.defaultModel) : undefined, role: d.role.trim(),
+        skills: (d.skills ?? "").trim(), startingMemory: (d.startingMemory ?? "").trim(), team: d.team.trim(), managerName: d.managerName, purpose: d.purpose.trim() });
+    } catch (err) {
+      if (err instanceof SignedOutError) { onSignedOut?.(); return; }
+      setHostError(hostHireErrorText(err));
+    } finally { setHiring(false); }
   }
   return (
     <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label="Hire an agent">
@@ -141,6 +193,37 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
           </select>
         </label>
       </div>
+      {onHireHost ? (
+        <fieldset className="ai-pick" data-testid="hire-where">
+          <legend>Where it runs</legend>
+          <div className="ai-cards" role="radiogroup" aria-label="Where it runs">
+            <label className={`ai-card${where === "container" ? " on" : ""}`} data-testid="hire-where-container">
+              <input type="radio" name="hire-where" value="container" checked={where === "container"} onChange={() => { setWhere("container"); setHostError(undefined); }} />
+              <span className="ai-card-name">Its own container</span>
+              <span className="ai-card-sub">HR hires it</span>
+            </label>
+            <label className={`ai-card${where === "host" ? " on" : ""}`} data-testid="hire-where-host">
+              <input type="radio" name="hire-where" value="host" checked={where === "host"} onChange={() => { setWhere("host"); setHostError(undefined); }} />
+              <span className="ai-card-name">Run on this Mac</span>
+              <span className="ai-card-sub">Claude Code, as you</span>
+            </label>
+          </div>
+          {host ? <>
+            <p className="notice warn" role="status" data-testid="hire-host-warn">It runs as you, in the folder you pick, with your files and programs and no container. You hire it here directly, not through HR.</p>
+            <label><span className="label-text">Folder <span className="req">(required)</span></span>
+              <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder="e.g. ~/projects/site"
+                aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
+              {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">Start with / or ~/, for a folder inside your home folder.</span> : null}
+            </label>
+            {claude ? <label>Model
+              <select data-testid="hire-host-model" value={hostModel ?? claude.defaultModel} onChange={(e) => setHostModel(claude.models.includes(e.target.value) ? e.target.value : claude.defaultModel)}>
+                {claude.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === claude.defaultModel ? " (recommended)" : ""}</option>)}
+              </select>
+            </label> : null}
+          </> : null}
+        </fieldset>
+      ) : null}
+      {host ? null : <>
       {noProvider ? <p className="notice warn" role="status" data-testid="hire-no-provider">No AI provider is signed in, so HR will refuse the hire. {onOpenSettings ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>Sign in under Settings</button> : "Sign in under Settings"} first.</p> : null}
       {chosen ? (
         <fieldset className="ai-pick" data-testid="hire-provider">
@@ -178,6 +261,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         {/* HR can't set web access or the browser (B1/B2, D62), so the form doesn't ask: the owner switches them in Profile. */}
         <p className="hint" data-testid="hire-web-note">Web access and its own browser are yours to switch, in its Profile after the hire.</p>
       </div>
+      </>}
       <label>Skills
         <input data-testid="hire-skills" value={d.skills ?? ""} maxLength={LIMITS.skills} placeholder="optional, e.g. TypeScript, code review" onChange={(e) => set("skills", e.target.value)} />
       </label>
@@ -185,18 +269,20 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder="optional: background it should know from day one (people, projects, how you like things)" onChange={(e) => set("startingMemory", e.target.value)} />
         <span className="counter">{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
       </label>
-      <label>Anything else
+      {/* Notes are for HR to read; a host hire has no HR step, so there is nowhere for them to go. */}
+      {host ? null : <label>Anything else
         <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
-      </label>
+      </label>}
       <div className="form-actions">
-        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid}>{side ? "Send the plan to HR" : "Write the request to HR"}</button>
-        {side ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>}
+        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? "Hiring…" : "Hire it on this Mac") : side ? "Send the plan to HR" : "Write the request to HR"}</button>
+        {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>}
         <button type="button" data-testid="hire-cancel" onClick={onCancel}>Cancel</button>
       </div>
-      {side && valid ? (
+      {hostError ? <p className="error" role="alert" data-testid="hire-host-error">{hostError}</p> : null}
+      {side && valid && !host ? (
         <details className="hire-preview" data-testid="hire-preview"><summary>What HR gets</summary><pre>{hirePrompt(d)}</pre></details>
       ) : null}
-      {!valid ? <p className="hint" data-testid="hire-why">{name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. ${side ? "Or describe what you need to HR in the chat." : "Or press \"Just talk to HR\" and describe what you need in your own words."}` : "Fix the field marked in red to write the request."}</p> : null}
+      {!valid ? <p className="hint" data-testid="hire-why">{host && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? "To hire it on this Mac, give it a folder." : name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. ${side ? "Or describe what you need to HR in the chat." : "Or press \"Just talk to HR\" and describe what you need in your own words."}` : "Fix the field marked in red to write the request."}</p> : null}
     </form>
   );
 }

@@ -1,4 +1,6 @@
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
+import { hostTag } from "./HostAgent";
+import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ChangePassword } from "./Password";
@@ -15,6 +17,8 @@ export interface SidebarAgent {
   /** X: "external" agents get an EXTERNAL tag. */
   readonly kind?: string;
   readonly lastSeenAt?: string | undefined;
+  /** D114: a host agent (Claude Code on the owner's Mac). */
+  readonly host?: HostAgentView | undefined;
 }
 
 const COLLAPSE_KEY = "orcie.sidebar.collapsed";
@@ -42,13 +46,14 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect }: Ro
     <li>
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
-        data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined}
+        data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined} data-off={agent?.host?.off ? "true" : undefined}
         title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyWord : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
         <span className="title">{c.title}</span>
         {c.kind === "member-dm" && memberName(c) ? <span className="tag" data-testid="member-dm-tag">{memberName(c)}</span> : null}
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
+        {agent?.host ? (() => { const t = hostTag(agent.host); return <span className={`tag host-tag${t.warn ? " warn" : ""}`} data-testid="host-tag" title={t.title}>{t.text}</span>; })() : null}
         {agent?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token">External</span> : null}
         {help ? <span className="tag help-tag" data-testid="help-tag" title="Asks for your help in its browser">Needs you</span> : null}
         {busy ? <span className="busy" data-testid="row-busy" role="img" aria-label={busyWord} title={c.kind === "room" ? "An agent is working here" : `${agent?.name ?? c.title} is ${busyWord}`}><i /><i /><i /></span> : null}
