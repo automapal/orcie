@@ -134,7 +134,7 @@ type Script = (c: Ctx) => string | Scripted | Error | Promise<string | Scripted 
 let dir: string; let store: Store; let router: Router; let script: Script; let calls: Ctx[]; let tools: ReturnType<typeof createToolHandlers>;
 let toolOut: string[] = [];
 let audit: ReturnType<typeof openSqliteAudit>; let handles: { close(): void }[]; let providerLogin: "ok" | "missing"; let n: number;
-let buildRouter: () => void;
+let buildRouter: (extra?: Record<string, unknown>) => void;
 let relaxedOn = false; // D102 relaxed mode, as the router reads it
 /** D63: stored image bytes by file id, as the server's file disk would give them. */
 const imageBytes = new Map<string, Buffer>();
@@ -173,11 +173,11 @@ beforeEach(() => {
   };
   const providers = createProviderRegistry(); providers.register(provider);
   // Also a restart: fresh handles on the same data folder, a new router; nothing kept in memory survives.
-  buildRouter = () => {
+  buildRouter = (extra = {}) => {
     const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), delivery = openSqliteDelivery(dir, "w");
     handles.push(memory, sessions, delivery);
     tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
-    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
+    router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {}, ...extra });
   };
   tools = createToolHandlers(memory, clock, (a, c, t) => router.post(a, c, t), undefined, undefined, undefined, undefined, undefined, undefined, undefined, (a, m) => router.stillWorking(a, m));
   router = createRouter({ reminders: { promises: () => promisesFor() } as any, roster: (c) => rosterFor(c), imageData, store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, relaxed: () => relaxedOn, onError: () => {} });
@@ -198,6 +198,33 @@ const owner = (conversationId: string, text: string) => {
 };
 const texts = (cid: string) => (store.messages(cid, {}) ?? []).map((m) => `${m.senderName}: ${m.text}`);
 const who = () => calls.map((c) => c.agentId);
+
+describe("D114: a host agent is woken by the owner's own messages only", () => {
+  it("a member's post and another agent's @mention never wake it (nor count as asking it); the owner's message does", async () => {
+    buildRouter({ ownerWakesOnly: (id: string) => id === "bo" });
+    const { room } = world();
+    script = ({ agentId }) => (agentId === "ada" ? "@Bo please look" : `${agentId} here`);
+    store.append({ conversationId: room.id, senderId: "m1", senderName: "Mia", senderRole: "member", text: "@Bo and @Cy, hi" });
+    router.onMessage(room.id, { senderId: "m1", senderRole: "member", text: "@Bo and @Cy, hi" }); await router.idle();
+    expect(who()).toEqual(["cy"]);
+    calls.length = 0;
+    owner(room.id, "@Ada please check"); await router.idle();
+    expect(who()).toEqual(["ada"]); // Ada's "@Bo please look" doesn't wake Bo
+    calls.length = 0;
+    owner(room.id, "@Bo your turn"); await router.idle();
+    expect(who()).toEqual(["bo"]);
+  });  it("D115 (owner 2026-12-13: co-owners have full owner permissions): a co-owner's post wakes a host agent too", async () => {
+    buildRouter({ ownerWakesOnly: (id: string) => id === "bo" });
+    const { room } = world();
+    script = ({ agentId }) => `${agentId} here`;
+    store.append({ conversationId: room.id, senderId: "p-2", senderName: "Cora (owner)", senderRole: "owner", text: "@Bo and @Cy, hi" });
+    router.onMessage(room.id, { senderId: "p-2", senderRole: "owner", text: "@Bo and @Cy, hi" }); await router.idle();
+    expect(who().sort()).toEqual(["bo", "cy"]);
+    calls.length = 0;
+    owner(room.id, "@Bo your turn"); await router.idle();
+    expect(who()).toEqual(["bo"]);
+  });
+});
 
 describe("rooms", () => {
   it("an owner message naming one agent wakes only that agent; the others see it on their next turn", async () => {
@@ -782,6 +809,15 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     await router.idle();
     expect(pairOf()).toHaveLength(1);
     expect(await t(ada.id)("read_room", { conversationId: pairs[0]!.id })).toContain("and the time?");
+  });
+  it("D114 (QA on 7fd9f653): another agent's message in an agent pair never wakes a host agent", async () => {
+    buildRouter({ ownerWakesOnly: (id: string) => id === "bo" });
+    const { ada } = world(); withPairs();
+    script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("ask Bo")
+      ? { text: "asked", tools: [["send_message", { to: "bo", text: "what is the launch date?" }]] } : "Friday";
+    owner(ada.dmId, "ask Bo the date"); await router.idle();
+    expect(pairOf()).toHaveLength(1);
+    expect(who()).toEqual(["ada"]);
   });
   it("is private to the two: a third agent cannot read or post into it", async () => {
     const { ada, bo, cy } = world(); withPairs();

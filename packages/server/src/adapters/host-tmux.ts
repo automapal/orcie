@@ -1,0 +1,129 @@
+// D114: the real pieces behind the host agents' tmux bridge, on the owner's Mac. Author: automapal-backend-dev.
+// tmux runs with execFile and fixed argv, never a shell string, and with a bare environment: the tmux server keeps the environment
+// of the client that started it and hands it to every session, so the Orcie server's own variables (its service token, cloud keys)
+// must never reach it. Everything an agent's session needs is set per session with `-e` (see hostLaunch).
+// Each host agent has its own folder in Orcie's data folder (mode 700): its CLAUDE_CONFIG_DIR, so the owner's ~/.claude is never
+// read or written; its settings file (written fresh and read-only); and its private temp files for typed-in batches.
+import { execFile } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { hostSettings, sessionName, type HostRunner, type HostTranscript } from "../domain/host-agents.js";
+
+/** The only variables the tmux client (and so the tmux server and every session) inherits. */
+export const TMUX_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "SHELL"] as const;
+
+export function bareEnv(from: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of TMUX_ENV_KEYS) { const v = from[k]; if (typeof v === "string") out[k] = v; }
+  if (!out["TERM"]) out["TERM"] = "xterm-256color";
+  return out;
+}
+
+export function execRunner(o: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): HostRunner {
+  const env = bareEnv(o.env ?? process.env);
+  return {
+    run: (cmd, args) => new Promise((res) => {
+      execFile(cmd, [...args], { env, timeout: o.timeoutMs ?? 15_000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
+        res({ code, stdout: String(stdout), stderr: String(stderr) });
+      });
+    }),
+  };
+}
+
+/** The agent's own folder in the data folder: `<dataDir>/host-agents/<id>`, mode 700. */
+export function hostAgentDir(dataDir: string, agentId: string): string {
+  sessionName(agentId); // validates the id: it becomes a path segment
+  const root = join(dataDir, "host-agents");
+  const dir = join(root, agentId);
+  for (const p of [root, dir, join(dir, "config"), join(dir, "tmp")]) { mkdirSync(p, { recursive: true, mode: 0o700 }); chmodSync(p, 0o700); }
+  return dir;
+}
+
+/** Private files for typed-in batches: a random name, mode 600, in the agent's own tmp folder, removed after tmux read it. */
+export function privateTempFiles(dir: string): { write(text: string): string; remove(path: string): void } {
+  return {
+    write(text) {
+      const p = join(dir, `in-${randomBytes(12).toString("hex")}`);
+      writeFileSync(p, text, { mode: 0o600, flag: "wx" });
+      return p;
+    },
+    remove(p) { rmSync(p, { force: true }); },
+  };
+}
+
+/** Writes the settings file fresh and read-only (0400): an old one is removed first, so the agent can't have edited it in between. */
+export function writeHostSettings(dir: string, o: { node: string; preHook: string; postHook: string }): string {
+  const p = join(dir, "settings.json");
+  rmSync(p, { force: true });
+  writeFileSync(p, JSON.stringify(hostSettings(o), null, 2), { mode: 0o400, flag: "wx" });
+  return p;
+}
+
+/**
+ * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole, with its path
+ * (both "" when none yet). Each new session writes a new file, so a turn keys its offset to the path (commander's walk on eb578929).
+ * Only the agent's own config folder is looked at.
+ */
+export function readTranscript(configDir: string): HostTranscript {
+  const projects = join(configDir, "projects");
+  if (!existsSync(projects)) return { path: "", text: "" };
+  let best: { path: string; at: number } | undefined;
+  for (const proj of readdirSync(projects, { withFileTypes: true })) {
+    if (!proj.isDirectory()) continue;
+    const pd = join(projects, proj.name);
+    for (const f of readdirSync(pd, { withFileTypes: true })) {
+      if (!f.isFile() || !f.name.endsWith(".jsonl")) continue;
+      const path = join(pd, f.name);
+      const at = statSync(path).mtimeMs;
+      if (!best || at > best.at) best = { path, at };
+    }
+  }
+  return best ? { path: best.path, text: readFileSync(best.path, "utf8") } : { path: "", text: "" };
+}
+
+/**
+ * The command line and session env for one start. The model goes through Orcie's tunnel with a key bound to this session
+ * (`baseUrl`, `sessionKey`); no key of the owner's is set, and the config folder is the agent's own.
+ */
+export function hostLaunch(o: { claude: string; dir: string; settingsPath: string; baseUrl: string; sessionKey: string; model?: string }): {
+  command: readonly string[]; env: Readonly<Record<string, string>>;
+} {
+  return {
+    // QA on 7fd9f653: only the agent's own config (`user` is its CLAUDE_CONFIG_DIR) and the --settings file are read, never the
+    // folder's .claude/settings*.json (their hooks would run on the Mac without the PreToolUse gate), and no .mcp.json from it.
+    // Commander's walk on 9f1176ed: Claude Code 2.1.346 starts in auto mode, whose afk beta the tunnel refuses (auto mode runs its
+    // own classifier calls). dontAsk: no prompts, and anything not allowed is denied.
+    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk", ...(o.model ? ["--model", o.model] : [])],
+    env: {
+      CLAUDE_CONFIG_DIR: join(o.dir, "config"),
+      ANTHROPIC_BASE_URL: o.baseUrl,
+      ANTHROPIC_API_KEY: o.sessionKey,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      DISABLE_AUTOUPDATER: "1",
+    },
+  };
+}
+
+/**
+ * QA on 7fd9f653: a fresh CLAUDE_CONFIG_DIR shows Claude Code's first-run screens (onboarding, "use this API key?", trust this
+ * folder), which would take the typed batch. The agent's own `.claude.json` is written before each start with those answered:
+ * onboarding done, this session's key approved (Claude Code keeps its last 20 characters), and the folder trusted. Other
+ * fields an earlier run wrote are kept.
+ */
+export function seedClaudeConfig(configDir: string, folder: string, sessionKey: string): string {
+  const p = join(configDir, ".claude.json");
+  let cur: Record<string, unknown> = {};
+  try { const v = JSON.parse(readFileSync(p, "utf8")) as unknown; if (v && typeof v === "object" && !Array.isArray(v)) cur = v as Record<string, unknown>; } catch { /* none yet */ }
+  const projects = (cur["projects"] && typeof cur["projects"] === "object" ? cur["projects"] : {}) as Record<string, Record<string, unknown>>;
+  const next = {
+    ...cur,
+    hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: [sessionKey.slice(-20)], rejected: [] },
+    projects: { ...projects, [folder]: { ...(projects[folder] ?? {}), hasTrustDialogAccepted: true } },
+  };
+  writeFileSync(p, JSON.stringify(next, null, 2), { mode: 0o600 });
+  chmodSync(p, 0o600);
+  return p;
+}

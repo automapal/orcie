@@ -18,6 +18,8 @@ import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
 export const EXTERNAL_PROVIDER = "external";
+/** D114: the provider of host agents (adapters/host-provider.ts HOST_PROVIDER); they have no container. */
+const HOST_AGENT_PROVIDER = "host";
 
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
 /** Idle wake (QA rules): at most this many wakes in a row without an owner message, and this many a day per agent. */
@@ -56,6 +58,11 @@ export interface RouterDeps {
    * stored there, including our own agents' replies, wakes nobody here, so two guest agents can't start a local chain.
    */
   wakesFromPeerOnly?: ((conversationId: string) => boolean) | undefined;
+  /**
+   * D114: agents that only the owner's own messages wake (host agents on the Mac). Members', peers' and other agents' posts never
+   * start their turn; their own reminders and wakes still do (those don't come through onMessage).
+   */
+  ownerWakesOnly?: ((agentId: string) => boolean) | undefined;
   /** D111: the names this Orcie goes by (org label, cloud name), so `@name@<one of them>` is a local agent. */
   selfOrgs?: (() => readonly string[]) | undefined;
   /** D111: the other Orcies' agents in a room (name and that Orcie's label), so a post naming one of them names someone. */
@@ -91,7 +98,7 @@ export interface RouterDeps {
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
   /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
-  relaxed?: ((conversationId: string) => boolean) | undefined;
+  relaxed?: ((conversationId: string, agentId: string) => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
@@ -414,7 +421,9 @@ export function createRouter(d: RouterDeps): Router {
       d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted, ...(orgs.size > 0 ? { taintOrgs: [...orgs] } : {}),
         startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: retry?.chargedTokens ?? 0, chargedActions: retry?.chargedActions ?? 0 });
       rowKey = turnKey;
-      await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
+      // recreates a missing or outdated container before the turn (02.4). D114: a host agent runs in tmux on the Mac and has none
+      // (commander's walk on 0683090d: every turn failed "host is not signed in").
+      if (agent.providerId !== HOST_AGENT_PROVIDER) await d.containers?.ensure(agentId);
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
       const browserWanted = rt === undefined && d.browserAvailable === true && agent.browser === true;
@@ -456,7 +465,7 @@ export function createRouter(d: RouterDeps): Router {
       const ctx: ToolContext = { agentId, conversationId, tainted, ownerOnly, turnKey, taintOrgs, ...(memberTurn ? { memberDm: true } : {}),
         // D102: read at each check, so turning the switch off guards at once. A restricted turn stays guarded. A turn a linked
         // Orcie stands behind (this turn's or another in-flight turn's peer orgs, D101) is relaxed only by the owner's #103 answer.
-        get relaxed() { return d.relaxed?.(conversationId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
+        get relaxed() { return d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || taintOrgs().length === 0); } };
       /** D37 rule 1: the server's decision for one call; a refusal is audited with the tool name only, never the input. */
       const decide = (tool: string, input: unknown) => {
         if (!allowed(tool)) { refusedGuestTool = true; return { allow: false, reason: "not available in this conversation" }; }
@@ -773,7 +782,7 @@ export function createRouter(d: RouterDeps): Router {
   /** Agent-pair chats whose last message was a send_message: who sent it, waiting for an answer. */
   const pairAsker = new Map<string, string>();
   /** `direct`: the agent sent it on purpose with send_message, not as the answer of its turn. */
-  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string> }) {
+  function onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; direct?: boolean; addressable?: readonly string[]; parentSeq?: number; /** D111: local agents a plain name doesn't reach for this sender. */ qualifiedOnly?: ReadonlySet<string>; }) {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
@@ -793,12 +802,15 @@ export function createRouter(d: RouterDeps): Router {
       const waiting = pairAsker.get(conversationId);
       if (m.direct === true) pairAsker.set(conversationId, m.senderId);
       else pairAsker.delete(conversationId);
-      for (const x of members) if (x.id !== m.senderId) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
+      for (const x of members) if (x.id !== m.senderId && d.ownerWakesOnly?.(x.id) !== true) scheduler.wake(x.id, conversationId, m.direct === true || waiting === x.id);
       return;
     }
     const scope: OrgScope = { self: d.selfOrgs?.() ?? [], ...(m.qualifiedOnly ? { qualifiedOnly: m.qualifiedOnly } : {}) };
     const t = wakeTargets({ senderId: m.senderId, senderRole: m.senderRole, text: m.text }, members, { scope });
     let woken = [...t.woken], asked = new Set(t.asked);
+    // D114: a post not from an owner (any owner, owner 2026-12-13: a member, a guest or an agent) never asks a host agent, so it isn't counted for the reply-to-asker rule below either.
+    const hostOnly = m.senderRole !== "owner" && d.ownerWakesOnly ? d.ownerWakesOnly : undefined;
+    const tAsked: ReadonlySet<string> = hostOnly ? new Set([...t.asked].filter((id) => !hostOnly(id))) : t.asked;
     // D106: in a room, a post from the owner or a member that names nobody wakes only the room's owner-facing agent (set by the
     // owner, else the earliest-joined agent member; a room with no agent member wakes nobody). Named agents, "name:", @here and
     // everyone are unchanged; the others see the post on their next turn. Thread replies keep their own rule below.
@@ -828,13 +840,15 @@ export function createRouter(d: RouterDeps): Router {
       const byAsker = askedBy.get(conversationId) ?? new Map<string, string>();
       const asker = byAsker.get(m.senderId);
       byAsker.delete(m.senderId);
-      for (const id of t.asked) if (id !== m.senderId) byAsker.set(id, m.senderId);
+      for (const id of tAsked) if (id !== m.senderId) byAsker.set(id, m.senderId);
       askedBy.set(conversationId, byAsker);
       if (asker !== undefined && asker !== m.senderId && members.some((x) => x.id === asker)) {
         if (!woken.includes(asker)) woken.push(asker);
         asked.add(asker);
       }
     }
+    // D114: a host agent is woken by the owner's own messages only.
+    if (hostOnly) { woken = woken.filter((id) => !hostOnly(id)); asked = new Set([...asked].filter((id) => !hostOnly(id))); }
     // L2.3: a member may address only the agents the owner granted them. A message naming nobody wakes only those, never the whole room.
     if (m.addressable) { const may = new Set(m.addressable); woken = woken.filter((id) => may.has(id)); asked = new Set([...asked].filter((id) => may.has(id))); }
     const isAsked = (id: string) => asked.has(id) || (kind === "owner-dm" && m.senderRole === "owner") || (kind === "member-dm" && m.senderRole === "member");

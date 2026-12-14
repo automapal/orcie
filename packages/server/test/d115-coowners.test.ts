@@ -161,6 +161,8 @@ describe("D115 co-owners", () => {
     expect((await refused("PATCH", "/api/people/owner", { state: "disabled" }))[0]).toBe(409); // the first owner's record is not theirs to touch
     expect((await refused("PUT", "/api/people/owner/access", { role: "member", canSend: false, rooms: [] }))[0]).toBe(409);
     expect((await local(w.owner, "GET", "/api/vault")).status).toBe(200); // the first owner still can
+    // D114 (owner 2026-12-13: co-owners have full owner permissions): a co-owner past their own authenticator may turn host agents on.
+    expect((await local(e.passed, "PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
     // A co-owner sees and ends only their own sessions.
     const list = (await (await local(e.passed, "GET", "/api/sessions")).json()) as any;
     expect(list.sessions.every((s: any) => s.personId === c.id)).toBe(true);
