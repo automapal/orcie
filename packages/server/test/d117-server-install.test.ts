@@ -7,6 +7,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { openServerKey, defaultKeyPath } from "../src/adapters/server-key.js";
+import { up, type Deps } from "../src/cli/ops.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { serverStartRefusal } from "../src/cli/server-install.js";
 import { HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
@@ -133,6 +137,41 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(await serverSetup(w.io, { yes: true, name: "team.example.com", port: 9100 })).toBe(0);
     expect(w.ran.some((c) => c.startsWith("runuser") && c.endsWith("public on team.example.com"))).toBe(true);
     expect(w.files.get(SERVER_ENV_FILE)).toContain("ORCIE_PORT=9100");
+  });
+});
+
+describe("D117 only the unit starts the server", () => {
+  it("refuses a start in server mode unless systemd's INVOCATION_ID or setup's first-run flag is set", () => {
+    expect(serverStartRefusal({ ORCIE_SERVER_MODE: "1" })).toMatch(/only the service starts it/);
+    expect(serverStartRefusal({ ORCIE_SERVER_MODE: "1", INVOCATION_ID: "abc" })).toBeUndefined();
+    expect(serverStartRefusal({ ORCIE_SERVER_MODE: "1", ORCIE_FIRST_RUN: "1" })).toBeUndefined();
+    expect(serverStartRefusal({})).toBeUndefined(); // a desktop install is untouched
+  });
+  it("`up` starts nothing when the refusal applies, and starts the server when it doesn't", async () => {
+    const root = mkdtempSync(join(tmpdir(), "d117up-")); const dataDir = join(root, "data"); mkdirSync(dataDir); mkdirSync(join(root, "packages/server/dist"), { recursive: true }); writeFileSync(join(root, "packages/server/dist/main.js"), "");
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode: "fake", image: "orcie-agent:1", model: "m", dockerNamespace: "abc123" }));
+    try {
+      for (const refuse of [true, false]) {
+        let spawned = 0; const out: string[] = []; let up_ = false;
+        const deps: Deps = { root, dataDir, workspaceId: "default", credentials: openFileCredentials(dataDir, "default"), runtime: new FakeRuntime(), nodeVersion: "v22.1.0",
+          log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f, run: async () => ({ code: 0, stdout: "", stderr: "" }), portFree: async () => true,
+          get: async (u) => (u.endsWith("/api/health") ? (up_ ? { status: 200, body: {} } : undefined) : u.endsWith("/api/status") ? { status: 200, body: { version: "0.0.1", build: "dev" } } : undefined),
+          post: async () => undefined, spawnServer: () => { spawned++; up_ = true; return 4242; }, alive: () => true, signal: () => {}, sleep: async () => {}, signInClaude: async () => {},
+          ...(refuse ? { mayNotStart: () => "only the service starts it" } : {}) };
+        const code = await up(deps);
+        expect([refuse, code, spawned]).toEqual(refuse ? [true, 1, 0] : [false, 0, 1]);
+        if (refuse) expect(out.join("\n")).toContain("only the service starts it");
+      }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+  it("setup's first run sets the flag, and nothing else in the install does", async () => {
+    const w = world();
+    await serverSetup(w.io, { yes: true });
+    const runs = w.ran.filter((c) => c.startsWith("runuser"));
+    expect(runs.length).toBeGreaterThan(0);
+    for (const c of runs) expect(c).toContain("ORCIE_FIRST_RUN=1");
+    expect(serverUnit("/opt/orcie/orcie", "/usr/bin")).not.toContain("ORCIE_FIRST_RUN");
+    expect(serverEnvFile(8088)).not.toContain("ORCIE_FIRST_RUN");
   });
 });
 

@@ -39,6 +39,13 @@ export interface ServerIo {
   readonly log: (line: string) => void;
 }
 
+/** On a server install only the system unit may start Orcie, so it always runs under the unit's hardening and `systemctl stop` ends it.
+ *  systemd gives every process of a unit INVOCATION_ID; setup's own first run is let through by the flag only it sets. */
+export function serverStartRefusal(env: NodeJS.ProcessEnv): string | undefined {
+  if (env["ORCIE_SERVER_MODE"] !== "1" || env["INVOCATION_ID"] || env["ORCIE_FIRST_RUN"] === "1") return undefined;
+  return "This Orcie runs as a system service, and only the service starts it: use `sudo orcie up` (or `sudo orcie restart`). Nothing was started.";
+}
+
 export interface ServerFlags { readonly yes?: boolean; readonly name?: string; readonly port?: number; readonly purge?: boolean }
 
 /** The unit's hardening, one per line, so a test fails when any is dropped. */
@@ -151,7 +158,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   }))) return 1;
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
-  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
+  const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
   await io.run("systemctl", ["stop", "orcie.service"]); // a re-run on a live install: the watchdog must not run beside the first-run steps
   say("\nNow the first-run steps, as the orcie user (AI sign-in, then the name and two-step)...");
   if ((await asUser(["setup", "--docker", `--port=${port}`, ...(flags.yes ? ["--yes"] : [])])).code !== 0) { say("Setup as orcie did not finish. The service is not started; fix the message above and run this command again."); return 1; }

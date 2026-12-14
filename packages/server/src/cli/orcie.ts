@@ -22,7 +22,7 @@ import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
-import { serverSetup, serverUninstall, type ServerIo } from "./server-install.js";
+import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, totalmem, userInfo } from "node:os";
 import { delimiter } from "node:path";
@@ -103,6 +103,7 @@ const deps: Deps = {
   portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
   get: (url, headers) => http("GET", url, headers),
   post: (url, headers, o) => http("POST", url, headers, o),
+  mayNotStart: () => serverStartRefusal(process.env),
   spawnServer: (env) => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const fd = openSync(logFile(deps), "a", 0o600);
@@ -218,6 +219,7 @@ const run = async (): Promise<number> => {
     }
     case "doctor": return flag("--vault-leaks") ? vaultLeaks(deps) : doctor(deps);
     case "watch": {
+      { const no = serverStartRefusal(process.env); if (no !== undefined) { console.log(no); return 1; } }
       let stop = false;
       for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => { stop = true; });
       return watch(deps, { stopped: () => stop, ownFile: join(root, "packages/server/dist/cli/orcie.js") });
