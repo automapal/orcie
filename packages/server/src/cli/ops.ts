@@ -34,6 +34,9 @@ export interface Settings {
   /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
   readonly publicHost?: string;
   readonly publicPort?: number;
+  /** D107: the tailnet name and the loopback port `tailscale serve` forwards to (`orcie public tailscale on`). */
+  readonly tailscaleHost?: string;
+  readonly tailscalePort?: number;
 }
 
 export interface Deps {
@@ -404,6 +407,7 @@ export async function up(d: Deps): Promise<number> {
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
+    ...(s.tailscaleHost && s.tailscalePort ? { ORCIE_TAILSCALE_HOST: s.tailscaleHost, ORCIE_TAILSCALE_PORT: String(s.tailscalePort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
   };
