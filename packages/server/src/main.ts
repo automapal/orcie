@@ -164,6 +164,7 @@ const hostTmux = env["ORCIE_TMUX"] ?? onPath("tmux"), hostClaude = env["ORCIE_CL
 const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath } : undefined;
 const server = await startServer({
   ...(hostAgents ? { hostAgents } : {}),
+  ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),
   ...(browserIdleMin !== undefined ? { browserIdleMs: browserIdleMin * 60_000 } : {}),
   ...(browserMax !== undefined ? { browserMax } : {}),
   port: Number(env["ORCIE_PORT"] ?? 8088),
