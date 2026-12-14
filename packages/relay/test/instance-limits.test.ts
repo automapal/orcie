@@ -46,11 +46,15 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
     target = httpServer((q, r) => {
       seen.push({ host: q.headers.host, ip: String(q.headers["orcie-client-ip"] ?? ""), headers: q.headers });
       const u = q.url ?? "/";
+      if (u.startsWith("/up")) { let n = 0; q.on("data", (c: Buffer) => { n += c.length; }); q.on("end", () => r.end(`got ${n}`)); return; }
       if (u.startsWith("/big")) { r.end(Buffer.alloc(300 * 1024, 97)); return; }
       if (u.startsWith("/assets/")) { r.end(Buffer.alloc(300 * 1024, 98)); return; }
       if (u.startsWith("/mine")) { r.setHeader("orcie-auth", "session"); r.end(Buffer.alloc(300 * 1024, 99)); return; }
       r.end("from the instance");
     });
+    // only a session's request gets the listener's 100 Continue, as the real listener does
+    target.on("checkContinue", (q, r) => { if (q.url?.startsWith("/upsess")) { r.writeContinue(); target.emit("request", q, r); } else target.emit("request", q, r); });
+    target.on("upgrade", () => { /* never answers: nothing is signed in */ });
     const targetPort = await new Promise<number>((r) => target.listen(0, "127.0.0.1", () => r((target.address() as { port: number }).port)));
     relay = createRelay({ tunnelHost: TUNNEL_HOST, domain: DOMAIN, log: () => undefined, sni: {},
       cap: new TrafficCap({ file: join(dir, "cap.json"), readIface: () => undefined }),
@@ -109,5 +113,37 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
     expect((await get({ path: "/api/z" })).status).toBe(503);
     now = new Date("2027-02-01T10:00:00Z");
     expect((await get({ path: "/api/z" })).status).toBe(200);
+  });
+
+  const post = (path: string, bytes: number) => new Promise<{ status?: number; body: string }>((resolve, reject) => {
+    const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path, method: "POST", servername: HOST, headers: { host: HOST, "content-length": String(bytes) }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
+      let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode, body: b }));
+    });
+    q.on("error", reject); q.end(Buffer.alloc(bytes, 120));
+  });
+
+  it("a small body goes through; a big one without a session is held at 256 KB, and one from a session goes through whole", async () => {
+    now = new Date(now.getTime() + 3_600_000);
+    expect(await post("/up/small", 1024)).toMatchObject({ status: 200, body: "got 1024" });
+    now = new Date(now.getTime() + 61_000);
+    const sess = await post("/upsess", 300 * 1024);
+    expect(sess).toMatchObject({ status: 200, body: "got 307200" });
+    now = new Date(now.getTime() + 61_000);
+    const none = await post("/upnosess", 300 * 1024).catch(() => ({ status: 0, body: "" }));
+    // the listener never said 100: at most 256 KB reached it, then the visitor was refused
+    expect(none.status === 413 || none.status === 0 || (none.status === 200 && Number(/got (\d+)/.exec(none.body)?.[1]) <= 256 * 1024)).toBe(true);
+    expect(none.body).not.toBe("got 307200");
+  }, 30_000);
+
+  it("a visitor can send at most 16 KB before the listener's 101", async () => {
+    now = new Date(now.getTime() + 61_000);
+    const sk = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined });
+    await new Promise<void>((r, j) => { sk.once("secureConnect", () => r()); sk.once("error", j); });
+    const closed = new Promise<boolean>((r) => { sk.on("close", () => r(true)); sk.on("error", () => undefined); setTimeout(() => r(false), 4000); });
+    sk.write(`GET /ws HTTP/1.1\r\nhost: ${HOST}\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n`);
+    await new Promise((r) => setTimeout(r, 200));
+    sk.write(Buffer.alloc(20 * 1024, 120));
+    expect(await closed).toBe(true);
+    sk.destroy();
   });
 });

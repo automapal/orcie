@@ -3,6 +3,11 @@
 // page loads a minute per address, 256 KB per response (hashed assets excepted), 50 MB a month per name. Author: automapal-backend-dev-2.
 import { DEFAULT_CAP, DEFAULT_UNAUTH_PAGE_PER_MINUTE } from "./cap.js";
 
+/** A body without a session goes at most this far before the listener says it is a session's; the same figures the relay used. */
+export const PRE_SESSION_BODY = 256 * 1024;
+export const PRE_SESSION_UPGRADE = 16 * 1024;
+export const PRE_SESSION_WAIT_MS = 10_000;
+
 export interface InstanceLimitsOptions {
   readonly now?: () => Date;
   readonly apiPerMinute?: number;

@@ -12,7 +12,7 @@ import type { Duplex } from "node:stream";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { signWith, tunnelMessage } from "./proof.js";
 import { hashedAsset } from "./cap.js";
-import type { InstanceLimits } from "./instance-limits.js";
+import { PRE_SESSION_BODY, PRE_SESSION_UPGRADE, PRE_SESSION_WAIT_MS, type InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
   /** The relay's address, e.g. https://relay.orcie.automapal.com (http only for tests). */
@@ -148,6 +148,10 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     headers["host"] = o.publicHost;
     const ip = visitorIps.get(req.socket);
     if (ip) headers["orcie-client-ip"] = ip;
+    // Traffic without a session: a body past PRE_SESSION_BODY is held until the listener's own 100 (a session's) lets it on; the listener
+    // only sends that for a signed-in session, and a visitor's own Expect is never passed. Otherwise the request is refused.
+    const bodyLimited = o.limits !== undefined && (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0"));
+    if (bodyLimited) headers["expect"] = "100-continue";
     const isPage = (req.method === "GET" || req.method === "HEAD") && !/^\/api([/?]|$)/.test(req.url ?? "/");
     const up = httpRequest({ host: o.target.host, port: o.target.port, method: req.method, path: req.url, headers, setHost: false }, (r) => {
       // The listener marks a signed-in session's responses; every other response is limited here, and the mark never goes to the visitor.
@@ -169,7 +173,21 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     });
     up.on("error", () => { if (!res.headersSent) res.writeHead(502).end(); else res.destroy(); });
     res.on("close", () => { if (!res.writableFinished) up.destroy(); });
-    req.pipe(up);
+    if (!bodyLimited) req.pipe(up);
+    else {
+      let sent = 0, session = false, ended = false; let pending: Buffer[] = []; let timer: NodeJS.Timeout | undefined;
+      const refuse = () => { clearTimeout(timer); up.destroy(); req.unpipe(); if (!res.headersSent) res.writeHead(413, { "content-type": "text/plain", connection: "close" }).end("too large without a session"); else res.destroy(); };
+      const flush = () => { clearTimeout(timer); for (const c of pending) up.write(c); pending = []; if (ended) up.end(); else req.resume(); };
+      up.on("continue", () => { session = true; flush(); });
+      req.on("data", (c: Buffer) => {
+        if (session || sent + c.length <= PRE_SESSION_BODY) { sent += c.length; up.write(c); return; }
+        pending.push(c); req.pause();
+        timer ??= setTimeout(refuse, PRE_SESSION_WAIT_MS);
+      });
+      req.on("end", () => { ended = true; if (pending.length === 0) up.end(); });
+      req.on("error", () => up.destroy());
+      res.on("close", () => clearTimeout(timer));
+    }
   };
   const local = httpServer(served);
   local.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
@@ -179,7 +197,13 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const t = connect(o.target.port, o.target.host);
     t.on("error", () => sock.destroy()); sock.on("error", () => t.destroy());
     t.write(rawHead(req.method ?? "GET", req.url ?? "/", up, o.publicHost)); if (head.length) t.write(head);
-    sock.pipe(t); t.pipe(sock);
+    if (!o.limits) { sock.pipe(t); t.pipe(sock); return; }
+    // What the visitor sends before the listener's 101 is at most PRE_SESSION_UPGRADE: nobody is known to be signed in yet.
+    let answered = false, pre = 0;
+    t.once("data", () => { answered = true; });
+    sock.on("data", (c: Buffer) => { if (!answered && (pre += c.length) > PRE_SESSION_UPGRADE) { t.destroy(); sock.destroy(); return; } t.write(c); });
+    sock.on("end", () => t.end());
+    t.pipe(sock);
   });
   local.on("clientError", (_e, s) => { try { s.destroy(); } catch { /* gone */ } });
   const onOpenTls = (id: number, ip: string | undefined) => {
