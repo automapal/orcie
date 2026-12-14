@@ -150,12 +150,12 @@ describe("D115 co-owners", () => {
     expect((await local(again, "POST", "/api/2fa/verify", { code: fresh(e.key) })).status).toBe(204);
   });
 
-  it("a co-owner cannot do what only the first owner can: cloud, Google link, vault, relaxed mode, owner invites, the first owner's record", async () => {
+  it("a co-owner cannot do what only the first owner can: the first owner's Google account, owner invites, the first owner's record", async () => {
     const w = await world();
     const c = await coOwner(w, "dan@example.com");
     const e = await enrol(c.held);
     const refused = async (m: string, p: string, body?: unknown) => { const r = await local(e.passed, m, p, body); return [r.status, ((await r.json().catch(() => ({}))) as any).code]; };
-    for (const [m, p, b] of [["POST", "/api/cloud/name", { name: "x" }], ["DELETE", "/api/cloud"], ["POST", "/api/auth/google/unlink", {}], ["GET", "/api/vault"], ["PUT", "/api/safety/relaxed", { on: true }], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
+    for (const [m, p, b] of [["POST", "/api/auth/google/unlink", {}], ["POST", "/api/invites", { email: "z@example.com", role: "owner" }], ["POST", "/api/invite-links", { role: "owner" }]] as Array<[string, string, unknown?]>) {
       expect(await refused(m, p, b), `${m} ${p}`).toEqual([403, "first_owner_only"]);
     }
     expect((await refused("PATCH", "/api/people/owner", { state: "disabled" }))[0]).toBe(409); // the first owner's record is not theirs to touch
@@ -168,6 +168,22 @@ describe("D115 co-owners", () => {
     expect(list.sessions.every((s: any) => s.personId === c.id)).toBe(true);
     const firstOwnerSession = ((await (await local(w.owner, "GET", "/api/sessions")).json()) as any).sessions.find((s: any) => s.personId === "owner");
     expect((await local(e.passed, "POST", `/api/sessions/${firstOwnerSession.id}/revoke`, {})).status).toBe(404);
+  });
+
+  it("a co-owner has the owner's permissions: vault, relaxed mode (with their own second step), the cloud name; a member still gets 404", async () => {
+    const w = await world();
+    const c = await coOwner(w, "dan@example.com");
+    const held = await local(c.held, "PUT", "/api/safety/relaxed", { on: true });
+    expect(held.status).toBe(403); // before their own second step nothing but the setup works
+    const e = await enrol(c.held);
+    expect((await local(e.passed, "GET", "/api/vault")).status).toBe(200);
+    expect((await local(e.passed, "POST", "/api/cloud/name", { name: "x" })).status).not.toBe(403); // reaches the handler (400 for a bad name)
+    expect((await local(e.passed, "PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    expect((await local(e.passed, "PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
+    const m = await mkLink(w, { letInWithoutAsking: true, role: "member", canSend: true });
+    const j = await localPost(`/api/join/${tokenOf(((await m.json()) as any).url)}/password`, { email: "mia@example.com", password: PW });
+    const member = await whoOf(sidOfRes(j));
+    for (const [method, path] of [["GET", "/api/vault"], ["PUT", "/api/safety/relaxed"], ["POST", "/api/cloud/name"]] as const) expect((await local(member, method, path, method === "GET" ? undefined : {})).status, `${method} ${path}`).toBe(404);
   });
 
   it("each action a co-owner takes is audited under their id", async () => {

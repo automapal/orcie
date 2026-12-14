@@ -26,6 +26,8 @@ export interface ConversationView {
   readonly archived?: boolean;
   /** D108, the owner's view only: this conversation's relaxed setting and whether it is relaxed now ("default" follows the whole-Orcie switch; a member DM never is). */
   readonly relaxed?: { readonly mode: "default" | "on" | "off"; readonly effective: boolean; /** Set "on" while the whole-Orcie switch is off: the setting is kept but nothing is relaxed. */ readonly inactive?: true };
+  /** D116, a member's view of their own DM only: how many owners can read it (1, or more once there are co-owners). */
+  readonly owners?: number;
   /** D106, the owner's view of a room only: the agent a post naming nobody wakes (set, or the earliest-joined agent member). Absent with no agent member. */
   readonly ownerFacing?: string;
   /** D116, the owners' view of a member DM only: whose chat it is, by cleaned display name (no email or id). */

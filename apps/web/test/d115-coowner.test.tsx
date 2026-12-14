@@ -52,12 +52,13 @@ describe("D115: Co-owner choice", () => {
 import { SettingsPage } from "../src/SettingsPage";
 describe("D115: Settings for a co-owner", () => {
   const api = () => ({ authMethods: vi.fn(async () => ({ google: true })), people: vi.fn(async () => []), relaxedMode: vi.fn(async () => ({ on: false })) }) as unknown as Api;
-  it("no Google link, passwords or cloud; says why", async () => {
+  it("every owner setting but the first owner's own Google sign-in (the owner's decision)", async () => {
     render(<SettingsPage api={api()} onSignedOut={() => undefined} linkPending={false} coOwner onOpenPasswords={() => undefined} />);
-    expect(await screen.findByTestId("settings-first-owner")).toHaveTextContent("Only the first owner");
+    expect(await screen.findByTestId("settings-passwords")).toBeInTheDocument();
     expect(screen.queryByTestId("google-link")).toBeNull();
-    expect(screen.queryByTestId("settings-passwords")).toBeNull();
-    expect(screen.queryByTestId("cloud-section")).toBeNull();
+    expect(screen.queryByTestId("google-unlink")).toBeNull();
+    expect(screen.queryByTestId("settings-first-owner")).toBeNull();
+    expect(screen.queryByTestId("safety-first-owner")).toBeNull();
   });
   it("the first owner sees them", async () => {
     render(<SettingsPage api={api()} onSignedOut={() => undefined} linkPending={false} onOpenPasswords={() => undefined} />);
