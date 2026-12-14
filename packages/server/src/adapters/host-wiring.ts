@@ -33,6 +33,8 @@ export interface HostWiringDeps {
   credential(): string | undefined;
   /** The tunnel's base URL on the loopback listener (known once the server listens). */
   baseUrl(): string;
+  /** QA on 6077e4a2: the hire folder rule, checked again at every session start (a folder hired before it may break it). */
+  folderRefusal?(folder: string): string | undefined;
   /** The hook decision endpoint's URL on the same listener. */
   hookUrl(): string;
   audit(kind: string, agentId: string, detail?: string): void;
@@ -65,6 +67,8 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     launch(agentId) {
       const a = d.agent(agentId);
       if (!a || !d.enabled()) return undefined;
+      // QA on 6077e4a2: every start (a turn, Restart, a crash restart) re-checks the hire folder rule; a folder hired before it starts nothing.
+      if (d.folderRefusal?.(a.folder)) { d.audit("host.folder_refused", agentId, "the folder breaks the hire rule"); return undefined; }
       const dir = hostAgentDir(d.dataDir, agentId);
       const key = keys.issue(agentId); issued.add(agentId);
       seedClaudeConfig(join(dir, "config"), a.folder, key);

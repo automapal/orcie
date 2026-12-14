@@ -129,6 +129,23 @@ describe("D114 host agents wired through the server", () => {
     expect(r.status).toBe(403);
     expect(((await r.json()) as { error: { message: string } }).error.message).toBe("web search is off for this turn");
   }, 30_000);
+  it("QA on 6077e4a2: an agent hired before the folder rule, in a folder that now breaks it, gets no session and is told why", async () => {
+    const { call, tmux, dir } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/site" } })).json() as { id: string; dmId: string; host: { folder: string } };
+    const unsafe = join(a.host.folder, "..", ".config"); mkdirSync(unsafe);
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    db.prepare("UPDATE host_agent_folders SET folder=? WHERE agent_id=?").run(join(a.host.folder, "..", ".config"), a.id); db.close();
+    expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "hi", clientMessageId: "m1" })).status).toBe(201);
+    const msgs = async () => ((await (await call("GET", `/api/conversations/${a.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    await until(async () => (await msgs()).some((m) => m.senderRole === "system"));
+    expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(false);
+    const audit = ((await (await call("GET", "/api/audit?kind=host.folder_refused")).json()) as { entries: Array<{ agentId?: string }> }).entries;
+    expect(audit.some((e) => e.agentId === a.id)).toBe(true);
+    const r = await call("POST", `/api/agents/${a.id}/restart`, {});
+    expect([r.status, ((await r.json()) as { code?: string }).code]).toEqual([409, "host_folder_unsafe"]);
+    expect(tmux.sessions.has(`orcie-${a.id}`)).toBe(false);
+  }, 30_000);
   it("lay-off ends the session, its key stops working, and the folder is left", async () => {
     const { call, tmux, url } = await boot();
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);

@@ -92,6 +92,17 @@ describe("D114 Hire: Run on this Mac", () => {
     expect(await code(await call("POST", "/api/agents", { name: "M", providerId: "fake", host: { folder: "~/projects/site" } }))).toEqual([400, "host_claude_only"]);
     expect(await code(await h("~/projects/site", { web: true }))).toEqual([400, "host_no_container_options"]);
   });
+  it("QA on 6077e4a2: a folder where files run as the owner later is refused (dot-folders, ~/Library, ~/Applications, by real path)", async () => {
+    const { call, code, home } = await boot();
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    for (const d of [".ssh", ".config/x", "Library/LaunchAgents", "Applications/x", "proj/.git", "proj/sub/.hidden", "LIBRARY/y"]) mkdirSync(join(home, d), { recursive: true });
+    symlinkSync(join(home, ".ssh"), join(home, "projects", "keys-link"));
+    const h = (folder: string) => call("POST", "/api/agents", { name: "M", providerId: "claude", host: { folder } });
+    for (const f of ["~/.ssh", "~/.config/x", "~/Library/LaunchAgents", "~/Applications/x", "~/proj/.git", "~/proj/sub/.hidden", "~/projects/keys-link"]) {
+      expect(await code(await h(f)), f).toEqual([400, "folder_unsafe"]);
+    }
+    expect((await h("~/proj")).status).toBe(201); // a dot-folder below it is fine; only the agent's own folder is judged
+  });
   it("HR's hire tool never makes a host agent: `host` is an unknown field without allowHost", () => {
     const host = { cpus: 8, memoryMb: 16384 } as never;
     expect(parseCreateAgent({ name: "M", providerId: "claude", host: { folder: "/x" } }, ["claude"], host).ok).toBe(false);

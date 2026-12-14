@@ -11,7 +11,7 @@ export interface RunResult { readonly code: number; readonly stdout: string; rea
 /** Runs one program with its arguments (never through a shell). */
 export interface HostRunner { run(cmd: string, args: readonly string[]): Promise<RunResult> }
 
-export type FolderRefusal = "folder_not_absolute" | "folder_missing" | "folder_outside_home" | "folder_is_home" | "folder_in_data";
+export type FolderRefusal = "folder_not_absolute" | "folder_missing" | "folder_outside_home" | "folder_is_home" | "folder_in_data" | "folder_unsafe";
 
 /**
  * The row's folder rule: inside the owner's home folder, not the home folder itself, and not inside Orcie's data folder.
@@ -34,6 +34,10 @@ export function hostFolderRefusal(folder: string, o: { home: string; dataDir: st
   if (real === home) return "folder_is_home";
   if (!inside(real, home)) return "folder_outside_home";
   if (inside(real, data) || inside(data, real)) return "folder_in_data"; // nor a folder that holds Orcie's data
+  // QA on 6077e4a2 (lead's rule): a file written there runs as the owner later (LaunchAgents at login, shell and tool config,
+  // ssh keys, git hooks). Any part below home that starts with a dot, ~/Library and ~/Applications; without letter case (a Mac).
+  const parts = relative(home, real).split(sep).map((x) => x.toLowerCase());
+  if (parts.some((x) => x.startsWith(".")) || parts[0] === "library" || parts[0] === "applications") return "folder_unsafe";
   return undefined;
 }
 
