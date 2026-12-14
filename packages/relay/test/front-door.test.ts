@@ -44,12 +44,12 @@ describe.skipIf(!hasOpenssl)("the real tunnel client through the relay's TLS fro
     const t = openTunnel({ relay: `https://127.0.0.1:${relayPort}`, tunnelHost: TUNNEL_HOST, name: NAME, instanceId: "i1", key: key.privateKey,
       target: { host: "127.0.0.1", port: targetPort }, publicHost: HOST, ca, onState: (s) => states.push(s.kind) });
     close = () => t.close();
-    for (let i = 0; i < 300 && !relay.tunnels().includes(NAME); i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 500 && !(relay.tunnels().includes(NAME) && states.includes("ready")); i++) await new Promise((r) => setTimeout(r, 10));
   });
   afterAll(() => { close?.(); relay?.close(); target?.close(); rmSync(dir, { recursive: true, force: true }); });
 
   it("the tunnel comes up through the front, and a visitor's request reaches the instance with the visitor's address", async () => {
-    expect(states).toContain("ready");
+    expect(states).toContain("ready"); // waited for in beforeAll: READY reaches the client a moment after the relay lists the tunnel
     const r = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
       const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path: "/hello?x=1", servername: HOST, headers: { host: HOST }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
         let b = ""; x.on("data", (d) => { b += d; }); x.on("end", () => resolve({ status: x.statusCode, body: b }));
