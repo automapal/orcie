@@ -98,6 +98,7 @@ import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type Br
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
+import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
@@ -692,7 +693,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // D119: "Don't add to shared rooms". A room of ours is shared while another Orcie has an open share or a member in it; a
   // mirror is a room shared with us. The checks are here; the web only hides the agent from the pickers.
   const roomIsShared = (cid: string) => mirrors.byConversation(cid) !== undefined || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
-  const notShareable = (agentId: string) => { const a = store.agent(agentId); return a?.noSharedRooms === true ? a : undefined; };
+  const shareable = (agentIds: readonly string[]) => agentShareable(agentIds, (id) => store.agent(id));
   const NOT_SHAREABLE = (name: string) => ({ error: `${name} is set to "Don't add to shared rooms"`, code: "agent_not_shareable" as const, agent: name });
   /** The shared rooms the agent is in, ours and mirrors, for the confirm before it leaves them. */
   const sharedRoomsOf = (agentId: string) => store.conversations().filter((c) => c.kind === "room" && (mirrors.byConversation(c.id) ? mirrors.byConversation(c.id)!.state === "active" && mirrors.hasAgent(c.id, agentId) : c.memberIds.includes(agentId) && roomIsShared(c.id))).map((c) => ({ id: c.id, title: c.title }));
@@ -3919,7 +3920,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const flip = parsed.value.sharedRooms !== undefined && parsed.value.sharedRooms === (before.noSharedRooms === true);
           if (flip && parsed.value.sharedRooms === false) {
             const rooms = sharedRoomsOf(id!);
-            if (rooms.length && !parsed.value.leaveSharedRooms) return send(res, 409, { error: "the agent is in shared rooms: confirm it leaves them", code: "in_shared_rooms", rooms });
+            if (rooms.length && !parsed.value.confirmLeave) return send(res, 409, { error: "the agent is in shared rooms: confirm it leaves them", code: "agent_in_shared_rooms", rooms });
             for (const r of rooms) {
               const out = mirrors.byConversation(r.id) ? roomGuest.removeAgent(r.id, id!).ok : removeFromRoom(r.id, id!) === "ok";
               if (out) left.push(r.id);
@@ -4180,8 +4181,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!parsed.ok) return send(res, 400, { error: parsed.error });
           const wasMember = store.conversation(id!)?.memberIds.includes(parsed.value.agentId) ?? false;
           // D119: an agent set to "Don't add to shared rooms" joins no room another Orcie is in or invited to.
-          const ns = wasMember ? undefined : notShareable(parsed.value.agentId);
-          if (ns && store.conversation(id!)?.kind === "room" && roomIsShared(id!)) return send(res, 409, NOT_SHAREABLE(ns.name));
+          const sc = wasMember || store.conversation(id!)?.kind !== "room" || !roomIsShared(id!) ? undefined : shareable([parsed.value.agentId]);
+          if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
           const r = store.addRoomMember(id!, parsed.value.agentId);
           if (r !== "ok") return notFound(res);
           if (!wasMember) {
@@ -4246,14 +4247,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (key.endsWith("/peers")) {
               const b = parseSharePeerBody(body.value); if (!b) return send(res, 400, { error: "send {peerId}", code: "bad_body" });
               // D119: a room with an agent set to "Don't add to shared rooms" isn't shared until it's out or switched back.
-              const ns = (store.conversation(id!)?.memberIds ?? []).map(notShareable).find((a) => a !== undefined);
-              if (ns && store.conversation(id!)?.kind === "room" && !mirrors.byConversation(id!)) return send(res, 409, NOT_SHAREABLE(ns.name));
+              const own = store.conversation(id!);
+              const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
               r = roomHost.share(id!, b.peerId);
               if (r.ok) recordSensitive(session!, "peer_added", { roomId: id! });
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
-              const ns = mirrors.byConversation(id!) ? notShareable(b.agentId) : undefined; // D119; an unknown mirror stays the same 404
-              if (ns) return send(res, 409, NOT_SHAREABLE(ns.name));
+              const sc = mirrors.byConversation(id!) ? shareable([b.agentId]) : undefined; // D119; an unknown mirror stays the same 404
+              if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
               r = roomGuest.addAgent(id!, b.agentId);
             } else {
               if (!parseMirrorLeaveBody(body.value)) return send(res, 400, { error: "send {}", code: "bad_body" });

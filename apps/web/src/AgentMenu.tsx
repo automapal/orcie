@@ -44,7 +44,7 @@ export interface AgentMenuActions {
     /** Agents it could be kept from: every other agent, HR included (commander: HR sits in rooms like any agent). */
     others: (agentId: string) => readonly DenyChoice[];
   } | undefined;
-  /** D119: `on` false switches "Don't add to shared rooms" on; `leave` once the owner confirmed the list (ApiError in_shared_rooms). */
+  /** D119: `on` false switches "Don't add to shared rooms" on; `leave` once the owner confirmed the list (ApiError agent_in_shared_rooms). */
   readonly onSharedRooms?: ((agentId: string, on: boolean, leave: boolean) => Promise<void>) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;

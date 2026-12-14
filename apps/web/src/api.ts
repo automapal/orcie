@@ -144,7 +144,7 @@ function hostAgentsOf(v: unknown): HostAgentsState {
 export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
-    /** D119: with 409 `in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
+    /** D119: with 409 `agent_agent_in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
     readonly rooms?: readonly SharedRoomRef[]) { super(`request failed (${status})`); }
 }
 
@@ -162,7 +162,7 @@ const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_op
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
-/** D119: a shared room the agent is in, from 409 `in_shared_rooms`. */
+/** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
 export interface SharedRoomRef { readonly id: string; readonly title: string }
 const sharedRoomsOf = (v: unknown): SharedRoomRef[] | undefined => Array.isArray(v)
   ? v.slice(0, 200).flatMap((r) => (r && typeof r === "object" && isValidId((r as { id?: unknown }).id) && typeof (r as { title?: unknown }).title === "string" ? [{ id: (r as { id: string }).id, title: (r as { title: string }).title.slice(0, 80) }] : []))
@@ -180,7 +180,7 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     // `code`; a route's own refusal, such as a browser or vault write without 2FA, carries `code` and a sentence in `error`.
     const gate = body?.code === undefined && fromError !== undefined ? { gate: true as const } : {};
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
-    const rooms = code === "in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
+    const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
     return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...gate };
   } catch { return {}; }
 }
@@ -1063,11 +1063,11 @@ export class Api {
   }
   /**
    * D119, owner only: `on: false` turns "Don't add to shared rooms" on. While the agent is in shared rooms that throws ApiError
-   * 409 `in_shared_rooms` with `rooms`; call again with `leave: true` once the owner confirmed, and it leaves them.
+   * 409 `agent_in_shared_rooms` with `rooms`; call again with `leave: true` once the owner confirmed, and it leaves them.
    */
   async setAgentSharedRooms(agentId: string, on: boolean, leave = false): Promise<AgentView> {
     if (typeof on !== "boolean" || (leave && on)) throw new Error("invalid sharedRooms");
-    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { leaveSharedRooms: true } : {}) }));
+    return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { confirmLeave: true } : {}) }));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");

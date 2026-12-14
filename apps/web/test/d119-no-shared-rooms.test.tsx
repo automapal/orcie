@@ -1,6 +1,6 @@
 // D119: per-agent "Don't add to shared rooms". The menu switch; the confirm listing the shared rooms before the agent leaves
 // them; switching off re-adds nothing; the pickers hide such agents with a line saying so; the refusals in words; the API
-// sends the closed body and reads the room list from 409 in_shared_rooms (ids checked, the rest dropped).
+// sends the closed body and reads the room list from 409 agent_in_shared_rooms (ids checked, the rest dropped).
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AgentMenu } from "../src/AgentMenu";
@@ -10,7 +10,7 @@ import { Api, ApiError } from "../src/api";
 import { NO_SHARED_TEXT, notShareableText } from "../src/NoSharedRooms";
 
 const base = { onRestart: vi.fn(async () => undefined), onLayoff: vi.fn(async () => ({})) };
-const inShared = new ApiError(409, "in_shared_rooms", undefined, undefined, [{ id: "r1", title: "Design" }, { id: "m1", title: "From Beta" }]);
+const inShared = new ApiError(409, "agent_in_shared_rooms", undefined, undefined, [{ id: "r1", title: "Design" }, { id: "m1", title: "From Beta" }]);
 
 describe("D119 agent menu", () => {
   it("switching on with no shared rooms: one call, the line says so, no dialog", async () => {
@@ -117,19 +117,19 @@ describe("D119 api", () => {
     return { f: f as unknown as typeof fetch, calls };
   }
   const session = { personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "tok_1" };
-  it("sends the closed body; reads sharedRooms false; reads the rooms of in_shared_rooms, dropping bad ones", async () => {
+  it("sends the closed body; reads sharedRooms false; reads the rooms of agent_in_shared_rooms, dropping bad ones", async () => {
     const { f, calls } = fake([{ body: session },
-      { status: 409, body: { error: "x", code: "in_shared_rooms", rooms: [{ id: "r1", title: "Design" }, { id: "../x", title: "bad" }, { id: "r2" }] } },
+      { status: 409, body: { error: "x", code: "agent_in_shared_rooms", rooms: [{ id: "r1", title: "Design" }, { id: "../x", title: "bad" }, { id: "r2" }] } },
       { body: { id: "w1", name: "Writer", sharedRooms: false } }, { body: { id: "w1", name: "Writer", sharedRooms: "no" } }]);
     const api = new Api({ fetch: f });
     await api.session();
     const e = await api.setAgentSharedRooms("w1", false).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
-    expect((e as ApiError).code).toBe("in_shared_rooms");
+    expect((e as ApiError).code).toBe("agent_in_shared_rooms");
     expect((e as ApiError).rooms).toEqual([{ id: "r1", title: "Design" }]);
     expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ sharedRooms: false });
     expect((await api.setAgentSharedRooms("w1", false, true)).sharedRooms).toBe(false);
-    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ sharedRooms: false, leaveSharedRooms: true });
+    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ sharedRooms: false, confirmLeave: true });
     expect(calls[2]!.init.method).toBe("PATCH");
     expect((await api.setAgentSharedRooms("w1", true)).sharedRooms).toBeUndefined();
     await expect(api.setAgentSharedRooms("w1", true, true)).rejects.toThrow();

@@ -41,13 +41,13 @@ for (const w of [1280, 390]) {
       await page.getByTestId("menu-no-shared-rooms").click();
       await expect(page.getByTestId("agent-menu-note")).toHaveText("Alvin can be added to shared rooms again. It wasn't put back in any room.");
 
-      // In shared rooms: the server's 409 lists them; Cancel changes nothing; confirm sends leaveSharedRooms and says how many.
+      // In shared rooms: the server's 409 lists them; Cancel changes nothing; confirm sends confirmLeave and says how many.
       const bodies: unknown[] = [];
       await page.route(`**/api/agents/${bea.id}`, async (r) => {
         if (r.request().method() !== "PATCH") return r.fallback();
-        const b = r.request().postDataJSON() as { leaveSharedRooms?: boolean };
+        const b = r.request().postDataJSON() as { confirmLeave?: boolean };
         bodies.push(b);
-        if (!b.leaveSharedRooms) return r.fulfill({ status: 409, json: { error: "x", code: "in_shared_rooms", rooms: [{ id: "r_design", title: "Design review with Beta" }, { id: "r_ops", title: "Ops" }] } });
+        if (!b.confirmLeave) return r.fulfill({ status: 409, json: { error: "x", code: "agent_in_shared_rooms", rooms: [{ id: "r_design", title: "Design review with Beta" }, { id: "r_ops", title: "Ops" }] } });
         return r.fallback();
       });
       await page.goto(`${srv.base()}/c/${bea.dmId}`);
@@ -65,7 +65,7 @@ for (const w of [1280, 390]) {
       await page.getByTestId("menu-no-shared-rooms").click();
       await dlg.getByTestId("shared-leave-confirm").click();
       await expect(page.getByTestId("agent-menu-note")).toHaveText("Bea left 2 shared rooms and won't be added to shared rooms.");
-      expect(bodies).toEqual([{ sharedRooms: false }, { sharedRooms: false }, { sharedRooms: false, leaveSharedRooms: true }]);
+      expect(bodies).toEqual([{ sharedRooms: false }, { sharedRooms: false }, { sharedRooms: false, confirmLeave: true }]);
       expect((await (await request.get("/api/agents")).json()).agents.find((a: { id: string }) => a.id === bea.id).sharedRooms).toBe(false);
     });
 

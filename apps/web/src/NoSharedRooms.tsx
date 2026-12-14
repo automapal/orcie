@@ -25,7 +25,7 @@ export function notShareableText(e: unknown, agentName?: string, what: "add" | "
     : `An agent in this room is set to "Don't add to shared rooms". Take it out of the room, or switch that off in its menu, first.`;
 }
 
-/** The menu's switch. `onSet(on, leave)` throws ApiError 409 in_shared_rooms (with rooms) while it is in shared rooms. */
+/** The menu's switch. `onSet(on, leave)` throws ApiError 409 agent_in_shared_rooms (with rooms) while it is in shared rooms. */
 export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean, leave: boolean) => Promise<void>, note: (n: { text: string; error: boolean }) => void) {
   const [ask, setAsk] = useState<readonly SharedRoomRef[] | undefined>(undefined);
   async function toggle() {
@@ -33,7 +33,7 @@ export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean
       if (off) { await onSet(true, false); note({ text: NO_SHARED_TEXT.off(name), error: false }); return; }
       await onSet(false, false); note({ text: NO_SHARED_TEXT.on(name), error: false });
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409 && e.code === "in_shared_rooms" && e.rooms?.length) { setAsk(e.rooms); return; }
+      if (e instanceof ApiError && e.status === 409 && e.code === "agent_in_shared_rooms" && e.rooms?.length) { setAsk(e.rooms); return; }
       note({ text: NO_SHARED_TEXT.failed, error: true });
     }
   }

@@ -2,7 +2,7 @@
 // agent can't be added to a room shared with us (mirror) or to a room of ours that is shared, and a room it is in can't be
 // shared. Turning it on while the agent is in shared rooms is a 409 listing them until the owner confirms; then it leaves each
 // one by the same path as Remove. Turning it off re-adds nothing.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ async function pair(a: I, b: I) {
   return { aToB: pa.id as string, bToA: pb.id as string };
 }
 const agentsOf = async (x: I) => (await x.get("/api/agents")).agents as any[];
-const off = (x: I, id: string, leave = false) => x.call("PATCH", `/api/agents/${id}`, { sharedRooms: false, ...(leave ? { leaveSharedRooms: true } : {}) });
+const off = (x: I, id: string, leave = false) => x.call("PATCH", `/api/agents/${id}`, { sharedRooms: false, ...(leave ? { confirmLeave: true } : {}) });
 
 describe("D119: Don't add to shared rooms", () => {
   it("the flag: owner PATCH, shown on the agent view as sharedRooms false, off again with true; strict body", async () => {
@@ -53,8 +53,8 @@ describe("D119: Don't add to shared rooms", () => {
     expect((await a.call("PATCH", `/api/agents/${ag.id}`, { sharedRooms: true })).status).toBe(200);
     expect((await agentsOf(a)).find((x) => x.id === ag.id).sharedRooms).toBeUndefined();
     expect((await a.call("PATCH", `/api/agents/${ag.id}`, { sharedRooms: "no" })).status).toBe(400);
-    expect((await a.call("PATCH", `/api/agents/${ag.id}`, { sharedRooms: true, leaveSharedRooms: true })).status).toBe(400);
-    expect((await a.call("PATCH", `/api/agents/${ag.id}`, { leaveSharedRooms: true })).status).toBe(400);
+    expect((await a.call("PATCH", `/api/agents/${ag.id}`, { sharedRooms: true, confirmLeave: true })).status).toBe(400);
+    expect((await a.call("PATCH", `/api/agents/${ag.id}`, { confirmLeave: true })).status).toBe(400);
   });
 
   it("rooms we share: sharing a room it is in, and adding it to a shared room, are 409 agent_not_shareable naming it; unshared rooms are fine", async () => {
@@ -80,6 +80,31 @@ describe("D119: Don't add to shared rooms", () => {
     expect((await a.call("POST", `/api/rooms/${shared}/members`, { agentId: ag.id })).status).toBe(200);
   });
 
+  it("agent tools and member adds: a room made without the share (create_room, POST /api/rooms) can't be shared with it in it; a member can't add agents at all", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB } = await pair(a, b);
+    const [ag] = await agentsOf(a);
+    expect((await off(a, ag.id)).status).toBe(200);
+    // HR's create_room and the owner's POST /api/rooms both make a new room through store.createRoom: never shared, so allowed.
+    const made = (await j(await a.call("POST", "/api/rooms", { title: "Made", agentIds: [ag.id] }))).id as string;
+    expect((await a.get(`/api/conversations/${made}`)).memberIds).toContain(ag.id);
+    const r = await a.call("POST", `/api/conversations/${made}/peers`, { peerId: aToB });
+    expect(r.status).toBe(409);
+    expect((await j(r)).code).toBe("agent_not_shareable");
+    // A member (D88a/D116) with send rights in a shared room: adding an agent is the owner's route, so it is refused before D119.
+    const shared = (await j(await a.call("POST", "/api/rooms", { title: "Shared", agentIds: [] }))).id as string;
+    expect((await a.call("POST", `/api/conversations/${shared}/peers`, { peerId: aToB })).status).toBe(200);
+    const token = readFileSync(join(a.dir, "service-token"), "utf8").trim();
+    const l = await fetch(`${a.srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+    const cookie = (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const me = await j(await fetch(`${a.srv.url}/api/session`, { headers: { cookie } }));
+    expect((await a.call("PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+    expect((await a.call("PUT", `/api/people/${me.personId}/access`, { role: "member", canSend: true, rooms: [shared], agents: [] })).status).toBe(200);
+    const m = await fetch(`${a.srv.url}/api/rooms/${shared}/members`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": me.csrfToken }, body: JSON.stringify({ agentId: ag.id }) });
+    expect([403, 404]).toContain(m.status);
+    expect((await a.get(`/api/conversations/${shared}`)).memberIds).not.toContain(ag.id);
+  });
+
   it("rooms shared with us: adding it to a mirror is 409 agent_not_shareable; nothing is sent to the host", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB } = await pair(a, b);
@@ -99,7 +124,7 @@ describe("D119: Don't add to shared rooms", () => {
     expect((await b.call("POST", `/api/conversations/nope/mirror/agents`, { agentId: bAgent.id })).status).toBe(404);
   });
 
-  it("turning it on while in shared rooms: 409 in_shared_rooms listing them, nothing changes; on confirm it leaves each (ours and mirrors) and stays in unshared rooms", async () => {
+  it("turning it on while in shared rooms: 409 agent_in_shared_rooms listing them, nothing changes; on confirm it leaves each (ours and mirrors) and stays in unshared rooms", async () => {
     const a = await instance("Alpha"), b = await instance("Beta");
     const { aToB } = await pair(a, b);
     // B shares a room with A; A's agent joins that mirror. A also shares a room of its own with the agent in it, and has a plain room.
@@ -120,7 +145,7 @@ describe("D119: Don't add to shared rooms", () => {
     const r = await off(a, ag.id);
     expect(r.status).toBe(409);
     const body = await j(r);
-    expect(body.code).toBe("in_shared_rooms");
+    expect(body.code).toBe("agent_in_shared_rooms");
     expect(body.rooms.map((x: any) => x.id).sort()).toEqual([mirror.id, ours].sort());
     expect(body.rooms.find((x: any) => x.id === ours).title).toBe("Ours shared");
     expect((await agentsOf(a)).find((x) => x.id === ag.id).sharedRooms).toBeUndefined();

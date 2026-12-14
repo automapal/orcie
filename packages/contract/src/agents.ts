@@ -186,16 +186,16 @@ export interface UpdateAgentBody {
   readonly browser?: boolean;
   /**
    * D119: `false` turns "Don't add to shared rooms" on. While the agent is in shared rooms that is refused with 409
-   * `in_shared_rooms` listing them (InSharedRooms), unless `leaveSharedRooms: true` comes with it: the owner confirmed, and the
+   * `agent_in_shared_rooms` listing them (AgentInSharedRooms), unless `confirmLeave: true` comes with it: the owner confirmed, and the
    * agent leaves each of those rooms by the same path as Remove. `true` only allows adds again; it re-adds nothing.
    */
   readonly sharedRooms?: boolean;
-  /** D119: only with `sharedRooms: false`: the owner confirmed the list from `in_shared_rooms`. */
-  readonly leaveSharedRooms?: true;
+  /** D119: only with `sharedRooms: false`: the owner confirmed the list from `agent_in_shared_rooms`. */
+  readonly confirmLeave?: true;
 }
 
-/** D119: 409 for `{sharedRooms: false}` without `leaveSharedRooms` while the agent is in shared rooms. */
-export interface InSharedRooms { readonly error: string; readonly code: "in_shared_rooms"; readonly rooms: readonly { readonly id: string; readonly title: string }[] }
+/** D119: 409 for `{sharedRooms: false}` without `confirmLeave` while the agent is in shared rooms; the leave and the flag change happen together. */
+export interface AgentInSharedRooms { readonly error: string; readonly code: "agent_in_shared_rooms"; readonly rooms: readonly { readonly id: string; readonly title: string }[] }
 /** D119: 409 for adding a not-shareable agent to a shared room, or sharing a room one is in. `agent` is its name. */
 export interface AgentNotShareable { readonly error: string; readonly code: "agent_not_shareable"; readonly agent: string }
 
