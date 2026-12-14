@@ -38,6 +38,8 @@ ok "up brings it back"
 orcie up </dev/null; orcie up </dev/null; sleep 5
 [ "$(pgrep -fc 'packages/server/dist/main.js')" = 1 ] || { echo "FAIL more than one server after up twice: $(pgrep -fc 'packages/server/dist/main.js')"; exit 1; }
 ok "up twice leaves one server"
+for p in $(pgrep -f 'packages/server/dist/main.js'); do grep -q 'system.slice/orcie.service' /proc/$p/cgroup || { echo "FAIL server $p is not in orcie.service: $(cat /proc/$p/cgroup)"; exit 1; }; done
+ok "every server process runs inside orcie.service, under its hardening"
 orcie upgrade ${version:+--version "$version"} </dev/null
 wait_for health || { echo "FAIL not answering after upgrade"; journalctl -u orcie --no-pager | tail -30; exit 1; }
 env -i PATH=/usr/local/bin:/usr/bin:/bin orcie version >/dev/null || { echo "FAIL orcie no longer runs with a bare PATH after the upgrade (the launcher lost its Node)"; exit 1; }
@@ -45,4 +47,6 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin orcie version >/dev/null || { echo "FAI
 ok "upgrade works under the hardened unit; the program folder is not writable by orcie"
 orcie uninstall --server </dev/null; ! systemctl is-enabled --quiet orcie.service 2>/dev/null; [ -d /var/lib/orcie ]
 ok "uninstall --server removed the unit and kept the data"
+! pgrep -f 'packages/server/dist/main.js' >/dev/null || { echo "FAIL a server is still running after uninstall"; exit 1; }
+ok "no server is left running after uninstall"
 echo SERVER-E2E-OK

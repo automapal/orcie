@@ -1,6 +1,6 @@
 // D117: the server install (system user, data folder, env file, hardened unit) and the launcher's re-run as `orcie`.
 // Author: automapal-backend-dev-2.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -163,7 +163,7 @@ describe("D117 sudo orcie uninstall --server", () => {
 
 describe("D117 the launcher re-runs commands as orcie", () => {
   const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
-  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean; nothing?: boolean }) {
+  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean; nothing?: boolean; stopMark?: boolean }) {
     const d = mkdtempSync(join(tmpdir(), "d117-"));
     try {
       // a release folder of its own (releases/<v>/orcie beside install.sh), as the package lays it out
@@ -175,9 +175,10 @@ describe("D117 the launcher re-runs commands as orcie", () => {
       fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
       fake("runuser", 'echo "RUNUSER $*"; if [ -n "${NOTHING:-}" ]; then echo "Nothing was running for x."; exit 1; fi'); fake("systemctl", 'echo "SYSTEMCTL $*"');
       fake("sh", 'echo "INSTALLER $* BIN=$ORCIE_BIN_DIR"');
-      const envFile = join(d, "orcie.env"); if (o.envFile) writeFileSync(envFile, "ORCIE_DATA_DIR=/var/lib/orcie/data\n");
+      const envFile = join(d, "orcie.env"); const dd = join(d, "data"); mkdirSync(dd); const mark = join(dd, "stopped"); if (o.stopMark) writeFileSync(mark, "");
+      if (o.envFile) writeFileSync(envFile, `ORCIE_DATA_DIR=${dd}\n`);
       const r = spawnSync("bash", [join(rel, "orcie"), ...o.args], { encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, ORCIE_SERVER_ENV_FILE: envFile, ...(o.nothing ? { NOTHING: "1" } : {}), ...(o.launcherEnv ? { ORCIE_LAUNCHER: o.launcherEnv } : {}) } });
-      return { out: r.stdout, err: r.stderr, code: r.status };
+      return { out: r.stdout, err: r.stderr, code: r.status, markGone: !existsSync(mark) };
     } finally { rmSync(d, { recursive: true, force: true }); }
   }
   it("root re-runs the command as orcie, with the service's home", () => {
@@ -193,13 +194,13 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     expect(run({ envFile: true, user: "alex", id: "1000", args: ["help"] }).err).not.toContain("sudo");
     expect(run({ envFile: false, user: "alex", id: "1000", args: ["status"] }).err).not.toContain("system service");
   });
-  it("down stops the unit first, then the containers as orcie; up starts the server as orcie, then the unit", () => {
+  it("down stops the unit first, then the containers as orcie; up only restarts the unit, after clearing the stopped mark", () => {
     const down = run({ envFile: true, user: "root", id: "0", args: ["down"] }).out.trim().split("\n");
     expect(down[0]).toBe("SYSTEMCTL stop orcie.service");
     expect(down[1]).toMatch(/^RUNUSER -u orcie -- env .* down$/);
-    const up = run({ envFile: true, user: "root", id: "0", args: ["up"] }).out.trim().split("\n");
-    expect(up[0]).toMatch(/^RUNUSER -u orcie -- env .* up$/);
-    expect(up[1]).toBe("SYSTEMCTL start orcie.service");
+    const up = run({ envFile: true, user: "root", id: "0", args: ["up"], stopMark: true });
+    expect(up.out.trim()).toBe("SYSTEMCTL restart orcie.service"); // nothing started in the caller's session
+    expect(up.markGone).toBe(true);
   });
   it("the service user's own down and up fall through to the normal path (what root's re-run lands on), not the sudo refusal", () => {
     for (const c of ["down", "up"]) {

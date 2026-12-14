@@ -57,7 +57,7 @@ esac
 server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
 # On a server install `down`, `up` and `upgrade` go through systemd, so the unit and the service user agree: `down` stops the unit,
-# then the agent containers; `up` starts the server, then the unit; `upgrade` runs the installer from this release as root (the
+# then the agent containers; `up` clears the stopped mark and restarts the unit; `upgrade` runs the installer from this release as root (the
 # program folder is root's, never writable by the service user), then restarts the unit.
 if [ "$cmd" = upgrade ] && [ ! -f "$server_env" ]; then echo "orcie upgrade is for a server install (sudo orcie setup --headless --server); run the install command again to upgrade this one." >&2; exit 1; fi
 # (The service user itself, which root's re-run below becomes, falls through to the normal path; `upgrade` is root's alone.)
@@ -72,7 +72,9 @@ if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = 
       case "$out" in *"Nothing was running"*) rc=0 ;; esac
       exit $rc ;;
     restart) systemctl restart orcie.service; exit $? ;;
-    up) as_service up && systemctl start orcie.service; exit $? ;;
+    # Only the unit starts the server, so it always runs under the unit's hardening and `systemctl stop` ends it: clear the owner-stopped
+    # mark `down` left, then (re)start the unit, whose watchdog starts the server.
+    up) rm -f "$(sed -n 's/^ORCIE_DATA_DIR=//p' "$server_env")/stopped"; systemctl restart orcie.service; exit $? ;;
     upgrade)
       [ -f install.sh ] || { echo "orcie upgrade: this release has no installer; run the install command again." >&2; exit 1; }
       ORCIE_BIN_DIR="$(dirname "$ORCIE_LAUNCHER")" sh ./install.sh --yes --dir "$(dirname "$(dirname "$PWD")")" "${@:2}" && systemctl restart orcie.service; exit $? ;;
