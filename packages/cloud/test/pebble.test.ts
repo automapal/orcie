@@ -83,9 +83,7 @@ describe.skipIf(!PEBBLE || !CHALL || !ssl)("CertOrders against Pebble", () => {
     expect(x2.serialNumber).not.toBe(x1.serialNumber);
     await o.revokeName(NAME);
     for (const x of [x1, x2]) {
-      // Pebble's status is read a moment after the revoke answered; it was once seen still "Valid" (1 run in ~25, not reproduced), so give it a short moment.
-      let status = "";
-      for (let i = 0; i < 20 && status !== "Revoked"; i++) { status = (await pinned(`https://localhost:${mgmtPort}/cert-status-by-serial/${x.serialNumber.toLowerCase()}`, {}).then((r) => r.json() as Promise<{ Status?: string }>)).Status ?? ""; if (status !== "Revoked") await new Promise((r) => setTimeout(r, 100)); }
+      const status = (await pinned(`https://localhost:${mgmtPort}/cert-status-by-serial/${x.serialNumber.toLowerCase()}`, {}).then((r) => r.json() as Promise<{ Status?: string }>)).Status;
       expect(status, x.serialNumber).toBe("Revoked");
     }
   }, 60_000);

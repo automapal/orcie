@@ -16,9 +16,9 @@ const NAME = "ann.user.orcie.automapal.com";
 let dir: string;
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 
-async function fakeAcme(opts: { failChallenge?: boolean; badNonceOnce?: boolean } = {}) {
+async function fakeAcme(opts: { failChallenge?: boolean; badNonceOnce?: boolean; badNonces?: number } = {}) {
   const nonces = new Set<string>(); const keys = new Map<string, KeyObject>(); const published: Array<{ fqdn: string; value: string }> = []; const revoked: Buffer[] = [];
-  let acct = 0, challengeOk = false, finalized = false, token = ""; let badOnce = opts.badNonceOnce ?? false; let accountJwk: Record<string, string> | undefined;
+  let acct = 0, challengeOk = false, finalized = false, token = ""; let badLeft = opts.badNonces ?? (opts.badNonceOnce ? 1 : 0); let accountJwk: Record<string, string> | undefined;
   let base = "";
   const newNonce = () => { const n = randomBytes(12).toString("base64url"); nonces.add(n); return n; };
   const srv = createServer((req, res) => {
@@ -32,7 +32,7 @@ async function fakeAcme(opts: { failChallenge?: boolean; badNonceOnce?: boolean 
       const key = prot.jwk ? createPublicKey({ key: prot.jwk as never, format: "jwk" }) : keys.get(prot.kid ?? "");
       if (!key || prot.alg !== "ES256" || prot.url !== url) return send(400, { type: "urn:ietf:params:acme:error:malformed" });
       if (!verify("sha256", Buffer.from(`${env.protected}.${env.payload}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(env.signature, "base64url"))) return send(403, { type: "urn:ietf:params:acme:error:unauthorized" });
-      if (badOnce) { badOnce = false; return send(400, { type: "urn:ietf:params:acme:error:badNonce" }); }
+      if (badLeft > 0) { badLeft--; return send(400, { type: "urn:ietf:params:acme:error:badNonce" }); }
       if (!nonces.delete(prot.nonce)) return send(400, { type: "urn:ietf:params:acme:error:badNonce" });
       const payload = env.payload ? JSON.parse(Buffer.from(env.payload, "base64url").toString()) as Record<string, unknown> : undefined;
       if (req.url === "/acct") { const kid = `${base}/acct/${++acct}`; keys.set(kid, key); accountJwk = prot.jwk; return send(201, { status: "valid" }, { location: kid }); }
@@ -72,6 +72,18 @@ describe.skipIf(!ssl)("acmeClient", () => {
       expect(new X509Certificate(chain).checkHost(NAME)).toBe(NAME);
       expect(f.published).toHaveLength(1); expect(f.published[0]!.fqdn).toBe(`_acme-challenge.${NAME}`);
     } finally { f.close(); }
+  });
+  it("retries badNonce several times in a row (a CA rejects some nonces at random), and gives up after five", async () => {
+    const f = await fakeAcme({ badNonces: 4 });
+    try {
+      const chain = await mk(f).order(NAME, csr(), async (fqdn, value) => { f.published.push({ fqdn, value }); });
+      expect(new X509Certificate(chain).checkHost(NAME)).toBe(NAME);
+    } finally { f.close(); }
+    const g = await fakeAcme({ badNonces: 50 });
+    try {
+      const e = await mk(g).order(NAME, csr(), async () => undefined).catch((x: unknown) => x);
+      expect((e as AcmeError).type).toBe("urn:ietf:params:acme:error:badNonce");
+    } finally { g.close(); }
   });
   it("a failed challenge is an AcmeError with the problem type only", async () => {
     const f = await fakeAcme({ failChallenge: true });
