@@ -47,3 +47,4 @@ export type { MemberStatus, MemberSessionState, MemberGateCode, MemberSigninCode
 export type { MirrorInfo, MirrorEnd } from "@orcie/contract";
 export type { HostAgentView, HostFolderCode, HostSessionState } from "@orcie/contract";
 export { HOST_FOLDER_CODES } from "@orcie/contract";
+export { USAGE_RANGES, type UsageRange } from "@orcie/contract"; // D120

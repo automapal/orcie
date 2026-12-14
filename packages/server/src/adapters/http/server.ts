@@ -19,6 +19,7 @@ import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
+import { USAGE_RANGES, type UsageRange } from "@orcie/contract";
 import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -98,6 +99,8 @@ import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type Br
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
 import { AGENT_MODELS, WEB_MEMORY_MB, AGENT_NAME_PATTERN, PROFILE_LIMITS, EXTERNAL_BASE, EXTERNAL_LIMITS, PEER_LIMITS } from "@orcie/contract";
+import { createUsageCounter, usageFromDay, usagePersonName, usageView } from "../../domain/usage.js";
+import { openSqliteUsage } from "../sqlite-usage.js";
 import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
@@ -732,7 +735,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const want = store.agents().some((a) => a.providerId === EXTERNAL_PROVIDER);
     if (want && !externalApi) {
       try {
-        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock });
+        externalApi = await startExternalApi({ host: opts.external.host, port: opts.external.port, uiPort, store, delivery, router, control, external, audit, clock, usage });
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "EADDRINUSE") console.error(`external agents' listener: port ${opts.external.port} is in use; external agents cannot connect until it is free`);
         else throw e;
@@ -984,6 +987,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** The id an owner's lines carry: the first owner's stays "owner"; a co-owner's is their own, so an agent can tell them apart. */
   const ownerSenderId = (p: { id: string }) => p.id === OWNER_ID ? "owner" : p.id;
   const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
+  // D120: who used which agent. Person keys are person ids (the first owner's lines say "owner"); names as the owners see them.
+  const usageStore = openSqliteUsage(opts.dataDir, workspaceId);
+  const usagePerson = (key: string) => { const p = people.get(key); return p ? (p.role === "owner" ? ownerName(p) : memberLabel(p)) : undefined; };
+  const usage = createUsageCounter({ store: usageStore, now: () => clock.now(), personKey: (sid) => (sid === "owner" ? OWNER_ID : sid), personName: usagePerson });
   /** Applies an invite's grants to a new person: a member or viewer's rooms and agents, or the owner role (D115). */
   const applyGrants = (personId: string, g: InviteGrants) => {
     if (g.role === "owner") { people.makeOwner(personId); audit.record({ kind: "owner.created", detail: personId }, clock.now()); }
@@ -1417,7 +1424,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ review, restricted: restrictedFor, ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
+  const router = createRouter({ usage, review, restricted: restrictedFor, ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
@@ -3887,6 +3894,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, 201, agentView(created));
         }
+        // D120: who used which agent, owners only (route table). Counts only; nothing about what was said.
+        case "GET /api/usage": {
+          const range = new URL(req.url ?? "/", "http://x").searchParams.get("range") ?? "today";
+          if (!(USAGE_RANGES as readonly string[]).includes(range)) return send(res, 400, { error: "range must be today, 7d or 30d", code: "bad_range" });
+          const r = range as UsageRange;
+          const known = new Map([...store.agents(), ...store.retiredAgents()].map((a) => [a.id, a]));
+          const names = usageStore.names();
+          return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())), usageStore.firstDay(),
+            (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
+            (key) => usagePersonName(key, usagePerson, names)));
+        }
         case "PATCH /api/agents/:id": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
@@ -4810,7 +4828,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close();
+      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();
