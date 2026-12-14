@@ -381,6 +381,9 @@ certificate and key; the relay never holds a key that is valid for an instance's
 - **The CSR:** one SAN only, `{name}.user.orcie.automapal.com`, with no other names.
 - **Order:** `POST {cloud}/api/v1/certs`, body `{instance_id, name, csr, nonce, iat}`. It carries
   `orcie-instance-signature` over `orcie-c1-cert\n` + the raw body, with the same nonce and `iat` rules as a claim.
+- **Poll:** `GET {cloud}/api/v1/certs/{order_id}`, read-only, so no nonce. Headers `orcie-instance-id`, `orcie-instance-iat`
+  and `orcie-instance-signature` over `orcie-c1-cert-get\n{instance_id}\n{order_id}\n{iat}`, with the claim's `iat` window.
+  Only the instance that made the order can read it: `202` while pending, `200` with the chain, `502 acme_failed`, `504 acme_timeout`.
 - **What the cloud checks:**
   - the name is this instance's active, approved name;
   - the CSR's only SAN is exactly that name, with a P-256 or RSA-2048+ key;
