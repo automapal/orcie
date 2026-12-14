@@ -677,7 +677,7 @@ export function createRouter(d: RouterDeps): Router {
         // A retry adds only what goes beyond earlier attempts, as agent_usage does (backend on d43bb5eb), split in and out pro rata.
         const inT = sawUsage ? usageIn : estimateTokens(prompt.length), outT = sawUsage ? usageOut : estimateTokens(text.length);
         const share = priorT > 0 && inT + outT > 0 ? Math.max(0, inT + outT - priorT) / (inT + outT) : 1;
-        d.usage?.count({ agentId, payer, inputTokens: Math.round(inT * share), outputTokens: Math.round(outT * share), estimated: !sawUsage, turn: attempt === 1 });
+        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, inputTokens: Math.round(inT * share), outputTokens: Math.round(outT * share), estimated: !sawUsage, turn: attempt === 1 });
         d.usage?.ended(agentId, conversationId);
         if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.

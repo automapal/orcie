@@ -1,4 +1,4 @@
-// D120: who used which agent. One counter per (UTC day, person, agent): turns and tokens, bumped once at the end of each turn by
+// D120: who used which agent. One counter per (UTC day, person, agent, provider and model): turns and tokens, bumped once at the end of each turn by
 // the code that bumps agent_usage. Counts only: no message text, no conversation id, no tool arguments.
 //
 // Who a turn counts to: the person whose message started it, read from the newest line of the turn's batch that isn't a notice.
@@ -17,7 +17,9 @@ export const USAGE_KEEP_DAYS = 31;
 export const USAGE_HOST_PROVIDER = "host";
 
 export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
-export interface UsageRow { readonly day: string; readonly personKey: string; readonly agentId: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number }
+/** `providerId` and `model` are the agent's when the turn ran, so each row is priced by its own model (lead on d43bb5eb); "" on a
+ * row counted before the model was kept, priced by the agent's model now. */
+export interface UsageRow { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number }
 export interface UsageStore {
   add(r: UsageRow): void;
   /** Rows from `fromDay` (inclusive, YYYY-MM-DD) on. */
@@ -40,7 +42,7 @@ export interface UsageCounter {
   /** The agent posted in `conversationId` outside its own reply (a tool's message): the line counts to the turn behind it. */
   posted(agentId: string, conversationId: string): void;
   /** End of a turn: `turn` false for a retry of a turn already counted. Tokens are what this attempt used. */
-  count(c: { agentId: string; payer: string; inputTokens: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
+  count(c: { agentId: string; providerId: string; model: string; payer: string; inputTokens: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
 }
 
 /** `personKey` maps a line's sender id to a person key (the first owner's lines carry "owner"). */
@@ -79,13 +81,13 @@ export function createUsageCounter(d: { store: UsageStore; now: () => Date; pers
       const payer = r.get(conversationId) ?? [...r.values()].pop()!;
       remember(lineKey(agentId, conversationId), payer);
     },
-    count({ agentId, payer, inputTokens, outputTokens, estimated, turn }) {
+    count({ agentId, providerId, model, payer, inputTokens, outputTokens, estimated, turn }) {
       const now = d.now();
       const day = utcDay(now);
       const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
       const name = payer === USAGE_SYSTEM || payer.startsWith("guest:") ? undefined : d.personName?.(payer);
       if (name) d.store.setName(payer, name);
-      d.store.add({ day, personKey: payer, agentId, turns: turn ? 1 : 0, inputTokens: n(inputTokens), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
+      d.store.add({ day, personKey: payer, agentId, providerId: providerId.slice(0, 40), model: model.slice(0, 120), turns: turn ? 1 : 0, inputTokens: n(inputTokens), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
       if (prunedOn !== day) { prunedOn = day; d.store.prune(utcDay(new Date(now.getTime() - (USAGE_KEEP_DAYS - 1) * 86_400_000))); }
     },
   };
@@ -102,8 +104,9 @@ export function usagePersonName(key: string, current: (key: string) => string | 
 }
 
 /**
- * The page's view: rows summed per person, per agent and per pair, most turns first. Cost per pair from the agent's provider and
- * model now (the counter keeps no model); a subscription is "included", a model with no price makes the cost null.
+ * The page's view: rows summed per person, per agent and per pair, most turns first. Each row is priced by the provider and model
+ * it ran on (a row from before that was kept: the agent's now); a subscription is "included", a model with no price makes the
+ * cost null.
  */
 export function usageView(range: UsageRange, rows: readonly UsageRow[], since: string | undefined,
   agent: (id: string) => { name: string; providerId: string; model: string } | undefined, person: (key: string) => string): UsageView {
@@ -114,13 +117,11 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
     const k = `${r.personKey}\u0000${r.agentId}`;
     const a = pairs.get(k) ?? { ...zero(), person: r.personKey, agent: r.agentId };
     a.turns += r.turns; a.inputTokens += r.inputTokens; a.outputTokens += r.outputTokens; a.estTurns += r.estTurns;
-    pairs.set(k, a);
-  }
-  for (const p of pairs.values()) {
-    const ag = agent(p.agent);
+    const ag = r.providerId ? { providerId: r.providerId, model: r.model } : agent(r.agentId);
     // A host agent (D114) takes the cost rule of the provider behind its model tunnel: Claude (2229b0a2).
-    const c = ag ? usageCost(ag.providerId === USAGE_HOST_PROVIDER ? "claude" : ag.providerId, ag.model, p.inputTokens, p.outputTokens) : null;
-    if (c === "included") p.included = true; else if (c === null) { p.noPrice = true; p.billed = true; } else { p.cost += c; p.billed = true; }
+    const c = ag ? usageCost(ag.providerId === USAGE_HOST_PROVIDER ? "claude" : ag.providerId, ag.model, r.inputTokens, r.outputTokens) : null;
+    if (c === "included") a.included = true; else if (c === null) { a.noPrice = true; a.billed = true; } else { a.cost += c; a.billed = true; }
+    pairs.set(k, a);
   }
   const add = (into: Acc, p: Acc) => { into.turns += p.turns; into.inputTokens += p.inputTokens; into.outputTokens += p.outputTokens; into.estTurns += p.estTurns; into.cost += p.cost; into.noPrice ||= p.noPrice; into.included ||= p.included; into.billed ||= p.billed; };
   const byPerson = new Map<string, Acc>(), byAgent = new Map<string, Acc>();

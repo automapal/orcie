@@ -154,7 +154,7 @@ export async function startExternalApi(d: ExternalApiDeps): Promise<ExternalApi>
       const ok = d.router.post(agentId, c, tx!, true); // D43: the platform cannot see what a remote client read; its posts are always tainted
       d.control.addUsage(agentId, day, estimateTokens(tx!.length + handled.reduce((n, x) => n + x.text.length, 0)), 1);
       // D120: an external agent's reply is one turn, counted to whoever the batch it answered counts to; its tokens are estimates.
-      if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); d.usage.count({ agentId, payer, inputTokens: estimateTokens(handled.reduce((n, x) => n + x.text.length, 0)), outputTokens: estimateTokens(tx!.length), estimated: true, turn: true }); d.usage.ended(agentId, c); }
+      if (d.usage) { const payer = d.usage.payer(c, handled); d.usage.started(agentId, c, payer); const ag = d.store.agent(agentId); d.usage.count({ agentId, providerId: ag?.providerId ?? "", model: ag?.model ?? "", payer, inputTokens: estimateTokens(handled.reduce((n, x) => n + x.text.length, 0)), outputTokens: estimateTokens(tx!.length), estimated: true, turn: true }); d.usage.ended(agentId, c); }
       if (!ok) { refuse(agentId, "reply refused by the router"); return out(423, { error: "the reply could not be posted (paused, laid off or removed)", code: "blocked" }); }
       d.audit.record({ kind: "external.reply", agentId, conversationId: c, detail: `${tx!.length} characters` }, now());
       return out(200, { posted: lastOwn(agentId, c, before) });
