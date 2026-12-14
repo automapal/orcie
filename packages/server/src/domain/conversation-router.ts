@@ -18,6 +18,8 @@ import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
 export const EXTERNAL_PROVIDER = "external";
+/** D114: the provider of host agents (adapters/host-provider.ts HOST_PROVIDER); they have no container. */
+const HOST_AGENT_PROVIDER = "host";
 
 /** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
 /** Idle wake (QA rules): at most this many wakes in a row without an owner message, and this many a day per agent. */
@@ -419,7 +421,9 @@ export function createRouter(d: RouterDeps): Router {
       d.turns?.begin({ turnKey, agentId, conversationId, upto: unseen[unseen.length - 1]!.seq, attempt, tainted, ...(orgs.size > 0 ? { taintOrgs: [...orgs] } : {}),
         startedAt: retry?.startedAt ?? d.clock.now().toISOString(), chargedTokens: retry?.chargedTokens ?? 0, chargedActions: retry?.chargedActions ?? 0 });
       rowKey = turnKey;
-      await d.containers?.ensure(agentId); // recreates a missing or outdated container before the turn (02.4)
+      // recreates a missing or outdated container before the turn (02.4). D114: a host agent runs in tmux on the Mac and has none
+      // (commander's walk on 0683090d: every turn failed "host is not signed in").
+      if (agent.providerId !== HOST_AGENT_PROVIDER) await d.containers?.ensure(agentId);
       // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
       // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
       const browserWanted = rt === undefined && d.browserAvailable === true && agent.browser === true;

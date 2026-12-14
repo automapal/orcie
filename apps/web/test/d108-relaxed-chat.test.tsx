@@ -51,6 +51,7 @@ describe("D108: relaxed per chat", () => {
     fireEvent.click(screen.getByTestId("chat-relaxed-save"));
     expect(onSet).not.toHaveBeenCalled();
     expect(screen.getByTestId("chat-relaxed-confirm")).toHaveTextContent("Web pages and files");
+    expect(screen.getByTestId("chat-relaxed-confirm-why")).toHaveTextContent("makes this chat relaxed whenever relaxed mode is on");
     fireEvent.click(screen.getByTestId("chat-relaxed-confirm-yes"));
     expect(await screen.findByTestId("chat-relaxed-error")).toHaveTextContent("two-step sign-in");
     expect(onSet).toHaveBeenCalledWith("default");

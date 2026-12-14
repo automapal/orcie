@@ -54,6 +54,7 @@ for (const w of [1280, 390]) {
       // A co-owner's Settings has every owner setting (the owner's decision) except the first owner's own Google sign-in.
       await co.goto(`${srv.base()}/settings`);
       await expect(co.getByTestId("settings-passwords")).toBeVisible();
+      await expect(co.getByTestId("cloud-section")).toBeVisible();
       await expect(co.getByTestId("safety-relaxed")).toBeEnabled();
       await expect(co.getByTestId("google-link")).toHaveCount(0);
       await expect(co.getByTestId("host-agents-switch")).toBeEnabled(); // D114: any owner (a4a1c94b)

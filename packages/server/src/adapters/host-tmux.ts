@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { hostSettings, sessionName, type HostRunner } from "../domain/host-agents.js";
+import { hostSettings, sessionName, type HostRunner, type HostTranscript } from "../domain/host-agents.js";
 
 /** The only variables the tmux client (and so the tmux server and every session) inherits. */
 export const TMUX_ENV_KEYS = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "SHELL"] as const;
@@ -62,12 +62,13 @@ export function writeHostSettings(dir: string, o: { node: string; preHook: strin
 }
 
 /**
- * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole ("" when none yet).
+ * The newest transcript of the agent's Claude Code: `<config>/projects/<project>/<session>.jsonl`, read whole, with its path
+ * (both "" when none yet). Each new session writes a new file, so a turn keys its offset to the path (commander's walk on eb578929).
  * Only the agent's own config folder is looked at.
  */
-export function readTranscript(configDir: string): string {
+export function readTranscript(configDir: string): HostTranscript {
   const projects = join(configDir, "projects");
-  if (!existsSync(projects)) return "";
+  if (!existsSync(projects)) return { path: "", text: "" };
   let best: { path: string; at: number } | undefined;
   for (const proj of readdirSync(projects, { withFileTypes: true })) {
     if (!proj.isDirectory()) continue;
@@ -79,7 +80,7 @@ export function readTranscript(configDir: string): string {
       if (!best || at > best.at) best = { path, at };
     }
   }
-  return best ? readFileSync(best.path, "utf8") : "";
+  return best ? { path: best.path, text: readFileSync(best.path, "utf8") } : { path: "", text: "" };
 }
 
 /**
@@ -90,7 +91,11 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
   command: readonly string[]; env: Readonly<Record<string, string>>;
 } {
   return {
-    command: [o.claude, "--settings", o.settingsPath, ...(o.model ? ["--model", o.model] : [])],
+    // QA on 7fd9f653: only the agent's own config (`user` is its CLAUDE_CONFIG_DIR) and the --settings file are read, never the
+    // folder's .claude/settings*.json (their hooks would run on the Mac without the PreToolUse gate), and no .mcp.json from it.
+    // Commander's walk on 9f1176ed: Claude Code 2.1.346 starts in auto mode, whose afk beta the tunnel refuses (auto mode runs its
+    // own classifier calls). dontAsk: no prompts, and anything not allowed is denied.
+    command: [o.claude, "--settings", o.settingsPath, "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk", ...(o.model ? ["--model", o.model] : [])],
     env: {
       CLAUDE_CONFIG_DIR: join(o.dir, "config"),
       ANTHROPIC_BASE_URL: o.baseUrl,
@@ -99,4 +104,26 @@ export function hostLaunch(o: { claude: string; dir: string; settingsPath: strin
       DISABLE_AUTOUPDATER: "1",
     },
   };
+}
+
+/**
+ * QA on 7fd9f653: a fresh CLAUDE_CONFIG_DIR shows Claude Code's first-run screens (onboarding, "use this API key?", trust this
+ * folder), which would take the typed batch. The agent's own `.claude.json` is written before each start with those answered:
+ * onboarding done, this session's key approved (Claude Code keeps its last 20 characters), and the folder trusted. Other
+ * fields an earlier run wrote are kept.
+ */
+export function seedClaudeConfig(configDir: string, folder: string, sessionKey: string): string {
+  const p = join(configDir, ".claude.json");
+  let cur: Record<string, unknown> = {};
+  try { const v = JSON.parse(readFileSync(p, "utf8")) as unknown; if (v && typeof v === "object" && !Array.isArray(v)) cur = v as Record<string, unknown>; } catch { /* none yet */ }
+  const projects = (cur["projects"] && typeof cur["projects"] === "object" ? cur["projects"] : {}) as Record<string, Record<string, unknown>>;
+  const next = {
+    ...cur,
+    hasCompletedOnboarding: true,
+    customApiKeyResponses: { approved: [sessionKey.slice(-20)], rejected: [] },
+    projects: { ...projects, [folder]: { ...(projects[folder] ?? {}), hasTrustDialogAccepted: true } },
+  };
+  writeFileSync(p, JSON.stringify(next, null, 2), { mode: 0o600 });
+  chmodSync(p, 0o600);
+  return p;
 }

@@ -8,13 +8,13 @@ const good = () => enc({ model: "claude-sonnet-4-5", max_tokens: 100, messages: 
 
 function world(o: Partial<HostTunnelDeps> = {}) {
   const keys = createHostKeys();
-  const sent: Array<{ url: string; headers: Record<string, string>; body?: string }> = [];
+  const sent: Array<{ url: string; headers: Record<string, string>; body?: string; redirect?: string }> = [];
   const audits: string[] = [];
   let on = true;
   const d: HostTunnelDeps = {
     keys,
     fetch: (async (url: string, init: RequestInit) => {
-      sent.push({ url, headers: init.headers as Record<string, string>, ...(init.body ? { body: Buffer.from(init.body as ArrayBuffer).toString("utf8") } : {}) });
+      sent.push({ url, headers: init.headers as Record<string, string>, ...(init.redirect ? { redirect: init.redirect } : {}), ...(init.body ? { body: Buffer.from(init.body as ArrayBuffer).toString("utf8") } : {}) });
       return new Response("{\"ok\":true}", { status: 200, headers: { "content-type": "application/json" } });
     }) as unknown as typeof fetch,
     agent: (id) => (id === "h1" ? { hiredModel: "sonnet", rules: anthropicRules("https://api.example"), webAllowed: false } : undefined),
@@ -38,6 +38,7 @@ describe("D114 host model tunnel", () => {
     expect(await r.text()).toBe("{\"ok\":true}");
     expect(w.sent).toHaveLength(1);
     expect(w.sent[0]!.url).toBe("https://api.example/v1/messages?beta=true");
+    expect(w.sent[0]!.redirect).toBe("manual"); // QA on 7fd9f653: a redirect is never followed with the real credential
     expect(JSON.stringify(w.sent[0]!.headers)).not.toContain(k);
     expect(JSON.stringify(w.sent[0]!.headers)).toContain("sk-ant-api03-real");
     expect(w.audits.join("\n")).toContain("h1: POST /v1/messages 200");

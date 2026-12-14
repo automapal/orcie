@@ -337,6 +337,148 @@ labels are `orcie-c0-register\n`, `orcie-c0-exchange\n`, `orcie-c1-claim\n`, `or
 
 On the cloud the delete removes the instance, its name, the name's hold and its claims in one call: the name stays held for 10 minutes for the same key only (it can reconnect under its own name; any other key gets `name_held`; the hold covers the relay's two-minute window), a lookup answers exactly as for a name that never existed, and the same key can register again (`revoked=1` stays for compromised keys). The relay closes the open tunnel on its next recheck (a lookup cache of 60 s plus the 60 s recheck, so up to about two minutes); the instance has already closed its side. A repeat, a stale time, another key, a claim signature or no signature is the bare 404 and changes nothing.
 
+### C1 private mode: TLS passthrough (D97a, buildable spec; author: automapal-lead)
+
+Goal: the relay carries `{name}.user.orcie.automapal.com` traffic as encrypted bytes it can't read. Each instance holds its own
+certificate and key; the relay never holds a key that is valid for an instance's name.
+
+**1. Relay: one listener, routed by SNI.**
+- Before any TLS work, the relay reads the ClientHello. It waits at most 10 s, reads at most 16 KB, and parses only the
+  SNI. `{name}.user.orcie.automapal.com` uses the same exact-match rules as `Host` today: one label, lowercase, no
+  trailing dot, `checkName`.
+- **SNI is the cloud's host or the tunnel host:** the relay ends TLS itself with its own certificate, as today.
+- **SNI is an instance name:** the bytes, ClientHello included, go down that name's tunnel as a raw stream and are never
+  decrypted.
+- **Anything else:** no SNI, a bad name, an unknown name, a revoked name, a name with no tunnel, or a tunnel without
+  `passthrough` (rollout only, see 5). The relay sends a TLS `unrecognized_name` alert and closes. It can't send an
+  HTTP error page without a key for the name.
+- The relay's certificate drops `*.user.orcie.automapal.com` and names only `orcie.automapal.com` and the tunnel host.
+- **Frames:** `OPEN_TLS {client_ip}` opens a stream (relay → instance), then `DATA` both ways, then `END` or `RESET`.
+  `HELLO` gains `passthrough: true`. The `REQUEST`, `RESPONSE`, `UPGRADE` and `SESSION` frames stay only for the
+  rollout's terminated mode.
+- **What the relay still enforces:** the global cap and each name's share. It counts raw bytes both ways, as now. Per
+  visitor IP, it allows 60 new connections a minute (`rate_limited`, closed after the ClientHello) and 20 open
+  connections at once, plus the name lookup limit and cache as now. It no longer reads `orcie-auth`, and it can't.
+
+**2. Instance: ends TLS, and takes over the limits for traffic without a session.**
+- The tunnel client hands each `OPEN_TLS` stream to an in-process `tls.Server`, which uses the instance's own
+  certificate and key and wraps the existing public listener. `client_ip` from the frame becomes `orcie-client-ip`, as
+  now, and is trusted only from the tunnel.
+- **Rules that move from the relay to the public listener, unchanged:**
+  - 30 API requests a minute per IP;
+  - 120 page loads a minute per IP;
+  - 256 KB per response, except hashed assets;
+  - 50 MB a month per name for traffic without a session;
+  - 256 KB of a request body before a session;
+  - 16 KB before an upgrade's 101.
+  A breach gets the same codes and pages as today, now served by the instance itself.
+- Everything else on the public listener is unchanged: one exact Host, `__Host-` cookies, HSTS, Origin on writes, owner
+  only, and two-step sign-in. The listener also checks that the SNI and `Host` match, and refuses `421` if they don't.
+
+**3. The certificate: the instance makes the key, the cloud runs ACME.**
+- **The key:** the instance makes an ECDSA P-256 key in the data folder (mode 600). It never leaves the instance and is
+  never logged or backed up off the machine.
+- **The CSR:** one SAN only, `{name}.user.orcie.automapal.com`, with no other names.
+- **Order:** `POST {cloud}/api/v1/certs`, body `{instance_id, name, csr, nonce, iat}`. It carries
+  `orcie-instance-signature` over `orcie-c1-cert\n` + the raw body, with the same nonce and `iat` rules as a claim.
+- **What the cloud checks:**
+  - the name is this instance's active, approved name;
+  - the CSR's only SAN is exactly that name, with a P-256 or RSA-2048+ key;
+  - its signature verifies.
+- **ACME:** the cloud runs DNS-01 at Let's Encrypt. It puts the TXT record `_acme-challenge.{name}.user.orcie.automapal.com`
+  through Cloudflare's API, then removes it. It removes only the record it made, by the record id Cloudflare returned for
+  that order, never by name, so two orders on the same name can't remove each other's.
+- **Answers:**
+  - `202 {order_id}` when the order is accepted;
+  - `GET .../certs/{order_id}` (signed, as `/complete` is) gives `202` while pending, then `200 {chain_pem}`;
+  - `409 name_not_active` when the name isn't the instance's active name;
+  - `400 csr_invalid` when the CSR fails the checks;
+  - `429 rate_limited` when the limits below are hit;
+  - `502 acme_failed`, with the ACME error type and no detail.
+- **Order timeout:** an order still pending after 15 minutes is ended by the cloud (`error`, `acme_timeout`), and its
+  TXT record is removed. The instance treats a poll with no answer for 20 minutes the same way. Either way the slot is
+  free again, and the retry backoff applies.
+- **Limits:**
+  - per instance, 3 orders a day; renewals count, but the first order after a rename is always allowed by this
+    limit;
+  - globally, 30 new names a week, staying under Let's Encrypt's 50 a week for the registered domain. Renewals don't
+    count; a first order after a rename is a new name and does count. When this limit is hit, the answer is `429
+    rate_limited` with `retry_after`. Settings shows "Certificates are busy this week; this Orcie gets one by <date>."
+    The instance retries then;
+  - one order at a time per instance.
+- **The cloud stores** only the chain it returned and the order state. It never sees or stores a private key.
+- **Renewal:** the instance orders again once a third of the certificate's lifetime is left, retrying hourly with a
+  backoff. It reloads the new certificate without dropping open streams.
+- **Rename, release or disconnect:** the cloud revokes the old name's certificate at Let's Encrypt with its ACME
+  account key (reason `cessationOfOperation`), before the name can be claimed by anyone else. It does this at
+  rename, at release, at the signed delete, and when an instance is revoked. The instance deletes the old certificate
+  and key, and a rename orders a new one. An instance with no
+  valid certificate sends no `passthrough`. In private mode its address is down, and Settings says "Getting a
+  certificate…" or the error.
+- **The DNS token:** the cloud's Cloudflare token is the existing renewal token (DNS edit on `automapal.com` only). It
+  sits on the VM in a mode-600 env file read by `orcie-cloud.service` and never goes into git, chat or a container.
+  Moving it there is a secrets change, so the owner approves it first and puts it in place.
+
+**4. What the owner sees.**
+- **Line in Settings → Public address, the connect step and `orcie status`:** "Your public address is encrypted from
+  your browser to this Orcie; the Automapal cloud passes it on but can't read it." It replaces the D97(b) line in the same
+  release.
+- **Where the line also changes:** the docs that carry the (b) line (`cloud-connect.md` user part, `00-overview.md` self-host).
+- **Certificate state in Settings:** `GET /api/cloud` gains `cert: {state: "none"|"pending"|"active"|"error",
+  notAfter?, fingerprint?, error?}`, where `fingerprint` is the SHA-256 of the key's SubjectPublicKeyInfo, and the Public address section shows that state.
+- **`orcie status` line:** `cert: active until <date>, key sha256:<fingerprint>`.
+- **Honest limit, in the docs only:** the cloud controls the DNS, so it could get a certificate for any name. Every
+  issued certificate is public in Certificate Transparency logs, so that can be detected. The docs say this; the UI line
+  doesn't.
+
+**5. Rollout and deploy (commander runs the VM side).**
+1. Release the instance and cloud and relay code together. The relay runs mixed: SNI routing is on, but a name whose
+   tunnel has no `passthrough` is still ended at the relay with the wildcard, as now. An instance sends `passthrough`
+   only once it has an active certificate.
+2. The owner approves moving the DNS token into the cloud's env file (secrets change). The commander puts it in place,
+   deploys the cloud and relay, and restarts both.
+3. **Check:** the owner's Orcie upgrades, gets a certificate and reconnects with `passthrough`. From outside, the
+   commander checks `openssl s_client -servername <name>.user.orcie.automapal.com`:
+   - the leaf certificate's public key matches the instance's (fingerprint from `orcie status`), and its issuer is Let's
+     Encrypt;
+   - the relay's own log shows a `passthrough` stream and no `REQUEST` frame for that name;
+   - sign-in, the live view and a file upload work through the address at 1280 and 390.
+4. Drop the wildcard. Once every instance with a name sends `passthrough` (today, only the owner's), the relay's
+   certificate is reissued without `*.user.orcie.automapal.com` and terminated mode is turned off by config
+   (`ORCIE_RELAY_TERMINATE=0`). The wildcard's old key is deleted from the VM, and the next release removes
+   terminated mode's code paths.
+5. Egress is unchanged (same bytes, plus the TLS overhead now carried through), so the 900 MB cap still holds. The
+   commander checks the meter a day after the switch.
+
+**6. Tests.**
+- **Relay:**
+  - SNI parse, with the exact-match refusals (alert, no bytes on);
+  - the relay never calls a TLS function for an instance name: a mutation that ends TLS there fails a test;
+  - mixed mode follows `passthrough`, and `TERMINATE=0` refuses tunnels without it;
+  - limits per IP on connections, with bytes counted for the name share and the cap;
+  - a ClientHello over 16 KB, or slower than 10 s, is closed.
+- **Instance:**
+  - end-to-end with a throwaway CA, where the browser-side client sees the instance's certificate, not the relay's;
+  - the moved limits for traffic without a session, each failing a test when removed;
+  - an SNI and `Host` mismatch gets `421`;
+  - `client_ip` is trusted only from the frame;
+  - a certificate reload keeps open streams.
+- **Cloud:**
+  - order signature and nonce;
+  - CSR with an extra SAN, another name, or a weak key is refused;
+  - a non-active name gets `409`;
+  - the per-instance and global limits, including that a first order after a rename counts globally;
+  - a pending order expires into `error` and frees the slot;
+  - rename, release, delete and revoke each revoke the old certificate (Pebble shows it revoked);
+  - cleanup removes only its own record id while another order on the same name is pending;
+  - ACME against Pebble (the ACME test server) with a fake DNS provider. No real Let's Encrypt or Cloudflare in tests.
+- **E2e:** the full path through a local relay with Pebble, at 1280 and 390, including sign-in, the live view's
+  WebSocket and upload.
+
+**Owners:** backend-dev (relay, instance, cloud ACME), frontend-dev (Settings line and state), commander (DNS token after
+the owner's approval, deploy, outside checks, wildcard removal), QA review. It touches no hook path, so no Mac hook run is
+needed; the release gate is the commander's step 3 check.
+
 ## C2. Connections between instances (direct first, D44)
 
 **Direct pairing (no cloud, built first):**

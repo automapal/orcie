@@ -1,5 +1,5 @@
 import { openSqliteAudit } from "./adapters/sqlite-audit.js";
-import { existsSync, mkdirSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
@@ -154,7 +154,16 @@ if (env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== undefined && (env["ORCIE_TEST_LOGIN"]
 // D62: the browser sidecars' idle stop (minutes) and how many may run at once; a bad value keeps the default.
 const posInt = (v: string | undefined, max: number) => (v !== undefined && /^[0-9]{1,4}$/.test(v) && Number(v) >= 1 && Number(v) <= max ? Number(v) : undefined);
 const browserIdleMin = posInt(env["ORCIE_BROWSER_IDLE_MIN"], 1440), browserMax = posInt(env["ORCIE_BROWSER_MAX"], 64);
+// D114: host agents need tmux and Claude Code on this Mac. Found on the PATH (or ORCIE_TMUX / ORCIE_CLAUDE_BIN); absent, the
+// switch still shows, and a host agent's turn says its session can't start. Never in server mode (D117) or without Docker agents.
+const onPath = (name: string): string | undefined => {
+  for (const d of (env["PATH"] ?? "").split(":")) { if (!d.startsWith("/")) continue; const p = join(d, name); try { accessSync(p, fsConstants.X_OK); return p; } catch { /* next */ } }
+  return undefined;
+};
+const hostTmux = env["ORCIE_TMUX"] ?? onPath("tmux"), hostClaude = env["ORCIE_CLAUDE_BIN"] ?? onPath("claude");
+const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath } : undefined;
 const server = await startServer({
+  ...(hostAgents ? { hostAgents } : {}),
   ...(browserIdleMin !== undefined ? { browserIdleMs: browserIdleMin * 60_000 } : {}),
   ...(browserMax !== undefined ? { browserMax } : {}),
   port: Number(env["ORCIE_PORT"] ?? 8088),

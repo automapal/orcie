@@ -220,10 +220,13 @@ export function replyFromTranscript(jsonl: string, fromLine = 0): string | undef
 
 export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "busy" | "type_failed" | "timeout" | "no_reply" };
 
+/** The agent's newest transcript file and its text (both "" when none yet). */
+export interface HostTranscript { path: string; text: string }
+
 export interface HostTurnDeps {
   bridge: TmuxBridge;
-  /** The agent's transcript as it is now ("" when none yet), and how many lines it has. */
-  transcript(agentId: string): string;
+  /** The agent's newest transcript as it is now. A restarted session writes a new file, so the turn's offset is kept per path. */
+  transcript(agentId: string): HostTranscript;
   sleep(ms: number): Promise<void>;
   now(): number;
   pollMs?: number;
@@ -247,7 +250,11 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
     if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
     await d.sleep(poll);
   }
-  const from = d.transcript(agentId).split("\n").length - 1;
+  // Lines already there count only in the same file: after a restart Claude Code writes a new, shorter transcript, which is read
+  // from its start (commander's walk on eb578929: an old file's line count read the new one past its end, so no reply).
+  const before = d.transcript(agentId);
+  const lines = before.text.split("\n").length - 1;
+  const since = () => { const t = d.transcript(agentId); return replyFromTranscript(t.text, t.path === before.path ? lines : 0); };
   if (!(await d.bridge.type(agentId, prompt))) return { ok: false, reason: "type_failed" };
   const end = d.now() + timeoutMs;
   let started = false;
@@ -257,9 +264,9 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
     const scr = await d.bridge.screen(agentId, 60);
     if (scr.includes(BUSY_MARK)) { started = true; continue; }
     // Idle again: done once it ran, or once the transcript shows an answer (a very short turn may never show the mark).
-    const reply = replyFromTranscript(d.transcript(agentId), from);
+    const reply = since();
     if ((started || reply !== undefined) && (await d.bridge.idle(agentId, Math.min(poll, 1500)))) {
-      const r = replyFromTranscript(d.transcript(agentId), from);
+      const r = since();
       return r !== undefined ? { ok: true, text: r } : { ok: false, reason: "no_reply" };
     }
   }

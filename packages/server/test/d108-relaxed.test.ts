@@ -202,15 +202,14 @@ describe("D108 relaxed mode per conversation", () => {
     expect(rows.some((d: string) => d.includes(room) && d.includes("on -> off"))).toBe(true);
     void w;
   });
-  it("needs a passed two-step sign-in to relax, a co-owner gets 403, a bad body 400", async () => {
+  it("needs a passed two-step sign-in to relax, a co-owner with their own second step may too, a bad body 400", async () => {
     const { w, e, room, mode } = await setup();
     const made = await local(e.passed, "POST", "/api/invite-links", { role: "owner" });
     const j = await localPost(`/api/join/${tokenOf(((await made.json()) as any).url)}/password`, { email: "max@example.com", password: PW });
     expect(j.status).toBe(201);
     const ce = await enrol(await whoOf(sidOfRes(j)));
     const r = await mode(room, "on", ce.passed);
-    expect(r.status).toBe(403);
-    expect(((await r.json()) as any).code).toBe("first_owner_only");
+    expect(r.status).toBe(200); // a co-owner has the owner's permissions; their own passed second step is what counts
     expect((await local(e.passed, "PUT", `/api/conversations/${room}/relaxed`, { mode: "sometimes" })).status).toBe(400);
     expect((await local(e.passed, "PUT", `/api/conversations/${room}/relaxed`, { mode: "on", extra: 1 })).status).toBe(400);
     expect((await mode("nope", "on")).status).toBe(404);

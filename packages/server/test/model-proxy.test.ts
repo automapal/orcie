@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createClaudeProvider } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
-import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, contentRefusal, capOutput, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
+import { allowedAnthropic, anthropicRules, allowedClaudeModel, betaRefusal, bodyRefusal, droppedBetas, contentRefusal, capOutput, createModelLimiter, proxyModelCall, upstreamHeaders, type ModelProxyDeps } from "../src/adapters/model-proxy.js";
 import type { ContainerRuntime } from "../src/ports.js";
 import { toolAllowed, withDecide, type TurnFn } from "../../agent/src/claude.js";
 import { createAgentService } from "../../agent/src/service.js";
@@ -130,6 +130,12 @@ describe("D46 model lock (QA and lead on c6bd3de)", () => {
     expect(betaRefusal("claude-code-20250219, interleaved-thinking-2025-05-14")).toBeUndefined();
     expect(betaRefusal("claude-code-20250219,per-turn-control-2026-07-01")).toBeUndefined(); // sent by 2.1.335 since 2026-12-05
     for (const h of ["files-api-2025-04-14", "claude-code-20250219,mcp-client-2025-11-20", "code-execution-2025-08-25", 5]) expect(betaRefusal(h), String(h)).toBeDefined();
+  });
+  it("drops redact-thinking instead of refusing every turn, and never forwards it (commander's walk on eb578929)", () => {
+    expect(betaRefusal("claude-code-20250219,redact-thinking-2026-02-12")).toBeUndefined();
+    expect(betaRefusal("redact-thinking-anything")).toBeDefined(); // only the dated name is dropped
+    expect(upstreamHeaders({ "anthropic-beta": "claude-code-20250219, redact-thinking-2026-02-12" }, "sk-ant-api-x")["anthropic-beta"]).toBe("claude-code-20250219");
+    expect(droppedBetas({ "anthropic-beta": "redact-thinking-2026-02-12" })).toEqual(["redact-thinking-2026-02-12"]);
   });
   it("drops fallback-credit (paid credit at the limit) instead of refusing the turn, and never forwards it (2026-12-05)", () => {
     expect(betaRefusal("claude-code-20250219,fallback-credit-2026-06-01")).toBeUndefined();
