@@ -72,7 +72,8 @@ import { createInviteClient } from "../invite-client.js";
 import { createNameStatement } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
-import { openTunnel } from "@orcie/relay";
+import { InstanceLimits, openTunnel } from "@orcie/relay";
+import { instanceCertSource } from "../instance-tls-cert.js";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
@@ -154,6 +155,8 @@ export interface ServerOptions {
   readonly port: number;
   readonly host?: string;
   readonly dataDir: string;
+  /** D97(a): where the instance's TLS key and certificate are (default: beside the server key). Tests set it. */
+  readonly instanceTlsDir?: string;
   /** Workspace every stored key carries (D20); one workspace in v1. */
   readonly workspaceId?: string;
   /** When set, each agent runs in its own container and turns go through it; otherwise agents are only what `providers` makes of them. */
@@ -4534,6 +4537,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publicPortBound = (ps.address() as AddressInfo).port;
     return publicPortBound;
   };
+  // D97(a): the instance's own certificate (none until the cloud orders one: slice 3) and the limits that go with carrying its TLS.
+  const c1Cert = instanceCertSource(opts.instanceTlsDir);
+  const c1Limits = new InstanceLimits({ file: join(opts.dataDir, "unauth-budget.json") });
   let c1Tunnel: { close(): void } | undefined;
   let c1Tunnel_state: "off" | "connecting" | "ready" | "refused" | "offline" = "off";
   let c1Why = "";
@@ -4553,7 +4559,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const t = openTunnel({
       relay: relay.url, ...(relay.tunnelHost ? { tunnelHost: relay.tunnelHost } : {}), ...(relay.ca ? { ca: relay.ca } : {}),
       name, instanceId: cloud.instanceId()!, key: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem),
-      target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name),
+      target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name), passthrough: c1Cert, limits: c1Limits,
       onState: (st) => {
         if (st.kind === "ready") { c1Tunnel_state = "ready"; c1Backoff = 1000; c1Why = ""; audit.record({ kind: "cloud.tunnel_up", detail: name }, clock.now()); }
         if (st.kind === "refused") { c1Tunnel_state = "refused"; c1Why = st.why.slice(0, 40); }
@@ -4687,7 +4693,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   })();
   void c1Connect();
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
-  c1Stop = () => { c1Stopped = true; clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
+  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
