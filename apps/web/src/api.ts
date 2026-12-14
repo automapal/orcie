@@ -307,7 +307,7 @@ export function normalizeAgent(a: AgentView): AgentView {
     org: normalizeOrg((a as { org?: unknown }).org),
     autonomy: normalizeAutonomy((a as { autonomy?: unknown }).autonomy),
     workingIn: Array.isArray(w) ? w.filter((x): x is string => typeof x === "string" && isValidId(x)) : [],
-    kind: (a as { kind?: unknown }).kind === "external" ? "external" : "container",
+    kind: (a as { kind?: unknown }).kind === "external" ? "external" : (a as { kind?: unknown }).kind === "host" ? "host" : "container",
     lastSeenAt: typeof (a as { lastSeenAt?: unknown }).lastSeenAt === "string" && !Number.isNaN(Date.parse((a as { lastSeenAt: string }).lastSeenAt)) ? (a as { lastSeenAt: string }).lastSeenAt : undefined,
     paused: (a as { paused?: unknown }).paused === true ? true : undefined,
     browserStatus: isAgentBrowserStatus((a as { browserStatus?: unknown }).browserStatus) ? (a as { browserStatus: AgentBrowserStatus }).browserStatus : undefined,

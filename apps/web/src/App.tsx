@@ -669,7 +669,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     </span>
   ) : undefined;
   const profileAgent = profileAgentId ? agentsLive.find((a) => a.id === profileAgentId) : undefined;
-  const openResources = openAgent && openAgent.kind !== "external" ? resourcesOf(openAgent) : undefined;
+  // No size for an external agent (another machine) or a host agent (no container; D114).
+  const openResources = openAgent && openAgent.kind !== "external" && openAgent.kind !== "host" ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // D111, owner only: another Orcie's agents in the room, and the names both sides use. On the host they come from remoteMembers;
   // in a guest's mirror, from the host's agents seen posting (the mirror lists only our own agents).
@@ -972,6 +973,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   function laidOff(name: string, archive: string | undefined, kind?: string) {
     // The note is chosen by kind first (lead, QA): an external agent never has an archive; its token was revoked.
     setFlash(kind === "external" ? `${name} was laid off. Its token was revoked; there is no archive, as it had no container here.`
+      : kind === "host" ? `${name} was laid off. Its session on this Mac has ended; its folder is left as it is.`
       : archive ? `${name} was laid off. A copy of its files is in Orcie's data folder, under archives/${archive}.` : `${name} was laid off.`);
     goHome();
     void loadAgents();
@@ -1122,7 +1124,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
-          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
+          menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
