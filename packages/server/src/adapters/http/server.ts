@@ -468,7 +468,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const hostWiring = opts.hostAgents && !opts.hostSessions ? createHostWiring({
     dataDir: opts.dataDir, cfg: opts.hostAgents,
     enabled: () => control.hostAgentsSince?.() !== undefined,
-    agent: (id) => { const a = store.agent(id); const folder = a?.providerId === HOST_PROVIDER ? control.hostFolder?.(id) : undefined; return a && folder ? { folder, model: a.model, webAllowed: a.web } : undefined; },
+    agent: (id) => { const a = store.agent(id); const folder = a?.providerId === HOST_PROVIDER ? control.hostFolder?.(id) : undefined; return a && folder ? { folder, model: a.model, webAllowed: false } : undefined; },
+    // QA on 122b1a99: never from the stored row; 0.1.29/0.1.30 could store web on for a host agent. Slice 2 opens it on purpose.
     credential: () => credentials.get("provider", "claude") ?? undefined,
     baseUrl: () => hostTunnelBase,
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
@@ -3857,6 +3858,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const before = store.agent(id!);
           if (!before) return notFound(res);
+          // D114: a host agent's web stays off. The tunnel lets the model's own web search through when `web` is on, and that is
+          // a server tool the PreToolUse hook never sees (commander's 1280/390 check of cea8e0c6 found the Profile offering it).
+          if (before.providerId === HOST_PROVIDER && (parsed.value.web === true || parsed.value.browser === true)) return send(res, 400, { error: "a host agent has no web access or browser yet", code: "host_no_container_options" });
           if (parsed.value.browser === true) {
             if (!browserAvailable) return send(res, 409, BROWSER_HELD);
             if (!hasContainer(before)) return send(res, 409, NO_CONTAINER(before));

@@ -69,6 +69,9 @@ describe("D114 Hire: Run on this Mac", () => {
     expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
     const a = await (await call("POST", "/api/agents", { name: "Mac", providerId: "claude", host: { folder: "~/projects/site" } })).json() as { id: string };
     expect(await code(await call("PUT", `/api/agents/${a.id}/sudo`, { on: true, confirm: true }))).toEqual([409, "no_container"]);
+    expect(await code(await call("PATCH", `/api/agents/${a.id}`, { web: true }))).toEqual([400, "host_no_container_options"]);
+    expect(await code(await call("PATCH", `/api/agents/${a.id}`, { browser: true }))).toEqual([400, "host_no_container_options"]);
+    expect((await call("PATCH", `/api/agents/${a.id}`, { web: false, profile: { role: "Web developer" } })).status).toBe(200);
     expect(await code(await call("PUT", `/api/agents/${a.id}/resources`, { cpus: 2 }))).toEqual([409, "no_container"]);
     expect(await code(await call("PUT", `/api/agents/${a.id}/resources`, { providerId: "fake", model: "fake" }))).toEqual([409, "no_container"]);
     const after = await (await call("GET", "/api/agents")).json() as { agents: Array<{ id: string; providerId: string }> };
