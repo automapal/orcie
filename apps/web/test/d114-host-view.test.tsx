@@ -52,3 +52,13 @@ describe("D114 slice 2: kind host", () => {
     await waitFor(() => expect(onLayoff).toHaveBeenCalledWith("h1", "Site", false));
   });
 });
+
+describe("D114: a host agent's Profile", () => {
+  it("has no web access or browser to switch", async () => {
+    const { EditProfileForm } = await import("../src/EditProfileForm");
+    render(<EditProfileForm name="Site" profile={{ role: "Dev", description: "", instructions: "" }} hostAgent onSave={vi.fn()} onCancel={noop} />);
+    expect(screen.getByTestId("profile-host-tools")).toHaveTextContent("no web access or browser");
+    expect(screen.queryByTestId("profile-web")).toBeNull();
+    expect(screen.queryByTestId("profile-browser")).toBeNull();
+  });
+});
