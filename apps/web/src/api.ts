@@ -4,6 +4,7 @@
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
+import { USAGE_RANGES, type UsageRange } from "./contract";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
 import type { AgentBrowserStatus } from "./contract";
@@ -172,6 +173,24 @@ export function tailscaleStatusOf(v: unknown): TailscaleStatus | { on: false } {
   if (o["on"] !== true || typeof o["name"] !== "string" || !TS_NAME.test(o["name"]) || typeof o["port"] !== "number" || !Number.isInteger(o["port"]) || o["port"] < 1 || o["port"] > 65535) return { on: false };
   const serve = SERVE.find((x) => x === o["serve"]) ?? "unknown";
   return { on: true, name: o["name"], port: o["port"], serve };
+}
+
+/** D120: the usage view as the page may trust it. */
+export interface UsageLine { readonly key: string; readonly name: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsagePair { readonly person: string; readonly agent: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
+const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+const money = (o: Record<string, unknown>) => ({ ...("costUsd" in o ? { costUsd: typeof o["costUsd"] === "number" && Number.isFinite(o["costUsd"]) && o["costUsd"] >= 0 ? o["costUsd"] : null } : {}), ...(o["included"] === true ? { included: true } : {}) });
+const nums = (o: Record<string, unknown>) => ({ turns: count(o["turns"]), inputTokens: count(o["inputTokens"]), outputTokens: count(o["outputTokens"]), estTurns: count(o["estTurns"]) });
+export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : []).filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
+  const line = (r: Record<string, unknown>): UsageLine[] => typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r) }] : [];
+  const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
+  const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
+  const since = day(o["since"]);
+  return { range, ...(since ? { since } : {}), people: list(o["people"]).flatMap(line), agents: list(o["agents"]).flatMap(line), pairs: list(o["pairs"]).flatMap(pair), pricesDate: day(o["pricesDate"]) ?? "" };
 }
 
 /** D119: a shared room the agent is in, from 409 `agent_in_shared_rooms`. */
@@ -1081,6 +1100,11 @@ export class Api {
     if (typeof on !== "boolean" || (leave && on)) throw new Error("invalid sharedRooms");
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, { sharedRooms: on, ...(leave ? { confirmLeave: true } : {}) }));
   }
+  /** D120, owners only: who used which agent for a range. Anything malformed is dropped; numbers are whole and not negative. */
+  async usage(range: UsageRange): Promise<UsageReport> {
+    if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
+    return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
+  }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");
     for (const a of body.agentIds) Api.id(a);
@@ -1291,12 +1315,12 @@ export class Api {
     try { const v = await this.call<{ checks?: unknown }>("GET", "/api/doctor"); return parseDoctorChecks(v?.checks); }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
-  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
-   *  shows "Owner"). `undefined` when not served. */
   /** D107: Settings → Remote access, read-only (owner). */
   async tailscaleStatus(): Promise<TailscaleStatus | { on: false }> {
     return tailscaleStatusOf(await this.call<unknown>("GET", "/api/remote-access/tailscale"));
   }
+  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
+   *  shows "Owner"). `undefined` when not served. */
   async sharedName(): Promise<string | undefined> {
     try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/room-name"); return typeof v?.name === "string" ? v.name : ""; }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }

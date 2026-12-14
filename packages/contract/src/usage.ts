@@ -1,0 +1,55 @@
+// D120: the usage view (Settings → Usage, owners only). Who used which agent: turns, tokens and an estimated cost, per person and
+// per agent, for today, 7 days and 30 days (UTC days, as the per-agent daily budgets). Counts only; no message text anywhere.
+
+export const USAGE_RANGES = ["today", "7d", "30d"] as const;
+export type UsageRange = (typeof USAGE_RANGES)[number];
+export const usageRangeDays = (r: UsageRange): number => (r === "today" ? 1 : r === "7d" ? 7 : 30);
+
+/**
+ * USD per million input and output tokens, for providers billed by API key (D112 OpenRouter). Subscription sign-ins (Claude, Codex,
+ * Gemini sign-in) show "included" instead. From OpenRouter's public model list on the date below; a model not listed shows no cost.
+ */
+export const USAGE_PRICES_DATE = "2026-12-14";
+export const USAGE_PRICES: Readonly<Record<string, Readonly<Record<string, { readonly input: number; readonly output: number }>>>> = {
+  openrouter: {
+    "anthropic/claude-sonnet-4.5": { input: 3, output: 15 },
+    "openai/gpt-5": { input: 1.25, output: 10 },
+    "deepseek/deepseek-chat-v3.1": { input: 0.25, output: 0.95 },
+  },
+};
+/** Providers whose tokens are billed per use (so a cost can be shown); every other one is a subscription sign-in. */
+export const USAGE_API_KEY_PROVIDERS: readonly string[] = ["openrouter"];
+
+/** The cost in USD, `null` when there is no price for that model, or `"included"` for a subscription sign-in. */
+export function usageCost(providerId: string, model: string, inputTokens: number, outputTokens: number): number | null | "included" {
+  if (!USAGE_API_KEY_PROVIDERS.includes(providerId)) return "included";
+  const p = USAGE_PRICES[providerId]?.[model];
+  return p ? (inputTokens * p.input + outputTokens * p.output) / 1_000_000 : null;
+}
+
+/** One row of the person or agent table, or one (person, agent) pair. */
+export interface UsageLineView {
+  /** A person's id, `system` (Agents and reminders) or `guest:<org>`; an agent's id in `agents`. */
+  readonly key: string;
+  readonly name: string;
+  readonly turns: number;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Turns whose tokens are estimates (characters / 4): the page marks the tokens "est." when this is above 0. */
+  readonly estTurns: number;
+  /** USD; `null` when part of it has no price; absent when everything is "included" (subscriptions). */
+  readonly costUsd?: number | null;
+  /** True when some of it is a subscription sign-in (shown as "included"). */
+  readonly included?: boolean;
+}
+export interface UsagePairView { readonly person: string; readonly agent: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+
+/** GET /api/usage?range=today|7d|30d (owner). `since` is the first day counted per person (YYYY-MM-DD), absent when none yet. */
+export interface UsageView {
+  readonly range: UsageRange;
+  readonly since?: string;
+  readonly people: readonly UsageLineView[];
+  readonly agents: readonly UsageLineView[];
+  readonly pairs: readonly UsagePairView[];
+  readonly pricesDate: string;
+}

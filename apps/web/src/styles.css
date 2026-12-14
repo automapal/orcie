@@ -1551,3 +1551,27 @@ select:disabled { opacity: .55; cursor: default; }
   .remote-access-facts dd { margin-bottom: 8px; }
   .remote-access-facts dd a { display: inline-block; padding-block: 12px; margin-block: -12px; }
 }
+
+/* D120: Settings → Usage. Tables on a wide screen; on a phone each row is a card with its labels, so nothing is cut off. */
+.usage-range { margin: 4px 0 8px; }
+.usage-block h3 { font-size: 14px; margin: 16px 0 6px; }
+.usage-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 14px; }
+.usage-table th, .usage-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.usage-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.usage-table td:nth-child(2), .usage-table thead th:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-table .usage-detail th, .usage-table .usage-detail td { color: var(--muted); font-weight: 400; }
+.usage-table .usage-detail th { padding-left: 24px; }
+.usage-open { text-align: left; font-weight: 600; overflow-wrap: anywhere; background: none; border: 0; padding: 0; }
+/* The global button hover (line 6) would paint a grey box behind the name, and a phone tap leaves :hover stuck (commander on d43bb5eb). */
+.usage-open:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
+@media (max-width: 640px) {
+  .usage-range button { min-height: 44px; padding: 0 14px; }
+  .usage-table thead { display: none; }
+  .usage-table, .usage-table tbody, .usage-table tr { display: block; width: 100%; }
+  .usage-table tr { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 0 0 8px; box-sizing: border-box; }
+  .usage-table .usage-detail { margin-left: 16px; width: calc(100% - 16px); }
+  .usage-table th, .usage-table td { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 0; padding: 4px 0; text-align: right; }
+  .usage-table th::before, .usage-table td::before { content: attr(data-label); color: var(--muted); font-weight: 400; text-align: left; flex: 0 0 auto; }
+  .usage-table .usage-detail th { padding-left: 0; }
+  .usage-open { min-height: 44px; text-align: right; }
+}

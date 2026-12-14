@@ -30,6 +30,16 @@ test.describe("D101: a local cloud two instances share", () => {
     expect(up.some((l) => l.includes("d101-bravo")), up.join("\n")).toBe(true);
   });
 
+  // The first deploy of the relay's TLS front lost the visitor's address on this path (every public address answered 400), and no test
+  // went through it. A visitor's request here goes through the same front door: TLS, SNI, the tunnel, the instance's public listener.
+  test("a visitor's HTTPS request to a name through the relay's TLS front reaches the instance with the visitor's address", async () => {
+    const r = await lc.visit("d101-alpha", "/api/health");
+    expect(r.status, r.body).not.toBe(400); // 400 was the lost address: the instance refuses a request that arrives with none
+    expect(r.status, r.body).not.toBe(502);
+    expect(lc.journal().some((l) => l["ev"] === "ip_unknown")).toBe(false);
+    expect((await lc.visit("d101-nobody", "/")).status).toBe(404); // an unknown name is the relay's own page, with its own certificate
+  });
+
   test("an install stops at start-up when ORCIE_TEST_LOCAL_CLOUD is set without test login", () => {
     const dir = mkdtempSync(join(tmpdir(), "orcie-d101-refuse-"));
     try {
