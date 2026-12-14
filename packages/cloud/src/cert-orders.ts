@@ -1,6 +1,7 @@
 // D97(a) slice 3: certificate order state for instance names. Pure logic behind two small interfaces (a DNS provider and an ACME client), so
 // tests use fakes and nothing here talks to Cloudflare or Let's Encrypt. Off unless the cloud is wired with both. Author: automapal-backend-dev-2.
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 
 export interface DnsProvider {
   /** Adds a TXT record; returns the provider's id for exactly that record. */
@@ -29,7 +30,21 @@ export class CertOrders {
   private newNames: number[] = [];                  // start times of orders that were a name's first (weekly global limit)
   private issuedNames = new Set<string>();          // names that have had a cert; a renewal doesn't count globally
   private chains = new Map<string, string>();       // name -> issued chain, for revoking
-  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number }) {}
+  private db?: DatabaseSync;
+  /** `dbPath`: keeps the issued chains (so a restart can still revoke them) and the order starts (so a restart doesn't reset the limits). No private key is ever here. */
+  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string }) {
+    if (!o.dbPath) return;
+    const db = this.db = new DatabaseSync(o.dbPath);
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
+    db.exec("CREATE TABLE IF NOT EXISTS cert_chains (name TEXT PRIMARY KEY, chain TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cert_starts (instance_id TEXT NOT NULL, at INTEGER NOT NULL, is_new INTEGER NOT NULL)");
+    const t = this.now();
+    db.prepare("DELETE FROM cert_starts WHERE at < ?").run(t - WEEK);
+    for (const r of db.prepare("SELECT name, chain FROM cert_chains").all() as Array<{ name: string; chain: string }>) { this.chains.set(r.name, r.chain); this.issuedNames.add(r.name); }
+    for (const r of db.prepare("SELECT instance_id, at, is_new FROM cert_starts ORDER BY at").all() as Array<{ instance_id: string; at: number; is_new: number }>) {
+      this.starts.set(r.instance_id, [...(this.starts.get(r.instance_id) ?? []), r.at]); if (r.is_new) this.newNames.push(r.at);
+    }
+  }
+  close(): void { this.db?.close(); }
   private now() { return (this.o.now ?? Date.now)(); }
 
   start(instanceId: string, name: string, csrPem: string): StartResult {
@@ -43,6 +58,7 @@ export class CertOrders {
     if (isNew && this.newNames.length >= NEW_NAMES_PER_WEEK) return { ok: false, why: "rate_limited", retryAfter: Math.ceil((this.newNames[0]! + WEEK - t) / 1000) };
     mine.push(t); this.starts.set(instanceId, mine);
     if (isNew) this.newNames.push(t);
+    this.db?.prepare("INSERT INTO cert_starts (instance_id, at, is_new) VALUES (?, ?, ?)").run(instanceId, t, isNew ? 1 : 0);
     const st: OrderState = { id: randomUUID(), instanceId, name, status: "pending", startedAt: t };
     this.orders.set(st.id, st);
     void this.run(st, csrPem);
@@ -53,7 +69,7 @@ export class CertOrders {
     let recordId: string | undefined;
     try {
       const chain = await this.o.acme.order(st.name, csr, async (fqdn, value) => { recordId = await this.o.dns.addTxt(fqdn, value); });
-      if (st.status === "pending") { st.status = "done"; st.chain = chain; this.issuedNames.add(st.name); this.chains.set(st.name, chain); }
+      if (st.status === "pending") { st.status = "done"; st.chain = chain; this.issuedNames.add(st.name); this.chains.set(st.name, chain); this.db?.prepare("INSERT OR REPLACE INTO cert_chains (name, chain) VALUES (?, ?)").run(st.name, chain); }
     } catch (e) {
       if (st.status === "pending") { st.status = "error"; st.error = "acme_failed"; st.acmeType = e instanceof AcmeError ? e.type : "unknown"; }
     } finally {
@@ -78,6 +94,6 @@ export class CertOrders {
   async revokeName(name: string): Promise<void> {
     const chain = this.chains.get(name);
     this.chains.delete(name); this.issuedNames.delete(name);
-    if (chain) await this.o.acme.revoke(chain, "cessationOfOperation").catch(() => {});
+    if (chain) { await this.o.acme.revoke(chain, "cessationOfOperation").catch(() => {}); this.db?.prepare("DELETE FROM cert_chains WHERE name = ?").run(name); }
   }
 }

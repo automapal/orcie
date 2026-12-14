@@ -79,4 +79,17 @@ describe("CertOrders", () => {
     await o.revokeName(N("ann")); await o.revokeName(N("ann")); await o.revokeName(N("zed"));
     expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
   });
+  it("with a database: issued chains survive a restart (so revoke still works) and so do the order limits", async () => {
+    const { mkdtempSync, rmSync } = await import("node:fs"); const { tmpdir } = await import("node:os"); const { join } = await import("node:path");
+    const d = mkdtempSync(join(tmpdir(), "co-")); const db = join(d, "c.db");
+    try {
+      const f = fakes(); let t = 1_000_000; const a = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t, dbPath: db });
+      expect(a.start("i1", N("ann"), "c").ok).toBe(true); await tick(); a.close();
+      const b = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t, dbPath: db });
+      await b.revokeName(N("ann")); expect(f.revoked).toEqual([`CHAIN-${N("ann")}`]);
+      for (let i = 0; i < 2; i++) { expect(b.start("i1", N("ann"), "c").ok).toBe(true); await tick(); } // 1 before the restart + 2 now = 3 today
+      expect(b.start("i1", N("ann"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
+      b.close();
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
 });

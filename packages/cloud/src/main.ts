@@ -1,7 +1,10 @@
 // Entry point. `node dist/main.js` starts the cloud; `node dist/main.js init-wrapping-key <path>` makes the wrapping key and
 // prints only its public half and id (the owner puts them in the Mac's cloud-root config). Real Google is required: there is no
 // environment switch for a fake.
-import { randomBytes } from "node:crypto";
+import { createPrivateKey, randomBytes } from "node:crypto";
+import { acmeClient } from "./acme.js";
+import { CertOrders } from "./cert-orders.js";
+import { cloudflareDns } from "./cloudflare-dns.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
 import { createGoogleClient } from "./google.js";
@@ -36,15 +39,24 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
-  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  let certs: CertOrders | undefined;
+  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(n); }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  if (cfg.certs) {
+    certs = new CertOrders({
+      dbPath: `${cfg.dataDir}/cloud.db`,
+      dns: cloudflareDns({ token: readFileSync(cfg.certs.cloudflareTokenPath, "utf8").trim(), zoneId: cfg.certs.zoneId }),
+      acme: acmeClient({ directory: cfg.certs.acmeDirectory, accountKey: createPrivateKey(readFileSync(cfg.certs.accountKeyPath, "utf8")), ...(cfg.certs.contact ? { contact: cfg.certs.contact } : {}) }),
+    });
+    registry.onRevoke = (id) => names.instanceRevoked(id);
+  }
   const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); certs?.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
