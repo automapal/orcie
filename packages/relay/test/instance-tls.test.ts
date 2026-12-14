@@ -3,20 +3,18 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { Agent, createServer as httpServer, type IncomingHttpHeaders, type Server as HttpServer } from "node:http";
+import { createServer as httpServer, type IncomingHttpHeaders, type Server as HttpServer } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TLSSocket } from "node:tls";
+import { connect as tlsConnect, type TLSSocket } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Agent as HttpsAgent } from "node:https";
 import { TrafficCap } from "../src/cap.js";
 import { openTunnel } from "../src/client.js";
 import { createRelay, type Relay } from "../src/relay.js";
 
 let hasOpenssl = true;
 try { execFileSync("openssl", ["version"]); } catch { hasOpenssl = false; }
-void Agent;
 const DOMAIN = "orcie.automapal.com";
 const TUNNEL_HOST = `relay.${DOMAIN}`;
 const NAME = "ann";
@@ -57,11 +55,11 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
   });
   afterAll(() => { close?.(); relay?.close(); target?.close(); rmSync(dir, { recursive: true, force: true }); });
 
-  const get = (o: { host?: string; servername?: string; agent?: HttpsAgent } = {}) => new Promise<{ status?: number; body: string; serial?: string; socket: TLSSocket }>((resolve, reject) => {
-    const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path: "/p?x=1", servername: o.servername ?? HOST, headers: { host: o.host ?? HOST }, ca, agent: o.agent ?? false, checkServerIdentity: () => undefined }, (x) => {
+  const get = (o: { host?: string; servername?: string;  } = {}) => new Promise<{ status?: number; body: string; serial?: string; socket: TLSSocket }>((resolve, reject) => {
+    const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path: "/p?x=1", servername: o.servername ?? HOST, headers: { host: o.host ?? HOST }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => {
       const sk = x.socket as TLSSocket; const serial = sk.getPeerCertificate().serialNumber; // read now: a kept-alive socket is released at the end
       let b = ""; x.on("data", (d) => { b += d; });
-      console.log("DBGH", JSON.stringify(x.headers)); x.on("end", () => resolve({ status: x.statusCode, body: b, serial, socket: sk }));
+      x.on("end", () => resolve({ status: x.statusCode, body: b, serial, socket: sk }));
     });
     q.on("error", reject); q.end();
   });
@@ -88,16 +86,18 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
   });
 
   it("a renewed certificate is served to new connections, and an open connection keeps working on the old one", async () => {
-    const keep = new HttpsAgent({ keepAlive: true, maxSockets: 1 });
-    const first = await get({ agent: keep });
-    expect(first.serial).toBe("0B");
-    await new Promise((r) => setTimeout(r, 50)); // the agent frees the socket just after the response ends
+    // one TLS connection held open by hand, two requests on it, the certificate renewed in between
+    const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined });
+    await new Promise<void>((r, j) => { sock.once("secureConnect", () => r()); sock.once("error", j); });
+    expect(sock.getPeerCertificate().serialNumber).toBe("0B");
+    const ask = () => new Promise<string>((resolve) => {
+      let buf = ""; const on = (d: Buffer) => { buf += d; if (buf.includes("from the instance")) { sock.off("data", on); resolve(buf); } };
+      sock.on("data", on); sock.write(`GET /k HTTP/1.1\r\nhost: ${HOST}\r\n\r\n`);
+    });
+    expect(await ask()).toContain("200 OK");
     current = leaf("inst2", "0x0C", [HOST]);
-    const fresh = await get();
-    expect(fresh.serial).toBe("0C");
-    console.log("DBG", first.socket.destroyed, JSON.stringify(first.socket.listeners("close").length));
-    const again = await get({ agent: keep }); // the same socket as the first request
-    expect([again.status, again.serial, again.socket === first.socket]).toEqual([200, "0B", true]);
-    keep.destroy();
+    expect((await get()).serial).toBe("0C"); // a new connection has the renewed certificate
+    expect(await ask()).toContain("200 OK"); // the open one carries on
+    sock.destroy();
   });
 });
