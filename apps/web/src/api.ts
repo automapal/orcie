@@ -133,8 +133,11 @@ const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.inval
 
 export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
 
-function hostAgentsOf(v: unknown): { on: boolean; since?: string } {
-  const o = v as { on?: unknown; since?: unknown } | undefined;
+/** D114 switch state. D117: `unavailable` on a server install (no Mac to run on): never on, and nothing to switch. */
+export interface HostAgentsState { readonly on: boolean; readonly since?: string; readonly unavailable?: true }
+function hostAgentsOf(v: unknown): HostAgentsState {
+  const o = v as { on?: unknown; since?: unknown; unavailable?: unknown } | undefined;
+  if (o?.unavailable === true) return { on: false, unavailable: true };
   const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
   return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
 }
@@ -1245,12 +1248,12 @@ export class Api {
     return relaxedOf(await this.call<unknown>("PUT", "/api/safety/relaxed", { on: on === true }));
   }
   /** D114: host agents (Claude Code in tmux on the owner's Mac, no container). Off by default; `undefined` when not served. */
-  async hostAgents(): Promise<{ on: boolean; since?: string } | undefined> {
+  async hostAgents(): Promise<HostAgentsState | undefined> {
     try { return hostAgentsOf(await this.call<unknown>("GET", "/api/safety/host-agents")); }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
   /** D114: first owner only (co-owner: 403 first_owner_only); on needs two-step set up and passed (403 2fa_setup_required). Off ends every host session. */
-  async setHostAgents(on: boolean): Promise<{ on: boolean; since?: string }> {
+  async setHostAgents(on: boolean): Promise<HostAgentsState> {
     return hostAgentsOf(await this.call<unknown>("PUT", "/api/safety/host-agents", { on: on === true }));
   }
   /** Item 4 (commander): the `orcie doctor` checks for the web, owner only. `undefined` when the server doesn't serve it yet. */

@@ -43,3 +43,17 @@ describe("D114: host agents switch", () => {
     await waitFor(() => expect(container.querySelector("[data-testid=host-agents-section]")).toBeNull());
   });
 });
+
+describe("D117: host agents on a server install", () => {
+  it("says they aren't available here, with no switch", async () => {
+    render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("host-agents-unavailable")).toHaveTextContent("server install");
+    expect(screen.queryByTestId("host-agents-switch")).toBeNull();
+  });
+  it("a 409 host_agents_unavailable on turning on switches to that line", async () => {
+    render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false })), setHostAgents: vi.fn(async () => { throw new ApiError(409, "host_agents_unavailable"); }) }} onSignedOut={() => undefined} />);
+    fireEvent.click(await screen.findByTestId("host-agents-switch"));
+    fireEvent.click(screen.getByTestId("host-agents-confirm-yes"));
+    expect(await screen.findByTestId("host-agents-unavailable")).toBeInTheDocument();
+  });
+});
