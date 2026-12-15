@@ -194,3 +194,37 @@ export function launcherSpawn(launcher: string, args: readonly string[], os: Nod
   { cmd: string; args: string[] } {
   return os === "win32" ? { cmd: execPath, args: ["--no-warnings", launcher, ...args] } : { cmd: launcher, args: [...args] };
 }
+
+/**
+ * How to open a link in the user's browser (audit N7), or undefined when it can't be opened safely. Only http and https,
+ * normalised by URL (so spaces and quotes are percent-encoded). No shell anywhere: macOS `open`, Linux `xdg-open`, Windows
+ * `rundll32 url.dll,FileProtocolHandler` (`start` would go through cmd.exe, which reads &, ^ and % in the link).
+ */
+export function openUrlCommand(url: string, os: NodeJS.Platform | string = hostPlatform.os, env: NodeJS.ProcessEnv = hostPlatform.env): { cmd: string; args: string[] } | undefined {
+  let href: string;
+  try { const u = new URL(url); if (u.protocol !== "http:" && u.protocol !== "https:") return undefined; href = u.href; } catch { return undefined; }
+  if (/[\s"\u0000-\u001f\u007f]/.test(href)) return undefined;
+  if (os === "darwin") return { cmd: "open", args: [href] };
+  if (os === "win32") {
+    // rundll32 from System32 itself, never a rundll32 found first on the PATH (QA on 1b9d2015).
+    const root = env["SystemRoot"] ?? env["SYSTEMROOT"];
+    if (!root || !/^[A-Za-z]:\\/.test(root)) return undefined;
+    return { cmd: win32.join(root, "System32", "rundll32.exe"), args: ["url.dll,FileProtocolHandler", href] };
+  }
+  return { cmd: "xdg-open", args: [href] };
+}
+
+/**
+ * One spelling of a host path as Docker may report it in a container's mounts (audit N8), for comparing two paths. On macOS
+ * and Linux: the path without a trailing slash. On Windows Docker gives `C:\Orcie\x`, `C:/Orcie/x`, `/c/Orcie/x`,
+ * `/mnt/host/c/Orcie/x`, `/run/desktop/mnt/host/c/Orcie/x` or `/host_mnt/c/Orcie/x` depending on the CLI and version; all
+ * become `c:/orcie/x` (lower case: Windows paths are case-insensitive, audit N9).
+ */
+export function dockerMountKey(p: string, os: NodeJS.Platform | string = hostPlatform.os): string {
+  if (os !== "win32") return p.replace(/\/+$/, "") || "/";
+  let s = p.replace(/\\/g, "/");
+  const m = /^(?:\/run\/desktop\/mnt\/host|\/mnt\/host|\/host_mnt)?\/([A-Za-z])(\/.*)?$/.exec(s);
+  if (m) s = `${m[1]}:${m[2] ?? "/"}`;
+  s = s.replace(/^([A-Za-z]):(?!\/)/, "$1:/");
+  return s.toLowerCase().replace(/\/+$/, "").replace(/^([a-z]:)$/, "$1/");
+}

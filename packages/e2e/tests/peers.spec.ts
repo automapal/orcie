@@ -68,13 +68,22 @@ function instance(name: string, workspace: string) {
     async start() {
       h.dir = fs.mkdtempSync(path.join(os.tmpdir(), "orcie-peer-e2e-")); h.home = fs.mkdtempSync(path.join(os.tmpdir(), "orcie-peer-e2e-home-"));
       h.port = await freePort(); h.peerPort = await freePort();
+      // The server's own output goes to a file, so a start that never answers says why (a full run once timed out here, 20 s,
+      // and passed alone: the cause was invisible with stdio ignored).
+      const log = fs.openSync(path.join(h.home, "server.log"), "a");
       h.server = spawn(process.execPath, ["--no-warnings", "packages/server/dist/main.js"], {
-        cwd: ROOT, stdio: "ignore",
+        cwd: ROOT, stdio: ["ignore", log, log],
         env: { PATH: process.env.PATH, HOME: h.home, XDG_CONFIG_HOME: path.join(h.home, ".config"), ORCIE_TEST_LOGIN: "1", ORCIE_DATA_DIR: h.dir, ORCIE_PORT: String(h.port),
           ORCIE_HOST: "127.0.0.1", ORCIE_WEB_DIR: "apps/web/dist", ORCIE_WORKSPACE: workspace, ORCIE_INSTANCE_NAME: name,
           ORCIE_PEER_HOST: "127.0.0.1", ORCIE_PEER_PORT: String(h.peerPort), ORCIE_EXTERNAL_HOST: "off" },
       });
-      await expect.poll(async () => (await fetch(`http://127.0.0.1:${h.port}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
+      fs.closeSync(log);
+      const tail = () => { try { return fs.readFileSync(path.join(h.home, "server.log"), "utf8").split("\n").slice(-15).join("\n"); } catch { return "(no log)"; } };
+      try {
+        await expect.poll(async () => (await fetch(`http://127.0.0.1:${h.port}/api/health`).catch(() => undefined))?.status, { timeout: 20_000 }).toBe(200);
+      } catch (e) {
+        throw new Error(`peer instance ${name} (port ${h.port}, exit ${h.server?.exitCode ?? "none"}) never answered /api/health; its log:\n${tail()}`, { cause: e });
+      }
       await expect.poll(() => fs.existsSync(path.join(h.dir, "service-token"))).toBe(true);
     },
     async advance(ms: number) {

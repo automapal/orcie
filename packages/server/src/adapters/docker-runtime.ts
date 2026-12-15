@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { BrowserOff, BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
-import { hostPathOk, hostPlatform, type Platform } from "./platform.js";
+import { dockerMountKey, hostPathOk, hostPlatform, type Platform } from "./platform.js";
 
 // Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
 // an agent stuck in a noisy loop would fill the host disk. 3 files of 10 MB at most per container.
@@ -505,7 +505,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return { removed, left };
       // Docker may report a mount by another form of the same path (macOS's /var vs /private/var, a symlinked folder): a
       // source under either the real path or the path as given counts (lead on PR #19).
-      const slash = (p: string) => p.replace(/\/+$/, "") + "/";
+      // On Windows the same folder comes back as C:\..., /c/..., /run/desktop/mnt/host/c/... (audit N8): compare one spelling.
+      const slash = (p: string) => dockerMountKey(p, platform.os).replace(/\/?$/, "/");
       const roots = [...new Set([slash(dataDir), (() => { try { return slash(realpathSync(dataDir)); } catch { return slash(dataDir); } })()])];
       const r = await exec(["ps", "--all", "--filter", `label=${WORKSPACE_LABEL}=${oldNamespace}`, "--format", "{{.ID}}"]);
       if (r.code !== 0) return { removed, left };
