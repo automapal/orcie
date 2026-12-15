@@ -111,7 +111,7 @@ export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
   if (typeof o === "string") return { ok: false, error: o };
   const { title, purpose, replyMode, archived, ownerFacing } = o;
   if (title === undefined && purpose === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined) return { ok: false, error: "give at least one of title, purpose, replyMode, archived, ownerFacing" };
-  if (purpose !== undefined && (typeof purpose !== "string" || purpose.trim().length > ROOM_PURPOSE_MAX || CONTROL_CHARS.test(purpose))) return { ok: false, error: `purpose must be at most ${ROOM_PURPOSE_MAX} characters, without line breaks or control characters` };
+  if (purpose !== undefined && (typeof purpose !== "string" || [...purpose.trim()].length > ROOM_PURPOSE_MAX || CONTROL_CHARS.test(purpose))) return { ok: false, error: `purpose must be at most ${ROOM_PURPOSE_MAX} characters, without line breaks or control characters` };
   if (ownerFacing !== undefined && ownerFacing !== null && !isValidId(ownerFacing)) return { ok: false, error: "ownerFacing must be an agent id or null" };
   if (title !== undefined && badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };

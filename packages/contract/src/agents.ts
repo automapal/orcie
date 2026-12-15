@@ -258,7 +258,7 @@ export interface UpdateRoomBody {
   /** 1 to 60 characters. */
   readonly title?: string;
   /**
-   * D106 room purpose line: what the room is for, one line of at most ROOM_PURPOSE_MAX characters (no line breaks or control
+   * D106 room purpose line: what the room is for, one line of at most ROOM_PURPOSE_MAX characters (code points, after trimming) (no line breaks or control
    * characters), set by the owner. "" clears it. Each turn's room list and list_rooms show it to the room's agents.
    */
   readonly purpose?: string;

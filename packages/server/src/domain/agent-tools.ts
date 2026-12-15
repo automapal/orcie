@@ -96,7 +96,7 @@ export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; purp
   return rooms.slice(0, ROOM_LIST_MAX).map((r) => {
     const names = r.agents.slice(0, ROOM_AGENTS_MAX).map((n) => neutralize(flatten(n)).slice(0, 60));
     const more = r.agents.length > ROOM_AGENTS_MAX ? ` and ${r.agents.length - ROOM_AGENTS_MAX} more` : "";
-    const purpose = r.purpose ? ` | purpose: ${neutralize(flatten(r.purpose)).slice(0, ROOM_PURPOSE_MAX)}` : "";
+    const purpose = r.purpose ? ` | purpose: ${[...neutralize(flatten(r.purpose))].slice(0, ROOM_PURPOSE_MAX).join("")}` : "";
     return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}${purpose}`;
   });
 }

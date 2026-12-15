@@ -96,6 +96,10 @@ describe("D106 over a real turn", () => {
     expect((await call("PATCH", `/api/rooms/${design.id}`, { purpose: "x".repeat(201) })).status).toBe(400);
     expect((await call("PATCH", `/api/rooms/${design.id}`, { purpose: "two\nlines" })).status).toBe(400);
     expect((await call("PATCH", `/api/rooms/${design.id}`, { purpose: 5 })).status).toBe(400);
+    // Counted in code points, as the web counts: 200 emoji pass (400 UTF-16 units), 201 don't; bidi marks and line separators are refused.
+    expect(await (await call("PATCH", `/api/rooms/${design.id}`, { purpose: "\u{1F680}".repeat(200) })).json()).toMatchObject({ purpose: "\u{1F680}".repeat(200) });
+    expect((await call("PATCH", `/api/rooms/${design.id}`, { purpose: "\u{1F680}".repeat(201) })).status).toBe(400);
+    for (const bad of ["a\u202Eb", "a\u2066b", "a\u200Fb", "a\u2028b", "a\u2029b", "a\tb"]) expect((await call("PATCH", `/api/rooms/${design.id}`, { purpose: bad })).status).toBe(400);
     expect(await (await call("PATCH", `/api/rooms/${design.id}`, { purpose: "  " + "y".repeat(200) + " " })).json()).toMatchObject({ purpose: "y".repeat(200) }); // cut around, then counted
     expect(await (await call("PATCH", `/api/rooms/${design.id}`, { purpose: "" })).json()).not.toHaveProperty("purpose");
     const set = (await (await call("PATCH", `/api/rooms/${design.id}`, { purpose: " Ship the onboarding redesign " })).json()) as { purpose?: string };
