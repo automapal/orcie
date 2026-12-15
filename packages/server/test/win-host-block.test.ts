@@ -15,7 +15,7 @@ const STAMP = `${NS} ${BOOT} 5000`;
 /** A Docker with the agent's container; `o.marker` is what the marker reads (undefined: none), `o.helper` the helper's exit. */
 function docker(o: { running?: boolean; labels?: Record<string, string>; marker?: () => string | undefined; helper?: number; start?: () => number } = {}) {
   const calls: string[][] = [];
-  let created = false, helped = false;
+  let created = false, helped = false, written: string | undefined;
   const labels = () => ({ [WORKSPACE_LABEL]: "default", ...(o.labels ?? {}) });
   const exec: Exec = async (a) => {
     calls.push([...a]);
@@ -28,10 +28,15 @@ function docker(o: { running?: boolean; labels?: Record<string, string>; marker?
     }
     if (a[0] === "image") return out("sha256:aaa\n");
     if (a[0] === "volume") return a[1] === "inspect" ? out("default\n") : out();
-    if (a[0] === "run" && a.includes("--rm")) { helped = true; return out("", o.helper ?? 0); }
+    if (a[0] === "run" && a.includes("--rm")) {
+      helped = true;
+      // the helper writes the stamp it was given, as the script does (unless it fails)
+      const e = a[a.indexOf("--env") + 1] ?? ""; if (!o.helper) written = e.replace(/^ORCIE_HOSTBLOCK_STAMP=/, "");
+      return out("", o.helper ?? 0);
+    }
     if (a[0] === "run") { created = true; return out(); }
     if (a[0] === "exec" && a.includes("sh") && t.includes("/proc/1/stat")) return out(`${NS}\n${BOOT}\n${stat(o.start ? o.start() : 5000)}\n`);
-    if (a[0] === "exec" && t === `${HOST_BLOCK_DIR}/ready`) { const m = o.marker ? o.marker() : helped ? `${STAMP}\n` : undefined; return m === undefined ? out("", 1) : out(m); }
+    if (a[0] === "exec" && t === `${HOST_BLOCK_DIR}/ready`) { const m = o.marker ? o.marker() : helped && written ? `${written}\n` : undefined; return m === undefined ? out("", 1) : out(m); }
     return out();
   };
   const labelsOfRun = (): Record<string, string> => {
@@ -62,17 +67,18 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(rmAt).toBeLessThan(d.calls.indexOf(run));
     expect(h).not.toContain("--privileged");
   });
-  it("a running agent whose marker names its namespace is left alone; one restarted by Docker (new namespace) is blocked again", async () => {
-    const same = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" }, marker: () => `${STAMP}\n` });
+  it("the helper runs on every ensure, whatever the agent's marker says; one restarted (new namespace) is blocked again", async () => {
+    const same = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" }, marker: () => `${STAMP}\n` }); // a marker that already matches
     await rt(same.exec).ensure(spec);
-    expect(same.helperRuns()).toHaveLength(0); // the marker already names the container's namespace
-    const stale = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" }, marker: (() => { let n = 0; return () => (n++ === 0 ? "net:[1]\n" : `${STAMP}\n`); })() });
+    // QA on e8bb3a1f: what the agent reports is never trusted to skip the helper (a sudo agent could fake it); it runs every time
+    expect(same.helperRuns()).toHaveLength(1);
+    const stale = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" } });
     await rt(stale.exec).ensure(spec);
     expect(stale.helperRuns()).toHaveLength(1);
   });
   it("QA on 93ebb907: an old marker with the same namespace id but another run (PID 1 start time) doesn't count", async () => {
     // Docker restarted the container: the kernel gave the new namespace the old id, and the old marker is still there.
-    const d = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" }, start: () => 7000, marker: (() => { let n = 0; return () => (n++ === 0 ? `${STAMP}\n` : `${NS} ${BOOT} 7000\n`); })() });
+    const d = docker({ running: true, labels: { [HOST_BLOCK_LABEL]: "1" }, start: () => 7000 });
     await rt(d.exec).ensure(spec);
     expect(d.helperRuns()).toHaveLength(1);
     expect(d.helperRuns()[0]).toEqual(expect.arrayContaining(["--env", `ORCIE_HOSTBLOCK_STAMP=${NS} ${BOOT} 7000`]));
@@ -85,6 +91,16 @@ describe("host block on Docker Desktop (D121)", () => {
     let s = 5000; // the container restarted while the helper ran: the stamp read back differs
     const moved = docker({ start: () => (s += 1000) });
     await expect(rt(moved.exec).ensure(spec)).rejects.toMatchObject({ code: "host_block_failed" });
+  });
+  it("QA on e8bb3a1f: a host-blocked agent is never restarted by Docker on its own (restart no); without the block, as before", async () => {
+    const on = docker();
+    await rt(on.exec).ensure(spec);
+    const r1 = on.calls.find((c) => c[0] === "run" && !c.includes("--rm"))!;
+    expect(r1[r1.indexOf("--restart") + 1]).toBe("no");
+    const off = docker();
+    await rt(off.exec, false).ensure(spec);
+    const r2 = off.calls.find((c) => c[0] === "run")!;
+    expect(r2[r2.indexOf("--restart") + 1]).toBe("unless-stopped");
   });
   it("off (Linux, Orcie's own VM): no marker, no env, no helper", async () => {
     const d = docker();

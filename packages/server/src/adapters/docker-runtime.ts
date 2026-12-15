@@ -277,7 +277,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * A disk-backed container is never restarted by the engine on its own (`--restart no`, QA): after an engine restart its
    * volume may name a loop device another disk now holds, so only ensure starts it, after the device check.
    */
-  const restartFor = (disk: unknown) => ["--restart", disk ? "no" : "unless-stopped"];
+  // D121 (QA on e8bb3a1f): a host-blocked agent is never restarted by Docker on its own. A restart is a fresh namespace with
+  // no rules, and only Orcie's ensure adds them, so Orcie restarts it (the next turn's ensure) and blocks it first.
+  const restartFor = (disk: unknown) => ["--restart", disk || opts.hostBlock ? "no" : "unless-stopped"];
   const diskWant = (d: { gb: number } | undefined) => (d ? String(d.gb) : "none");
   /** Readiness waits in progress, by agent: removing or stopping the agent ends its wait at once. */
   const waits = new Map<string, AbortController>();
@@ -420,19 +422,20 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     return `${ns.trim()} ${boot.trim()} ${start}`;
   }
   /**
-   * D121: makes sure this run of the agent's container is blocked from the host. Already done for this run (the marker names
-   * exactly its stamp): nothing to do. Otherwise the helper runs in its namespace and writes the stamp. Fails closed: if the
-   * helper fails, the marker isn't written, the agent keeps waiting, and the start fails with host_block_failed.
+   * D121: makes sure this run of the agent's container is blocked from the host: the helper runs in its namespace every time
+   * and writes the run's stamp. Fails closed: if the helper fails, the marker isn't written, the agent keeps waiting, and the
+   * start fails with host_block_failed.
    */
   async function hostBlockNow(agentId: string): Promise<void> {
     const hb = opts.hostBlock!;
     const l = await lookup(agentId);
     if (l.kind !== "ours" || !l.j.Id) throw new HostBlockError();
     const id = l.j.Id;
+    // The stamp is only what the agent's own wait compares; nothing here trusts it to skip the helper (QA on e8bb3a1f: a sudo
+    // agent has a writable root and could make sh, cat or readlink report an old stamp). The helper runs on every ensure; its
+    // rules are rebuilt from scratch each time, so running it again changes nothing on a container that is already blocked.
     const stamp = await runStampOf(id);
     if (!stamp) throw new HostBlockError();
-    const marker = await exec(["exec", id, "cat", `${HOST_BLOCK_DIR}/ready`], undefined, 10_000);
-    if (marker.code === 0 && marker.stdout.trim() === stamp) return;
     const vol = await ensureHostBlockVolume(agentId);
     const r = await exec([
       "run", "--rm", "--label", label, "--network", `container:${id}`, "--user", "0",
