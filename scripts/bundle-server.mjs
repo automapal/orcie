@@ -6,9 +6,9 @@
 // beside each, whose paths are relative to it.
 //   node scripts/bundle-server.mjs <out-dir>      writes <out-dir>/packages/server/dist/...
 import { build } from "esbuild";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.argv[2];
@@ -27,11 +27,23 @@ const r = await build({
   // The contract and relay are resolved from their TypeScript source, not a built copy that could be stale.
   alias: { "@orcie/contract": join(repo, "packages/contract/src/index.ts"), "@orcie/relay": join(repo, "packages/relay/src/index.ts") },
 });
-// Source maps name files relative to the map (esbuild's default); check no absolute path slipped in.
+// Source maps: esbuild names each source relative to the map, which from a build folder outside the repo climbs to / and back
+// down through the builder's own path (the commander's Mac run on fbf528f1). Rewrite each one to where the file sits in the repo,
+// seen from where the map sits in the release (which keeps the repo's layout): ../src/main.ts, ../../contract/src/index.ts. A
+// source outside the repo, or one that would still climb above the release root, stops the build.
 for (const e of ENTRIES) {
-  const map = JSON.parse(readFileSync(join(dist, `${e}.js.map`), "utf8"));
-  const abs = map.sources.filter((s) => s.startsWith("/") || /^[A-Za-z]:[\\/]/.test(s));
-  if (abs.length) { console.error(`${e}.js.map names absolute paths: ${abs.slice(0, 3).join(", ")}`); process.exit(1); }
+  const file = join(dist, `${e}.js.map`), mapDir = dirname(file);
+  const inRelease = relative(out, mapDir).split(sep).join("/"); // e.g. packages/server/dist/cli
+  const map = JSON.parse(readFileSync(file, "utf8"));
+  map.sources = map.sources.map((s) => {
+    const fromRepo = relative(repo, resolve(mapDir, s)).split(sep).join("/");
+    if (fromRepo.startsWith("../") || isAbsolute(fromRepo)) { console.error(`${e}.js.map names a file outside the repo: ${fromRepo}`); process.exit(1); }
+    const rel = posix.relative(inRelease, fromRepo);
+    if (posix.normalize(posix.join(inRelease, rel)).startsWith("../")) { console.error(`${e}.js.map source climbs above the release: ${rel}`); process.exit(1); }
+    return rel;
+  });
+  delete map.sourceRoot;
+  writeFileSync(file, JSON.stringify(map));
 }
 // Only our own source goes in: anything from node_modules would be a dependency to list in THIRD_PARTY_NOTICES.
 const foreign = Object.keys(r.metafile.inputs).filter((p) => p.includes("node_modules"));

@@ -19,10 +19,16 @@ if grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A
   bad "contains a token or private key: $(grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" | head -3 | tr '\n' ' ')"
 fi
 
-# D121: the server bundles' source maps may ship, but only with relative paths (a build path names the machine).
+# D121: the server bundles' source maps may ship, but each source must stay inside the package: no absolute path, no URL, and
+# nothing that climbs above the package root (a build outside the repo once climbed to / and back through the builder's home).
 while IFS= read -r m; do
-  node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit((m.sources||[]).some(s=>/^(\/|[A-Za-z]:[\\/]|file:)/.test(s))||m.sourceRoot?1:0)' "$m" \
-    || bad "source map with an absolute path: ${m#$pkg/}"
+  node -e '
+    const path = require("path"), [m, root] = process.argv.slice(1);
+    const map = JSON.parse(require("fs").readFileSync(m, "utf8"));
+    const bad = map.sourceRoot ? ["sourceRoot " + map.sourceRoot] : (map.sources || []).filter((s) =>
+      typeof s !== "string" || /^([A-Za-z][A-Za-z0-9+.-]*:|[\/\\])/.test(s) || path.relative(root, path.resolve(path.dirname(m), s)).startsWith(".."));
+    if (bad.length) { console.error(bad.slice(0, 2).join(", ")); process.exit(1); }' "$m" "$pkg" 2>/dev/null \
+    || bad "source map with a source outside the package: ${m#$pkg/}"
 done < <(find "$pkg/packages/server/dist" -name '*.map' 2>/dev/null)
 
 # 2. The personal-path scan over every file (the clean-room deny list is gone, D64).
