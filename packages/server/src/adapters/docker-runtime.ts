@@ -223,6 +223,16 @@ export const hostProbePorts = (ports: readonly number[]): string => {
   const ok = [...new Set(ports)].filter((p) => Number.isInteger(p) && p > 0 && p < 65536).slice(0, 8);
   return ok.join(",");
 };
+/**
+ * D121 head 4: is this engine Docker Desktop? Then there is no AppArmor (the browser sidecar is held to the other checks) and
+ * every agent gets the host block, because Docker Desktop routes host.docker.internal and its gateway to this computer.
+ * Windows: always (the only engine Orcie supports there). macOS: when `docker info --format {{.OperatingSystem}}` says
+ * "Docker Desktop" (Colima and OrbStack say otherwise). Linux: never here (Orcie's Linux install uses the host's engine).
+ */
+export function isDockerDesktop(os: NodeJS.Platform, operatingSystem: string | undefined): boolean {
+  if (os === "win32") return true;
+  return os === "darwin" && /^Docker Desktop$/.test((operatingSystem ?? "").trim());
+}
 /** Docker Desktop's internal VM network (its default; the host-gateway address 192.168.65.254 is in it). */
 export const DOCKER_DESKTOP_VM_RANGE = "192.168.65.0/24";
 export const HOST_BLOCK_SCRIPT = String.raw`

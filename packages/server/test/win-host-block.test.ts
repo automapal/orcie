@@ -1,7 +1,7 @@
 // D121, Docker Desktop: every agent container is blocked from the host before its service starts, on every start, fail closed.
 import { describe, it, expect } from "vitest";
 import { Script } from "node:vm";
-import { createDockerRuntime, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { createDockerRuntime, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { withNets } from "./fake-nets.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "../../agent/src/host-block.js";
@@ -139,6 +139,15 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(probe).toBeLessThan(HOST_BLOCK_SCRIPT.indexOf('writeFileSync("/out/ready"'));
     expect(HOST_BLOCK_SCRIPT).toContain(`process.exit(${HOST_REACHABLE_EXIT})`);
     expect(HOST_BLOCK_SCRIPT).toContain("bad ports");
+  });
+});
+
+describe("D121 head 4: which engines get the host block and the sidecar without AppArmor", () => {
+  it("Windows always; a Mac only when docker info says exactly Docker Desktop; Linux never", () => {
+    expect(isDockerDesktop("win32", undefined)).toBe(true);
+    expect(isDockerDesktop("darwin", "Docker Desktop\n")).toBe(true);
+    for (const other of [undefined, "", "Ubuntu 24.04 LTS", "OrbStack", "Docker Desktop (fake)", "not Docker Desktop"]) expect([other, isDockerDesktop("darwin", other)]).toEqual([other, false]);
+    expect(isDockerDesktop("linux", "Docker Desktop")).toBe(false);
   });
 });
 

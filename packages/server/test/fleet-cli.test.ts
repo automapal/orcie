@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { doctor, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
+import { doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -195,7 +195,7 @@ describe("orcie doctor", () => {
     }
   });
   it("D121 head 4: on Windows doctor names agents waiting for the host block, and fails those it couldn't block", async () => {
-    settings();
+    settings("docker");
     const row = async (statuses: string[]) => {
       const w = world({ statuses: [statuses] });
       w.deps = { ...w.deps, os: "win32" };
@@ -206,10 +206,39 @@ describe("orcie doctor", () => {
     expect(await row(["idle", "stopped/waiting"])).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent1/);
     const bad = await row(["stopped/reachable", "stopped/failed", "stopped/waiting"]);
     expect(bad).toMatch(/FAIL {2}Agents and localhost: could still reach this computer after the host block, so not started: Agent0; the host block couldn't be set, so not started: Agent1; waiting for host block: Agent2/);
-    // not Windows: no such row
+    // not Windows (Linux): no such row
     const w = world({ statuses: [["idle/waiting"]] });
+    w.deps = { ...w.deps, os: "linux" };
     await doctor(w.deps);
-    expect(w.out.join("\n")).not.toMatch(/host block/);
+    expect(w.out.join("\n")).not.toMatch(/host block|Agents and localhost: every/);
+  });
+  it.each([["Docker Desktop", true], ["Ubuntu 24.04 LTS", false], ["", false]] as const)("D121 head 4: on a Mac, engine %j: Docker Desktop gets the confined-container probe and the host block row, others the AppArmor probe", async (engine, desktop) => {
+    settings("docker");
+    const probes: string[] = [];
+    const w = world({
+      buildId: "0.0.71+bbb", statuses: [["idle/waiting"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker" && args[0] === "info") return engine ? { code: 0, stdout: `${engine}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "no engine" };
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") { probes.push(args.join(" ")); return { code: 0, stdout: args.includes("apparmor=orcie-browser") ? "orcie-browser (enforce)\n" : "NoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n", stderr: "" }; }
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 1, stdout: "", stderr: "" };
+      },
+    });
+    w.deps = { ...w.deps, os: "darwin" };
+    w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+    await doctor(w.deps);
+    const t = w.out.join("\n");
+    expect(probes).toHaveLength(1);
+    if (desktop) {
+      expect(probes[0]).not.toContain("apparmor");
+      expect(t).toContain(`ok    Browser sandbox: ${DOCKER_DESKTOP_ISOLATION_NOTE}`);
+      expect(t).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent0/);
+    } else {
+      expect(probes[0]).toContain("apparmor=orcie-browser");
+      expect(t).toMatch(/ok {4}Browser sandbox: orcie-browser AppArmor profile in enforce/);
+      expect(t).not.toMatch(/host block/);
+    }
   });
   it("fake mode, running, nothing stuck: all fine", async () => {
     settings();
