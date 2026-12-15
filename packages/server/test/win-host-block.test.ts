@@ -117,7 +117,8 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(HOST_BLOCK_SCRIPT).toContain("host.docker.internal");
     expect(HOST_BLOCK_SCRIPT).toContain('apply("ip6tables"');
     expect(HOST_BLOCK_SCRIPT).toContain(`"-I", "OUTPUT", "1", "-j", "${HOST_BLOCK_CHAIN}"`);
-    expect(HOST_BLOCK_SCRIPT).toMatch(/"--dport", "53", "-j", "RETURN"/);
+    expect(HOST_BLOCK_SCRIPT).toContain('" --dport 53 -j RETURN"');
+    expect(HOST_BLOCK_SCRIPT).toContain('"-restore", ["--noflush"]');
     expect(HOST_BLOCK_SCRIPT.indexOf('writeFileSync("/out/ready"')).toBeGreaterThan(HOST_BLOCK_SCRIPT.lastIndexOf("apply("));
     expect(HOST_BLOCK_SCRIPT).not.toMatch(/\$\{/); // nothing left to fill in at run time
     expect(HOST_BLOCK_SCRIPT).toContain('writeFileSync("/out/ready", stamp + "\\n")');
@@ -151,5 +152,52 @@ describe("the agent waits for the host block (packages/agent/src/host-block.ts)"
     let checked = false;
     await waitForHostBlock({}, () => { checked = true; return false; });
     expect(checked).toBe(false);
+  });
+});
+
+// QA on 965202d7: the real helper script, run against a fake iptables that records the rules after every call. Run twice (two
+// turns' ensures on a running agent): after the first run there is never a moment with the jump in place and the chain empty,
+// or with no jump at all.
+describe("the helper script swaps the rules in one step (QA on 965202d7)", () => {
+  it("never leaves a running agent with an empty chain or no jump, across repeated runs", async () => {
+    const { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { execFileSync } = await import("node:child_process");
+    const dir = mkdtempSync(join(tmpdir(), "orcie-hb-")); const bin = join(dir, "bin"); const out = join(dir, "out"); mkdirSync(bin); mkdirSync(out);
+    const state = join(dir, "state.json"), log = join(dir, "log.json");
+    writeFileSync(state, JSON.stringify({ OUTPUT: [], chain: null })); writeFileSync(log, "[]");
+    // A tiny iptables: OUTPUT rules, one user chain, -S, -I, -D by number, and -restore --noflush of that chain.
+    const fake = `#!/usr/bin/env node
+const fs = require("fs"); const S = ${JSON.stringify(state)}, L = ${JSON.stringify(log)};
+const st = JSON.parse(fs.readFileSync(S, "utf8")); const a = process.argv.slice(2);
+const save = () => { fs.writeFileSync(S, JSON.stringify(st)); const l = JSON.parse(fs.readFileSync(L, "utf8")); l.push(JSON.parse(JSON.stringify(st))); fs.writeFileSync(L, JSON.stringify(l)); };
+if (process.argv[1].endsWith("-restore")) {
+  const t = fs.readFileSync(0, "utf8").split("\\n"); const rules = [];
+  for (const x of t) if (x.startsWith("-A ${HOST_BLOCK_CHAIN} ")) rules.push(x);
+  st.chain = rules; save(); process.exit(0);
+}
+if (a[0] === "-S" && a[1] === "OUTPUT") { console.log(["-P OUTPUT ACCEPT", ...st.OUTPUT].join("\\n")); process.exit(0); }
+if (a[0] === "-S") { if (st.chain === null) process.exit(1); console.log(["-N ${HOST_BLOCK_CHAIN}", ...st.chain].join("\\n")); process.exit(0); }
+if (a[0] === "-I" && a[1] === "OUTPUT") { st.OUTPUT.splice(Number(a[2]) - 1, 0, "-A OUTPUT -j " + a[4]); save(); process.exit(0); }
+if (a[0] === "-D" && a[1] === "OUTPUT" && /^\\d+$/.test(a[2])) { st.OUTPUT.splice(Number(a[2]) - 1, 1); save(); process.exit(0); }
+process.exit(2);
+`;
+    for (const n of ["iptables", "iptables-restore", "ip6tables", "ip6tables-restore"]) { writeFileSync(join(bin, n), fake); chmodSync(join(bin, n), 0o755); }
+    const script = HOST_BLOCK_SCRIPT.replaceAll('"/out/ready"', JSON.stringify(join(out, "ready")));
+    const ns = execFileSync("readlink", ["/proc/self/ns/net"]).toString().trim();
+    const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000` };
+    execFileSync(process.execPath, ["-e", script], { env });
+    const first = JSON.parse(readFileSync(log, "utf8")).length;
+    execFileSync(process.execPath, ["-e", script], { env });
+    execFileSync(process.execPath, ["-e", script], { env });
+    const states = JSON.parse(readFileSync(log, "utf8")) as Array<{ OUTPUT: string[]; chain: string[] | null }>;
+    for (const s of states.slice(first)) {
+      expect(s.OUTPUT[0]).toBe(`-A OUTPUT -j ${HOST_BLOCK_CHAIN}`);
+      expect((s.chain ?? []).some((r) => r.includes(DOCKER_DESKTOP_VM_RANGE) && r.endsWith("-j DROP"))).toBe(true);
+    }
+    const last = states.at(-1)!;
+    expect(last.OUTPUT.filter((r) => r.endsWith(HOST_BLOCK_CHAIN))).toHaveLength(1);
+    expect(readFileSync(join(out, "ready"), "utf8").trim()).toBe(env.ORCIE_HOSTBLOCK_STAMP);
   });
 });

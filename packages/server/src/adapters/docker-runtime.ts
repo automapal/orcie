@@ -237,15 +237,22 @@ const hex6 = (h) => h.match(/.{4}/g).join(":");
   const dnsServers = fs.readFileSync("/etc/resolv.conf", "utf8").split("\n").map((l) => /^nameserver\s+(\S+)/.exec(l)?.[1]).filter(Boolean);
   let hasV6 = false;
   try { hasV6 = fs.readFileSync("/proc/net/if_inet6", "utf8").split("\n").some((l) => l.trim() && !/\slo$/.test(l.trim())); } catch {}
+  // QA on 965202d7: the chain's rules are swapped in one step (iptables-restore --noflush: declaring the chain empties it and
+  // the new rules go in within the same commit), so a running agent never sees an empty chain between two turns. The jump
+  // from OUTPUT is only ever added before an old one is removed, so there is always one.
   const apply = (t, dsts, nsv) => {
-    try { run(t, ["-N", "${HOST_BLOCK_CHAIN}"]); } catch {}
-    run(t, ["-F", "${HOST_BLOCK_CHAIN}"]);
-    for (const d of nsv) for (const p of ["udp", "tcp"]) run(t, ["-A", "${HOST_BLOCK_CHAIN}", "-d", d, "-p", p, "--dport", "53", "-j", "RETURN"]);
-    for (const d of dsts) run(t, ["-A", "${HOST_BLOCK_CHAIN}", "-d", d, "-j", "DROP"]);
-    for (let i = 0; i < 20; i++) { try { run(t, ["-D", "OUTPUT", "-j", "${HOST_BLOCK_CHAIN}"]); } catch { break; } }
-    run(t, ["-I", "OUTPUT", "1", "-j", "${HOST_BLOCK_CHAIN}"]);
+    const lines = ["*filter", ":${HOST_BLOCK_CHAIN} - [0:0]"];
+    for (const d of nsv) for (const p of ["udp", "tcp"]) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -p " + p + " --dport 53 -j RETURN");
+    for (const d of dsts) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -j DROP");
+    lines.push("COMMIT", "");
+    execFileSync(t + "-restore", ["--noflush"], { input: lines.join("\n"), stdio: ["pipe", "pipe", "pipe"] });
+    const jump = (l) => l === "-A OUTPUT -j ${HOST_BLOCK_CHAIN}";
+    const out = () => run(t, ["-S", "OUTPUT"]).split("\n").filter((l) => l.startsWith("-A OUTPUT"));
+    if (!out().length || !jump(out()[0])) run(t, ["-I", "OUTPUT", "1", "-j", "${HOST_BLOCK_CHAIN}"]);
+    // Extra jumps after the first (from an earlier run) go, last first; the first stays throughout.
+    for (let k = out().length - 1; k > 0; k--) if (jump(out()[k])) run(t, ["-D", "OUTPUT", String(k + 1)]);
     const n = run(t, ["-S", "${HOST_BLOCK_CHAIN}"]).split("\n").filter((l) => / -j DROP$/.test(l)).length;
-    if (n !== dsts.size) throw new Error(t + ": " + n + " of " + dsts.size + " rules");
+    if (n !== dsts.size || !jump(out()[0])) throw new Error(t + ": " + n + " of " + dsts.size + " rules");
   };
   apply("iptables", v4, dnsServers.filter((d) => !d.includes(":")));
   // IPv6 too (host.docker.internal can resolve to an IPv6 address): required whenever the container has an IPv6 address.
