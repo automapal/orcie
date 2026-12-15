@@ -25,7 +25,7 @@ describe("parseUpdateRoom purpose", () => {
     expect(parseUpdateRoom({ purpose: "   " })).toEqual({ ok: true, value: { purpose: "" } });
     expect(parseUpdateRoom({ purpose: "é".repeat(ROOM_PURPOSE_MAX) }).ok).toBe(true); // characters, not bytes
     expect(parseUpdateRoom({ purpose: ` ${"a".repeat(ROOM_PURPOSE_MAX)} ` }).ok).toBe(true); // counted after trimming
-    for (const bad of ["a".repeat(ROOM_PURPOSE_MAX + 1), "line one\nline two", "tab\there", "x y", "x‮y", "x\u0000", 5, null, ["a"]]) {
+    for (const bad of ["a".repeat(ROOM_PURPOSE_MAX + 1), "line one\nline two", "tab\there", "x\u2028y", "x\u202ey", "x\u0000", 5, null, ["a"]]) {
       expect(parseUpdateRoom({ purpose: bad }).ok).toBe(false);
     }
     expect(parseUpdateRoom({ purpose: "x", other: 1 }).ok).toBe(false); // still a closed body
