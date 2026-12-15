@@ -599,9 +599,8 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
     createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "",
     kind: code ? "code_host" : "login", ...(code ? { host: e.host as string, access: e.access === "write" ? "write" : "read" } : {}),
     grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
-    // D122: last use, when the server sends it; a time that doesn't parse or an id that isn't one is dropped.
-    ...(typeof e.lastUsedAt === "string" && e.lastUsedAt.length <= 40 && !Number.isNaN(Date.parse(e.lastUsedAt)) ? { lastUsedAt: e.lastUsedAt } : {}),
-    ...(typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
+    // D122: last used, both or neither: a time the page can read and an agent id.
+    ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
 }
 
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";

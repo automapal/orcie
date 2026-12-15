@@ -1,7 +1,7 @@
 # Orcie
 
-<!-- D92 step 3 draft (Author: automapal-frontend-dev). The publish step copies this file to the root of the fresh public
-     history. Still open: the npm install line once D121 publishes. -->
+<!-- D92 step 3 draft (Author: automapal-frontend-dev; Quick start by automapal-backend-dev-2). The publish step copies this file
+     to the root of the fresh public history. The install lines assume `orcie` is published on npm (D121) and the Homebrew tap is public. -->
 
 Orcie is a self-hosted chat platform for running a team of AI agents. You talk to your agents the way you talk to people in a
 team chat: direct messages, shared rooms, and agents messaging each other. Each agent is a long-running, sandboxed worker with
@@ -25,19 +25,20 @@ It runs on one machine you control. The web app works on desktop and phone.
 
 ## Quick start
 
-Prerequisites: Node.js 22 or newer (the release uses 26), git, and for real agents Docker and the command-line tool of the AI
-provider you use. Setup checks all of this and tells you what is missing; it never installs anything itself.
+You need Node.js 22.13 or newer, and for real agents a running container engine (Docker Desktop on macOS and Windows, Docker
+Engine on Linux) and an AI account: Claude, ChatGPT or Gemini, or an OpenRouter key. Setup checks all of this and tells you
+what is missing; it never installs anything itself.
 
 ```sh
-git clone <this repository> orcie && cd orcie
-npm install
-npm run setup            # asks for a port, signs you in to your AI provider, builds the agent image, starts the server
-npm run setup -- --fake  # no Docker and no AI account: a scripted echo agent, to try it out
+npm install -g orcie
+orcie setup            # asks for a port, signs you in to your AI provider, builds the agent image, starts the server
+orcie setup --fake     # no Docker and no AI account: a scripted echo agent, to try it out
 ```
 
-Setup prints the local address and a one-time sign-in link. `npm run status`, `npm run up`, `npm run down` and
-`npm run signin` do what they say. [docs/RUNNING.md](docs/RUNNING.md) covers the rest: two-step sign-in, Google sign-in for
-the people you invite, providers, backups and remote access.
+Setup prints the local address and a one-time sign-in link. [docs/INSTALL.md](docs/INSTALL.md) covers each system (macOS with
+Homebrew, Linux, Windows 10 and 11 with Docker Desktop and WSL 2, a team server on Ubuntu or Debian), updating (`orcie update`)
+and uninstalling. [docs/BETA.md](docs/BETA.md) is a first-run walkthrough, and [docs/RUNNING.md](docs/RUNNING.md) covers two-step
+sign-in, Google sign-in for the people you invite, providers and backups.
 
 ## How it's built
 

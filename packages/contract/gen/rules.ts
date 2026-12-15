@@ -723,6 +723,12 @@ export const RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": true
+    },
+    "lastUsedAt": {
+      "kind": "string"
+    },
+    "lastUsedBy": {
+      "kind": "string"
     }
   },
   "orcie.v1.VaultList": {
