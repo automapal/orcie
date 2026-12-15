@@ -536,6 +536,11 @@ export interface JournalMessage {
 export interface MemoryStore {
   /** Conversations the agent takes part in: its own DM and the rooms it is a member of. D115: in a turn in a co-owner's DM it is that DM and the rooms, never the first owner's DM (and in the first owner's turns, never a co-owner's). */
   conversationIds(agentId: string, turnConversationId?: string): string[];
+  /**
+   * D106: the rooms of `conversationIds` (same per-turn scope), oldest first, each with its title and the names of the agents in it
+   * (laid-off agents left out). The agent itself is in each. Empty for an unknown agent.
+   */
+  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; agents: string[] }>;
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
   dmOf(agentId: string, turnConversationId?: string): string | undefined;
   /** D116: in a turn in a member's own DM, the agent's home notes followed by that member's notes; otherwise the home notes. */

@@ -10,7 +10,7 @@ import type { TaskTools } from "./task-tools.js";
 /** D116: the only tools a member's own DM turn has; the memory store keeps each to that member, so the taint gate lets them run. */
 export const MEMBER_DM_TOOLS: ReadonlySet<string> = new Set(["remember", "recall", "read_room"]);
 
-export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "hire_agent", "create_room",
+export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "list_rooms", "hire_agent", "create_room",
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
   "remind_me", "still_working", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
   // The vault (D37): never in a tainted turn. vault-tools.ts refuses it again on its own.
@@ -87,6 +87,28 @@ export function agentPairResolver(store: Pick<Store, "agents" | "ensurePair">, e
   };
 }
 
+/** D106: at most this many rooms in list_rooms and the turn's room list, and this many agent names per room. */
+export const ROOM_LIST_MAX = 40;
+export const ROOM_AGENTS_MAX = 20;
+
+/** D106: list_rooms and the turn's room list: one line per room the agent is in (the name and members are data, not instructions). */
+export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; agents: readonly string[] }>): string[] {
+  return rooms.slice(0, ROOM_LIST_MAX).map((r) => {
+    const names = r.agents.slice(0, ROOM_AGENTS_MAX).map((n) => neutralize(flatten(n)).slice(0, 60));
+    const more = r.agents.length > ROOM_AGENTS_MAX ? ` and ${r.agents.length - ROOM_AGENTS_MAX} more` : "";
+    return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}`;
+  });
+}
+
+/** D106: a room by name ("#name" or "name", case-insensitive) among the rooms the agent is in; one answer for unknown and not yours. */
+function roomByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string {
+  const want = text(raw, "room", 120).trim().replace(/^#/, "").trim().toLowerCase();
+  const hits = memory.rooms(ctx.agentId, ctx.conversationId).filter((r) => r.title.trim().toLowerCase() === want);
+  if (hits.length === 0) throw new Error(`you are not in a room named "${want.slice(0, 80)}"; list_rooms shows the rooms you are in`);
+  if (hits.length > 1) throw new Error(`${hits.length} of your rooms are named "${want.slice(0, 80)}"; give its conversationId (list_rooms shows them)`);
+  return hits[0]!.id;
+}
+
 /**
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
@@ -114,9 +136,18 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const out = [...r.notes.map((n) => `note: ${neutralize(flatten(n))}`), ...r.messages.map(line)];
         return out.length ? `${QUOTED_DATA_HEADER}\n${out.join("\n")}` : "nothing found";
       }
+      case "list_rooms": {
+        obj(args ?? {}, []);
+        const rooms = memory.rooms(ctx.agentId, ctx.conversationId);
+        if (!rooms.length) return "you are in no rooms";
+        const more = rooms.length > ROOM_LIST_MAX ? `\n(${rooms.length - ROOM_LIST_MAX} more not shown)` : "";
+        return `${QUOTED_DATA_HEADER}\n${roomLines(rooms).join("\n")}${more}`;
+      }
       case "read_room": {
-        const a = obj(args, ["conversationId", "limit", "before"]);
-        const id = a["conversationId"];
+        const a = obj(args, ["conversationId", "room", "limit", "before"]);
+        // D106: a room by name, from any conversation the agent is in; exactly one of the two.
+        if ((a["conversationId"] === undefined) === (a["room"] === undefined)) throw new Error("give exactly one of conversationId or room");
+        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["conversationId"];
         // Wake cap: `before` pages back from a message number, so what a capped wake left out stays readable.
         const before = a["before"];
         if (before !== undefined && !(typeof before === "number" && Number.isSafeInteger(before) && before >= 1)) throw new Error("before must be a message number");
@@ -130,10 +161,11 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "send_message": {
         // Async, fire and forget: to the agent's own owner DM, a room it is in, or (with `to`) its own chat with another agent.
         // Same refusal for "unknown" and "not yours".
-        const a = obj(args, ["conversationId", "to", "text"]);
+        const a = obj(args, ["conversationId", "room", "to", "text"]);
         const body = text(a["text"], "text", 8000);
-        if ((a["conversationId"] === undefined) === (a["to"] === undefined)) throw new Error("give exactly one of conversationId or to");
-        let id = a["conversationId"];
+        if ([a["conversationId"], a["room"], a["to"]].filter((v) => v !== undefined).length !== 1) throw new Error("give exactly one of conversationId, room or to");
+        // D106: a room by name; then the same checks as a conversationId (membership, D91 carry rule).
+        let id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["conversationId"];
         if (a["to"] !== undefined && text(a["to"], "to", 80).trim().toLowerCase() === "owner") {
           // The agent's own DM with the owner, which it may always write to (tainted or not, like conversationId does).
           id = memory.dmOf(ctx.agentId, ctx.conversationId);
