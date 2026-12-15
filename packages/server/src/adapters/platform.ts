@@ -228,3 +228,15 @@ export function dockerMountKey(p: string, os: NodeJS.Platform | string = hostPla
   s = s.replace(/^([A-Za-z]):(?!\/)/, "$1:/");
   return s.toLowerCase().replace(/\/+$/, "").replace(/^([a-z]:)$/, "$1/");
 }
+
+/**
+ * The tar to run on the host (audit N10). macOS and Linux: `tar` from the PATH, as before. Windows: always the bsdtar that
+ * ships in %SystemRoot%\System32 (Windows 10 1803 and later), by full path. Git for Windows puts GNU tar first on many PATHs,
+ * and GNU tar reads an archive path like `C:\...` as `host:file`, a remote archive. bsdtar takes the same flags we use
+ * (-czf, -tzf, -C, --exclude). Undefined when SystemRoot isn't a drive path.
+ */
+export function tarCommand(os: NodeJS.Platform | string = hostPlatform.os, env: NodeJS.ProcessEnv = hostPlatform.env): string | undefined {
+  if (os !== "win32") return "tar";
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"];
+  return root && /^[A-Za-z]:\\/.test(root) ? win32.join(root, "System32", "tar.exe") : undefined;
+}
