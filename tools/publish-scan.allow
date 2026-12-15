@@ -1,0 +1,30 @@
+# D92 step 3: values the publish scan may find, one regex per line, matched against "<path><TAB><value>". Each line says why.
+# Keep it short: a fixture belongs here only when it's plainly fake or public; anything real is fixed, not allowed.
+# A stub key in the redaction test: "MIIB" between the PEM lines, not a key.
+^packages/server/test/activity-detail\.test\.ts(?: @\w+)?\t-----BEGIN RSA PRIVATE\x20KEY-----$
+# Public addresses tests use for the browser's and peers' address checks (example.com's address and public test ranges).
+^(?:packages/(?:server|contract|e2e)/tests?/[^\t]*|packages/server/test/[^\t]*)\t(?:93\.184\.216\.34|172\.(?:15|32)\.\d+\.\d+|100\.(?:63|128)\.\d+\.\d+|192\.(?:0\.0|88\.99|169)\.\d+\.\d+|198\.(?:18|19)\.\d+\.\d+|8\.8\.8\.8|1\.1\.1\.1)$
+# Docker's own name for the host, and protobuf's generated module path.
+\thost\.docker\.internal$
+^py/orcie_contract/gen/[^\t]*\tgoogle\.protobuf\.internal$
+# The company's commit identity (CONTRIBUTING, AGENTS.md, release script): public on purpose, owner's call before publishing.
+\tautomapal\.dev@gmail\.com$
+# Placeholder addresses in docs and tests.
+\t(?:you|me|ann|bob|mia|a|b)@(?:gmail|googlemail|notgmail|b)\.(?:com|co)$
+# The same public test addresses wherever they appear (old .js copies of the tests too), and an X.509 OID that reads like one.
+\t93\.184\.21[56]\.(?:14|34)$
+^packages/server/test/browser-sidecar\.test\.[jt]s(?: @\w+)?\t192\.\d+\.\d+\.\d+$
+^packages/cloud/src/csr\.ts(?: @\w+)?\t2\.5\.29\.17$
+# Fixture domains in tests (x.org, else.org, ann.com) and services' own sender addresses the sign-in tests parse.
+^(?:apps/web/test|packages/[a-z]+/test)/[^\t]*\t[^@\s]+@(?:x\.org|else\.org|ann\.com)$
+\t[^@\s]+@[xX]\.(?:org|ORG)$
+\tgit@github\.com$
+\t[^@\s]+@(?:auth\.openai\.com|accounts\.google\.com)$
+# The project's own reserved test domain, Lima's name for the host, and fixture hosts in tests.
+\torcie\.local$
+\thost\.lima\.internal$
+^packages/server/test/[^\t]*\t(?:registry|router)\.[a-z.]+$
+# Example home folders in tests (path handling), never a real user's.
+^(?:apps/web/test|packages/[a-z]+/test)/[^\t]*\t(?:/Users/|/home/)[A-Za-z0-9._-]+$
+# Third-party licence texts, generated: their authors' addresses are part of the licences.
+^THIRD_PARTY_NOTICES\.md\t
