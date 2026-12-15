@@ -47,7 +47,6 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
 
   return (
     <>
-      <h2>Safety</h2>
       {relaxed === null ? <p>Loading…</p> : relaxed === undefined ? <p className="admin-sub" data-testid="safety-unavailable">{SAFETY_TEXT.unavailable}</p> : (
         <div data-testid="safety-section">
           <label className="sudo-label">
