@@ -1,6 +1,4 @@
 # CI for Linux and macOS (D92 public-repo readiness). Author: automapal-backend-dev-2.
-# NOTE: install as .github/workflows/ci.yml. It sits in ci/ because the agents' GitHub token has no `workflow` scope, so a push
-# that creates a workflow file is refused; the commander moves it with the Mac login (tools/test-workflows.sh checks both places).
 # Manual only (workflow_dispatch) while the repository is private, so no paid minutes are spent. When the repository is public,
 # Actions is free: add `push` and `pull_request` triggers then (a deliberate change, reviewed like any other).
 # Actions are pinned to full commit shas: once the repository is public, a moved tag must not run other code.
