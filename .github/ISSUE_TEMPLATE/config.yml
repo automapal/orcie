@@ -1,0 +1,4 @@
+# Issue templates (D92 public-repo readiness). Author: automapal-backend-dev-2.
+# No blank issues: a report starts from a form. Vulnerabilities never go in an issue (SECURITY.md); GitHub adds a
+# "Report a vulnerability" link here by itself once private vulnerability reporting is on for the repository.
+blank_issues_enabled: false

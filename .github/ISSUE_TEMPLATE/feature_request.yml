@@ -1,0 +1,22 @@
+name: Feature request
+description: Something Orcie should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Orcie's behaviour is specified in docs/spec, and each decision is a row in docs/ARCHITECTURE.md. A feature that changes
+        behaviour starts here, so we agree on it before anyone writes code.
+        **Security problems do not go here**: read SECURITY.md and report them privately.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what stops you?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Orcie to do?
+    validations:
+      required: true

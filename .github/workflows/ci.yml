@@ -1,0 +1,60 @@
+# CI for Linux and macOS (D92 public-repo readiness). Author: automapal-backend-dev-2.
+# Manual only (workflow_dispatch) while the repository is private, so no paid minutes are spent. When the repository is public,
+# Actions is free: add `push` and `pull_request` triggers then (a deliberate change, reviewed like any other).
+# Actions are pinned to full commit shas: once the repository is public, a moved tag must not run other code.
+# What it checks, on ubuntu-latest and macos-latest with Node 22 and 26: the typecheck, the unit tests of the packages that need
+# no cloud service (contract, relay, agent, server, web), the npm package (the build `orcie` ships), and an install of that
+# package into a scratch prefix with the `orcie` command run from it. Windows has its own workflow (windows.yml).
+name: ci
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: ["22", "26"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      # Builds the contract and the relay first: the server's tests load both from their built folders.
+      - run: npm run build -w @orcie/contract -w @orcie/relay
+      # The packages that need no cloud service (packages/cloud is private and tested in its own repository).
+      - run: npm test -w @orcie/contract -w @orcie/relay -w @orcie/agent -w @orcie/server -w @orcie/web
+      - name: npm package
+        id: pack
+        run: |
+          set -euo pipefail
+          tgz=$(scripts/package-npm.sh 0.0.1 "$RUNNER_TEMP/npm" "$GITHUB_SHA")
+          echo "tgz=$tgz" >> "$GITHUB_OUTPUT"
+          test -f "$tgz"
+      - name: install smoke test
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/prefix"
+          npm install --global --prefix "$prefix" --no-audit --no-fund "${{ steps.pack.outputs.tgz }}"
+          out=$("$prefix/bin/orcie" version)
+          echo "$out"
+          echo "$out" | grep -E '^orcie 0\.0\.1 '
+          "$prefix/bin/orcie" help | grep -i usage
+          # A command that is not one: refused, exit code 2.
+          rc=0; "$prefix/bin/orcie" not-a-command || rc=$?
+          [ "$rc" = 2 ] || { echo "orcie not-a-command exited $rc, expected 2" >&2; exit 1; }

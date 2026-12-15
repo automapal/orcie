@@ -33,8 +33,9 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
+      # Builds the contract and the relay first: the server's tests load both from their built folders.
+      - run: npm run build -w @orcie/contract -w @orcie/relay
       # The packages that need no cloud service (packages/cloud is private and tested in its own repository).
-      - run: npm run build -w @orcie/contract
       - run: npm test -w @orcie/contract
       - run: npm test -w @orcie/server
       - run: npm test -w @orcie/relay
