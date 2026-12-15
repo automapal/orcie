@@ -34,6 +34,9 @@ request body naming any of them is rejected. A request's text never changes afte
 - Owner views: counts of open requests on the state summary and per agent; live push events on every change (create, answer, snooze, wake, dismiss, expire). Members never see requests.
 - Mobile and web show the inbox as cards; text is plain (never rendered as markup).
 
+## 5b. Vault requests (D122)
+A request an agent makes with `vault_request` (07, 2.3) is a Needs you item like any other, with one difference in what the owner does: its action opens Passwords with the add form prefilled (the site, and the asking agent's grant on) instead of an answer box. It is answered by saving the entry, never by typing a password into the inbox, and it never carries one.
+
 ## 6. Audit
 Events for ask, answer, snooze, dismiss, expire, approval used, and denied attempts. Details hold ids, kind and agent, never title or body.
 
