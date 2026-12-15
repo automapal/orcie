@@ -2,6 +2,7 @@
 // D38 from the earlier Orcie "Requests from agents" dialog and its request cards: plain JSX and CSS classes only. All request
 // text is the agent's, so it is shown as plain text. A tainted request is labelled, and an approval gets a warning by Approve.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { PasswordAsk } from "./PasswordsPage";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { Avatar } from "./Avatar";
 import { REQUEST_LIMITS, type PromiseView, type RequestView } from "./contract";
@@ -29,6 +30,7 @@ export function needsErrorText(e: unknown): string {
 
 /** What the owner answered, in words. */
 export function answerWords(r: RequestView): string {
+  if (r.kind === "password" && r.state === "answered") return "A login for it is in the agent's passwords";
   if (!r.answer) return r.state === "dismissed" ? "Dismissed" : r.state === "expired" ? "Expired" : "";
   if ("text" in r.answer) return `You wrote: ${r.answer.text}`;
   const o = r.options?.[r.answer.option];
@@ -36,7 +38,7 @@ export function answerWords(r: RequestView): string {
   return o ? `You chose: ${o}` : "Answered";
 }
 
-export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, onInvitesCount, onOpenConversation, onSignedOut, onBack, onCount }: {
+export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0, onAccessCount, noticesChanges = 0, onNoticesCount, invitesChanges = 0, onInvitesCount, onOpenConversation, onAddPassword, onSignedOut, onBack, onCount }: {
   api: Api;
   agents: readonly { id: string; name: string }[];
   /** For the grants picker on an access request (D78). */
@@ -53,6 +55,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   /** Bumps on every `request` stream event, so the list reloads. */
   changes: number;
   onOpenConversation: (id: string) => void;
+  /** D122: a password request opens Passwords with the site and the agent; nothing is saved until the owner confirms there. */
+  onAddPassword?: ((r: PasswordAsk) => void) | undefined;
   onSignedOut: () => void;
   onBack?: (() => void) | undefined;
   onCount: (openCount: number) => void;
@@ -110,7 +114,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
       {error ? <p className="error" role="alert" data-testid="needs-error">{error}</p> : null}
       {!loading && !error && list.length === 0 ? <p className="admin-note" data-testid="needs-empty">{tab === "open" ? (waiting > 0 || noticesOpen > 0 || invitesOpen > 0 ? "Nothing else from your agents." : "Nothing needs you right now.") : "Nothing here."}</p> : null}
       <ol className="needs-list">
-        {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} act={act} api={api} />)}
+        {list.map((r) => <RequestCard key={r.id} r={r} agentName={name(r.agentId)} onOpenConversation={onOpenConversation} onAddPassword={onAddPassword} act={act} api={api} />)}
       </ol>
       {tab === "open" && overdue.length > 0 ? (
         <>
@@ -129,8 +133,8 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
   );
 }
 
-function RequestCard({ r, agentName, onOpenConversation, act, api }: {
-  r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api;
+function RequestCard({ r, agentName, onOpenConversation, onAddPassword, act, api }: {
+  r: RequestView; agentName: string; onOpenConversation: (id: string) => void; api: Api; onAddPassword?: ((r: PasswordAsk) => void) | undefined;
   act: (f: () => Promise<RequestView | undefined>) => Promise<string | undefined>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -163,7 +167,7 @@ function RequestCard({ r, agentName, onOpenConversation, act, api }: {
         <Avatar name={agentName} size="sm" />
         <b>{agentName}</b>
         <span className="req-meta">
-          #{r.id} · {r.kind === "approval" ? "asks for approval" : r.kind === "fyi" ? "for your information" : r.kind === "decision" ? "asks you to choose" : "asks"} · {ago(r.createdAt)}
+          #{r.id} · {r.kind === "password" ? "asks for a login" : r.kind === "approval" ? "asks for approval" : r.kind === "fyi" ? "for your information" : r.kind === "decision" ? "asks you to choose" : "asks"} · {ago(r.createdAt)}
           {r.urgency === "high" ? <span className="req-urgent" data-testid="request-urgent"> · urgent</span> : null}
         </span>
         <button type="button" className="gs-link" data-testid="request-conversation" onClick={() => onOpenConversation(r.conversationId)}>Open conversation</button>
@@ -171,13 +175,22 @@ function RequestCard({ r, agentName, onOpenConversation, act, api }: {
       {r.tainted ? <p className="req-taint" data-testid="request-tainted">Made while handling a member's message or a web page. Check it before you act on it.</p> : null}
       <p className="req-title">{r.title}</p>
       {r.body ? <p className="req-body">{r.body}</p> : null}
+      {r.kind === "password" && r.site ? (
+        <div className="req-action req-site"><span>The site {agentName} asked for. Check it is the real address before you type a password:</span><code data-testid="request-site">{r.site}</code></div>
+      ) : null}
+      {r.kind === "password" && r.site && open && onAddPassword ? (
+        <div className="req-options">
+          <button type="button" className="primary" data-testid="request-add-password" onClick={() => onAddPassword({ requestId: r.id, site: r.site!, agentId: r.agentId })}>Add the password…</button>
+          <span className="req-meta">Nothing is saved until you confirm on the Passwords page. Never paste a password into a chat.</span>
+        </div>
+      ) : null}
       {r.kind === "approval" && r.action ? (
         <div className="req-action"><span>It wants to:</span><code data-testid="request-action">{r.action}</code></div>
       ) : null}
       {r.state === "snoozed" && r.snoozedUntil ? <p className="req-meta">Snoozed, back {ago(r.snoozedUntil)}</p> : null}
       {r.kind === "approval" && r.expiresAt && open ? <p className="req-meta">Expires {ago(r.expiresAt)}</p> : null}
       {!open ? <p className="req-answer" data-testid="request-answer">{answerWords(r)}{r.grant ? (r.grant.used ? " · used" : ` · not used yet, expires ${ago(r.grant.expiresAt)}`) : ""}</p> : null}
-      {open && r.kind !== "fyi" ? (
+      {open && r.kind !== "fyi" && r.kind !== "password" ? (
         <div className="req-options">
           {(r.options ?? []).map((o, i) => (
             <button key={i} type="button" className={r.kind === "approval" ? (i === 0 ? (r.tainted ? "" : "primary") : "danger") : ""} data-testid="request-option" data-option={i} disabled={busy}

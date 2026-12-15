@@ -1594,3 +1594,11 @@ select:disabled { opacity: .55; cursor: default; }
   .usage-table .usage-detail th { padding-left: 0; }
   .usage-open { min-height: 44px; text-align: right; }
 }
+/* D122 vault_request: the site an agent asked for, plainly, on the Needs-you card and on Passwords. */
+.req-site code, .vault-ask-site { display: inline-block; font-size: 14px; padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, transparent); overflow-wrap: anywhere; word-break: break-all; }
+.vault-ask { margin: 4px 0 12px; max-width: 640px; }
+.vault-ask p { margin: 0 0 6px; }
+.vault-ask .vault-ask-site { margin: 0 0 6px; }
+.vault-ask-panel { display: grid; gap: 8px; }
+.vault-ask-panel .row { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) { .vault-ask-panel .row button { flex: 1 1 0; min-height: 44px; } [data-testid="request-add-password"] { min-height: 44px; } }
