@@ -3,9 +3,9 @@
 // opened; otherwise Colima runs a profile of Orcie's own ("orcie"), sized by the shared D75 function. A git clone (no cask)
 // keeps one yes per install. Linux needs sudo for Docker, so the commands are printed, never run. Nothing here calls sudo,
 // deletes anything, or runs a shell string: every command is an argv array through `run`.
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
-import { findOnPath } from "../adapters/platform.js";
+import { findOnPath, renameWithRetry } from "../adapters/platform.js";
 import { recommendedVmSize, type VmSize } from "@orcie/contract";
 
 export const COLIMA_PROFILE = "orcie";
@@ -209,7 +209,7 @@ export function addPluginDir(home: string, dir: string): "present" | "added" | "
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     writeFileSync(tmp, `${JSON.stringify({ ...cfg, cliPluginsExtraDirs: [...list, dir] }, null, 2)}\n`, { mode });
     chmodSync(tmp, mode);
-    renameSync(tmp, file);
+    renameWithRetry(tmp, file);
   } catch {
     try { rmSync(tmp, { force: true }); } catch { /* the folder itself may be unwritable */ }
     return "unwritable";

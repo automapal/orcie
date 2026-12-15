@@ -3,7 +3,8 @@
 // is for exactly our name, and is valid now) and writes `instance-tls.crt` atomically. The tunnel's 5-second watcher and the cert source
 // (instance-tls-cert.ts) pick it up for new connections; open streams are not touched. Off by default. Author: automapal-backend-dev-2.
 import { X509Certificate, createHash, createPrivateKey, createPublicKey } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./platform.js";
 import { join } from "node:path";
 import type { CloudSignIn } from "./cloud-client.js";
 import { buildCsr } from "./instance-tls-csr.js";
@@ -85,7 +86,7 @@ export function createCertOrderer(o: {
           if (!x.checkHost(fqdn(n)) || x.subjectAltName?.split(",").length !== 1 || !x.publicKey.export({ type: "spki", format: "der" }).equals(mine)
             || t < new Date(x.validFrom).getTime() || t >= new Date(x.validTo).getTime()) return fail("cert_mismatch");
           const tmp = `${certPath}.${process.pid}.tmp`;
-          writeFileSync(tmp, p.chainPem, { mode: 0o600 }); chmodSync(tmp, 0o600); renameSync(tmp, certPath);
+          writeFileSync(tmp, p.chainPem, { mode: 0o600 }); chmodSync(tmp, 0o600); renameWithRetry(tmp, certPath);
           failures = 0; retryAt = 0;
           return (last = { state: "active", ...describe({ x, pem: p.chainPem }) });
         }

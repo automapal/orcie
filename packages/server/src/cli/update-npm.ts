@@ -1,7 +1,8 @@
 // D121: the npm calls behind `orcie update` and the daily check. Fixed arguments only; the one variable part, the version, is
 // checked as x.y.z before it reaches npm. The npm next to this Node is preferred (a login item's PATH often lacks it).
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "../adapters/platform.js";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cacheFile, validVersion, type UpdateCache } from "./update.js";
@@ -46,7 +47,7 @@ export function writeCache(dataDir: string, c: UpdateCache): void {
     mkdirSync(dataDir, { recursive: true });
     const tmp = `${cacheFile(dataDir)}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
-    renameSync(tmp, cacheFile(dataDir));
+    renameWithRetry(tmp, cacheFile(dataDir));
   } catch { /* the check is best effort */ }
 }
 

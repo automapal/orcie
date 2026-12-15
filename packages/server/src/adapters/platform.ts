@@ -4,6 +4,8 @@
 import { chmodSync, statSync, type Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { posix, win32 } from "node:path";
+// N5: the atomic write's rename, retried on Windows while the target is held open (one implementation, in relay).
+export { renameWithRetry } from "@orcie/relay";
 
 export interface Platform {
   readonly os: NodeJS.Platform;
