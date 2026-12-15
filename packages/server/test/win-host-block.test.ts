@@ -1,7 +1,7 @@
 // D121, Docker Desktop: every agent container is blocked from the host before its service starts, on every start, fail closed.
 import { describe, it, expect } from "vitest";
 import { Script } from "node:vm";
-import { createDockerRuntime, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { createDockerRuntime, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { withNets } from "./fake-nets.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "../../agent/src/host-block.js";
@@ -47,7 +47,7 @@ function docker(o: { running?: boolean; labels?: Record<string, string>; marker?
   };
   return { exec, calls, helperRuns: () => calls.filter((c) => c[0] === "run" && c.includes("--rm")) };
 }
-const rt = (exec: Exec, on = true) => createDockerRuntime({ workspaceId: "default", exec: withNets(exec), ...(on ? { hostBlock: { image: "orcie-agent:1" } } : {}) });
+const rt = (exec: Exec, on = true) => createDockerRuntime({ workspaceId: "default", exec: withNets(exec), ...(on ? { hostBlock: { image: "orcie-agent:1", ports: [8088, 7792] } } : {}) });
 
 describe("host block on Docker Desktop (D121)", () => {
   it("a new agent gets the marker read-only and ORCIE_HOST_BLOCK=1, then the helper runs in its namespace with NET_ADMIN", async () => {
@@ -60,7 +60,7 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(h).toEqual(expect.arrayContaining(["--network", "container:cid-1", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--security-opt", "no-new-privileges", "--read-only", "--entrypoint", "node"]));
     expect(h![h!.indexOf("--") + 1]).toBe("orcie-agent:1"); // the image with iptables, whatever the agent's image
     expect(h!.at(-1)).toBe(HOST_BLOCK_SCRIPT);
-    expect(h).toEqual(expect.arrayContaining(["--env", `ORCIE_HOSTBLOCK_STAMP=${STAMP}`]));
+    expect(h).toEqual(expect.arrayContaining(["--env", `ORCIE_HOSTBLOCK_STAMP=${STAMP}`, "--env", "ORCIE_HOSTBLOCK_PORTS=8088,7792"]));
     // the marker volume was emptied (removed and made again) before the agent's run
     const rmAt = d.calls.findIndex((c) => c[0] === "volume" && c[1] === "rm" && String(c.at(-1)).endsWith("-hostblock"));
     expect(rmAt).toBeGreaterThanOrEqual(0);
@@ -91,6 +91,16 @@ describe("host block on Docker Desktop (D121)", () => {
     let s = 5000; // the container restarted while the helper ran: the stamp read back differs
     const moved = docker({ start: () => (s += 1000) });
     await expect(rt(moved.exec).ensure(spec)).rejects.toMatchObject({ code: "host_block_failed" });
+  });
+  it("D121 head 3: the helper's probe reached the host (exit 3): the start fails with host_reachable and the agent stays waiting", async () => {
+    const d = docker({ helper: HOST_REACHABLE_EXIT });
+    await expect(rt(d.exec).ensure(spec)).rejects.toMatchObject({ code: "host_reachable" });
+    expect(d.calls.some((c) => c[0] === "exec" && String(c.at(-1)) === `${HOST_BLOCK_DIR}/ready`)).toBe(false);
+  });
+  it("D121 head 3: the probe's ports are plain port numbers, at most 8, no repeats", () => {
+    expect(hostProbePorts([8088, 7792, 8088, 0, 70000, 1.5, Number.NaN])).toBe("8088,7792");
+    expect(hostProbePorts([1, 2, 3, 4, 5, 6, 7, 8, 9])).toBe("1,2,3,4,5,6,7,8");
+    expect(hostProbePorts([])).toBe(""); // the script refuses that: fail closed
   });
   it("QA on e8bb3a1f: a host-blocked agent is never restarted by Docker on its own (restart no); without the block, as before", async () => {
     const on = docker();
@@ -123,6 +133,12 @@ describe("host block on Docker Desktop (D121)", () => {
     expect(HOST_BLOCK_SCRIPT).not.toMatch(/\$\{/); // nothing left to fill in at run time
     expect(HOST_BLOCK_SCRIPT).toContain('writeFileSync("/out/ready", stamp + "\\n")');
     expect(HOST_BLOCK_SCRIPT).toContain("bad stamp");
+    // head 3: the probe runs after the rules and before the marker, from the helper itself
+    const probe = HOST_BLOCK_SCRIPT.indexOf("net.connect(");
+    expect(probe).toBeGreaterThan(HOST_BLOCK_SCRIPT.lastIndexOf("apply("));
+    expect(probe).toBeLessThan(HOST_BLOCK_SCRIPT.indexOf('writeFileSync("/out/ready"'));
+    expect(HOST_BLOCK_SCRIPT).toContain(`process.exit(${HOST_REACHABLE_EXIT})`);
+    expect(HOST_BLOCK_SCRIPT).toContain("bad ports");
   });
 });
 
@@ -198,7 +214,9 @@ process.exit(2);
       "/proc/net/ipv6_route": join(fakeRoot, "ipv6_route"), "/proc/net/if_inet6": join(fakeRoot, "if_inet6"), "/etc/resolv.conf": join(fakeRoot, "resolv.conf") };
     let script = HOST_BLOCK_SCRIPT;
     for (const [from, to] of Object.entries(paths)) { expect(script, from).toContain(`"${from}"`); script = script.replaceAll(`"${from}"`, JSON.stringify(to)); }
-    const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000` };
+    const fakeNet = probeNet(dir);
+    expect(script).toContain('require("node:net")'); script = script.replace('require("node:net")', `require(${JSON.stringify(fakeNet.module)})`);
+    const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000`, ORCIE_HOSTBLOCK_PORTS: "8088", ORCIE_FAKE_NET: "EPERM" };
     execFileSync(process.execPath, ["-e", script], { env });
     const first = JSON.parse(readFileSync(log, "utf8")).length;
     execFileSync(process.execPath, ["-e", script], { env });
@@ -213,5 +231,36 @@ process.exit(2);
     const last = states.at(-1)!;
     expect(last.OUTPUT.filter((r) => r.endsWith(HOST_BLOCK_CHAIN))).toHaveLength(1);
     expect(readFileSync(join(out, "ready"), "utf8").trim()).toBe(env.ORCIE_HOSTBLOCK_STAMP);
+    // head 3: every probe was dropped, and it tried the gateway and the host-gateway address on Orcie's port
+    expect(fakeNet.tried().sort()).toEqual(expect.arrayContaining(["172.17.0.1:8088", "192.168.65.254:8088"]));
+
+    // The probe gets through (a connection, or a refusal from the host itself): exit 3, no marker. Dropped or timed out: blocked.
+    for (const [mode, code] of [["connect", HOST_REACHABLE_EXIT], ["ECONNREFUSED", HOST_REACHABLE_EXIT], ["ECONNRESET", HOST_REACHABLE_EXIT], ["timeout", 0], ["EHOSTUNREACH", 0]] as const) {
+      const { rmSync } = await import("node:fs");
+      rmSync(join(out, "ready"), { force: true });
+      const r = (await import("node:child_process")).spawnSync(process.execPath, ["-e", script], { env: { ...env, ORCIE_FAKE_NET: mode }, encoding: "utf8" });
+      expect([mode, r.status]).toEqual([mode, code]);
+      expect([mode, (await import("node:fs")).existsSync(join(out, "ready"))]).toEqual([mode, code === 0]);
+      if (code) expect(r.stderr).toContain("host reachable: ");
+    }
+    // Ports that aren't plain numbers: refused before any probe (fail closed, exit 1).
+    for (const bad of ["", "8088;x", "1,2,3,4,5,6,7,8,9", "123456"]) {
+      const r = (await import("node:child_process")).spawnSync(process.execPath, ["-e", script], { env: { ...env, ORCIE_HOSTBLOCK_PORTS: bad }, encoding: "utf8" });
+      expect([bad, r.status]).toEqual([bad, 1]);
+      expect(r.stderr).toContain("bad ports");
+    }
   });
 });
+
+/** A stand-in for node:net in the helper: every connect ends as ORCIE_FAKE_NET says, and each target is logged. */
+function probeNet(dir: string) {
+  const { writeFileSync, readFileSync, existsSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const module = join(dir, "fake-net.cjs"), log = join(dir, "net.log");
+  writeFileSync(module, `const fs = require("fs"); const { EventEmitter } = require("events");
+exports.connect = (o) => { fs.appendFileSync(${JSON.stringify(log)}, o.host + ":" + o.port + "\\n"); const c = new EventEmitter(); c.destroy = () => {};
+  const m = process.env.ORCIE_FAKE_NET; setImmediate(() => m === "connect" ? c.emit("connect") : m === "timeout" ? c.emit("timeout") : c.emit("error", Object.assign(new Error(m), { code: m })));
+  return c; };
+`);
+  return { module, tried: () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
+}

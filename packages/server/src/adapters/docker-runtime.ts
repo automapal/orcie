@@ -208,12 +208,28 @@ export class HostBlockError extends Error {
   readonly code = "host_block_failed";
   constructor() { super("host_block_failed: Orcie couldn't block this agent from the host (Docker Desktop), so the agent doesn't start; see orcie doctor"); }
 }
+/**
+ * D121 head 3: the rules are in, yet the helper could still open a connection to Orcie's port on the host (it got through, or
+ * was refused by the host itself rather than dropped). The probe runs in the helper, never with the agent's own programs.
+ */
+export class HostReachableError extends Error {
+  readonly code = "host_reachable";
+  constructor() { super("host_reachable: this agent can still reach Orcie on this computer (Docker Desktop) after the host block, so the agent doesn't start; see orcie doctor"); }
+}
+/** The helper's exit code when the probe reached the host. */
+export const HOST_REACHABLE_EXIT = 3;
+/** The ports the probe tries (Orcie's own), as the helper's env: up to 8 port numbers, comma separated. */
+export const hostProbePorts = (ports: readonly number[]): string => {
+  const ok = [...new Set(ports)].filter((p) => Number.isInteger(p) && p > 0 && p < 65536).slice(0, 8);
+  return ok.join(",");
+};
 /** Docker Desktop's internal VM network (its default; the host-gateway address 192.168.65.254 is in it). */
 export const DOCKER_DESKTOP_VM_RANGE = "192.168.65.0/24";
 export const HOST_BLOCK_SCRIPT = String.raw`
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const dns = require("node:dns").promises;
+const net = require("node:net");
 const run = (t, a) => execFileSync(t, a, { stdio: ["ignore", "pipe", "pipe"] }).toString();
 const hex4 = (h) => [3, 2, 1, 0].map((i) => parseInt(h.slice(i * 2, i * 2 + 2), 16)).join(".");
 const hex6 = (h) => h.match(/.{4}/g).join(":");
@@ -257,8 +273,24 @@ const hex6 = (h) => h.match(/.{4}/g).join(":");
   apply("iptables", v4, dnsServers.filter((d) => !d.includes(":")));
   // IPv6 too (host.docker.internal can resolve to an IPv6 address): required whenever the container has an IPv6 address.
   if (hasV6 || v6.size) apply("ip6tables", v6, dnsServers.filter((d) => d.includes(":")));
+  // D121 head 3, QA: check from here (the helper, in the agent's namespace, under the rules just applied), not with anything of
+  // the agent's. Each blocked address, plus the host gateway, on each of Orcie's ports: a connection, or a refusal from the far
+  // end, means the host answered, so the stamp is not written and the agent never starts. A drop fails at once (EPERM) or times out.
+  const ports = process.env.ORCIE_HOSTBLOCK_PORTS || "";
+  if (!/^\d{1,5}(,\d{1,5}){0,7}$/.test(ports)) throw new Error("bad ports");
+  const targets = new Set(["192.168.65.254"]);
+  for (const d of [...v4, ...v6]) if (!d.endsWith("/24")) targets.add(d.replace(/\/\d+$/, ""));
+  const reached = [];
+  await Promise.all([...targets].flatMap((h) => ports.split(",").map((p) => new Promise((done) => {
+    const c = net.connect({ host: h, port: Number(p), timeout: 1500 });
+    const end = (hit) => { if (hit) reached.push(h + ":" + p); c.destroy(); done(); };
+    c.on("connect", () => end(true));
+    c.on("timeout", () => end(false));
+    c.on("error", (e) => end(e && (e.code === "ECONNREFUSED" || e.code === "ECONNRESET")));
+  }))));
+  if (reached.length) { console.error("host reachable: " + reached.sort().join(" ")); process.exit(${HOST_REACHABLE_EXIT}); }
   fs.writeFileSync("/out/ready", stamp + "\n");
-  console.log("blocked " + v4.size + " " + v6.size);
+  console.log("blocked " + v4.size + " " + v6.size + ", probed " + targets.size + " addresses");
 })().catch((e) => { console.error(String(e && e.message || e)); process.exit(1); });
 `;
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number; platform?: Platform;
@@ -266,8 +298,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * orcie-browser profile and is held to the other checks alone. Default true. */
   browserAppArmor?: boolean;
   /** D121: on Docker Desktop, the host block for every agent container, run with this image (the Claude agent image, which has
-   * iptables). Undefined: off (Orcie's own Colima VM blocks the gateway itself, vm-hardening.md; Linux has no such route). */
-  hostBlock?: { readonly image: string } }): ContainerRuntime {
+   * iptables). Undefined: off (Orcie's own Colima VM blocks the gateway itself, vm-hardening.md; Linux has no such route).
+   * `ports`: Orcie's own listening ports; after the rules go in, the helper checks none of them answers (head 3). */
+  hostBlock?: { readonly image: string; readonly ports: readonly number[] } }): ContainerRuntime {
   const platform = opts.platform ?? hostPlatform;
   const appArmor = opts.browserAppArmor ?? true;
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
@@ -448,9 +481,10 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "run", "--rm", "--label", label, "--network", `container:${id}`, "--user", "0",
       "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", "--security-opt", "no-new-privileges", "--read-only",
       // The stamp is the helper's only input, checked by its pattern here and again in the script.
-      "--env", `ORCIE_HOSTBLOCK_STAMP=${stamp}`,
+      "--env", `ORCIE_HOSTBLOCK_STAMP=${stamp}`, "--env", `ORCIE_HOSTBLOCK_PORTS=${hostProbePorts(hb.ports)}`,
       "--mount", `type=volume,src=${vol},dst=/out`, "--entrypoint", "node", "--", hb.image, "-e", HOST_BLOCK_SCRIPT,
     ], undefined, 60_000);
+    if (r.code === HOST_REACHABLE_EXIT) { console.error(`host block: an agent can still reach the host: ${r.stderr.trim().slice(0, 300)}`); throw new HostReachableError(); }
     if (r.code !== 0) { console.error(`host block failed for an agent: ${r.stderr.trim().slice(0, 300)}`); throw new HostBlockError(); }
     // Read back from the agent's side: the marker must now name this run, and the run must still be the same one.
     const again = await exec(["exec", id, "cat", `${HOST_BLOCK_DIR}/ready`], undefined, 10_000);
