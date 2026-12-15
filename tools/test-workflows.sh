@@ -13,7 +13,11 @@ for f in "$root"/.github/workflows/*.yml "$root"/ci/*.yml; do
   [ "$on" = "  workflow_dispatch:" ] || fail "$name: 'on:' must be only workflow_dispatch, got: $on"
   bad=$(grep -nE "^\s*(- )?uses:" "$f" | grep -vE "uses: [^@ ]+@[0-9a-f]{40}( |$)" || true)
   [ -z "$bad" ] || fail "$name: an action is not pinned to a full commit sha: $bad"
-  grep -qE '^permissions:' "$f" || fail "$name: no top-level permissions block"
+  # Read-only token (QA): the top-level block must be exactly `contents: read`, and no job may ask for more.
+  perms=$(awk '/^permissions:/{p=1;next} p&&/^[^ #]/{exit} p' "$f" | grep -v '^\s*#' | sed 's/[[:space:]]*$//' | grep -v '^$' || true)
+  grep -qxE 'permissions: *\{? *contents: *read *\}?' "$f" || [ "$perms" = "  contents: read" ] || fail "$name: top-level permissions must be exactly contents: read, got: $(grep -E '^permissions:' "$f") $perms"
+  wr=$(grep -nE '(write|write-all|read-all)' "$f" | grep -iE 'permissions|: *write\b|write-all|read-all' || true)
+  [ -z "$wr" ] || fail "$name: a permission other than contents: read: $wr"
 done
 [ "$n" -ge 1 ] || fail "no workflow found"
 grep -q 'runs-on: windows-latest' "$root"/.github/workflows/windows.yml || fail "windows.yml is not windows-latest"
