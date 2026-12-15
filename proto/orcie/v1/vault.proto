@@ -44,6 +44,11 @@ message VaultEntryView {
   repeated string grant_prefixes = 12;
   // code_host only: agents whose name starts with one of these never get it, whatever the grants say.
   repeated string exclude_prefixes = 13;
+  // D122: when an agent last got this entry's secret (a vault_get that handed it out, or a vault_fill
+  // that filled it). Left out when it was never used. An owner's own edit doesn't change it.
+  optional string last_used_at = 14;
+  // D122: the id of the agent that last used it, with last_used_at. The agent may have been laid off since.
+  optional string last_used_by = 15;
 }
 
 message VaultList {

@@ -72,6 +72,7 @@ export function createVaultTools(o: {
     const r = await o.fill(ctx.agentId, { cmd: "fill", origin, account: e.account, secret: v.secretFor(e.id) }).catch(() => undefined);
     if (r && r["filled"] === true) {
       done("filled");
+      v.markUsed?.(e.id, ctx.agentId); // D122
       return JSON.stringify({ filled: true, password: r["password"] === true, account: r["account"] === true });
     }
     const code = typeof r?.["error"] === "string" && (FILL_CODES as readonly string[]).includes(r["error"]) ? r["error"] : r ? "failed" : "no_browser";
@@ -116,7 +117,8 @@ export function createVaultTools(o: {
         record(ctx, "vault.get", `${e.id} ${e.service} hold_failed`);
         throw new Error(err instanceof Error && /^refused: /.test(err.message) ? err.message.slice(0, 200) : "refused: the password could not be held to its site; try again");
       };
-      const give = () => { record(ctx, "vault.get", `${e.id} ${e.service}`); return JSON.stringify(out); }; // never the value
+      // D122: last used is set with the audit line, only once the secret is really handed out.
+      const give = () => { record(ctx, "vault.get", `${e.id} ${e.service}`); v.markUsed?.(e.id, ctx.agentId); return JSON.stringify(out); }; // never the value
       let pending: void | Promise<void>;
       try { pending = o.onGet?.(ctx, { service: e.service, secret: out.secret, host }); } catch (err) { return refused(err); } // before the secret leaves
       return pending instanceof Promise ? pending.then(give, refused) : give();

@@ -3,8 +3,12 @@ import type { ToolDecisionJson, VaultEntryCreateJson, VaultEntryUpdateJson, Vaul
 import type { VaultRefusalError } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
 
-export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "kind" | "grantPrefixes" | "excludePrefixes"> & {
+export type VaultEntryView = Omit<Wire<VaultEntryViewJson>, "url" | "host" | "access" | "kind" | "grantPrefixes" | "excludePrefixes" | "lastUsedAt" | "lastUsedBy"> & {
   readonly url?: string;
+  /** D122: when an agent last got (vault_get) or had filled (vault_fill) this entry's secret; left out when never used. */
+  readonly lastUsedAt?: string;
+  /** D122: that agent's id, always with lastUsedAt (it may have been laid off since). */
+  readonly lastUsedBy?: string;
   /** D66: "code_host" is a code-host token for git (never given to the model); "login" a password for vault_get. */
   readonly kind: VaultEntryKind;
   /** code_host only: the host, lower case. */

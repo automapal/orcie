@@ -724,6 +724,12 @@ RULES = {
     "excludePrefixes": {
       "kind": "string",
       "repeated": True
+    },
+    "lastUsedAt": {
+      "kind": "string"
+    },
+    "lastUsedBy": {
+      "kind": "string"
     }
   },
   "orcie.v1.VaultList": {
