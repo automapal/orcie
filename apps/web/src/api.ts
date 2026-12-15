@@ -1646,8 +1646,8 @@ export function isGoogleSignInUrl(v: unknown): v is string {
 /** D121: what the owner's update notice shows. `latest` is set only when a newer version is out. */
 export interface UpdateStatus { readonly latest?: string; readonly command?: string }
 const VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
-const UPDATE_COMMANDS = new Set(["orcie update", "brew upgrade orcie"]);
-/** Strict: anything but a plain x.y.z version and one of the known commands shows no notice. */
+const UPDATE_COMMANDS = new Set(["orcie update"]); // the server sends only this; a brew install runs brew for it
+/** Strict: anything but a plain x.y.z version shows no notice, and the command is always `orcie update`. */
 export function updateStatusOf(raw: unknown): UpdateStatus {
   if (typeof raw !== "object" || raw === null) return {};
   const r = raw as Record<string, unknown>;

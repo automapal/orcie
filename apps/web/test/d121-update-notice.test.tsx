@@ -8,7 +8,7 @@ const out = { checked: true, current: "0.1.45", latest: "0.1.46", available: tru
 describe("D121 update notice: parsing", () => {
   it("shows a newer version with its command", () => {
     expect(updateStatusOf(out)).toEqual({ latest: "0.1.46", command: "orcie update" });
-    expect(updateStatusOf({ ...out, command: "brew upgrade orcie" })).toEqual({ latest: "0.1.46", command: "brew upgrade orcie" });
+    expect(updateStatusOf({ ...out, command: "brew upgrade --cask orcie" })).toEqual({ latest: "0.1.46", command: "orcie update" });
   });
   it("shows nothing unless checked, available and a plain x.y.z", () => {
     for (const r of [null, "x", {}, { checked: false, available: false }, { ...out, available: false }, { ...out, checked: false },
