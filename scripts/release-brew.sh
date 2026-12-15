@@ -197,4 +197,5 @@ else
     || echo "note: could not tag v$ver in $SRC_REPO; tag it by hand at $sha."
 fi
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"
-[ -n "$npm_tgz" ] && echo "npm package (not published): $(tilde "$npm_keep/$(basename "$npm_tgz")")"
+# (An if, not `[ ] &&`: as the last line, a false test would make a good --no-npm release exit 1.)
+if [ -n "$npm_tgz" ]; then echo "npm package (not published): $(tilde "$npm_keep/$(basename "$npm_tgz")")"; fi
