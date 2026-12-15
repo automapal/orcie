@@ -23,6 +23,9 @@ describe("the account's list", () => {
       { slug: "bad slug/..", visibility: "list" }, { slug: 5, visibility: "list" }, null, { slug: "gpt-6-luna", visibility: "list" },
     ] })).toEqual(["gpt-6-luna"]);
     expect(parseCodexModels({ models: [] })).toEqual([]);
+    // D123 (QA): remote ids are checked before the picker, the agent config or the CLI's model argument; a bad one is dropped.
+    const bad = ["-gpt", "--model=x", ".hidden", "a".repeat(101), "gpt\n6", "gpt 6", "gpt/6", "gpt;rm", "gpt-6\u00e9", "", "../x"];
+    expect(parseCodexModels(listed(...bad, "gpt-ok.1_x", "a".repeat(100)))).toEqual(["gpt-ok.1_x", "a".repeat(100)]);
     for (const b of [null, [], {}, { models: "x" }, { models: Array.from({ length: 501 }, (_, i) => ({ slug: `m${i}`, visibility: "list" })) }]) expect(parseCodexModels(b)).toBeUndefined();
   });
   it("narrows the built-in list in its own order, never adds; unknown or nothing in common leaves the built-in list", () => {
@@ -126,6 +129,25 @@ describe("per-account models over HTTP", () => {
     openai.account = ["gpt-elsewhere"];
     expect(await group()).toMatchObject({ models: ["gpt-elsewhere"], defaultModel: "gpt-elsewhere", unsupported: ["gpt-elsewhere"] });
     expect(await code(await call("POST", "/api/agents", { name: "Bea", providerId: "openai" }))).toEqual([400, "model_not_supported"]);
+  });
+
+  it("D123: retired ids stay hidden even when the account lists them; an agent already on an unchecked model gets a notice, no turn", async () => {
+    const { claude, openai, call, group } = await boot();
+    openai.account = ["gpt-5.5", "gpt-6-luna", "gpt-6-sol", "gpt-not-reviewed"];
+    expect(await group()).toMatchObject({ models: ["gpt-6-luna", "gpt-not-reviewed"], unsupported: ["gpt-not-reviewed"] });
+    expect(await code(await call("POST", "/api/agents", { name: "Ret", providerId: "openai", model: "gpt-6-sol" }))).toEqual([400, "model_not_for_provider"]);
+    // Only retired ids listed: the built-in pair.
+    openai.account = ["gpt-5.5"];
+    expect((await group()).models).toEqual([...BUILT_IN]);
+    // An agent stored on an unchecked model (from before D123, or a restore): a clear notice, and the provider is never asked.
+    const old = srv!.store.createAgent({ name: "Old", providerId: "openai", model: "gpt-not-reviewed" });
+    const before = openai.turns.length;
+    await call("POST", `/api/conversations/${old.dmId}/messages`, { text: "hi", clientMessageId: "o1" });
+    await srv!.idle();
+    expect(openai.turns.length).toBe(before);
+    const msgs = ((await (await call("GET", `/api/conversations/${old.dmId}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    expect(msgs.filter((m) => m.senderRole === "system").map((m) => m.text)).toContainEqual(expect.stringMatching(/^Old cannot answer: OpenAI's gpt-not-reviewed isn't supported in Orcie yet.*Change its model under Resources\.$/));
+    void claude;
   });
 
   it("HR's hire_agent gets the account's default and the same refusal", async () => {

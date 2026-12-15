@@ -39,6 +39,8 @@ describe("the registry's list for OpenRouter", () => {
     expect((await reg.models("openrouter"))[0]).toBe("anthropic/claude-sonnet-4.5");
     oa.account = ["gpt-6-luna", "something-new"];
     expect(await reg.models("openai")).toEqual(["gpt-6-luna", "something-new"]);
+    oa.account = ["gpt-6-sol", "something-new", "gpt-5.5"];
+    expect(await reg.models("openai")).toEqual(["something-new"]); // retired ids stay hidden
     oa.account = undefined;
     expect(await reg.models("openai")).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
   });

@@ -12,7 +12,9 @@ const OK_FOR_MS = 10 * 60_000;
 const FAILED_FOR_MS = 60_000;
 const MAX_BYTES = 1024 * 1024;
 const MAX_MODELS = 500;
-const SLUG = /^[A-Za-z0-9._-]{1,100}$/;
+// QA (D123): ids now reach the picker, the agent config and the Codex CLI model argument, so the first character is a letter
+// or digit (never "-", which a CLI could read as a flag) and the id is at most 100 of [A-Za-z0-9._-]; others are dropped.
+const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 /** The listed slugs of a /models answer, or undefined if it isn't one. */
 export function parseCodexModels(body: unknown): string[] | undefined {
