@@ -27,8 +27,8 @@ jobs:
     steps:
       # Scripts are LF. Without this git turns them into CRLF on Windows and bash fails on them.
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4 (a sha, so a moved tag cannot run other code)
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm
@@ -55,4 +55,5 @@ jobs:
           echo "$out" | grep -E '^orcie 0\.0\.1 '
           orcie help | grep -i usage
           # A command that is not one: refused, exit code 2.
-          if orcie not-a-command; then echo "orcie accepted a bad command" >&2; exit 1; fi
+          rc=0; orcie not-a-command || rc=$?
+          [ "$rc" = 2 ] || { echo "a bad command should exit 2, got $rc" >&2; exit 1; }
