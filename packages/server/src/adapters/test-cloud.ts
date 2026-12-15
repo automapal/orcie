@@ -309,6 +309,7 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
     const look = /^\/api\/v1\/names\/([a-z0-9-]{3,32})$/.exec(u.pathname);
     if (look && opts.relayPublic && (init?.method ?? "GET") === "GET") {
       const h = new Headers(init?.headers), iat = h.get("orcie-relay-iat") ?? "", sig = h.get("orcie-relay-signature") ?? "";
+      if (!h.has("orcie-relay-iat") && !h.has("orcie-relay-signature")) return Response.json({ error: "not_found" }, { status: 404 }); // as the cloud: no relay headers, no answer
       if (!/^\d{1,12}$/.test(iat) || Math.abs(nowS() - Number(iat)) > 60 || !verify(null, Buffer.from(`orcie-c1-lookup\n${look[1]}\n${iat}`), opts.relayPublic, Buffer.from(sig, "base64url"))) return Response.json({ error: "relay_auth" }, { status: 401 });
       const rec = lookupName(look[1]!);
       if (!rec) return Response.json({ error: "not_found" }, { status: 404 });
@@ -320,7 +321,9 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       if (!b) return Response.json({ error: "not_found" }, { status: 404 });
       const mine = names.get(String(b["instance_id"]));
       if (!mine || mine.revoked || b["name"] !== mine.name) return Response.json({ error: "name_not_active" }, { status: 409 });
-      if (typeof b["csr"] !== "string") return Response.json({ error: "csr_invalid" }, { status: 400 });
+      // The fake doesn't parse a CSR (the real cloud's checkCsr does, and the conformance suite compares the two): it requires the
+      // full address to be in it as text, which a CSR for another name is not.
+      if (typeof b["csr"] !== "string" || !Buffer.from(b["csr"].replace(/-----[A-Z ]+-----|\s/g, ""), "base64").includes(Buffer.from(`${mine.name}.${NAME_DOMAIN}`, "ascii"))) return Response.json({ error: "csr_invalid" }, { status: 400 });
       if ([...certOrders.values()].some((o) => o.instanceId === b["instance_id"] && o.state === "pending")) return Response.json({ error: "order_in_progress" }, { status: 409 });
       const oid = crypto.randomUUID();
       certOrders.set(oid, { instanceId: String(b["instance_id"]), state: "pending" });
