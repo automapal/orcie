@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { withNets } from "./fake-nets.js";
+import { CONFINED_STATUS, withNets } from "./fake-nets.js";
 import type { ContainerSpec } from "../src/ports.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret", CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
@@ -570,7 +570,7 @@ describe("browser sidecar AppArmor check (D58(d))", () => {
     expect(await rt.browserLive!("alice")).toBeUndefined();
     expect(await rt.browserControl!("alice", { cmd: "state" })).toBeUndefined();
     expect(argvs).toEqual([]);
-    expect(e.calls.filter((c) => c[0] === "exec").map((c) => c.at(-1))).toEqual(["/proc/1/attr/current", "/proc/1/attr/current"]);
+    expect(e.calls.filter((c) => c[0] === "exec").map((c) => c.at(-1))).toEqual(["/proc/1/status", "/proc/1/attr/current", "/proc/1/status", "/proc/1/attr/current"]); // D121: the hardening read comes first
   });
   it("the view and commands go to the container id that was checked, never the name", async () => {
     const argvs: string[][] = [];
@@ -640,5 +640,111 @@ describe("D69: the egress proxy's hold, by the sidecar's fixed address", () => {
     e.nets.clear();
     expect(await e.rt.egressHold!("alice", ["login.example"])).toBe(false);
     expect(e.calls.some((c) => c.argv[0] === "exec")).toBe(false);
+  });
+});
+
+// D121: the hardening every browser sidecar must have, read after its start on every OS; on Windows (no AppArmor in Docker
+// Desktop's WSL 2 engine) it is the whole check. A sidecar missing any one of the checks is refused as wrong_profile.
+describe("browser sidecar hardening check (D121)", () => {
+  const net = `${containerName("default", "alice")}-browser-net`;
+  const good = (): SidecarInspect => ({
+    HostConfig: { ReadonlyRootfs: true, Privileged: false, CapAdd: null, SecurityOpt: ["no-new-privileges", "seccomp={\"defaultAction\":\"SCMP_ACT_ERRNO\"}"], NetworkMode: net },
+    Mounts: [{ Type: "volume", Destination: "/sock", Name: "s" }, { Type: "bind", Destination: "/browser", Source: "/srv/b" }],
+    NetworkSettings: { Networks: { [net]: {} } },
+  });
+  it("status: a seccomp filter, no-new-privileges and no effective capability, nothing less", () => {
+    expect(sidecarStatusOk(CONFINED_STATUS)).toBe(true);
+    for (const [k, v] of [["Seccomp", "0"], ["Seccomp", "1"], ["NoNewPrivs", "0"], ["CapEff", "00000000a80425fb"], ["CapEff", "0000000000000400"]] as const) {
+      expect(sidecarStatusOk(CONFINED_STATUS.replace(new RegExp(`${k}:\\t\\S+`), `${k}:\t${v}`)), `${k} ${v}`).toBe(false);
+    }
+    for (const k of ["Seccomp", "NoNewPrivs", "CapEff"]) expect(sidecarStatusOk(CONFINED_STATUS.replace(new RegExp(`${k}:\\t\\S+\\n`), "")), `no ${k}`).toBe(false);
+    expect(sidecarStatusOk("")).toBe(false);
+  });
+  it("inspect: read-only root, not privileged, no added capability, no-new-privileges, a real seccomp profile", () => {
+    expect(sidecarInspectOk(good(), net)).toBe(true);
+    const bad: Array<[string, (j: SidecarInspect) => void]> = [
+      ["writable root", (j) => { j.HostConfig!.ReadonlyRootfs = false; }],
+      ["no root field", (j) => { delete j.HostConfig!.ReadonlyRootfs; }],
+      ["privileged", (j) => { j.HostConfig!.Privileged = true; }],
+      ["a capability added", (j) => { j.HostConfig!.CapAdd = ["NET_ADMIN"]; }],
+      ["no no-new-privileges", (j) => { j.HostConfig!.SecurityOpt = ["seccomp={}"]; }],
+      ["no seccomp profile", (j) => { j.HostConfig!.SecurityOpt = ["no-new-privileges"]; }],
+      ["seccomp unconfined", (j) => { j.HostConfig!.SecurityOpt = ["no-new-privileges", "seccomp=unconfined"]; }],
+      ["no HostConfig", (j) => { delete j.HostConfig; }],
+    ];
+    for (const [what, f] of bad) { const j = good(); f(j); expect(sidecarInspectOk(j, net), what).toBe(false); }
+  });
+  it("inspect: only its own network, and only the socket volume and the profile mounted (no Docker socket, no other folder)", () => {
+    const bad: Array<[string, (j: SidecarInspect) => void]> = [
+      ["another network too", (j) => { j.NetworkSettings!.Networks!["bridge"] = {}; }],
+      ["the default bridge", (j) => { j.NetworkSettings!.Networks = { bridge: {} }; j.HostConfig!.NetworkMode = "bridge"; }],
+      ["the host network", (j) => { j.NetworkSettings!.Networks = { [net]: {} }; j.HostConfig!.NetworkMode = "host"; }],
+      ["no network", (j) => { j.NetworkSettings!.Networks = {}; }],
+      ["the Docker socket", (j) => { j.Mounts!.push({ Type: "bind", Source: "/var/run/docker.sock", Destination: "/var/run/docker.sock" }); }],
+      ["a host folder instead of the socket volume", (j) => { j.Mounts![0] = { Type: "bind", Source: "C:\\Users", Destination: "/sock" }; }],
+      ["a third mount", (j) => { j.Mounts!.push({ Type: "volume", Destination: "/x", Name: "x" }); }],
+      ["no mounts listed", (j) => { j.Mounts = null; }],
+    ];
+    for (const [what, f] of bad) { const j = good(); f(j); expect(sidecarInspectOk(j, net), what).toBe(false); }
+  });
+  /** A Docker with one running sidecar; `status`/`inspect` change what it reports. */
+  function engine(o: { status?: string; inspect?: (j: SidecarInspect) => void } = {}) {
+    const calls: string[][] = [];
+    let made = 0, running = false;
+    const exec: Exec = async (a) => {
+      calls.push([...a]);
+      const out = (stdout = "", code = 0) => ({ code, stdout, stderr: "" });
+      if (a[0] === "container" && a[1] === "inspect" && String(a.at(-1)).endsWith("-browser")) {
+        if (!running) return out("", 1);
+        const j = { ...JSON.parse(inspectJson(true, "sha256:bbb")), Id: `c${made}`, State: { Running: true, StartedAt: `2026-12-05T10:00:0${made}Z` }, ...good() } as SidecarInspect & Record<string, unknown>;
+        o.inspect?.(j);
+        return out(JSON.stringify(j));
+      }
+      if (a[0] === "container" && a[1] === "inspect") return out(inspectJson(true, "sha256:aaa"));
+      if (a[0] === "image") return out(a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n");
+      if (a[0] === "network") return a[1] === "inspect" ? out("true default\n") : out();
+      if (a[0] === "volume") return a[1] === "inspect" ? out("default\n") : out();
+      if (a[0] === "run" && a.includes("orcie-browser:1") && !a.includes("/app/src/egress.mjs")) { made++; running = true; return out(); }
+      if (a[0] === "rm" && String(a.at(-1)).startsWith("c")) { running = false; return out(); }
+      if (a[0] === "exec" && a.at(-1) === "/proc/1/status") return out(o.status ?? CONFINED_STATUS);
+      if (a[0] === "exec" && a.at(-1) === "/proc/1/attr/current") return out(`${BROWSER_APPARMOR_CURRENT}\n`);
+      return out();
+    };
+    return { exec, calls };
+  }
+  const bspec = { agentId: "alice", cpus: 1, image: "orcie-browser:1", storageDir: "/srv/browser/alice", seccompProfile: "/opt/x/chromium.json" };
+  const start = (rt: ReturnType<typeof createDockerRuntime>) => rt.startBrowser!(bspec).then(() => "started", (e: { code?: string }) => e.code ?? String(e));
+  it("a sidecar missing any one Windows check is refused and removed (wrong_profile), with AppArmor and without", async () => {
+    const cases: Array<[string, { status?: string; inspect?: (j: SidecarInspect) => void }]> = [
+      ["no seccomp filter", { status: CONFINED_STATUS.replace("Seccomp:\t2", "Seccomp:\t0") }],
+      ["no no-new-privileges", { status: CONFINED_STATUS.replace("NoNewPrivs:\t1", "NoNewPrivs:\t0") }],
+      ["a capability", { status: CONFINED_STATUS.replace("CapEff:\t0000000000000000", "CapEff:\t0000000000000400") }],
+      ["a writable root", { inspect: (j) => { j.HostConfig!.ReadonlyRootfs = false; } }],
+      ["another network", { inspect: (j) => { j.NetworkSettings!.Networks!["bridge"] = {}; } }],
+    ];
+    for (const browserAppArmor of [true, false]) {
+      for (const [what, o] of cases) {
+        const e = engine(o);
+        expect(await start(createDockerRuntime({ workspaceId: "default", browserRetryMs: 0, browserAppArmor, exec: withNets(e.exec) })), `${what}, AppArmor ${browserAppArmor}`).toBe("wrong_profile");
+        expect(e.calls.some((c) => c[0] === "rm" && c.at(-1) === "c1"), what).toBe(true);
+      }
+      const ok = engine();
+      expect(await start(createDockerRuntime({ workspaceId: "default", browserRetryMs: 0, browserAppArmor, exec: withNets(ok.exec) })), `confined, AppArmor ${browserAppArmor}`).toBe("started");
+    }
+  });
+  it("without AppArmor the sidecar gets no apparmor= option and is told so; AppArmor isn't read; with it, both are as before", async () => {
+    const off = engine();
+    await start(createDockerRuntime({ workspaceId: "default", browserRetryMs: 0, browserAppArmor: false, exec: withNets(off.exec) }));
+    const run = off.calls.find((c) => c[0] === "run" && c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!;
+    expect(run.some((x) => x.startsWith("apparmor="))).toBe(false);
+    expect(run).toEqual(expect.arrayContaining(["--env", "ORCIE_BROWSER_APPARMOR=0", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"]));
+    expect(run).toEqual(expect.arrayContaining(["--security-opt", "seccomp=/opt/x/chromium.json"]));
+    expect(off.calls.some((c) => c.at(-1) === "/proc/1/attr/current")).toBe(false);
+    const on = engine();
+    await start(createDockerRuntime({ workspaceId: "default", browserRetryMs: 0, exec: withNets(on.exec) }));
+    const run2 = on.calls.find((c) => c[0] === "run" && c.includes("orcie-browser:1") && !c.includes("/app/src/egress.mjs"))!;
+    expect(run2).toEqual(expect.arrayContaining(["--security-opt", "apparmor=orcie-browser"]));
+    expect(run2).not.toContain("ORCIE_BROWSER_APPARMOR=0");
+    expect(on.calls.some((c) => c.at(-1) === "/proc/1/attr/current")).toBe(true);
   });
 });
