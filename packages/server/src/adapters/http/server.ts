@@ -74,6 +74,7 @@ import { createNameStatement } from "../name-statement.js";
 import { loadPeerIdentity, instanceIdOf } from "../peer-identity.js";
 import { CLOUD_URL, createCloudSignIn, pinnedCloudRoot, RELAY_URL, type CloudSignIn, type DisconnectReason, type NameClaimRefusal } from "../cloud-client.js";
 import { InstanceLimits, openTunnel } from "@orcie/relay";
+import { tarCommand } from "../platform.js";
 import { instanceCertSource, defaultTlsDir } from "../instance-tls-cert.js";
 import { ensureInstanceTlsKey, TLS_KEY_FILE } from "../instance-tls-key.js";
 import { createCertOrderer } from "../instance-tls-order.js";
@@ -339,16 +340,20 @@ const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile("tar", ["-czf", out, "--exclude=./.cache", "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000 }, (err) => {
+    const tar = tarCommand(); // Windows: System32's bsdtar by full path, never a GNU tar from the PATH (audit N10)
+    if (!tar) { resolve(false); return; }
+    execFile(tar, ["-czf", out, "--exclude=./.cache", "--exclude=.cache", "--exclude=*/.cache", "-C", dir, "."], { timeout: 120_000, windowsHide: true }, (err) => {
       if (err) { resolve(false); return; }
-      execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e2) => resolve(!e2));
+      execFile(tar, ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (e2) => resolve(!e2));
     });
   });
 }
 
 /** The archive lists back (tar -tzf): a broken one stops the lay-off. */
 function listsBack(out: string): Promise<boolean> {
-  return new Promise((resolve) => execFile("tar", ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 }, (e) => resolve(!e)));
+  const tar = tarCommand();
+  if (!tar) return Promise.resolve(false);
+  return new Promise((resolve) => execFile(tar, ["-tzf", out], { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (e) => resolve(!e)));
 }
 
 /** A 400 body: the text, plus a stable code and field when the parser gave them. */
