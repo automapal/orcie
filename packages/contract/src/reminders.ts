@@ -147,5 +147,5 @@ export interface ActivityDetailBody {
 export const ACTIVITY_DETAIL_MAX_BYTES = 16 * 1024;
 export const ACTIVITY_DETAIL_WITHHELD = "[withheld: vault output is never stored]";
 /** D77: platform tools (names without the mcp__orcie__ prefix) whose output is never stored, only its byte count. Every vault tool. */
-export const VAULT_DETAIL_WITHHELD: readonly string[] = ["vault_list", "vault_get", "vault_fill"];
+export const VAULT_DETAIL_WITHHELD: readonly string[] = ["vault_list", "vault_get", "vault_fill", "vault_request"];
 export const ACTIVITY_MAX_ROWS = 20_000;

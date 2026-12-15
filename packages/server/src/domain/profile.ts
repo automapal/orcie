@@ -101,14 +101,18 @@ export const signRules = (agentName: string): string => {
 /** The platform rules every agent's normal turn carries, with or without a profile. */
 export const platformRules = (agentName: string): string => `${ROOM_RULES}\n\n${signRules(agentName)}`;
 
+/** D122: what to do when the login isn't there. vault_request is refused once a turn is untrusted, so: before browsing. */
+export const VAULT_REQUEST_LINE = "If the login you need isn't in vault_list, ask the owner for it with vault_request (the sign-in page's https address and why), before any browser step; never ask anyone to type or paste a password into a message.";
 /** How an agent signs in with a vault login: vault_fill first while D67 is on, otherwise vault_get before any browser step (cea4ef5). */
 export const VAULT_SIGNIN_LINES = (fill: boolean): string[] => fill ? [
   "To sign in with a vault login, open the sign-in page and call vault_fill with the entry's name: the platform fills the form without",
   "showing you the password, then you press the sign-in button. If you need the password itself, call vault_get first, before any",
   "browser step in that turn. Either way the entry's site must be the sign-in page's own host (for Google, accounts.google.com).",
+  VAULT_REQUEST_LINE,
 ] : [
   "To sign in with a password from the vault, call vault_get first, before any browser step in that turn, then open the site; the vault",
   "entry's site must be the sign-in page's own host (for Google that is accounts.google.com).",
+  VAULT_REQUEST_LINE,
 ];
 
 export const BROWSER_NOTE = [

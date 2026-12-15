@@ -244,6 +244,8 @@ export interface RequestStore {
   openCount(): number;
   answer(id: number, a: RequestAnswer, now: Date): RequestView | "not_found" | "already_answered";
   snooze(id: number, minutes: number, now: Date): RequestView | "not_found" | "not_open";
+  /** D122: answers this agent's open or snoozed password requests for this site (an https origin); returns them. */
+  passwordSaved(agentId: string, site: string, now: Date): RequestView[];
   dismiss(id: number): { request: RequestView; changed: boolean } | "not_found" | "answered";
   /** Marks the agent's approved grant used, atomically, when the action text is byte-equal; otherwise why not. */
   redeem(agentId: string, id: number, action: string, now: Date): RedeemResult;
