@@ -16,9 +16,13 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 mkdir -p "$out/packages" "$out/tools" "$out/deploy" "$out/docs" "$out/.github/workflows"
 cd "$here"
 copy() { mkdir -p "$out/$(dirname "$1")"; cp -R "$1" "$out/$1"; }
-copy packages/cloud; copy tools/cloud-root.mjs; copy tools/cloud-seal.mjs; copy deploy/vm; copy docs/ops; copy LICENSE; copy NOTICE
+copy packages/cloud; copy tools/cloud-root.mjs; copy tools/cloud-seal.mjs; copy deploy/vm; copy docs/ops
 rm -rf "$out/packages/cloud/node_modules" "$out/packages/cloud/dist"
 cp tsconfig.base.json "$out/tsconfig.base.json"
+# A private service repo is not Apache-2.0 (owner's D92 split: only what we publish is open): all rights reserved, no NOTICE.
+printf 'Copyright (c) 2026 Automapal Inc. All rights reserved.\n\nThis repository is private and proprietary. No licence to use, copy, modify or distribute\nits contents is granted. (The public repository github.com/automapal/orcie is Apache-2.0; it is a\nseparate work and is not covered by this notice.)\n' > "$out/LICENSE"
+pj="$out/packages/cloud/package.json"
+sed 's#"license": "Apache-2.0"#"license": "UNLICENSED"#' "$pj" > "$pj.new" && mv "$pj.new" "$pj"
 # The public code sits at vendor/orcie; the cloud's tests reach it only through test/public.ts.
 pub="$out/packages/cloud/test/public.ts"   # portable: no `sed -i` (GNU and BSD differ)
 sed 's#\.\./\.\./server/src/#../../../vendor/orcie/packages/server/src/#; s#\.\./\.\./contract/#../../../vendor/orcie/packages/contract/#; s#\.\./\.\./relay/src/#../../../vendor/orcie/packages/relay/src/#' "$pub" > "$pub.new" && mv "$pub.new" "$pub"
@@ -36,6 +40,7 @@ cat > "$out/package.json" <<'J'
   "devDependencies": { "typescript": "^5.6.0", "vitest": "^5.1.2", "@types/node": "^22.0.0" }
 }
 J
+printf 'node_modules\ndist\n*.tsbuildinfo\n' > "$out/.gitignore"
 cat > "$out/.gitmodules" <<'J'
 [submodule "vendor/orcie"]
 	path = vendor/orcie
