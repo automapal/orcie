@@ -14,6 +14,8 @@ export interface NameStatementOptions {
   /** Asks the cloud client for a fresh key list; used once when none is held or no live key checks the statement. */
   refreshKeys(): Promise<void>;
   nowS(): number;
+  /** D92: the cloud's issuer when it isn't the pinned one. */
+  issuer?: string;
   /** The abort signal for each statement request; defaults to 10 s. Injected so tests need no real timer. */
   signal?(): AbortSignal;
 }
@@ -24,7 +26,7 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
   const keys = () => {
     const h = o.keyList();
     if (!h) return undefined;
-    const r = verifyKeyList(h.token, o.root, o.nowS());
+    const r = verifyKeyList(h.token, o.root, o.nowS(), undefined, o.issuer);
     return r.ok ? liveKeys(r.value, o.nowS()) : undefined;
   };
   // 404: the cloud says no Orcie has that name (undefined). 429: asked too often (rate_limited). Anything else the cloud or the network
@@ -45,7 +47,7 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
   return async (name) => {
     const token = await fetchToken(name);
     if (!token) return undefined;
-    const check = () => { const k = keys(); return k && k.length ? verifyNameStatement(token, { keys: k, name, nowS: o.nowS() }) : undefined; };
+    const check = () => { const k = keys(); return k && k.length ? verifyNameStatement(token, { keys: k, name, nowS: o.nowS(), ...(o.issuer ? { issuer: o.issuer } : {}) }) : undefined; };
     let v = check();
     if (!v || !v.ok) {
       // A new signing key may have been published since the list was stored. If the refresh fails, or still leaves no live key list, the

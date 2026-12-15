@@ -110,6 +110,8 @@ export function createCloudSignIn(o: {
   /** Only for tests: a fake cloud. */
   base?: string;
   onKeyListRefused?(reason: string): void;
+  /** D92: the cloud's issuer when it isn't the pinned one (a self-hosted cloud's own origin). */
+  issuer?: string;
 }): CloudSignIn {
   const base = (o.base ?? CLOUD_URL).replace(/\/+$/, "");
   const doFetch = o.fetch ?? fetch;
@@ -121,7 +123,7 @@ export function createCloudSignIn(o: {
     if (!h) return undefined;
     if (parsed?.token === h.token) return parsed.list;
     // Re-checked on load: a list written to the database by anything but this code is still only taken with the root's signature.
-    const r = verifyKeyList(h.token, o.root, o.nowS());
+    const r = verifyKeyList(h.token, o.root, o.nowS(), undefined, o.issuer);
     if (!r.ok || r.value.version !== h.version) return undefined;
     parsed = { token: h.token, list: r.value };
     return r.value;
@@ -135,7 +137,7 @@ export function createCloudSignIn(o: {
       token = (await capped(r))?.trim();
     } catch { return; }
     if (!token) return;
-    const v = verifyKeyList(token, o.root, o.nowS());
+    const v = verifyKeyList(token, o.root, o.nowS(), undefined, o.issuer);
     if (!v.ok) { o.onKeyListRefused?.(v.reason); return; }
     const h = o.store.keyList();
     const highest = Math.max(o.store.highestVersion(), h?.version ?? 0);
@@ -337,7 +339,7 @@ export function createCloudSignIn(o: {
         return { ok: false, reason: e instanceof SyntaxError ? "exchange_refused" : "cloud_unreachable" };
       }
       if (typeof assertion !== "string") return { ok: false, reason: "exchange_refused" };
-      const check = (keys: KeyList | undefined) => verifyAssertion(assertion as string, { keys: liveKeys(keys, o.nowS()), instanceId, purpose: p.purpose, nonce: p.nonce, nowS: o.nowS(), useJti: (j, exp) => o.store.useJti(j, exp, o.nowS()) });
+      const check = (keys: KeyList | undefined) => verifyAssertion(assertion as string, { ...(o.issuer ? { issuer: o.issuer } : {}), keys: liveKeys(keys, o.nowS()), instanceId, purpose: p.purpose, nonce: p.nonce, nowS: o.nowS(), useJti: (j, exp) => o.store.useJti(j, exp, o.nowS()) });
       let r = check(held());
       // An unknown kid: one refetch of the list (at most once in the refresh window), then once more.
       if (!r.ok && r.reason === "unknown_kid") { await api.refreshKeys(); r = check(held()); }

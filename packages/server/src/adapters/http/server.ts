@@ -88,6 +88,7 @@ import { codeHostSudoScopeOk } from "@orcie/contract";
 import { safeReturn } from "../../domain/return-path.js";
 import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
+import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
 import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
@@ -233,6 +234,8 @@ export interface ServerOptions {
    * Google's key list. start-up refuses it without test login.
    */
   readonly localCloud?: LocalCloud;
+  /** D92 step 2: the operator's own cloud (URL, root key, relay, Google client) in place of the ones pinned in this release. Not with test login. */
+  readonly cloudProfile?: CloudProfile;
   /** D75/D79: Orcie's own Colima profile, read and resized by GET/PUT /api/system/vm. Unset: no VM screen (features.vm off). */
   readonly vm?: VmEngine;
   /** Providers by id. Defaults to the fake provider only. */
@@ -447,11 +450,12 @@ const TEST_CONTROLS: readonly RoutePolicy[] = [
  *  passes: the cloud client checks key lists against the root pinned in this release (the test cloud's own root only with test
  *  login; a test may inject a whole client), signs with the instance's peer key from its data folder, and the tunnel goes to
  *  RELAY_URL (none with test login unless a test passes its own relay). */
-export function cloudWiring(o: Pick<ServerOptions, "testLogin" | "relay" | "cloudSignIn" | "localCloud">): { root: "pinned" | "test" | "local" | "injected"; relay?: NonNullable<ServerOptions["relay"]>; peerKey: "data_dir" } {
+export function cloudWiring(o: Pick<ServerOptions, "testLogin" | "relay" | "cloudSignIn" | "localCloud" | "cloudProfile">): { root: "pinned" | "test" | "local" | "profile" | "injected"; relay?: NonNullable<ServerOptions["relay"]>; peerKey: "data_dir" } {
   if (o.localCloud && !o.testLogin) throw new Error("refusing to start: a local test cloud needs test login");
-  const root = o.cloudSignIn ? "injected" : o.localCloud ? "local" : o.testLogin ? "test" : "pinned";
+  if (o.cloudProfile && (o.testLogin || o.localCloud)) throw new Error("refusing to start: a cloud profile can't be combined with test login or a local test cloud");
+  const root = o.cloudSignIn ? "injected" : o.localCloud ? "local" : o.cloudProfile ? "profile" : o.testLogin ? "test" : "pinned";
   // D101 gate e2e: a local test cloud brings its own relay, under the pinned tunnel host name.
-  const relay = o.relay ?? (o.localCloud ? { url: o.localCloud.relay, tunnelHost: new URL(RELAY_URL).host, ...(o.localCloud.relayCa ? { ca: o.localCloud.relayCa } : {}) } : o.testLogin ? undefined : { url: RELAY_URL });
+  const relay = o.relay ?? (o.cloudProfile ? (o.cloudProfile.relay ? { url: o.cloudProfile.relay } : undefined) : o.localCloud ? { url: o.localCloud.relay, tunnelHost: new URL(RELAY_URL).host, ...(o.localCloud.relayCa ? { ca: o.localCloud.relayCa } : {}) } : o.testLogin ? undefined : { url: RELAY_URL });
   return { root, ...(relay ? { relay } : {}), peerKey: "data_dir" };
 }
 
@@ -800,6 +804,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const localAgentsOf = (roomId: string): { id: string; name: string }[] => delivery.members(roomId).map((x) => ({ id: x.id, name: x.name }));
   const wiring = cloudWiring(opts);
   const localCloud = wiring.root === "local" ? opts.localCloud : undefined;
+  const profile = wiring.root === "profile" ? opts.cloudProfile : undefined;
+  const googleClientId = profile?.googleClientId ?? GOOGLE_CLIENT_ID;
+  const nameDomain = profile?.nameDomain ?? NAME_DOMAIN;
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const peerId = loadPeerIdentity(opts.dataDir);
@@ -809,19 +816,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const cloud: CloudSignIn = opts.cloudSignIn ?? (() => {
     const id = peerId;
     return createCloudSignIn({
-      store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : localCloud ? localCloud.root : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
-      nowS: () => Math.floor(cloudMs() / 1000), nowMs: cloudMs, ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : {}),
+      store: cloudStore, root: testCloud ? testCloud.cloud.rootPublic : localCloud ? localCloud.root : profile ? profile.root : pinnedCloudRoot(), instanceKey: createPrivateKey(id.keyPem), instancePublic: id.publicKey,
+      nowS: () => Math.floor(cloudMs() / 1000), nowMs: cloudMs, ...(testCloud ? { fetch: testCloud.fetch, base: testCloud.base } : localCloud ? { base: localCloud.base } : profile ? { base: profile.cloud } : {}),
       onKeyListRefused: (why) => audit.record({ kind: "cloud.keys_refused", detail: why }, clock.now()),
+      ...(profile ? { issuer: profile.cloud } : {}),
     });
   })();
   const viaCloud = () => cloud?.available() === true;
   // D98: the pairing store (invites by cloud name). Built here from the cloud client's own pieces, so it uses the same base, fetch and root as
   // the rest of the cloud code (the local test cloud's when set). Not built with an injected cloud client or the in-process test cloud:
   // neither has the invite mailbox, and `opts.pairing` is the injection point for tests of the routes.
-  const pairingRecord = !opts.pairing && (wiring.root === "pinned" || wiring.root === "local") ? openSqlitePairing(opts.dataDir, workspaceId) : undefined;
+  const pairingRecord = !opts.pairing && (wiring.root === "pinned" || wiring.root === "local" || wiring.root === "profile") ? openSqlitePairing(opts.dataDir, workspaceId) : undefined;
   const pairingStore: PairingStore | undefined = opts.pairing ?? (pairingRecord ? (() => {
-    const base = localCloud ? localCloud.base : CLOUD_URL;
-    const root = localCloud ? localCloud.root : pinnedCloudRoot();
+    const base = localCloud ? localCloud.base : profile ? profile.cloud : CLOUD_URL;
+    const root = localCloud ? localCloud.root : profile ? profile.root : pinnedCloudRoot();
     const key = createPrivateKey(peerId.keyPem);
     const nowS = () => Math.floor(cloudMs() / 1000);
     const p = createPairingStore({
@@ -831,7 +839,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       myKey: () => peerId.publicKey,
       sign: (m) => edSign(null, m, key),
       verify: (k, m, sg) => { try { return edVerify(null, m, createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(k).toString("base64url") }, format: "jwk" }), sg); } catch { return false; } },
-      statement: createNameStatement({ base, fetch, root, keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS }),
+      statement: createNameStatement({ base, fetch, root, ...(profile ? { issuer: profile.cloud } : {}), keyList: () => cloudStore.keyList(), refreshKeys: () => cloud.refreshKeys(), nowS }),
       now: () => clock.now().getTime(),
       random: (n) => randomBytes(n),
       newId: () => randomBytes(12).toString("base64url"),
@@ -889,7 +897,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (d.result === "retry") { cloudStore.setPendingDelete(out.instanceId); c1DeregisterLater(); }
       };
       const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
-      const t = await googleKeys.check(out.idToken, { clientId: GOOGLE_CLIENT_ID, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+      const t = await googleKeys.check(out.idToken, { clientId: googleClientId, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
       if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
       const owner = people.get(OWNER_ID)!;
       // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
@@ -1500,7 +1508,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ns = linked ? c1View().nameState : "none";
     return {
       ...(o?.email ? { owner: { email: o.email } } : {}),
-      cloud: { name: active ? `${active}.${NAME_DOMAIN}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}) },
+      cloud: { name: active ? `${active}.${nameDomain}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}) },
     };
   };
   /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
@@ -2460,7 +2468,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // checked here with this browser's flow nonce (spent with the flow). A token that fails any check, or names another
             // account, leaves the person as the assertion says: never the owner by email or by the cloud's word.
             if (idToken) {
-              const t = await googleKeys.check(idToken, { clientId: GOOGLE_CLIENT_ID, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+              const t = await googleKeys.check(idToken, { clientId: googleClientId, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
               const ownerSub = people.get(OWNER_ID)?.googleSub;
               if (t.ok) cloudToken = { sub: t.value.sub, email: t.value.email.toLowerCase() };
               if (t.ok && ownerSub && t.value.sub === ownerSub) claims = { ...assertion, sub: t.value.sub };
@@ -3654,7 +3662,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // Direct peer pairing (C2, D44).
         case "GET /api/peers": {
           const list = await Promise.all(peerStore.peers().filter((p) => p.state !== "cut").map((p) => peers!.view(p))); // a cut stays in the audit log only
-          return send(res, 200, { peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
+          return send(res, 200, { nameDomain, peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
         case "POST /api/peers/codes": {
@@ -4564,7 +4572,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publicPortBound = (ps.address() as AddressInfo).port;
   }
   // C1: this instance's name and its tunnel to the relay.
-  const c1PublicHost = (name: string) => `${name}.${NAME_DOMAIN}`;
+  const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
   if (!staticPublic && cloudStore.nameState().active) publicHost = c1PublicHost(cloudStore.nameState().active!);
   /** Starts the public listener (loopback, any free port) the tunnel forwards into, once. */
   const ensurePublic = async (): Promise<number> => {
@@ -4582,7 +4590,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const c1Limits = new InstanceLimits({ file: join(opts.dataDir, "unauth-budget.json") });
   const certsOn = opts.instanceCerts ?? process.env["ORCIE_INSTANCE_CERTS"] === "1";
   const certDir = opts.instanceTlsDir ?? defaultTlsDir();
-  const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain: NAME_DOMAIN, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
+  const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
   let c1CertTimer: NodeJS.Timeout | undefined;
   let c1CertServing = false;
   /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
@@ -4720,6 +4728,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const st = cloudStore.nameState();
     const state = st.pending && st.pending.until > clock.now().getTime() ? "pending" : st.active ? "active" : st.error ? "refused" : "none";
     return {
+      nameDomain,
       ...(st.active ? { name: st.active, address: `https://${c1PublicHost(st.active)}` } : {}),
       nameState: state,
       ...(state === "pending" ? { pendingName: st.pending!.name, nameApproveUrl: st.pending!.approveUrl } : {}),
@@ -4763,7 +4772,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
-    ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth) } } : {}),
+    ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
     onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.

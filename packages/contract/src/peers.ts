@@ -77,7 +77,7 @@ export interface PeerView {
 }
 
 export interface PendingCodeView { readonly id: string; readonly label: string; readonly expiresAt: string }
-export interface PeersView { readonly peers: readonly PeerView[]; readonly codes: readonly PendingCodeView[] }
+export interface PeersView { readonly nameDomain?: string; readonly peers: readonly PeerView[]; readonly codes: readonly PendingCodeView[] }
 export interface PeerListenerView { readonly listener: { readonly host: string; readonly port: number } | null }
 
 /** 201 from POST /api/peers/codes. `code` is a secret that works once: show it once, never store it, mask it in screenshots. */
