@@ -22,6 +22,9 @@ packages: { '**': { access: \$all, publish: \$all } }
 listen: 127.0.0.1:$port
 log: { type: stdout, format: pretty, level: warn }
 YAML
+# Run under a UTF-8 English locale where there is one, as on a normal Mac (a locale-aware sort once broke the file check).
+for l in en_US.UTF-8 en_US.utf8 C.UTF-8 C.utf8; do if locale -a 2>/dev/null | grep -qix "$l"; then export LANG="$l" LC_ALL="$l"; break; fi; done
+echo "locale: ${LC_ALL:-default}"
 # Both packages are built first, with the user's normal npm settings (package-release.sh runs npm ci).
 a="0.0.1"; b="0.0.2"
 for v in "$a" "$b"; do tgz="$(scripts/package-npm.sh "$v" "$work/out-$v" "$(git rev-parse HEAD)")" || fail "packaging $v"; echo "$tgz" > "$work/tgz-$v"; done
