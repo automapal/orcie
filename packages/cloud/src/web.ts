@@ -63,8 +63,12 @@ export interface WebOptions {
 /** D84 /link: wrong codes one client address may enter per LINK_ADDR_WINDOW_MS; the next entry is refused even if right. */
 export const LINK_WRONG_PER_ADDR = 5;
 export const LINK_ADDR_WINDOW_MS = 10 * 60_000;
-/** D84 /link: wrong codes across all addresses in one clock hour after which every code is refused for the rest of the hour. */
+/** D84 /link: wrong codes across all addresses in one clock hour after which codes are tested only slowly (see LINK_TESTS_LOCKED). */
 export const LINK_WRONG_GLOBAL = 200;
+/** D86 /link: once locked, at most this many further codes are tested in the rest of the clock hour (right or wrong); a right code
+ *  for a live flow works while this lasts, and past it every entry is refused until the next hour. Against 19^8 codes this is no
+ *  guessing help, yet it bounds what a flood of wrong codes can take from the owner. */
+export const LINK_TESTS_LOCKED = 1000;
 const LINK_COOKIE = "__Host-orcie-link";
 const MAX_LINK_ADDRS = 50_000;
 
@@ -105,7 +109,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const log = o.log ?? ((l: string) => process.stderr.write(`${l}\n`));
   // D84 /link limits: wrong codes per address (times), and the wrong codes in the current clock hour across everyone.
   const wrongByAddr = new Map<string, number[]>();
-  const global = { hour: -1, wrong: 0 };
+  const global = { hour: -1, wrong: 0, locked: 0 };
 
   const sweep = (): void => {
     const now = o.nowMs();
@@ -223,7 +227,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const lockedMinutes = (): number => {
     const now = o.nowMs(), hour = Math.floor(now / 3_600_000);
     if (global.hour !== hour) return 0;
-    return global.wrong >= LINK_WRONG_GLOBAL ? Math.max(1, Math.ceil(((hour + 1) * 3_600_000 - now) / 60_000)) : 0;
+    return global.wrong >= LINK_WRONG_GLOBAL && global.locked >= LINK_TESTS_LOCKED ? Math.max(1, Math.ceil(((hour + 1) * 3_600_000 - now) / 60_000)) : 0;
   };
   const wrongFrom = (addr: string): number[] => {
     const now = o.nowMs();
@@ -238,7 +242,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (!mine.length && wrongByAddr.size >= MAX_LINK_ADDRS) wrongByAddr.delete(wrongByAddr.keys().next().value as string);
     wrongByAddr.delete(addr);
     wrongByAddr.set(addr, [...mine, now]);
-    if (global.hour !== hour) { global.hour = hour; global.wrong = 0; }
+    if (global.hour !== hour) { global.hour = hour; global.wrong = 0; global.locked = 0; }
     global.wrong++;
     if (global.wrong === LINK_WRONG_GLOBAL) log(`orcie-cloud: /link lockout started at ${new Date(now).toISOString()} after ${global.wrong} wrong codes this hour`);
   };
@@ -251,11 +255,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const form = new URLSearchParams(raw?.toString("utf8") ?? "");
     const csrf = form.get("csrf") ?? "", cookie = cookieOf(req, LINK_COOKIE) ?? "";
     if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, "<p>This page has expired. Enter the code again.</p>"); return true; }
-    // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing.
+    // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing. (After the global
+    // threshold codes are still tested, up to LINK_TESTS_LOCKED more in the hour, so a flood of wrong ones cannot lock the owner out.)
     const mins = lockedMinutes();
     if (mins > 0) { refuse(res, 429, `Too many attempts right now, try again in ${mins} minute${mins === 1 ? "" : "s"}.`); return true; }
     const addr = h.address(req);
     if (wrongFrom(addr).length >= LINK_WRONG_PER_ADDR) { refuse(res, 429, "Too many wrong codes from here. Wait 10 minutes and try again."); return true; }
+    if (global.hour === Math.floor(o.nowMs() / 3_600_000) && global.wrong >= LINK_WRONG_GLOBAL) global.locked++;
     const request = o.registry.takeUserCode(form.get("code") ?? "");
     if (!request) { countWrong(addr); linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
     const f = { kind: "approve" as const, what: "register" as const, request, via: "link" as const };

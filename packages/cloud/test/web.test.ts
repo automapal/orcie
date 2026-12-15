@@ -9,7 +9,7 @@ import { checkIdToken, createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
-import { FLOW_COOKIE, instanceSub, LINK_WRONG_GLOBAL, SIGN_EXCHANGE } from "../src/web.js";
+import { FLOW_COOKIE, instanceSub, LINK_TESTS_LOCKED, LINK_WRONG_GLOBAL, SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
@@ -445,7 +445,7 @@ describe("C0 /approve at the cloud", () => {
     expect((await enter(t, b.user_code)).status).toBe(302);
   });
 
-  it(`D84 /link: after ${LINK_WRONG_GLOBAL} wrong codes in an hour every code is refused, with minutes to wait and one log line; the web link still works`, async () => {
+  it(`D86 /link: after ${LINK_WRONG_GLOBAL} wrong codes a right code still works; wrong ones stay limited (${LINK_TESTS_LOCKED} more tests, then all refused until the next hour); one log line`, async () => {
     const lines: string[] = [];
     now = Math.floor(TEST_NOW / 3600) * 3600 + 600; // ten minutes into a clock hour
     const t = await boot({ log: (l) => lines.push(l) });
@@ -453,14 +453,18 @@ describe("C0 /approve at the cloud", () => {
     for (let n = 0; n < LINK_WRONG_GLOBAL; n++) await enter(t, "BBBB-BBBB", `2001:db8::${n.toString(16)}`);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(`after ${LINK_WRONG_GLOBAL} wrong codes`);
-    const r = await enter(t, a.user_code, "192.0.2.1");
+    expect((await enter(t, a.user_code, "192.0.2.1")).status).toBe(302); // locked, right code, live flow
+    expect((await enter(t, "BBBB-BBBB", "192.0.2.2")).status).toBe(400);
+    const b = await d84(t, "bob");
+    for (let n = 0; n < LINK_TESTS_LOCKED - 2; n++) await enter(t, "BBBB-BBBB", `2001:db9::${n.toString(16)}`);
+    const r = await enter(t, b.user_code, "192.0.2.3");
     expect(r.status).toBe(429);
     expect(await r.text()).toContain("Too many attempts right now, try again in 50 minutes.");
-    expect((await get(t, `/approve?t=${new URL(a.approve_url).searchParams.get("t")}`)).status).toBe(302);
+    expect((await get(t, `/approve?t=${new URL(b.approve_url).searchParams.get("t")}`)).status).toBe(302);
     expect(lines).toHaveLength(1);
     now += 50 * 60;
-    const b = await d84(t, "bob");
-    expect((await enter(t, b.user_code, "192.0.2.1")).status).toBe(302);
+    const c = await d84(t, "carol");
+    expect((await enter(t, c.user_code, "192.0.2.1")).status).toBe(302);
   });
 
   it("D84: the request id alone opens nothing; the approve link works once", async () => {
