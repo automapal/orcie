@@ -123,6 +123,7 @@ describe("Passwords page", () => {
     const e = entry("github", { url: "https://github.com/login" });
     const api = fakeApi([e]);
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     fireEvent.click(await screen.findByTestId("vault-edit-github"));
     fireEvent.change(screen.getByTestId("vault-github-account"), { target: { value: "new@example.com" } });
     fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "https://github.com/session" } });
@@ -137,36 +138,37 @@ describe("Passwords page", () => {
   it("won't shorten a shared password below 8 characters", async () => {
     const api = fakeApi([entry("github", { grantedTo: ["a_ada"] })]);
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     fireEvent.click(await screen.findByTestId("vault-edit-github"));
     fireEvent.change(screen.getByTestId("vault-github-secret"), { target: { value: "short" } });
     fireEvent.click(screen.getByTestId("vault-github-save"));
     expect(screen.getByTestId("vault-github-problem")).toHaveTextContent("8 characters or more");
     expect(api.vaultUpdate).not.toHaveBeenCalled();
   });
-  it("shares with chosen agents, never offers external ones, and drops former agents on save", async () => {
+  it("D122: each agent switch saves at once; never offers external ones, and drops former agents", async () => {
     const e = entry("github", { grantedTo: ["a_ada", "a_gone0000"] });
     const api = fakeApi([e]);
     page(api);
-    fireEvent.click(await screen.findByTestId("vault-share-github"));
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     expect(screen.getByTestId("vault-grant-github-Ada")).toBeChecked();
+    expect(screen.getByTestId("vault-grant-github-Ada")).toHaveAttribute("role", "switch");
     expect(screen.queryByTestId("vault-grant-github-Remote")).toBeNull();
-    expect(screen.getByTestId("vault-share-form-github")).toHaveTextContent("Agents that run on other computers can't be given passwords.");
+    expect(screen.getByTestId("vault-grants-github")).toHaveTextContent("Agents that run on other computers can't be given passwords.");
     fireEvent.click(screen.getByTestId("vault-grant-github-Bob"));
-    fireEvent.click(screen.getByTestId("vault-share-save-github"));
     await waitFor(() => expect(api.vaultSetGrants).toHaveBeenCalledWith(e.id, ["a_ada", "a_bob"]));
     expect(await screen.findByTestId("vault-who-github")).toHaveTextContent("Used by Ada, Bob.");
   });
   it("can't share a short password", async () => {
     page(fakeApi([entry("pin", { short: true })]));
-    fireEvent.click(await screen.findByTestId("vault-share-pin"));
+    fireEvent.click(await screen.findByTestId("vault-open-pin"));
     expect(screen.getByTestId("vault-share-short-pin")).toBeInTheDocument();
     expect(screen.getByTestId("vault-grant-pin-Ada")).toBeDisabled();
-    expect(screen.getByTestId("vault-share-save-pin")).toBeDisabled();
   });
   it("asks before removing; Cancel keeps it", async () => {
     const e = entry("github", { grantedTo: ["a_ada"] });
     const api = fakeApi([e]);
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     fireEvent.click(await screen.findByTestId("vault-remove-github"));
     expect(screen.getByTestId("vault-remove-ask-github")).toHaveTextContent("The agents using it lose it too.");
     fireEvent.click(screen.getByTestId("vault-remove-cancel-github"));
@@ -179,6 +181,7 @@ describe("Passwords page", () => {
   it("D94: a stray 2fa_required on a write is a plain refusal, never a two-step prompt", async () => {
     const api = fakeApi([entry("github")], { vaultRemove: vi.fn(async () => { throw new ApiError(403, "2fa_required"); }) });
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     fireEvent.click(await screen.findByTestId("vault-remove-github"));
     fireEvent.click(screen.getByTestId("vault-remove-confirm-github"));
     expect(await screen.findByTestId("vault-note")).toBeInTheDocument();
@@ -280,6 +283,7 @@ describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
     const e = entry("gmail", { account: "me@gmail.com" });
     const api = fakeApi([e]);
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-gmail"));
     expect(await screen.findByTestId("vault-no-site-gmail")).toHaveTextContent("No sign-in site, so agents can't use it.");
     fireEvent.click(screen.getByTestId("vault-set-site-gmail"));
     const site = screen.getByTestId("vault-gmail-url");
@@ -294,6 +298,7 @@ describe("Passwords: the sign-in site (owner's Gmail report, 0.0.78)", () => {
     const e = entry("github", { url: "https://github.com/login" });
     const api = fakeApi([e]);
     page(api);
+    fireEvent.click(await screen.findByTestId("vault-open-github"));
     fireEvent.click(await screen.findByTestId("vault-edit-github"));
     fireEvent.change(screen.getByTestId("vault-github-url"), { target: { value: "" } });
     fireEvent.click(screen.getByTestId("vault-github-save"));
@@ -336,6 +341,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     fireEvent.click(screen.getByTestId("codehost-new-save"));
     expect(secret.value).toBe("");
     await screen.findByTestId("vault-entry-github.com");
+    fireEvent.click(screen.getByTestId("vault-open-github.com"));
     expect(api.vaultCreateCodeHost).toHaveBeenCalledWith({ service: "github.com", host: "github.com", account: "", secret: PAT, access: "write" });
     expect(screen.getByTestId("vault-codehost-github.com")).toHaveTextContent("Code-host token for git on github.com, read and write");
     expect(document.body.innerHTML).not.toContain(PAT);
@@ -359,6 +365,7 @@ describe("Passwords: code-host tokens (D66)", () => {
     const setGrants = vi.fn(async (_id: string, ids: string[], p: { grantPrefixes: string[]; excludePrefixes: string[] }) => ({ ...e, grantedTo: ids, ...p }));
     page(fakeApi([e], { vaultSetGrants: setGrants }), { agents: WITH_HR });
     expect(await screen.findByTestId("vault-who-gh")).toHaveTextContent("Given to Ada and agents whose names start with “dev-”. Never to agents whose names start with “intern”.");
+    fireEvent.click(screen.getByTestId("vault-open-gh"));
     expect(screen.queryByTestId("vault-no-site-gh")).toBeNull();
     fireEvent.click(screen.getByTestId("vault-share-gh"));
     expect(screen.queryByTestId("vault-grant-gh-HR")).toBeNull();
@@ -375,13 +382,14 @@ describe("Passwords: code-host tokens (D66)", () => {
     const e = code("gh");
     const setGrants = vi.fn(async (_id: string, ids: string[], p: { grantPrefixes: string[]; excludePrefixes: string[] }) => ({ ...e, grantedTo: ids, ...p }));
     page(fakeApi([e, entry("mail", { url: "https://mail.example/" })], { vaultSetGrants: setGrants }), { agents: SUDO });
+    fireEvent.click(await screen.findByTestId("vault-open-gh"));
     fireEvent.click(await screen.findByTestId("vault-share-gh"));
     expect(screen.getByTestId("codehost-sudo-gh-Root")).toHaveTextContent("could read this token; use a token limited to one repository, created with \"Only select repositories\"");
     expect(screen.queryByTestId("codehost-sudo-gh-Ada")).toBeNull();
     fireEvent.click(screen.getByTestId("vault-grant-gh-Root"));
     fireEvent.click(screen.getByTestId("vault-share-save-gh"));
     await waitFor(() => expect(setGrants).toHaveBeenCalledWith(e.id, ["a_root"], { grantPrefixes: [], excludePrefixes: [] }));
-    fireEvent.click(await screen.findByTestId("vault-share-mail"));
+    fireEvent.click(await screen.findByTestId("vault-open-mail"));
     expect(screen.getByTestId("vault-grant-mail-Root")).toBeDisabled();
   });
   it("tells the owner the HR agent and outside agents can't have one, and that GitHub needs a token", () => {
@@ -392,6 +400,7 @@ describe("Passwords: code-host tokens (D66)", () => {
   });
   it("a GitHub login password says git can't use it and points to a code-host token", async () => {
     page(fakeApi([entry("automapal github", { url: "https://github.com/login" }), entry("mail", { url: "https://mail.example/" })]));
+    fireEvent.click(await screen.findByTestId("vault-open-automapal github"));
     expect(await screen.findByTestId("vault-git-hint-automapal github")).toHaveTextContent("Git can't use it");
     expect(screen.queryByTestId("vault-git-hint-mail")).toBeNull();
   });

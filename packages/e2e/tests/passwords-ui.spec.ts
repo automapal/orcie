@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { CSRF } from "./helpers";
 import { ownServer } from "./own-server";
 
-// D57 on the page, end to end: the owner's Passwords page under Settings. Add an entry with the masked field, give it to an
+// D57 on the page, end to end: the owner's Passwords page (D122: its own sidebar item, a panel per login). Add an entry with the masked field, give it to an
 // agent, change it, and remove it (asking first), at 1280 and at 390. QA's secret rules (D59): the password is never readable
 // on screen, never in the page's HTML, browser storage, the address or the console, and no owner route ever returns it.
 // A server of its own: vault writes need an owner who passed 2FA (D56).
@@ -37,9 +37,10 @@ test.describe("Passwords page (D57)", () => {
       await page.setViewportSize({ width, height });
       const service = `site${uniq()}`;
 
-      // From Settings, in the app.
-      await page.goto(`${srv.base()}/settings`);
-      await page.getByTestId("settings-passwords").click();
+      // D122: from the sidebar, in the app.
+      await page.goto(`${srv.base()}/`);
+      await expect(page.getByTestId("conversation-list")).toBeVisible();
+      await page.getByTestId("open-passwords").click();
       await expect(page).toHaveURL(/\/settings\/passwords$/);
       await expect(page.getByTestId("passwords-page")).toBeVisible();
       // VAULT_ENABLED is on: the page no longer says agents can't use passwords.
@@ -64,11 +65,12 @@ test.describe("Passwords page (D57)", () => {
       await expect(page.getByTestId(`vault-who-${service}`)).toHaveText("No agent can use it.");
       expect(await leaks(page, lines)).toEqual(none);
 
-      // Give it to the agent; external agents aren't offered.
-      await page.getByTestId(`vault-share-${service}`).click();
+      // Give it to the agent with its switch in the row's panel, which saves at once; external agents aren't offered.
+      await page.getByTestId(`vault-open-${service}`).click();
+      await expect(page.getByTestId(`vault-open-${service}`)).toHaveAttribute("aria-expanded", "true");
       await page.getByTestId(`vault-grant-${service}-${agentName}`).check();
-      await page.getByTestId(`vault-share-save-${service}`).click();
       await expect(page.getByTestId(`vault-who-${service}`)).toHaveText(`Used by ${agentName}.`);
+      await expect(page.getByTestId(`vault-grant-${service}-${agentName}`)).toBeChecked();
 
       // A shared password can't be shortened below 8 characters; a longer new one goes through.
       await page.getByTestId(`vault-edit-${service}`).click();
@@ -97,6 +99,7 @@ test.describe("Passwords page (D57)", () => {
       // A reload lands back on the page; Remove asks first, Cancel keeps it, the confirm removes it.
       await page.reload();
       await expect(row).toBeVisible();
+      await page.getByTestId(`vault-open-${service}`).click();
       await page.getByTestId(`vault-remove-${service}`).click();
       await expect(page.getByTestId(`vault-remove-ask-${service}`)).toContainText("The agents using it lose it too.");
       await page.getByTestId(`vault-remove-cancel-${service}`).click();
@@ -104,7 +107,7 @@ test.describe("Passwords page (D57)", () => {
       await page.getByTestId(`vault-remove-${service}`).click();
       await page.getByTestId(`vault-remove-confirm-${service}`).click();
       await expect(row).toHaveCount(0);
-      await expect(page.getByTestId("vault-note")).toContainText(`Removed the password for ${service}.`);
+      await expect(page.getByTestId("vault-note")).toContainText(`Deleted the password for ${service}.`);
       expect(await leaks(page, lines)).toEqual(none);
     });
   }
@@ -118,6 +121,7 @@ test.describe("Passwords page (D57)", () => {
       await page.context().addCookies(cookies);
       await page.setViewportSize({ width, height });
       await page.goto(`${srv.base()}/settings/passwords`);
+      await page.getByTestId(`vault-open-${service}`).click();
       await expect(page.getByTestId(`vault-no-site-${service}`)).toContainText("No sign-in site");
       await page.getByTestId(`vault-set-site-${service}`).click();
       await expect(page.getByTestId(`vault-${service}-url`)).toBeFocused();

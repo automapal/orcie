@@ -106,10 +106,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       </>}
       <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />
       <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />
-      {onOpenPasswords ? <>
-        <h2>Passwords</h2>
-        <p className="admin-sub">Logins your agents may use for you, and which agent gets each one. <button type="button" className="link" data-testid="settings-passwords" onClick={onOpenPasswords}>Open passwords</button></p>
-      </> : null}
+      {/* D122: Passwords has its own sidebar item now; Settings no longer links to it. */}
       <SafetySection api={api} onSignedOut={onSignedOut} />
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
