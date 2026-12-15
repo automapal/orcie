@@ -53,6 +53,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
   /** D94: is this name free at the cloud? The Connect screen asks as the owner types (30 a minute per session). Owner. */
   { method: "GET", pattern: "/api/connect/name", access: "owner" },
+  /** D121: is a newer Orcie out? From the daily registry check; the version and the command that updates. Owner. */
+  { method: "GET", pattern: "/api/update", access: "owner" },
   /** D94: the owner's security notices (Needs you: access.unusual_device); dismissing one. Owner. */
   { method: "GET", pattern: "/api/notices", access: "owner" },
   { method: "POST", pattern: "/api/notices/:id/dismiss", access: "owner" },

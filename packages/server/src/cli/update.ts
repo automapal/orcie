@@ -155,3 +155,37 @@ export async function waitHealthy(probe: () => Promise<boolean>, sleep: (ms: num
   }
   return false;
 }
+
+/** D121: what `GET /api/update` tells the owner. Only npm and brew installs are checked; brew runs `brew upgrade` for it. */
+export interface UpdateInfo {
+  readonly checked: boolean;
+  readonly current?: string;
+  readonly latest?: string;
+  readonly available: boolean;
+  /** The command that updates this install, when an update is available. */
+  readonly command?: string;
+  readonly checkedAt?: string;
+}
+
+export const checksUpdates = (kind: InstallKind) => kind === "npm" || kind === "brew";
+
+export function updateInfo(kind: InstallKind, current: string | undefined, cache: UpdateCache | undefined, disabled: boolean): UpdateInfo {
+  if (!checksUpdates(kind) || disabled || !current) return { checked: false, ...(current ? { current } : {}), available: false };
+  if (!cache) return { checked: false, current, available: false };
+  const available = newer(cache.latest, current);
+  return { checked: true, current, latest: cache.latest, available, ...(available ? { command: "orcie update" } : {}), checkedAt: new Date(cache.checkedAt).toISOString() };
+}
+
+/**
+ * The server's side of the daily check: every hour it looks at the cache and, when it is a day old (or missing), starts the
+ * detached refresh. Returns the stop function. Nothing runs for installs that aren't checked or when turned off.
+ */
+export function startUpdateChecks(d: {
+  readonly kind: InstallKind; readonly disabled: boolean; readonly cache: () => UpdateCache | undefined; readonly now: () => number;
+  readonly refresh: () => void; readonly every: (fn: () => void, ms: number) => () => void;
+}): () => void {
+  if (!checksUpdates(d.kind) || d.disabled) return () => {};
+  const tick = () => { const c = d.cache(); if (!c || d.now() - c.checkedAt >= CHECK_EVERY_MS || c.checkedAt > d.now()) d.refresh(); };
+  tick();
+  return d.every(tick, 3_600_000);
+}
