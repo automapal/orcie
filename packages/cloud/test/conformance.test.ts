@@ -28,14 +28,14 @@ const CHAIN = "-----BEGIN CERTIFICATE-----\nQ09ORk9STUFOQ0U=\n-----END CERTIFICA
 
 async function startReal(withCerts: boolean): Promise<{ cloud: CloudUnderTest; close: () => Promise<void> }> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-conf-")), db = join(dir, "c.db");
-  const root = makeRoot(), wrap = newWrappingKey();
-  const store = new KeyStore({ dbPath: db, wrappingPrivatePem: wrap.privatePem, root: root.publicKey });
-  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
-  store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] });
-  const relayKey = generateKeyPairSync("ed25519"), registry = new Registry({ dbPath: db });
   // The approve links carry the cloud's origin, so its port is chosen before the server is built.
   const port = await new Promise<number>((r) => { const t = createNetServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as AddressInfo).port; t.close(() => r(p)); }); });
   const origin = `http://127.0.0.1:${port}`;
+  const root = makeRoot(), wrap = newWrappingKey();
+  const store = new KeyStore({ dbPath: db, wrappingPrivatePem: wrap.privatePem, root: root.publicKey, issuer: origin });
+  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
+  store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ iss: origin, version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] });
+  const relayKey = generateKeyPairSync("ed25519"), registry = new Registry({ dbPath: db });
   const certs = withCerts ? new CertOrders({ dns: { addTxt: async () => "rec", removeRecord: async () => undefined }, acme: { order: async () => { await new Promise((r) => setTimeout(r, 300)); return CHAIN; }, revoke: async () => undefined } }) : undefined;
   const names = new Names({ dbPath: db, registry, origin, nameDomain: NAME_DOMAIN, relayPublic: relayKey.publicKey, onNameGone: (n) => { void certs?.revokeName(`${n}.${NAME_DOMAIN}`); } });
   const invites = new Invites({ dbPath: db, registry, names });

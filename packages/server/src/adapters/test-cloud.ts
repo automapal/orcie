@@ -16,7 +16,7 @@ export function jws(typ: string, payload: unknown, key: KeyObject, kid?: string,
   return `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key).toString("base64url")}`;
 }
 
-export function createTestCloud(nowS: () => number) {
+export function createTestCloud(nowS: () => number, issuer: string = CLOUD_ISSUER) {
   const root = generateKeyPairSync("ed25519");
   const signing = new Map<string, { priv: KeyObject; pub: KeyObject }>();
   const addKey = (kid = randomBytes(6).toString("base64url")) => { const k = generateKeyPairSync("ed25519"); signing.set(kid, { priv: k.privateKey, pub: k.publicKey }); return kid; };
@@ -33,7 +33,7 @@ export function createTestCloud(nowS: () => number) {
       const iat = nowS();
       const v = o.version !== undefined ? KEY_LIST_MIN_VERSION + o.version : ++version;
       const keys = o.keys ?? [...signing].map(([kid, k]) => ({ kid, x: rawX(k.pub), exp: iat + (o.lifeS ?? 7 * 24 * 3600) }));
-      return { version: v, token: jws("orcie-keys+jwt", { iss: CLOUD_ISSUER, version: v, iat, keys }, root.privateKey) };
+      return { version: v, token: jws("orcie-keys+jwt", { iss: issuer, version: v, iat, keys }, root.privateKey) };
     },
     /** An assertion for this instance, as the cloud's code exchange returns it. `over` replaces any claim. */
     assertion(p: { instanceId: string; purpose: Purpose; nonce: string; sub: string; email: string; name?: string; kid?: string; over?: Record<string, unknown>; header?: Record<string, unknown> }) {
@@ -42,7 +42,7 @@ export function createTestCloud(nowS: () => number) {
       if (!k) throw new Error("no such key");
       const iat = nowS();
       return jws("orcie-signin+jwt", {
-        iss: CLOUD_ISSUER, aud: p.instanceId, purpose: p.purpose, nonce: p.nonce, jti: randomBytes(18).toString("base64url"),
+        iss: issuer, aud: p.instanceId, purpose: p.purpose, nonce: p.nonce, jti: randomBytes(18).toString("base64url"),
         iat, nbf: iat, exp: iat + 120, sub: p.sub, email: p.email, email_verified: true, name: p.name ?? p.email.split("@")[0], ...p.over,
       }, k.priv, kid, p.header);
     },
@@ -52,7 +52,7 @@ export function createTestCloud(nowS: () => number) {
       const k = signing.get(kid);
       if (!k) throw new Error("no such key");
       const iat = nowS();
-      return jws(p.typ ?? NAME_STATEMENT_TYP, { iss: CLOUD_ISSUER, name: p.name, instance_id: p.instanceId, public_key: p.publicKey, iat, exp: iat + NAME_STATEMENT_TTL_S, ...p.over }, k.priv, kid);
+      return jws(p.typ ?? NAME_STATEMENT_TYP, { iss: issuer, name: p.name, instance_id: p.instanceId, public_key: p.publicKey, iat, exp: iat + NAME_STATEMENT_TTL_S, ...p.over }, k.priv, kid);
     },
   };
 }
@@ -70,6 +70,8 @@ export const newInProcessCloudKeep = (): InProcessCloudKeep => ({ instances: new
 
 /** D92 (public e2e): what makes the in-process cloud serve a real relay and several instances over HTTP (test-cloud-http.ts). */
 export interface InProcessCloudOptions {
+  /** The `iss` of the key list, assertions and statements (default: the official cloud's; a conformance run uses the cloud's own origin). */
+  issuer?: string;
   /** The origin the approve links carry (default: an invalid host, since nothing is served there). */
   base?: string;
   /** Each registration gets its own instance id (default: the one id `inst_test`, which the in-process tests rely on). */
@@ -80,7 +82,7 @@ export interface InProcessCloudOptions {
   certs?: { issue(name: string, csr: string): Promise<string> };
 }
 export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep, opts: InProcessCloudOptions = {}) {
-  const cloud = createTestCloud(nowS);
+  const cloud = createTestCloud(nowS, opts.issuer);
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
   // D94: Google's stand-in. ID tokens are RS256 with this key, as Google signs them; the instance gets the key through `googleKeys`.

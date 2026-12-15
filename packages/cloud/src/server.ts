@@ -260,7 +260,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const key = o.store.signingKey(nowS);
         if (!key) return json(res, 503, { error: "no_signing_key" });
         const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
-        const head = `${enc({ alg: "EdDSA", typ: NAME_STATEMENT_TYP, kid: key.kid })}.${enc({ iss: CLOUD_ISSUER, name: st[1], instance_id: what.instanceId, public_key: what.publicKey, iat: nowS, exp: Math.min(nowS + NAME_STATEMENT_TTL_S, key.exp) })}`;
+        const head = `${enc({ alg: "EdDSA", typ: NAME_STATEMENT_TYP, kid: key.kid })}.${enc({ iss: o.publicOrigin ?? CLOUD_ISSUER, name: st[1], instance_id: what.instanceId, public_key: what.publicKey, iat: nowS, exp: Math.min(nowS + NAME_STATEMENT_TTL_S, key.exp) })}`;
         return send(res, 200, `${head}.${sign(null, Buffer.from(head), key.key).toString("base64url")}`, "application/jose", { "cache-control": "no-store" });
       }
       const look = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);

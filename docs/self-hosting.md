@@ -14,7 +14,9 @@ such as Disconnect):
 | `ORCIE_RELAY_URL` | the relay's tunnel endpoint, `https://…`. Without it this install opens no tunnel |
 | `ORCIE_GOOGLE_CLIENT_ID` | the Google OAuth client your cloud uses (its ID tokens are checked against it). Default: Automapal's |
 
-The cloud's signed statements must carry `iss` equal to `ORCIE_CLOUD_URL` (its public origin). Test login and `ORCIE_TEST_LOCAL_CLOUD`
+The cloud's signed statements must carry `iss` equal to `ORCIE_CLOUD_URL` (its public origin). The cloud side does this from its own
+`ORCIE_CLOUD_PUBLIC_ORIGIN`: its key lists, name statements and sign-in assertions all carry that origin, and `tools/cloud-root.mjs` signs the
+lists with the same value (`ORCIE_CLOUD_ISSUER`, default the official cloud's). A self-hosted cloud therefore can't sign as the official one. Test login and `ORCIE_TEST_LOCAL_CLOUD`
 can't be combined with these.
 
 

@@ -27,7 +27,7 @@ const ed25519 = (x: string): KeyObject | undefined => {
 };
 
 /** A list token, if the root signed it and its shape holds: EdDSA, typ orcie-keys+jwt, every key expiring within 8 days of iat. */
-export function parseList(token: unknown, root: KeyObject): ParsedList | undefined {
+export function parseList(token: unknown, root: KeyObject, issuer: string = CLOUD_ISSUER): ParsedList | undefined {
   if (typeof token !== "string" || token.length > 16_384) return undefined;
   const parts = token.split(".");
   if (parts.length !== 3 || !parts.every((p) => p.length > 0 && B64U.test(p))) return undefined;
@@ -36,7 +36,7 @@ export function parseList(token: unknown, root: KeyObject): ParsedList | undefin
   if (!isObj(h) || !isObj(b) || h["alg"] !== "EdDSA" || h["typ"] !== "orcie-keys+jwt" || "crit" in h) return undefined;
   const sig = Buffer.from(parts[2]!, "base64url");
   if (sig.length !== 64 || !verify(null, Buffer.from(`${parts[0]}.${parts[1]}`), root, sig)) return undefined;
-  if (b["iss"] !== CLOUD_ISSUER || !int(b["version"]) || b["version"] < 1 || !int(b["iat"])) return undefined;
+  if (b["iss"] !== issuer || !int(b["version"]) || b["version"] < 1 || !int(b["iat"])) return undefined;
   const raw = b["keys"];
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > 10) return undefined;
   const keys: ListKey[] = [];
@@ -55,13 +55,15 @@ export class KeyStore {
   readonly wrappingId: string;
   readonly wrappingPublic: string;
   private readonly rootKey: KeyObject;
+  private readonly issuer: string;
 
   private readonly nowMs: () => number;
   /** How many seals were opened: a junk upload must leave this at zero. */
   unsealCalls = 0;
 
-  constructor(o: { dbPath: string; wrappingPrivatePem: string; root: KeyObject; nowMs?: () => number }) {
+  constructor(o: { dbPath: string; wrappingPrivatePem: string; root: KeyObject; nowMs?: () => number; /** The cloud's own origin: the `iss` its key lists must carry (default: the official cloud's). A self-hosted cloud never signs as the official one. */ issuer?: string }) {
     this.rootKey = o.root;
+    this.issuer = (o.issuer ?? CLOUD_ISSUER).replace(/\/+$/, "");
     this.nowMs = o.nowMs ?? Date.now;
     this.wrapPriv = loadWrappingPrivate(o.wrappingPrivatePem);
     this.wrapPub = createPublicKey(this.wrapPriv);
@@ -107,7 +109,7 @@ export class KeyStore {
     const lists: ParsedList[] = [];
     const seen = new Set<number>();
     for (const t of body["lists"]) {
-      const l = parseList(t, this.rootKey);
+      const l = parseList(t, this.rootKey, this.issuer);
       if (!l || l.iat > nowS + MAX_FUTURE_S || seen.has(l.version)) return fail("list_invalid");
       seen.add(l.version);
       lists.push(l);
@@ -162,7 +164,7 @@ export class KeyStore {
   signingKey(nowS: number, marginS = 300): { kid: string; key: KeyObject; exp: number } | undefined {
     const cur = this.currentList(nowS);
     if (!cur) return undefined;
-    const list = parseList(cur.token, this.rootKey);
+    const list = parseList(cur.token, this.rootKey, this.issuer);
     if (!list) return undefined;
     const pick = list.keys.filter((k) => k.exp > nowS + marginS).sort((a, b) => a.exp - b.exp)[0];
     if (!pick) return undefined;

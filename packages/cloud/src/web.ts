@@ -21,7 +21,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
 import type { KeyStore } from "./keystore.js";
-import { CLOUD_ISSUER } from "./keystore.js";
 import { pkceChallenge, type GoogleClient, type GoogleIdentity } from "./google.js";
 
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
@@ -427,7 +426,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!key) { h.json(res, 503, { error: "no_signing_key" }); return true; }
         const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
         const head = enc({ alg: "EdDSA", typ: "orcie-signin+jwt", kid: key.kid });
-        const body = enc({ iss: CLOUD_ISSUER, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name });
+        const body = enc({ iss: o.origin, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name });
         const assertion = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.key).toString("base64url")}`;
         // D94 (d84-connect.md): Google's own ID token goes along, unchanged; the instance matches its owner only on that.
         h.json(res, 200, { assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });
