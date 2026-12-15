@@ -15,6 +15,11 @@ export interface DoctorFacts {
   readonly agentCount: number;
   /** D58(d): agents whose browser had to stay off at their last start, and why. */
   readonly browserOff: readonly { readonly name: string; readonly why: "wrong_profile" | "start_failed" }[];
+  /**
+   * D121 head 4: only where the host block is on (Docker Desktop on Windows): agents still waiting for it, those it couldn't set,
+   * and those that could still reach this computer after it. Every name is held back until its block is in.
+   */
+  readonly hostBlock?: { readonly waiting: readonly string[]; readonly failed: readonly string[]; readonly reachable: readonly string[] };
   /** Free space for the data folder in bytes; undefined when it can't be read. */
   readonly diskFreeBytes: number | undefined;
   /** The server log's size in bytes; undefined when there is none. */
@@ -41,6 +46,16 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
       ? { id: "agents", name: "Agents", level: "fail", detail: `the agent's container didn't start for ${list(f.startFailed.map((a) => a.name))}`,
           fix: "Restart the agent. If it still doesn't start, see `orcie logs`.", action: "restart-agents", agentIds: f.startFailed.map((a) => a.id) }
       : { id: "agents", name: "Agents", level: "ok", detail: `${f.agentCount} agent${f.agentCount === 1 ? "" : "s"}, none stuck` });
+    if (f.hostBlock) {
+      const h = f.hostBlock;
+      const parts = [...(h.reachable.length ? [`${list(h.reachable)} could still reach this computer after the host block, so ${h.reachable.length === 1 ? "it doesn't" : "they don't"} start`] : []),
+        ...(h.failed.length ? [`the host block couldn't be set for ${list(h.failed)}, so ${h.failed.length === 1 ? "it doesn't" : "they don't"} start`] : []),
+        ...(h.waiting.length ? [`waiting for host block: ${list(h.waiting)}`] : [])];
+      out.push(parts.length === 0
+        ? { id: "agents-localhost", name: "Agents and localhost", level: "ok", detail: "every agent is blocked from this computer before it starts" }
+        : { id: "agents-localhost", name: "Agents and localhost", level: h.reachable.length || h.failed.length ? "fail" : "warn", detail: parts.join("; "),
+            fix: h.reachable.length || h.failed.length ? "Update Docker Desktop, then restart the agent. If it still doesn't start, see `orcie logs`." : "This takes a few seconds per agent; run doctor again." });
+    }
     if (f.browserOff.length > 0) {
       const profile = f.browserOff.filter((b) => b.why === "wrong_profile").map((b) => b.name);
       const failed = f.browserOff.filter((b) => b.why === "start_failed").map((b) => b.name);
