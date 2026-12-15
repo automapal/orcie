@@ -4,7 +4,8 @@
 // keeps one yes per install. Linux needs sudo for Docker, so the commands are printed, never run. Nothing here calls sudo,
 // deletes anything, or runs a shell string: every command is an argv array through `run`.
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
+import { findOnPath } from "../adapters/platform.js";
 import { recommendedVmSize, type VmSize } from "@orcie/contract";
 
 export const COLIMA_PROFILE = "orcie";
@@ -65,19 +66,7 @@ export type EngineResult =
  * (".", "bin") are skipped, so a `docker` in whatever folder setup runs from is never run.
  */
 export function findCommand(env: EngineEnv, name: string, extra: readonly string[] = []): string | undefined {
-  if (env.platform === "win32") return findWindowsCommand(env, name, extra);
-  const dirs = [...env.path.split(delimiter).filter((d) => d !== "" && isAbsolute(d)), ...(env.platform === "darwin" ? BREW_BIN_DIRS : []), ...extra];
-  for (const d of dirs) { const p = join(d, name); if (env.exists(p)) return p; }
-  return undefined;
-}
-
-/** Windows (audit N1/B6): PATH is ;-separated, absolute means a drive (or UNC) path, and a bare name needs a PATHEXT ending. */
-function findWindowsCommand(env: EngineEnv, name: string, extra: readonly string[]): string | undefined {
-  const exts = (env.pathext ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => /^\.[A-Za-z0-9]+$/.test(e));
-  const names = win32.extname(name) ? [name] : exts.map((e) => name + e.toLowerCase());
-  const dirs = [...env.path.split(";").filter((d) => d !== "" && win32.isAbsolute(d) && /^([A-Za-z]:\\|\\\\)/.test(d)), ...extra];
-  for (const d of dirs) for (const n of names) { const p = win32.join(d, n); if (env.exists(p)) return p; }
-  return undefined;
+  return findOnPath(name, { os: env.platform, path: env.path, pathext: env.pathext, exists: env.exists }, [...(env.platform === "darwin" ? BREW_BIN_DIRS : []), ...extra]);
 }
 
 /** Docker Desktop on Windows: its CLI folder and its app, under %ProgramFiles%. */

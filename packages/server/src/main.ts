@@ -1,3 +1,4 @@
+import { findOnPath } from "./adapters/platform.js";
 import { openSqliteAudit } from "./adapters/sqlite-audit.js";
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -160,10 +161,9 @@ const posInt = (v: string | undefined, max: number) => (v !== undefined && /^[0-
 const browserIdleMin = posInt(env["ORCIE_BROWSER_IDLE_MIN"], 1440), browserMax = posInt(env["ORCIE_BROWSER_MAX"], 64);
 // D114: host agents need tmux and Claude Code on this Mac. Found on the PATH (or ORCIE_TMUX / ORCIE_CLAUDE_BIN); absent, the
 // switch still shows, and a host agent's turn says its session can't start. Never in server mode (D117) or without Docker agents.
-const onPath = (name: string): string | undefined => {
-  for (const d of (env["PATH"] ?? "").split(":")) { if (!d.startsWith("/")) continue; const p = join(d, name); try { accessSync(p, fsConstants.X_OK); return p; } catch { /* next */ } }
-  return undefined;
-};
+// (audit N1: the one PATH lookup, so a ;-separated Windows PATH and PATHEXT endings are read right too)
+const onPath = (name: string): string | undefined => findOnPath(name, { os: process.platform, path: env["PATH"] ?? "", pathext: env["PATHEXT"],
+  exists: (p) => { try { accessSync(p, process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK); return true; } catch { return false; } } });
 const hostTmux = env["ORCIE_TMUX"] ?? onPath("tmux"), hostClaude = env["ORCIE_CLAUDE_BIN"] ?? onPath("claude");
 const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath } : undefined;
 // D121: the daily update check, for npm and brew installs (cli/update.ts). The server reads the cache the CLI also uses and,
