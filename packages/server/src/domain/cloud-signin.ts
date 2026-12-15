@@ -69,12 +69,12 @@ function parseJws(token: string, typ: string): Checked<{ header: Record<string, 
  * The signing-key list, if the pinned root key signed it, every key has an expiry within 8 days of signing, it was signed at
  * most 48 hours ago and not in the future (beyond the drift), and its version is at least this release's minimum.
  */
-export function verifyKeyList(token: string, root: KeyObject, nowS: number, minVersion = KEY_LIST_MIN_VERSION): Checked<KeyList> {
+export function verifyKeyList(token: string, root: KeyObject, nowS: number, minVersion = KEY_LIST_MIN_VERSION, issuer = CLOUD_ISSUER): Checked<KeyList> {
   const p = parseJws(token, "orcie-keys+jwt");
   if (!p.ok) return p;
   if (!verify(null, p.value.signed, root, p.value.sig)) return no("signature");
   const b = p.value.payload;
-  if (b["iss"] !== CLOUD_ISSUER) return no("iss");
+  if (b["iss"] !== issuer) return no("iss");
   if (!int(b["version"]) || b["version"] < 1) return no("version");
   if (b["version"] < minVersion) return no("version_min");
   if (!int(b["iat"]) || b["iat"] > nowS + DRIFT_S) return no("iat");
@@ -117,7 +117,7 @@ export const liveKeys = (list: KeyList | undefined, nowS: number, minVersion = K
  * The sign-in assertion. `useJti` is called last, only when everything else holds: it records the id until `exp` and returns
  * false if it was seen before (single use, surviving restarts: the store is SQLite).
  */
-export function verifyAssertion(token: string, o: { keys: readonly CloudKey[]; instanceId: string; purpose: Purpose; nonce: string; nowS: number; useJti(jti: string, exp: number): boolean }): Checked<CloudClaims> {
+export function verifyAssertion(token: string, o: { keys: readonly CloudKey[]; instanceId: string; purpose: Purpose; nonce: string; nowS: number; useJti(jti: string, exp: number): boolean; /** D92: the cloud's issuer, if it isn't the pinned one. */ issuer?: string }): Checked<CloudClaims> {
   const p = parseJws(token, "orcie-signin+jwt");
   if (!p.ok) return p;
   const kid = p.value.header["kid"];
@@ -126,7 +126,7 @@ export function verifyAssertion(token: string, o: { keys: readonly CloudKey[]; i
   if (!key) return no("unknown_kid");
   if (!verify(null, p.value.signed, key.key, p.value.sig)) return no("signature");
   const b = p.value.payload;
-  if (b["iss"] !== CLOUD_ISSUER) return no("iss");
+  if (b["iss"] !== (o.issuer ?? CLOUD_ISSUER)) return no("iss");
   if (!INSTANCE.test(o.instanceId) || b["aud"] !== o.instanceId) return no("aud");
   if (b["purpose"] !== o.purpose) return no("purpose");
   if (typeof b["nonce"] !== "string" || o.nonce.length < 16 || b["nonce"] !== o.nonce) return no("nonce");
@@ -153,7 +153,7 @@ export interface NameStatement { readonly name: string; readonly instanceId: str
  * an unknown or expired key, a bad signature, another issuer or name, a malformed instance id or public key, a lifetime over
  * an hour or past the signing key's expiry, issued in the future or expired. The caller pins `instanceId` and `publicKey`.
  */
-export function verifyNameStatement(token: string, o: { keys: readonly CloudKey[]; name: string; nowS: number }): Checked<NameStatement> {
+export function verifyNameStatement(token: string, o: { keys: readonly CloudKey[]; name: string; nowS: number; issuer?: string }): Checked<NameStatement> {
   const p = parseJws(token, NAME_STATEMENT_TYP);
   if (!p.ok) return p;
   const kid = p.value.header["kid"];
@@ -162,7 +162,7 @@ export function verifyNameStatement(token: string, o: { keys: readonly CloudKey[
   if (!key) return no("unknown_kid");
   if (!verify(null, p.value.signed, key.key, p.value.sig)) return no("signature");
   const b = p.value.payload;
-  if (b["iss"] !== CLOUD_ISSUER) return no("iss");
+  if (b["iss"] !== (o.issuer ?? CLOUD_ISSUER)) return no("iss");
   if (b["name"] !== o.name || checkName(o.name) !== "ok") return no("name");
   const instanceId = b["instance_id"], publicKey = b["public_key"];
   if (typeof instanceId !== "string" || !INSTANCE.test(instanceId)) return no("instance_id");

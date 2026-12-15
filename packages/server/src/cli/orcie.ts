@@ -18,6 +18,7 @@ import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
 import { readInstanceCert } from "../adapters/instance-tls-order.js";
 import { createCloudSignIn, pinnedCloudRoot } from "../adapters/cloud-client.js";
+import { parseCloudProfile } from "../adapters/cloud-profile.js";
 import { COLIMA_PROFILE, findCommand } from "./engine.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
@@ -254,8 +255,9 @@ const run = async (): Promise<number> => {
             const id = store.registration()?.instanceId ?? store.pendingDelete();
             if (!id) return "none";
             const me = loadPeerIdentity(dataDir);
-            const c = createCloudSignIn({ store, root: pinnedCloudRoot(), instanceKey: createPrivateKey(me.keyPem), instancePublic: me.publicKey,
-              nowS: () => Math.floor(Date.now() / 1000), nowMs: () => Date.now() });
+            const profile = parseCloudProfile(process.env); // D92: a self-hosted cloud's own URL, root and issuer
+            const c = createCloudSignIn({ store, root: profile?.root ?? pinnedCloudRoot(), instanceKey: createPrivateKey(me.keyPem), instancePublic: me.publicKey,
+              nowS: () => Math.floor(Date.now() / 1000), nowMs: () => Date.now(), ...(profile ? { base: profile.cloud, issuer: profile.cloud } : {}) });
             const r = await c.deregister(id);
             return r.result === "retry" ? { retry: r.reason } : r.result;
           } finally { store.close(); }
