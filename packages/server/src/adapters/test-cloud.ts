@@ -126,7 +126,7 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       let sig: unknown; try { sig = (JSON.parse(String(init.body)) as { signature?: unknown }).signature; } catch { sig = undefined; }
       if (!r || typeof sig !== "string") return new Response("", { status: 400 });
       const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: r.pk }, format: "jwk" });
-      if (!verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 403 });
+      if (!verify(null, Buffer.from(`orcie-c0-register\n${r.challenge}`), key, Buffer.from(sig, "base64url"))) return new Response("", { status: 404 }); // as the cloud: no different from an unknown request
       if (r.d94) {
         if (r.d94.taken) { requests.delete(m[1]!); return Response.json({ error: "name_taken" }, { status: 409 }); }
         if (!r.d94.idToken) return Response.json({ status: "waiting" }, { status: 202 });
@@ -156,6 +156,7 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
     if (u.pathname === "/api/v1/name-check" && (init?.method ?? "GET") === "GET") {
       if (keep?.nameCheckDelayMs) await new Promise((r) => setTimeout(r, keep.nameCheckDelayMs));
       const name = u.searchParams.get("name") ?? "", key = u.searchParams.get("key") ?? "";
+      if (name.length > 64 || (u.searchParams.has("key") && !/^[A-Za-z0-9_-]{43}$/.test(key))) return Response.json({ error: "malformed" }, { status: 400 });
       const c = checkName(name);
       if (c !== "ok") return Response.json({ name, available: false, reason: c === "name_reserved" ? "reserved" : "invalid" });
       const owner = [...names].find(([, v]) => v.name === name);
@@ -202,6 +203,8 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       names.set(r.instanceId, { name: r.name, revoked: false });
       return Response.json({ name: r.name, name_changed: !!old && old.name !== r.name });
     }
+    // As the cloud: a known path with another method is 405, an unknown one 404.
+    if (/^\/api\/v1\/(instances|names|name-check|keys|instances\/delete)$/.test(u.pathname)) return Response.json({ error: "method" }, { status: 405 });
     return new Response("", { status: 404 });
   }) as typeof fetch;
   return {
