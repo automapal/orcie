@@ -68,6 +68,7 @@ describe("Root with a pending person", () => {
     render(<Root api={api} EventSourceImpl={ES as never} pollMs={0} />);
     await screen.findByTestId("conversation-list");
     expect(screen.queryByTestId("open-people"), "a member gets no owner pages").toBeNull();
+    expect(screen.queryByTestId("open-passwords"), "D122: nor Passwords").toBeNull();
     state = "pending";
     await act(async () => { await api.conversations().catch(() => undefined); });
     expect(await screen.findByTestId("waiting-approval")).toBeInTheDocument();

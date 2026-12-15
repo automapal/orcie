@@ -1213,6 +1213,37 @@ a.vault-site { color: var(--accent); }
   .vault-actions button { flex: 1 1 0; min-height: 40px; }
   .vault-field input { font-size: 16px; } /* iOS zooms into smaller fields */
 }
+/* D122: the Passwords list. Each row is one button that opens its panel; search and Add sit above it. */
+.vault-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.vault-search { font: inherit; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); flex: 1 1 260px; min-width: 0; max-width: 420px; min-height: 36px; box-sizing: border-box; }
+.vault-row { padding: 0; gap: 0; }
+.vault-row.open { border-color: var(--accent); }
+.vault-summary { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; padding: 12px; cursor: pointer; border-radius: 8px; min-height: 56px; width: 100%; }
+.vault-summary:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.vault-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.vault-name { font-size: 12px; }
+.vault-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+/* Commander's check: the whole row reads as clickable, with an Open/Close label and a 20px caret. */
+.vault-chevron { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 13px; font-weight: 500; }
+.vault-chevron .ic { width: 20px; height: 20px; transform: rotate(180deg); transition: transform .12s; }
+.vault-row.open .vault-chevron .ic { transform: none; }
+@media (prefers-reduced-motion: reduce) { .vault-chevron .ic { transition: none; } }
+.vault-panel { display: grid; gap: 10px; padding: 4px 12px 12px; border-top: 1px solid var(--line); }
+.vault-panel > p { margin: 8px 0 0; overflow-wrap: anywhere; }
+.vault-agent input.switch { width: 44px; height: 26px; } /* the switch, not the 18px checkbox above */
+.vault-grants-title { font-size: 13px; font-weight: 600; margin: 4px 0 6px; }
+.vault-empty { max-width: 640px; line-height: 1.45; }
+.vault-empty h2 { margin: 0 0 6px; font-size: 16px; }
+.vault-empty ul { margin: 8px 0 12px; padding-left: 20px; }
+.vault-empty .row { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 640px) {
+  .vault-summary { grid-template-columns: minmax(0, 1fr) auto; }
+  .vault-meta { grid-column: 1; grid-row: 2; }
+  .vault-chevron { grid-column: 2; grid-row: 1 / span 2; }
+  .vault-toolbar .gs-action { flex: 1 1 0; min-height: 44px; }
+  .vault-search { max-width: none; flex-basis: 100%; font-size: 16px; min-height: 44px; }
+  .vault-agent { min-height: 44px; }
+}
 .vault-new { max-width: 520px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; }
 .vault-off { font-size: 14px; margin: 0 0 14px; max-width: 640px; line-height: 1.45; }
 /* The OpenAI device-code card: the code, one button that copies it and opens OpenAI's code page, then what happens there. */

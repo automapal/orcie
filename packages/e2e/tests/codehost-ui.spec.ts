@@ -46,6 +46,7 @@ test.describe("code-host token (D66, scenario 29)", () => {
       await page.screenshot({ path: test.info().outputPath(`codehost-add-${width}.png`), fullPage: true });
       await page.getByTestId("codehost-new-save").click();
       await expect(page.getByTestId("vault-note")).toContainText(`Saved the code-host token ${service}.`);
+      await page.getByTestId(`vault-open-${service}`).click();
       await expect(page.getByTestId(`vault-codehost-${service}`)).toContainText("github.com, read only");
 
       await page.getByTestId(`vault-share-${service}`).click();
