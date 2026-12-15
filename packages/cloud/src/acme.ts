@@ -36,7 +36,7 @@ export function acmeClient(o: {
     if (r.status !== 200) throw new AcmeError("directory");
     return (dir = await r.json() as Record<string, string>);
   };
-  /** A signed POST (empty `payload` string means POST-as-GET). Retries once on badNonce. */
+  /** A signed POST (empty `payload` string means POST-as-GET). Retries on badNonce (up to 5 tries, each with the fresh nonce the error carries): CAs hand these out now and then. */
   const post = async (url: string, payload: unknown | "", useJwk = false): Promise<{ res: Response; json?: Record<string, unknown> }> => {
     for (let attempt = 0; ; attempt++) {
       if (!nonce) {
@@ -49,7 +49,7 @@ export function acmeClient(o: {
       const res = await f(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { "content-type": "application/jose+json" }, body: JSON.stringify({ protected: prot, payload: body, signature: sig }) });
       nonce = res.headers.get("replay-nonce") ?? undefined;
       if (res.status >= 400) {
-        if (attempt === 0 && res.status === 400) { const t = await res.clone().json().then((j: { type?: string }) => j.type).catch(() => undefined); if (t === "urn:ietf:params:acme:error:badNonce") { nonce = res.headers.get("replay-nonce") ?? undefined; continue; } }
+        if (attempt < 4 && res.status === 400) { const t = await res.clone().json().then((j: { type?: string }) => j.type).catch(() => undefined); if (t === "urn:ietf:params:acme:error:badNonce") { nonce = res.headers.get("replay-nonce") ?? undefined; continue; } }
         return problem(res);
       }
       const ct = res.headers.get("content-type") ?? "";
