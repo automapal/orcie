@@ -140,3 +140,18 @@ export function updateNotice(d: NoticeDeps): void {
   if (!c || d.now() - c.checkedAt >= CHECK_EVERY_MS || c.checkedAt > d.now()) d.refresh();
   if (c && newer(c.latest, d.current)) d.log(`Orcie ${c.latest} is available (this is ${d.current}). Update with: orcie update`);
 }
+
+/**
+ * After a restart: true once the server's health endpoint has answered on `stable` polls in a row, so a server that starts and
+ * then crashes doesn't pass. Gives up after `tries` polls.
+ */
+export async function waitHealthy(probe: () => Promise<boolean>, sleep: (ms: number) => Promise<void>, o: { tries?: number; stable?: number; everyMs?: number } = {}): Promise<boolean> {
+  const tries = o.tries ?? 30, stable = o.stable ?? 3, every = o.everyMs ?? 2_000;
+  let ok = 0;
+  for (let i = 0; i < tries; i++) {
+    ok = (await probe()) ? ok + 1 : 0;
+    if (ok >= stable) return true;
+    await sleep(every);
+  }
+  return false;
+}

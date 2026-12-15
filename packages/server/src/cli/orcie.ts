@@ -28,7 +28,7 @@ import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs"
 import { cpus, homedir, release, totalmem, userInfo } from "node:os";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
-import { currentVersion, installKind, parseCache, update, updateNotice } from "./update.js";
+import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
 import { npmInstall, npmLatest, readCacheText, refreshInBackground, writeCache } from "./update-npm.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
@@ -222,7 +222,8 @@ const run = async (): Promise<number> => {
         const p = spawn(launcherFrom(process.env, root), ["restart"], { stdio: "inherit" });
         p.on("error", () => done(1)); p.on("exit", (c) => done(c ?? 1));
       }),
-      healthy: async () => { for (let i = 0; i < 30; i++) { if ((await statusOf(deps)).running) return true; await new Promise((r) => setTimeout(r, 2000)); } return false; },
+      // status() is running only when /api/health answers 200 and the server's pid is alive; three answers in a row.
+      healthy: () => waitHealthy(async () => (await statusOf(deps)).running, (ms) => new Promise((r) => setTimeout(r, ms))),
       brewUpgrade: () => new Promise((done) => {
         const brew = (deps.engineEnv ? findCommand(deps.engineEnv, "brew") : undefined) ?? "brew";
         const p = spawn(brew, ["upgrade", "--cask", "orcie"], { stdio: "inherit" });

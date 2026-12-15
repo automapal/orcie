@@ -1,6 +1,6 @@
 // D121: `orcie update` and the daily update line.
 import { describe, expect, it } from "vitest";
-import { currentVersion, installKind, newer, npmPrefixOf, parseCache, update, updateNotice, validVersion, CHECK_EVERY_MS, type UpdateCache, type UpdateDeps } from "../src/cli/update.js";
+import { currentVersion, waitHealthy, installKind, newer, npmPrefixOf, parseCache, update, updateNotice, validVersion, CHECK_EVERY_MS, type UpdateCache, type UpdateDeps } from "../src/cli/update.js";
 import { npmCommand } from "../src/cli/update-npm.js";
 
 const NPM_ROOT = "/opt/n/lib/node_modules/orcie";
@@ -97,6 +97,21 @@ describe("D121 orcie update", () => {
       expect(t.installs).toEqual([]);
       expect(t.lines[0]).toContain(text);
     }
+  });
+});
+
+describe("D121 the health check after a restart", () => {
+  const run = (answers: boolean[], o?: { tries?: number }) => { const a = [...answers]; return waitHealthy(async () => a.shift() ?? false, async () => {}, o); };
+  it("needs three healthy answers in a row", async () => {
+    expect(await run([true, true, true])).toBe(true);
+    expect(await run([false, true, true, true])).toBe(true);
+  });
+  it("a server that answers and then crashes doesn't pass", async () => {
+    expect(await run([true, true, false, false, false, false], { tries: 6 })).toBe(false);
+    expect(await run([true, false, true, false, true, false], { tries: 6 })).toBe(false);
+  });
+  it("gives up after its polls", async () => {
+    expect(await run([], { tries: 5 })).toBe(false);
   });
 });
 
