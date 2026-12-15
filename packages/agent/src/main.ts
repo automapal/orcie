@@ -1,3 +1,4 @@
+import "./host-block.js"; // D121: first, so nothing starts before the host block is in place
 import { createAgentService } from "./service.js";
 import { createClaudeRunner } from "./claude.js";
 import { containerVaultKill, sweep, underDockerInit } from "./sweep.js";
