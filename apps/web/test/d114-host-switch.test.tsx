@@ -44,6 +44,14 @@ describe("D114: host agents switch", () => {
   });
 });
 
+describe("Windows audit m2: host agents on Windows", () => {
+  it("says they need macOS or Linux, with no switch", async () => {
+    render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const, platform: "win32" as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("host-agents-unavailable")).toHaveTextContent("need macOS or Linux");
+    expect(screen.queryByTestId("host-agents-switch")).toBeNull();
+  });
+});
+
 describe("D117: host agents on a server install", () => {
   it("says they aren't available here, with no switch", async () => {
     render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);

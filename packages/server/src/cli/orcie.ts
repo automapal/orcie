@@ -203,7 +203,7 @@ if (portValue !== undefined && !validPort(portValue)) { console.error("--port mu
 
 /** D117: the system install's side effects, for `setup --headless --server` and `uninstall --server`. */
 const serverIo = (): ServerIo => ({
-  platform: process.platform, arch: process.arch, uid: process.getuid?.() ?? -1, interactive: process.stdin.isTTY === true,
+  platform: process.platform, arch: process.arch, uid: process.getuid?.(), interactive: process.stdin.isTTY === true,
   launcher: launcherFrom(process.env, root), root,
   path: [...new Set(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin", dirname(process.execPath)])].join(":"),
   exists: (p) => existsSync(p), stat: (p) => { try { const st = statSync(p); return { uid: st.uid, mode: st.mode }; } catch { return undefined; } }, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } },
@@ -271,7 +271,7 @@ const run = async (): Promise<number> => {
     case "autostart": {
       const binDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", dirname(process.execPath)];
       return autostart(deps, {
-        platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
+        platform: process.platform, home: homedir(), uid: process.getuid?.(), user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
         path: [...new Set(binDirs)].join(":"),
         ...(process.platform === "win32" ? { win: { sid: userSid(hostPlatform), node: process.execPath, root, tmp: tmpdir() } } : {}),
       }, rest);
@@ -306,7 +306,7 @@ const run = async (): Promise<number> => {
         },
         autostartOff: async () => {
           if ((process.platform !== "darwin" && process.platform !== "linux") || !existsSync(join(dataDir, "settings.json"))) return;
-          await autostart(deps, { platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
+          await autostart(deps, { platform: process.platform, home: homedir(), uid: process.getuid?.(), user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
             path: [...new Set(binDirs)].join(":") }, ["off"]);
         },
         // Only the VM setup made (profile "orcie"); a default profile or Docker Desktop is never touched.

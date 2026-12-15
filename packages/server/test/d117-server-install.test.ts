@@ -99,7 +99,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
   });
   it("is refused without root, on a Mac, on another distro, without a terminal or --yes, and from a home folder; nothing changes", async () => {
     for (const [io, want] of [
-      [world({ uid: 1000 }), /sudo orcie setup/], [world({ platform: "darwin" }), /Linux box/], [world({ arch: "ia32" }), /x86_64 or arm64/],
+      [world({ uid: 1000 }), /sudo orcie setup/], [world({ platform: "darwin" }), /Linux box/], [world({ platform: "win32", uid: undefined }), /On Windows, run `orcie setup`/], [world({ arch: "ia32" }), /x86_64 or arm64/],
       [world({ files: { "/etc/os-release": "ID=fedora\nVERSION_ID=40\n" } }), /Ubuntu 22.04/], [world({ interactive: false }), /--yes/],
       [world({ root: "/home/me/orcie", launcher: "/home/me/orcie/orcie" }), /system-wide/], [world({ launcher: '/opt/or"cie/orcie' }), /can't hold safely/],
     ] as const) {

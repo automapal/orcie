@@ -37,6 +37,8 @@ Severity: **B** blocker (a feature or the whole start-up fails), **N** needed (w
 
 ## 3. Minor
 
+**Status (automapal-backend-dev-2):** m1, m2, m4, m5, m6, m7 and m8 are done (m3 was already fine); see `docs/windows.md`. m1: no uid is `undefined`, a Mac LaunchAgent is refused without one. m2: Settings says host agents need macOS or Linux (`hostOs`). m4: `--server` says it is Linux only. m5: the web folder checks use `realpathSync.native`. m6: `.gitattributes`. m7: Windows drive paths split on `\` for the activity line. m8: documented.
+
 - **m1 `main.ts:54-55`, `cli/orcie.ts:192`, `:232`**: `process.getuid()` is undefined on Windows; the code already guards `getuid` in `main.ts` but passes `-1`/`userInfo().uid` (`-1` on Windows) into `autostart` and the install-user check. Harmless; make "no uid" explicit instead of `-1`.
 - **m2 `domain/host-agents.ts:24-25`, `:261`**: `~/` expansion and `/usr/bin/env -u …`. Host agents are Mac/Linux only (D121), already gated by `process.platform === "darwin"` in `main.ts:164`; keep the gate and make `orcie` say "host agents need macOS or Linux" in Settings when on win32 instead of hiding the switch silently.
 - **m3 `adapters/host-hook.ts:112`**: already splits on `[\\/]`; fine.

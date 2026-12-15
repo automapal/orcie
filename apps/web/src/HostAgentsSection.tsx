@@ -12,6 +12,7 @@ export const HOST_TEXT = {
   unavailable: "Host agents aren't available on this Orcie's server yet.",
   needs2fa: "Turning host agents on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
   firstOwner: "Only the first owner of this Orcie can change this.",
+  windows: "Host agents need macOS or Linux. On Windows, Orcie runs every agent in a container.",
   serverInstall: "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
 } as const;
 
@@ -19,6 +20,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   const [on, setOn] = useState<boolean | undefined | null>(null); // null: loading; undefined: not served
   const [since, setSince] = useState<string | undefined>(undefined);
   const [unavailable, setUnavailable] = useState(false);
+  const [onWin, setOnWin] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -32,7 +34,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;
-    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) { setOn(v === undefined ? undefined : v.on); setSince(v?.since); setUnavailable(v?.unavailable === true); } },
+    Promise.resolve().then(() => api.hostAgents()).then((v) => { if (live) { setOn(v === undefined ? undefined : v.on); setSince(v?.since); setUnavailable(v?.unavailable === true); setOnWin(v?.platform === "win32"); } },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setOn(undefined); });
     return () => { live = false; };
   }, [api, onSignedOut]);
@@ -48,7 +50,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   if (unavailable && on !== true) return (
     <div data-testid="host-agents-section">
       <p className="sudo-text"><strong>{HOST_TEXT.label}</strong></p>
-      <p className="admin-sub" data-testid="host-agents-unavailable">{HOST_TEXT.serverInstall}</p>
+      <p className="admin-sub" data-testid="host-agents-unavailable">{onWin ? HOST_TEXT.windows : HOST_TEXT.serverInstall}</p>
     </div>
   );
   return (
