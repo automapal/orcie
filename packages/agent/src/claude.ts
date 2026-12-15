@@ -125,7 +125,7 @@ export const ALLOWED_TOOLS: readonly string[] = [
   // The CLI's loader for deferred MCP tools (owner's HR report, 0.0.52): recent 2.1.x CLIs hold the platform's tools back until
   // the model loads them with ToolSearch. Loading unlocks nothing: every call still goes through this list and the hook.
   "ToolSearch",
-  "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__send_message",
+  "mcp__orcie__remember", "mcp__orcie__recall", "mcp__orcie__read_room", "mcp__orcie__list_rooms", "mcp__orcie__send_message",
   // Reminders and promises (spec 03.3-03.4): the caller's own only; refused while handling untrusted input.
   "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish", "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
