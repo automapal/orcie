@@ -497,6 +497,12 @@ describe("C0 /approve at the cloud", () => {
     expect((await enterWithFlow(t, a.link_url, a.user_code, "203.0.113.50")).status).toBe(429);
   });
 
+  it("D86 /link: with sign-in A's flow cookie, sign-in B's right code still works (the wrong code is counted against A, then tried normally)", async () => {
+    const t = await boot();
+    const a = await d84(t), b = await d84(t, "bob");
+    expect((await enterWithFlow(t, a.link_url, b.user_code)).status).toBe(302);
+  });
+
   it("D86 /link: a guessed or malformed flow token gets the same refusal as a wrong code and today's limits", async () => {
     const t = await boot();
     const a = await d84(t);

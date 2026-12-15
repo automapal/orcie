@@ -270,8 +270,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const flow = cookieOf(req, LINK_FLOW_COOKIE);
     if (flow) {
       const got = o.registry.takeUserCodeForFlow(flow, form.get("code") ?? "");
-      if (got === "wrong") { linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
-      if (got !== "unknown") return approveRequest(req, res, got);
+      // A wrong code was counted against the flow; it then takes the ordinary path too (it may be another sign-in's right code).
+      if (got !== "unknown" && got !== "wrong") return approveRequest(req, res, got);
     }
     // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing.
     const mins = lockedMinutes();
