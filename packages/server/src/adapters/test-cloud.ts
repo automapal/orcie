@@ -2,7 +2,7 @@
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
-import { checkName, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
+import { checkName, INVITE_REQUEST_SKEW_S, inviteRequestMessage, NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
 import type { GoogleKeys } from "./google-keys.js";
@@ -68,7 +68,18 @@ export type TestCloud = ReturnType<typeof createTestCloud>;
 export type InProcessCloudKeep = { instances: Map<string, string>; names: Map<string, { name: string; revoked: boolean }>; /** name-check answers this much later (tests that need a tunnel open first) */ nameCheckDelayMs?: number };
 export const newInProcessCloudKeep = (): InProcessCloudKeep => ({ instances: new Map(), names: new Map() });
 
-export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep) {
+/** D92 (public e2e): what makes the in-process cloud serve a real relay and several instances over HTTP (test-cloud-http.ts). */
+export interface InProcessCloudOptions {
+  /** The origin the approve links carry (default: an invalid host, since nothing is served there). */
+  base?: string;
+  /** Each registration gets its own instance id (default: the one id `inst_test`, which the in-process tests rely on). */
+  uniqueIds?: boolean;
+  /** The relay's public key: its signed lookups (GET /api/v1/names/<name>) are answered. */
+  relayPublic?: KeyObject;
+  /** Certificate orders (POST/GET /api/v1/certs): `issue` returns the chain for a CSR, after any delay the test wants. */
+  certs?: { issue(name: string, csr: string): Promise<string> };
+}
+export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKeep, opts: InProcessCloudOptions = {}) {
   const cloud = createTestCloud(nowS);
   const codes = new Map<string, { assertion: string; exp: number; nonce: string; instanceId: string; idToken?: string }>();
   const requests = new Map<string, { pk: string; challenge: string; d94?: { name: string; nonce: string; idToken?: string; taken?: boolean } }>();
@@ -88,8 +99,17 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
   const nameRequests = new Map<string, { instanceId: string; name: string }>();
   const nonces = new Set<string>();
   const state: { holdNames: boolean; failDelete: boolean; oldCloud: boolean; lastRegister?: Record<string, unknown> } = { holdNames: false, failDelete: false, oldCloud: false };
-  const base = "https://cloud.test.invalid";
+  const base = opts.base ?? "https://cloud.test.invalid";
+  const inviteNonces = new Set<string>();
+  const invites = new Map<string, { id: string; a: string; b: string; aName: string; bName: string; state: "open" | "declined" | "cancelled" | "done"; last: string; bTold: boolean }>();
+  const frames: Array<{ seq: number; inviteId: string; to: string; kind: string; from: string; payload: unknown }> = [];
+  let frameSeq = 0;
+  const certOrders = new Map<string, { instanceId: string; state: "pending" | "done" | "failed"; chain?: string }>();
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
+  const lookupName = (name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined => {
+    for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
+    return undefined;
+  };
   const fetchFn = (async (url: string | URL, init?: RequestInit) => {
     const u = new URL(String(url));
     if (u.pathname === "/api/v1/keys" && (init?.method ?? "GET") === "GET") return new Response((list ??= cloud.keyList({ version: 1 }).token), { status: 200 });
@@ -131,24 +151,26 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
         if (r.d94.taken) { requests.delete(m[1]!); return Response.json({ error: "name_taken" }, { status: 409 }); }
         if (!r.d94.idToken) return Response.json({ status: "waiting" }, { status: 202 });
         requests.delete(m[1]!);
-        instances.set("inst_test", r.pk);
+        const iid = opts.uniqueIds ? `inst_${randomBytes(6).toString("hex")}` : "inst_test";
+        instances.set(iid, r.pk);
         // As the real cloud: approving the Connect writes no `names` row. The instance claims the name next (D84 first-name
         // auto-approve); until then the relay doesn't know it.
-        return Response.json({ instance_id: "inst_test", name: r.d94.name, id_token: r.d94.idToken });
+        return Response.json({ instance_id: iid, name: r.d94.name, id_token: r.d94.idToken });
       }
       requests.delete(m[1]!);
-      instances.set("inst_test", r.pk);
-      return Response.json({ instance_id: "inst_test" });
+      const iid = opts.uniqueIds ? `inst_${randomBytes(6).toString("hex")}` : "inst_test";
+      instances.set(iid, r.pk);
+      return Response.json({ instance_id: iid });
     }
     // C1 names, checked as the cloud does (the instance key over orcie-c1-claim\n + body, iat within 30 s, each nonce once);
     // the owner's approval is taken as given unless `holdNames` is set.
-    const signedBody = (): Record<string, unknown> | undefined => {
+    const signedBody = (label = "orcie-c1-claim"): Record<string, unknown> | undefined => {
       const raw = String(init?.body ?? "");
       let b: Record<string, unknown>; try { b = JSON.parse(raw) as Record<string, unknown>; } catch { return undefined; }
       const pk = typeof b["instance_id"] === "string" ? instances.get(b["instance_id"]) : undefined;
       const sig = new Headers(init?.headers).get("orcie-instance-signature") ?? "";
       if (!pk || typeof b["iat"] !== "number" || Math.abs(b["iat"] - nowS()) > 30 || typeof b["nonce"] !== "string" || nonces.has(b["nonce"])) return undefined;
-      if (!verify(null, Buffer.from(`orcie-c1-claim\n${raw}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"))) return undefined;
+      if (!verify(null, Buffer.from(`${label}\n${raw}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"))) return undefined;
       nonces.add(b["nonce"]);
       return b;
     };
@@ -203,6 +225,117 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       names.set(r.instanceId, { name: r.name, revoked: false });
       return Response.json({ name: r.name, name_changed: !!old && old.name !== r.name });
     }
+    // D101: the name statement, public: the cloud's signed answer for an active name; unknown and revoked are 404.
+    const st = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/statement$/.exec(u.pathname);
+    if (st && (init?.method ?? "GET") === "GET") {
+      const rec = lookupName(st[1]!);
+      if (!rec || rec.revoked) return Response.json({ error: "not_found" }, { status: 404 });
+      return new Response(cloud.statement({ name: st[1]!, instanceId: rec.instanceId, publicKey: rec.publicKey }), { status: 200, headers: { "content-type": "application/jose" } });
+    }
+    // D98: the invite mailbox, in memory, with the real cloud's order rules (invite reveal ack: from A; respond confirm ready: from B)
+    // and its one deliberate silence: a decline is never reported to the sender.
+    if (u.pathname === "/api/v1/invites" || u.pathname === "/api/v1/mailbox" || u.pathname === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(u.pathname)) {
+      const method = init?.method ?? "GET", h = new Headers(init?.headers), raw = String(init?.body ?? "");
+      const inst = h.get("orcie-instance-id") ?? "", iat = h.get("orcie-iat") ?? "", nonce = h.get("orcie-nonce") ?? "", sig = h.get("orcie-instance-signature") ?? "";
+      const pk = instances.get(inst);
+      const auth = pk && /^\d{1,12}$/.test(iat) && nonce.length >= 16 && !inviteNonces.has(`${inst}.${nonce}`)
+        && verify(null, inviteRequestMessage({ method, path: u.pathname, iat: Number(iat), nonce, body: new TextEncoder().encode(raw) }), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"));
+      if (!auth) return Response.json({ error: "auth" }, { status: 401 });
+      if (Math.abs(nowS() - Number(iat)) > INVITE_REQUEST_SKEW_S) return Response.json({ error: "request_expired" }, { status: 400 });
+      inviteNonces.add(`${inst}.${nonce}`);
+      const j = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
+      const myName = names.get(inst)?.name;
+      let body: Record<string, unknown> = {}; if (raw) { try { body = JSON.parse(raw) as Record<string, unknown>; } catch { return j(400, { error: "malformed" }); } }
+      if (method === "GET" && u.pathname === "/api/v1/mailbox") {
+        const mine = frames.filter((f) => f.to === inst).slice(0, 100);
+        const ended = [...invites.values()].filter((i) => i.b === inst && i.state === "cancelled" && !i.bTold);
+        for (const i of ended) i.bTold = true;
+        return j(200, { frames: mine.map((f) => ({ id: f.seq, inviteId: f.inviteId, kind: f.kind, from: f.from, payload: f.payload })), ended: ended.map((i) => i.id) });
+      }
+      if (method === "POST" && u.pathname === "/api/v1/mailbox/received") {
+        const ids = body["ids"];
+        if (!Array.isArray(ids) || !ids.every((i) => Number.isSafeInteger(i))) return j(400, { error: "malformed" });
+        for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.to === inst && ids.includes(frames[i]!.seq)) frames.splice(i, 1);
+        return j(200, { ok: true });
+      }
+      const idm = /^\/api\/v1\/invites\/([A-Za-z0-9_-]{1,64})(\/decline)?$/.exec(u.pathname);
+      if (idm) {
+        const row = invites.get(idm[1]!);
+        if (method === "POST" && idm[2]) {
+          if (!row || row.b !== inst) return j(404, { error: "not_found" });
+          if (row.state !== "open") return j(409, { error: "invite_ended" });
+          row.state = "declined"; for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.inviteId === row.id) frames.splice(i, 1);
+          return j(200, { ok: true });
+        }
+        if (method === "DELETE" && !idm[2]) {
+          if (!row || row.a !== inst) return j(404, { error: "not_found" });
+          if (row.state === "cancelled" || row.state === "done") return j(409, { error: "invite_ended" });
+          row.state = "cancelled"; for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.inviteId === row.id) frames.splice(i, 1);
+          return j(200, { ok: true });
+        }
+        return j(404, { error: "not_found" });
+      }
+      if (method === "POST" && u.pathname === "/api/v1/invites") {
+        const { kind, inviteId, payload, to } = body;
+        const order = ["invite", "respond", "reveal", "confirm", "ack", "ready"];
+        if (typeof kind !== "string" || !order.includes(kind) || typeof inviteId !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(inviteId) || typeof payload !== "object" || payload === null || Array.isArray(payload)) return j(400, { error: "malformed" });
+        if (JSON.stringify(payload).length > 2048) return j(413, { error: "too_large" });
+        if (!myName) return j(403, { error: "no_name" });
+        if (kind === "invite") {
+          if (typeof to !== "string" || checkName(to) !== "ok") return j(404, { error: "name_unknown" });
+          if (to === myName) return j(400, { error: "self_invite" });
+          const target = lookupName(to);
+          if (!target || target.revoked) return j(404, { error: "name_unknown" });
+          if ([...invites.values()].some((i) => (i.state === "open" || i.state === "declined") && ((i.aName === myName && i.bName === to) || (i.aName === to && i.bName === myName)))) return j(409, { error: "already_open" });
+          if (invites.has(inviteId)) return j(409, { error: "invite_exists" });
+          invites.set(inviteId, { id: inviteId, a: inst, b: target.instanceId, aName: myName, bName: to, state: "open", last: "invite", bTold: false });
+          frames.push({ seq: ++frameSeq, inviteId, to: target.instanceId, kind, from: myName, payload });
+          return j(202, { status: "accepted", expires_at: nowS() + 7 * 86400 });
+        }
+        const row = invites.get(inviteId);
+        const side = row ? (row.a === inst ? "A" : row.b === inst ? "B" : undefined) : undefined;
+        if (!row || !side) return j(404, { error: "not_found" });
+        if ((["invite", "reveal", "ack"].includes(kind) ? "A" : "B") !== side) return j(403, { error: "wrong_side" });
+        if (row.state === "cancelled" || row.state === "done") return j(409, { error: "invite_ended" });
+        if (row.state === "declined" && side === "B") return j(409, { error: "invite_ended" });
+        if (order.indexOf(kind) !== order.indexOf(row.last) + 1) return j(409, { error: "out_of_order" });
+        row.last = kind;
+        if (row.state !== "declined") { frames.push({ seq: ++frameSeq, inviteId, to: side === "A" ? row.b : row.a, kind, from: side === "A" ? row.aName : row.bName, payload }); if (kind === "ready") row.state = "done"; }
+        return j(202, { status: "accepted" });
+      }
+      return j(404, { error: "not_found" });
+    }
+    // The relay's owner lookup: signed by the relay's key over orcie-c1-lookup\n<name>\n<iat>; unknown names are 404.
+    const look = /^\/api\/v1\/names\/([a-z0-9-]{3,32})$/.exec(u.pathname);
+    if (look && opts.relayPublic && (init?.method ?? "GET") === "GET") {
+      const h = new Headers(init?.headers), iat = h.get("orcie-relay-iat") ?? "", sig = h.get("orcie-relay-signature") ?? "";
+      if (!/^\d{1,12}$/.test(iat) || Math.abs(nowS() - Number(iat)) > 60 || !verify(null, Buffer.from(`orcie-c1-lookup\n${look[1]}\n${iat}`), opts.relayPublic, Buffer.from(sig, "base64url"))) return Response.json({ error: "relay_auth" }, { status: 401 });
+      const rec = lookupName(look[1]!);
+      if (!rec) return Response.json({ error: "not_found" }, { status: 404 });
+      return Response.json({ name: look[1], instance_id: rec.instanceId, public_key: rec.publicKey, revoked: rec.revoked });
+    }
+    // Certificate orders, as the cloud answers them: a signed order for the active name (the CSR itself is the issuer's to check).
+    if (opts.certs && u.pathname === "/api/v1/certs" && init?.method === "POST") {
+      const b = signedBody("orcie-c1-cert");
+      if (!b) return Response.json({ error: "not_found" }, { status: 404 });
+      const mine = names.get(String(b["instance_id"]));
+      if (!mine || mine.revoked || b["name"] !== mine.name) return Response.json({ error: "name_not_active" }, { status: 409 });
+      if (typeof b["csr"] !== "string") return Response.json({ error: "csr_invalid" }, { status: 400 });
+      if ([...certOrders.values()].some((o) => o.instanceId === b["instance_id"] && o.state === "pending")) return Response.json({ error: "order_in_progress" }, { status: 409 });
+      const oid = crypto.randomUUID();
+      certOrders.set(oid, { instanceId: String(b["instance_id"]), state: "pending" });
+      opts.certs.issue(`${mine.name}.${NAME_DOMAIN}`, b["csr"]).then((chain) => { certOrders.set(oid, { instanceId: String(b["instance_id"]), state: "done", chain }); }, () => { certOrders.set(oid, { instanceId: String(b["instance_id"]), state: "failed" }); });
+      return Response.json({ order_id: oid }, { status: 202 });
+    }
+    const cget = /^\/api\/v1\/certs\/([0-9a-f-]{36})$/.exec(u.pathname);
+    if (opts.certs && cget && (init?.method ?? "GET") === "GET") {
+      const h = new Headers(init?.headers), iid = h.get("orcie-instance-id") ?? "", iat = h.get("orcie-instance-iat") ?? "", sig = h.get("orcie-instance-signature") ?? "";
+      const pk = instances.get(iid), o = certOrders.get(cget[1]!);
+      if (!pk || !o || o.instanceId !== iid || !/^\d{1,12}$/.test(iat) || Math.abs(nowS() - Number(iat)) > 300
+        || !verify(null, Buffer.from(`orcie-c1-cert-get\n${iid}\n${cget[1]}\n${iat}`), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"))) return Response.json({ error: "not_found" }, { status: 404 });
+      if (o.state === "pending") return Response.json({ status: "pending" }, { status: 202 });
+      return o.state === "done" ? Response.json({ chain_pem: o.chain }) : Response.json({ error: "acme_failed" }, { status: 502 });
+    }
     // As the cloud: a known path with another method is 405, an unknown one 404.
     if (/^\/api\/v1\/(instances|names|name-check|keys|instances\/delete)$/.test(u.pathname)) return Response.json({ error: "method" }, { status: 405 });
     return new Response("", { status: 404 });
@@ -219,10 +352,7 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       /** The cloud has no delete route yet: a plain 404, as the VM answers before the cloud part is deployed. */
       oldCloud(on: boolean) { state.oldCloud = on; },
       /** What the relay's lookup gets. */
-      lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined {
-        for (const [id, v] of names) if (v.name === name) return { instanceId: id, publicKey: instances.get(id)!, revoked: v.revoked };
-        return undefined;
-      },
+      lookup: lookupName,
       /** Whether the cloud still holds this instance's registration (a delete it took removes it). */
       registered(instanceId: string): boolean { return instances.has(instanceId); },
       revoke(name: string) { for (const v of names.values()) if (v.name === name) v.revoked = true; },
@@ -244,6 +374,8 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       lastRegister(): Record<string, unknown> | undefined { return state.lastRegister; },
     },
     googleKeys,
+    /** Google's public key list as Google serves it (the e2e instance reads it from a local URL). */
+    googleJwks: () => ({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid: googleKid, kty: "RSA", alg: "RS256" }] }),
     /** `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it. */
     authorize(p: Parameters<TestCloud["assertion"]>[0], google?: { sub: string; over?: Record<string, unknown> }): string {
       const code = randomBytes(18).toString("base64url");

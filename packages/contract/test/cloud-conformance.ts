@@ -73,5 +73,16 @@ export const cloudConformance: readonly ConformanceCheck[] = [
     must((await get(c, "/api/v1/nonexistent")).status === 404, "unknown route is 404");
     must((await get(c, "/api/v1/instances")).status === 405, "GET on /api/v1/instances is 405");
   } },
+  { name: "a name statement for a name nobody holds is 404", async run(c) {
+    must((await get(c, "/api/v1/names/nobody-holds-this/statement")).status === 404, "unknown statement is 404");
+  } },
+  { name: "the mailbox and the invite routes refuse an unsigned request with 401", async run(c) {
+    must((await get(c, "/api/v1/mailbox")).status === 401, "GET /api/v1/mailbox without a signature is 401");
+    must((await post(c, "/api/v1/invites", { kind: "invite" })).status === 401, "POST /api/v1/invites without a signature is 401");
+    must((await post(c, "/api/v1/mailbox/received", { ids: [] })).status === 401, "POST /api/v1/mailbox/received without a signature is 401");
+  } },
+  { name: "the relay's owner lookup without the relay's signature is a 404 (no answer for strangers)", async run(c) {
+    must((await get(c, "/api/v1/names/nobody-holds-this")).status === 404, "unsigned lookup is 404");
+  } },
 ];
 export { createPublicKey };
