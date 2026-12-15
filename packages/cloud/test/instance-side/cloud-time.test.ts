@@ -9,8 +9,8 @@ import { Invites } from "../../src/invites.js";
 import { Names, SIGN_CLAIM } from "../../src/names.js";
 import { Registry } from "../../src/registry.js";
 import { rawX } from "../helpers.js";
-import { cloudClockMs } from "../../../server/src/adapters/cloud-time.js";
-import { createInviteClient } from "../../../server/src/adapters/invite-client.js";
+import { cloudClockMs } from "../public.js";
+import { createInviteClient } from "../public.js";
 
 const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });

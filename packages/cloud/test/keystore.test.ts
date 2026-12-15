@@ -1,6 +1,6 @@
 import { sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { verifyAssertion, verifyKeyList, ed25519Key } from "../../server/src/domain/cloud-signin.js";
+import { verifyAssertion, verifyKeyList, ed25519Key } from "./public.js";
 import { KeyStore, parseList } from "../src/keystore.js";
 import { newWrappingKey, seal, unseal, wrappingKeyId, wrappingPublicFromRaw } from "../src/seal.js";
 import { SEAL_VECTOR } from "@orcie/contract";

@@ -4,7 +4,7 @@ import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:cry
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { verifyAssertion, verifyKeyList } from "../../server/src/domain/cloud-signin.js";
+import { verifyAssertion, verifyKeyList } from "./public.js";
 import { checkIdToken, createGoogleClient } from "../src/google.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
