@@ -61,10 +61,7 @@ function throwawayRelayCert(dir: string): { ca: string; certFile: string; keyFil
   return { ca: readFileSync(join(dir, "ca.pem"), "utf8"), certFile: join(dir, "relay.pem"), keyFile: join(dir, "relay.key") };
 }
 
-/**
- * `ratePerMinute`: the cloud's per-address limit. Every instance here shares 127.0.0.1, so the production 60 a minute would be
- * spent by a few instances polling; the default, 100000, is never reached here. A spec that tests the limit itself passes its own.
- */
+/** One fake cloud, one relay with its TLS front, and a stand-in for Google's key list, all on loopback; see the header. */
 export async function startLocalCloud(o: { /** Slice 3: the cloud orders certificates for names, from the throwaway CA, with no DNS or ACME server; instances are told to order. */ certs?: boolean | { /** The ACME stand-in answers this much later (a spec that needs the instance to serve before its cert exists). */ delayMs: number } } = {}): Promise<LocalCloud> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d101-cloud-"));
   const relayKey = generateKeyPairSync("ed25519");

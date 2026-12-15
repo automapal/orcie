@@ -7,16 +7,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { verifyKeyList } from "../src/domain/cloud-signin.js";
-import { KeyStore } from "../../cloud/src/keystore.js";
-import { newWrappingKey } from "../../cloud/src/seal.js";
-import { createCloudServer } from "../../cloud/src/server.js";
+import { verifyKeyList } from "../../../server/src/domain/cloud-signin.js";
+import { KeyStore } from "../../src/keystore.js";
+import { newWrappingKey } from "../../src/seal.js";
+import { createCloudServer } from "../../src/server.js";
 import type { AddressInfo } from "node:net";
-import { SEAL_VECTOR } from "../../contract/src/seal-vector.js";
+import { SEAL_VECTOR } from "../../../contract/src/seal-vector.js";
 // @ts-expect-error: a plain .mjs tool, no types
-import { seal } from "../../../tools/cloud-seal.mjs";
+import { seal } from "../../../../tools/cloud-seal.mjs";
 
-const TOOL = resolve(__dirname, "../../../tools/cloud-root.mjs");
+const TOOL = resolve(__dirname, "../../../../tools/cloud-root.mjs");
 const DAY = 86400;
 let dirs: string[] = [];
 afterEach(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); dirs = []; });
