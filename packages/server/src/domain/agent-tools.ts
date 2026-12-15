@@ -1,5 +1,5 @@
 import type { Clock, MemoryStore, ReminderStore, Store, ToolContext, ToolHandler } from "../ports.js";
-import { BROWSER_LIMITS, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
+import { BROWSER_LIMITS, isValidId, PROMISE_LIMITS, REMINDER_LIMITS, ROOM_PURPOSE_MAX } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
@@ -92,11 +92,13 @@ export const ROOM_LIST_MAX = 40;
 export const ROOM_AGENTS_MAX = 20;
 
 /** D106: list_rooms and the turn's room list: one line per room the agent is in (the name and members are data, not instructions). */
-export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; agents: readonly string[] }>): string[] {
+export function roomLines(rooms: ReadonlyArray<{ id: string; title: string; agents: readonly string[]; purpose?: string }>): string[] {
   return rooms.slice(0, ROOM_LIST_MAX).map((r) => {
     const names = r.agents.slice(0, ROOM_AGENTS_MAX).map((n) => neutralize(flatten(n)).slice(0, 60));
     const more = r.agents.length > ROOM_AGENTS_MAX ? ` and ${r.agents.length - ROOM_AGENTS_MAX} more` : "";
-    return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}`;
+    // D106: the owner's purpose for the room, quoted like the title: data about the room, flattened and capped again here.
+    const purpose = r.purpose ? `; purpose "${neutralize([...flatten(r.purpose)].slice(0, ROOM_PURPOSE_MAX).join("")).replace(/"/g, "\\\"")}"` : "";
+    return `- #${neutralize(flatten(r.title)).slice(0, 80)} (id ${r.id}): agents ${names.join(", ")}${more}${purpose}`;
   });
 }
 

@@ -265,7 +265,18 @@ export interface UpdateRoomBody {
    * it, and the earliest-joined agent member answers.
    */
   readonly ownerFacing?: string | null;
+  /**
+   * D106: the room's purpose, one line of plain text shown to its agents in each turn's room list and in list_rooms. Trimmed;
+   * "" clears it. At most ROOM_PURPOSE_MAX characters after trimming; any control character or bidi mark (a newline or tab included) is a
+   * 400 `bad_body`.
+   */
+  readonly purpose?: string;
 }
+
+/** D106: the longest room purpose, in characters after trimming. */
+export const ROOM_PURPOSE_MAX = 200;
+/** D106: a room purpose is refused when it holds any of these (C0 and C1 controls, DEL, line and paragraph separators, bidi marks), like a title. */
+export const ROOM_PURPOSE_BAD = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 // DELETE /api/rooms/:id/members/:agentId, owner only, CSRF: removes the agent from the room. Its earlier messages stay; it is no
 // longer woken there and loses that room's session. 204; 404 for an unknown room or an agent that is not a member.

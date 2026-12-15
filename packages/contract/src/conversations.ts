@@ -20,6 +20,8 @@ export interface ConversationView {
   readonly lastPreview: string;
   /** Rooms only: how agents answer (absent for DMs and agent chats). */
   readonly replyMode?: "parallel" | "sequential";
+  /** D106, rooms only: the owner's one-line purpose for the room (ROOM_PURPOSE_MAX). Absent means none, never "". Plain text. */
+  readonly purpose?: string;
   /** The owner's view of a room only (request #87): the owner trusts this room, so its members' lines don't limit agents elsewhere. Absent means not trusted. */
   readonly trusted?: boolean;
   /** An archived room is read-only and wakes no agent. Absent means not archived. */

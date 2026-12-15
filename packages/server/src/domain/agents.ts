@@ -1,5 +1,5 @@
 // Pure body parsing for agents and rooms. Closed bodies; no I/O.
-import { AGENT_NAME_PATTERN, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
+import { AGENT_NAME_PATTERN, ROOM_PURPOSE_BAD, ROOM_PURPOSE_MAX, ROOM_TITLE_MAX, isValidId, type AddRoomMemberBody, type AgentResources, type CreateAgentBody, type CreateRoomBody, type ReplyMode, type UpdateRoomBody, type UpdateAgentBody, type AgentOrg, ORG_LIMITS } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { parseProfile } from "./profile.js";
 import { checkResources, type HostResources } from "./resources.js";
@@ -107,15 +107,23 @@ export function parseCreateRoom(raw: unknown): Parsed<CreateRoomBody> {
 
 /** PATCH /api/rooms/:id: closed body with at least one field. */
 export function parseUpdateRoom(raw: unknown): Parsed<UpdateRoomBody> {
-  const o = closedObject(raw, ["title", "replyMode", "archived", "ownerFacing"]);
+  const o = closedObject(raw, ["title", "replyMode", "archived", "ownerFacing", "purpose"]);
   if (typeof o === "string") return { ok: false, error: o };
-  const { title, replyMode, archived, ownerFacing } = o;
-  if (title === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined) return { ok: false, error: "give at least one of title, replyMode, archived, ownerFacing" };
+  const { title, replyMode, archived, ownerFacing, purpose } = o;
+  if (title === undefined && replyMode === undefined && archived === undefined && ownerFacing === undefined && purpose === undefined) return { ok: false, error: "give at least one of title, replyMode, archived, ownerFacing, purpose" };
+  // D106: one line of plain text, trimmed; "" clears it. Refused, never cut or collapsed, so the owner sees exactly what is kept.
+  let purposeValue: string | undefined;
+  if (purpose !== undefined) {
+    if (typeof purpose !== "string") return { ok: false, error: "purpose must be text" };
+    if (ROOM_PURPOSE_BAD.test(purpose)) return { ok: false, error: "purpose must be one line, with no control characters" };
+    purposeValue = purpose.trim();
+    if ([...purposeValue].length > ROOM_PURPOSE_MAX) return { ok: false, error: `purpose must be at most ${ROOM_PURPOSE_MAX} characters` };
+  }
   if (ownerFacing !== undefined && ownerFacing !== null && !isValidId(ownerFacing)) return { ok: false, error: "ownerFacing must be an agent id or null" };
   if (title !== undefined && badTitle(title)) return { ok: false, error: TITLE_ERROR };
   if (replyMode !== undefined && !isReplyMode(replyMode)) return { ok: false, error: 'replyMode must be "parallel" or "sequential"' };
   if (archived !== undefined && typeof archived !== "boolean") return { ok: false, error: "archived must be true or false" };
-  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}) } };
+  return { ok: true, value: { ...(title !== undefined ? { title: title as string } : {}), ...(replyMode !== undefined ? { replyMode } : {}), ...(archived !== undefined ? { archived } : {}), ...(ownerFacing !== undefined ? { ownerFacing: ownerFacing as string | null } : {}), ...(purposeValue !== undefined ? { purpose: purposeValue } : {}) } };
 }
 
 export function parseAddMember(raw: unknown): Parsed<AddRoomMemberBody> {

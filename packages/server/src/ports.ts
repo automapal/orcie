@@ -122,7 +122,7 @@ export interface Store {
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
   /** `not-member`: ownerFacing names an agent that isn't a current agent member of the room (nothing is changed). */
-  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
+  updateRoom(roomId: string, patch: { title?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null; purpose?: string }): ConversationView | "not-member" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
   addRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "no-agent";
@@ -540,7 +540,7 @@ export interface MemoryStore {
    * D106: the rooms of `conversationIds` (same per-turn scope), oldest first, each with its title and the names of the agents in it
    * (laid-off agents left out). The agent itself is in each. Empty for an unknown agent.
    */
-  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; agents: string[] }>;
+  rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; agents: string[]; purpose?: string }>;
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
   dmOf(agentId: string, turnConversationId?: string): string | undefined;
   /** D116: in a turn in a member's own DM, the agent's home notes followed by that member's notes; otherwise the home notes. */

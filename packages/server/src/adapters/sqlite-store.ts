@@ -146,6 +146,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   const convCols = (db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!convCols.includes("reply_mode")) db.exec("ALTER TABLE conversations ADD COLUMN reply_mode TEXT NOT NULL DEFAULT 'parallel'");
   if (!convCols.includes("owner_facing")) db.exec("ALTER TABLE conversations ADD COLUMN owner_facing TEXT"); // D106
+  if (!convCols.includes("purpose")) db.exec("ALTER TABLE conversations ADD COLUMN purpose TEXT"); // D106: a room's one-line purpose; NULL is none
   if (!convCols.includes("owner_person")) db.exec("ALTER TABLE conversations ADD COLUMN owner_person TEXT"); // D115: a co-owner's own DM
   if (!convCols.includes("member_person")) db.exec("ALTER TABLE conversations ADD COLUMN member_person TEXT"); // D116: a member's own DM with a granted agent
   if (!convCols.includes("relaxed")) db.exec("ALTER TABLE conversations ADD COLUMN relaxed TEXT NOT NULL DEFAULT 'default'"); // D108
@@ -185,7 +186,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       .get(workspaceId, cid, seq) as { n: number; last: string | null };
     return { replyCount: r.n, lastReplyAt: r.last };
   };
-  const convView = (c: { id: string; kind: string; title: string; read_seq: number; reply_mode: string; archived: number }): ConversationView => {
+  const convView = (c: { id: string; kind: string; title: string; read_seq: number; reply_mode: string; archived: number; purpose?: string | null }): ConversationView => {
     const last = q("SELECT seq, created_at, text FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
       .get(workspaceId, c.id) as { seq: number; created_at: string; text: string } | undefined;
     const dm = q("SELECT id FROM agents WHERE workspace_id=? AND dm_id=? ORDER BY id").all(workspaceId, c.id) as Array<{ id: string }>;
@@ -194,7 +195,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       "SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')",
     ).get(workspaceId, c.id, c.read_seq) as { n: number };
     return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null, memberIds, lastPreview: last ? previewOf(last.text) : "",
-      ...(c.kind === "room" ? { replyMode: c.reply_mode === "sequential" ? "sequential" as const : "parallel" as const } : {}), ...(c.archived ? { archived: true } : {}) };
+      ...(c.kind === "room" ? { replyMode: c.reply_mode === "sequential" ? "sequential" as const : "parallel" as const } : {}), ...(c.kind === "room" && c.purpose ? { purpose: c.purpose } : {}), ...(c.archived ? { archived: true } : {}) };
   };
   const emit = (event: object) => {
     const json = JSON.stringify(event);
@@ -372,6 +373,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (patch.title !== undefined) q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
+      if (patch.purpose !== undefined) q("UPDATE conversations SET purpose=? WHERE workspace_id=? AND id=?").run(patch.purpose === "" ? null : patch.purpose, workspaceId, roomId);
       return this.conversation(roomId);
     },
     removeRoomMember(roomId, agentId) {
@@ -416,10 +418,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return c.owner_person ?? "owner";
     },
     conversations() {
-      return (q("SELECT id, kind, title, read_seq, reply_mode, archived FROM conversations WHERE workspace_id=? ORDER BY id").all(workspaceId) as any[]).map(convView);
+      return (q("SELECT id, kind, title, read_seq, reply_mode, archived, purpose FROM conversations WHERE workspace_id=? ORDER BY id").all(workspaceId) as any[]).map(convView);
     },
     conversation(id) {
-      const c = q("SELECT id, kind, title, read_seq, reply_mode, archived FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, id) as any;
+      const c = q("SELECT id, kind, title, read_seq, reply_mode, archived, purpose FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, id) as any;
       return c ? convView(c) : undefined;
     },
     messages(cid, opts) {
