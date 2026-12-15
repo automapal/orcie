@@ -91,7 +91,12 @@ RUN bin="$(HOME=/tmp/protoc-home ORCIE_PROTOC_BASE="$PROTOC_BASE" sh /tmp/protoc
  && install -m 0755 "$bin" /usr/local/bin/protoc && cp -r "$(dirname "$(dirname "$bin")")/include/." /usr/local/include/ \
  && rm -rf /tmp/protoc-tools /tmp/protoc-home \
  && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null
-# ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
+# ffmpeg for watch-video: one static binary (about 80 MB on x86_64, 51 MB on arm64, against +158 MB for Debian's package), pinned in
+# tools/versions.env and checked for size and SHA-256 by tools/fetch-ffmpeg.sh, so the build fails on a download nobody reviewed.
+COPY tools/fetch-ffmpeg.sh tools/versions.env /tmp/ffmpeg-tools/
+RUN bin="$(sh /tmp/ffmpeg-tools/fetch-ffmpeg.sh "" /tmp/ffmpeg-out)" \
+ && install -m 0755 "$bin" /usr/local/bin/ffmpeg && rm -rf /tmp/ffmpeg-tools /tmp/ffmpeg-out \
+ && ffmpeg -version | head -1
 COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # D66: git's credential helper and the system git config naming it, root-owned like the Claude image's, so a Codex or Gemini
 # agent can push with the token the server gives the running turn (be-3 couldn't push: no helper). Never stored in the container.

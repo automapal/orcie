@@ -26,12 +26,16 @@ fps=$(awk -v a="$fps" -v b="$HARD_FPS" 'BEGIN{ if (a+0 > b) a=b; if (a+0 <= 0) a
 [ "$max" -lt 1 ] && max=1
 size=$(wc -c <"$file" | tr -d ' ')
 [ "$size" -le "$MAX_BYTES" ] || die "file is $size bytes; the limit is $MAX_BYTES"
-command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || die "ffmpeg is not installed in this image"
+command -v ffmpeg >/dev/null || die "ffmpeg is not installed in this image"
 out="$file.watch"; rm -rf "$out"; mkdir -p "$out/frames" || die "cannot write $out"
 log="$out/ffmpeg.log"
-dur=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>>"$log")
+# The image ships ffmpeg only (no ffprobe, which would double its size): the duration and the audio track come from ffmpeg's own
+# report of the input (`ffmpeg -i` with no output exits 1 after printing it).
+info=$(ffmpeg -nostdin -hide_banner -i "$file" 2>&1 </dev/null || true)
+printf '%s\n' "$info" >>"$log"
+dur=$(printf '%s\n' "$info" | sed -n 's/^ *Duration: \([0-9][0-9]*\):\([0-9][0-9]\):\([0-9][0-9.]*\).*/\1 \2 \3/p' | head -1 | awk '{ printf "%.3f", $1*3600 + $2*60 + $3 }')
 [[ "$dur" =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v d="$dur" 'BEGIN{exit !(d>0)}' || die "ffmpeg cannot read $file (see $log)"
-has_audio=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$file" 2>>"$log" | head -1)
+has_audio=$(printf '%s\n' "$info" | grep -m1 -E '^ *Stream #[0-9:]+.*: Audio:' || true)
 # Rate: at most fps per second, lowered so that max frames cover the whole clip.
 rate=$(awk -v f="$fps" -v m="$max" -v d="$dur" 'BEGIN{ r=m/d; if (f<r) r=f; printf "%.6f", r }')
 ffmpeg -nostdin -v error -y -i "$file" -vf "fps=$rate,scale='min(1280,iw)':-2" -frames:v "$max" -q:v 3 "$out/frames/f%03d.jpg" 2>>"$log" \

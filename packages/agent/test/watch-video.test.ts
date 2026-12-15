@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // watch-video runs inside the agent image (ffmpeg is installed there); these tests need ffmpeg on the machine that runs them.
-const haveFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+const haveFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0; // the image ships ffmpeg only (no ffprobe)
 const script = resolve(import.meta.dirname, "../bin/watch-video");
 const dir = mkdtempSync(join(tmpdir(), "watch-video-"));
 const ff = (...a: string[]) => { const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...a]); if (r.status !== 0) throw new Error(String(r.stderr)); };
