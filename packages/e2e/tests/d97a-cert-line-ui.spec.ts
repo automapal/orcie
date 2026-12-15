@@ -25,7 +25,7 @@ for (const w of [1280, 390]) {
     for (const [k, body] of Object.entries(STATES)) {
       await page.unroute("**/api/cloud");
       await page.route("**/api/cloud", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }) : r.continue()));
-      await page.goto(`${srv.base()}/settings`);
+      await page.goto(`${srv.base()}/settings/connections`);
       const trust = page.getByTestId("cloud-trust");
       await expect(trust).toBeVisible();
       const line = page.getByTestId("cloud-cert");

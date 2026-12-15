@@ -108,11 +108,13 @@ describe("Claude banner (owner only) and Home step", () => {
     expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents can't answer.");
     expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "false");
     fireEvent.click(screen.getByTestId("claude-banner-signin"));
-    expect(window.location.pathname).toBe("/settings");
+    expect(window.location.pathname).toBe("/settings/providers"); // D122: the AI providers section
     fireEvent.change(await screen.findByTestId("claude-token"), { target: { value: TOKEN } });
     fireEvent.click(screen.getByTestId("claude-token-save"));
     expect(await screen.findByTestId("provider-signout-claude")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("back"));
+    fireEvent.click(screen.getByTestId("back")); // D122: from the section to the Settings list,
+    expect(window.location.pathname).toBe("/settings");
+    fireEvent.click(screen.getByTestId("back")); // then home
     await waitFor(() => expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "true"));
     expect(screen.queryByTestId("claude-banner")).toBeNull();
   });

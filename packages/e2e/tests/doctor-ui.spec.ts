@@ -30,6 +30,9 @@ for (const w of [390, 1280]) {
     await home.getByTestId("doctor-action").click();
     await expect(page.getByTestId("settings-page")).toBeVisible();
     await expect(page.getByTestId("providers-section")).toBeInViewport();
+    await expect(page).toHaveURL(/\/settings\/providers$/);
+    // D122: the health check sits in Settings → System.
+    await page.goto("/settings/system");
     const sec = page.getByTestId("doctor-section");
     await expect(sec.getByTestId("doctor-problems").getByTestId("doctor-check")).toHaveCount(2);
     await expect(sec.getByTestId("doctor-summary")).toHaveText("2 other checks passed.");
@@ -62,7 +65,7 @@ test("Doctor in Settings from the real /api/doctor", async ({ page }) => {
   const { checks } = await res.json() as { checks: { id: string; level: string; detail: string; fix?: string }[] };
   expect(checks.length).toBeGreaterThan(0);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/settings");
+  await page.goto("/settings/system");
   const sec = page.getByTestId("doctor-section");
   await expect(sec.getByTestId("doctor-run")).toBeEnabled();
   if (checks.some((c) => c.level === "ok")) await sec.getByText("Show passed checks").click();

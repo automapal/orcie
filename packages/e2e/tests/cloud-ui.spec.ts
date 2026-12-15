@@ -18,7 +18,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       const { cookies } = await srv.owner();
       await page.context().addCookies(cookies);
       await page.setViewportSize({ width, height });
-      await page.goto(`${srv.base()}/settings`);
+      await page.goto(`${srv.base()}/settings/connections`);
       const section = page.getByTestId("cloud-section");
       await expect(section).toBeVisible();
       if (await page.getByTestId("cloud-connect").count()) {
@@ -65,7 +65,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
     const { cookies } = await srv.owner();
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${srv.base()}/settings`);
+    await page.goto(`${srv.base()}/settings/connections`);
     await expect(page.getByTestId("cloud-connected")).toBeVisible({ timeout: 15_000 });
     const open = page.getByTestId("cloud-disconnect");
     expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -95,7 +95,7 @@ test.describe("Settings: the cloud name step suggests a random name", () => {
       const { cookies } = await suggestSrv.owner();
       await page.context().addCookies(cookies);
       await page.setViewportSize({ width, height });
-      await page.goto(`${suggestSrv.base()}/settings`);
+      await page.goto(`${suggestSrv.base()}/settings/connections`);
       await expect(page.getByTestId("cloud-connect").or(page.getByTestId("cloud-connected"))).toBeVisible();
       if (await page.getByTestId("cloud-connect").count()) await page.getByTestId("cloud-connect").click();
       await expect(page.getByTestId("cloud-name-pick")).toBeVisible({ timeout: 15_000 });

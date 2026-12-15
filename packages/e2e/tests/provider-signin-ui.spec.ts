@@ -89,7 +89,7 @@ async function ownerOnSettings(browser: Browser): Promise<Page> {
   }
   await advance(30_000); // each code step is used once
   const page = await ctx.newPage();
-  await page.goto(base() + "/settings");
+  await page.goto(base() + "/settings/providers");
   await expect(page.getByTestId("providers-section")).toBeVisible();
   return page;
 }
@@ -163,7 +163,7 @@ test("after a reload, Start over replaces the waiting sign-in; another device's 
   if (await flow.isVisible()) {
     // The unload cancel won the race: reload again while this new flow waits, without leaving through React's unmount.
     await page.goto("about:blank", { waitUntil: "commit" }).catch(() => undefined);
-    await page.goto(base() + "/settings");
+    await page.goto(base() + "/settings/providers");
     await page.getByTestId("provider-signin-openai").click();
   }
   await expect(pending).toBeVisible();

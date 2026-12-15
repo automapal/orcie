@@ -118,7 +118,7 @@ describe("SettingsPage", () => {
     const field = document.createElement("input"); target.append(field); document.body.append(target);
     const scroll = vi.fn(); target.scrollIntoView = scroll;
     fireEvent.click(screen.getByTestId("google-to-cloud"));
-    expect(scroll).toHaveBeenCalled();
+    await waitFor(() => expect(scroll).toHaveBeenCalled()); // D122: after the Connections section renders
     expect(document.activeElement).toBe(field);
     target.remove();
     expect(screen.queryByTestId("google-client-id")).toBeNull();

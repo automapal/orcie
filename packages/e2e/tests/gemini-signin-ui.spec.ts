@@ -24,7 +24,7 @@ for (const w of [390, 1280]) {
       return r.fulfill({ status: 204, body: "" });
     });
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
-    await page.goto("/settings");
+    await page.goto("/settings/providers");
     const row = page.getByTestId("provider-gemini");
     await expect(row).toContainText("Not signed in");
     await row.getByTestId("gemini-signin-start").click();

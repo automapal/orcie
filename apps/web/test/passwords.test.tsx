@@ -263,7 +263,7 @@ describe("Passwords route", () => {
     expect(parseLocation("/settings/passwords")).toEqual({ kind: "passwords" });
     expect(formatLocation({ kind: "passwords" })).toBe("/settings/passwords");
     expect(afterTwoFactor("passwords")).toBe("/settings/passwords");
-    expect(afterTwoFactor("claude")).toBe("/settings?open=claude");
+    expect(afterTwoFactor("claude")).toBe("/settings/providers?open=claude");
     expect(afterTwoFactor("https://evil.example")).toBe("/");
   });
 });

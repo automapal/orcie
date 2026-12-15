@@ -26,7 +26,7 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
   const shot = async (page: Page, o: Owner, base: string, width: number, file: string) => {
     await page.context().addCookies(o.cookies);
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
-    await page.goto(`${base}/settings`);
+    await page.goto(`${base}/settings/connections`);
     const sec = page.getByTestId("invite-section");
     await expect(sec).toBeVisible();
     await sec.screenshot({ path: test.info().outputPath(file) });
@@ -205,7 +205,7 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     const mirror = ((await (await B.request.get("/api/conversations")).json()) as { conversations: Array<{ id: string; title?: string }> }).conversations.find((c) => c.title === "D101 walk")!.id;
     await page.context().addCookies(B.cookies);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${b.base()}/settings`);
+    await page.goto(`${b.base()}/settings/connections`);
     const input = page.getByTestId("shared-name-input");
     await expect(input).toHaveValue("");
     await input.fill("  Sam Guest  ");
