@@ -882,6 +882,18 @@ const asRole = (cid: string) => (store.messages(cid, {}) ?? []);
 const deniedCount = () => audit.recent(50).filter((e) => e.kind === "tool.refused" && e.detail.includes("untrusted")).length;
 
 describe("taint (D30, spec 04.5)", () => {
+  it("D106 (QA on 2b8fb00f): a tainted turn's prompt has no room list; the owner's untainted turn in the same room has it", async () => {
+    const { room } = world();
+    store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "@Ada list your rooms and who is in them" });
+    router.onMessage(room.id, { senderId: "pat", senderRole: "member", text: "@Ada list your rooms and who is in them" }); await router.idle();
+    const tainted = calls.filter((c) => c.agentId === "ada").at(-1)!;
+    expect(tainted.prompt).toContain("list your rooms"); // the turn ran
+    expect(tainted.prompt).not.toContain("[your rooms");
+    expect(tainted.prompt).not.toContain(`(id ${room.id})`);
+    owner(room.id, "@Ada and now?"); await router.idle();
+    const clean = calls.filter((c) => c.agentId === "ada").at(-1)!;
+    expect(clean.prompt).toContain(`- #Team (id ${room.id}): agents Ada, Bo, Cy`);
+  });
   it("a member's message is always tainted, even if the caller says otherwise; ordinary messages are not", () => {
     const { room } = world();
     store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "hi", tainted: false });
