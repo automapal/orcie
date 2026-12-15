@@ -27,13 +27,13 @@ export async function logs(d: Deps, o: { lines?: number; follow?: boolean } = {}
 }
 
 /** Each agent's live status, from the running server; undefined when it can't be asked. */
-export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; name: string; status: string }> | undefined> {
+export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; name: string; status: string; hostBlock?: string }> | undefined> {
   const token = serviceToken(d);
   if (!token) return undefined;
   const r = await d.get(`${url(port)}/api/fleet`, { authorization: `Bearer ${token}` });
   if (r?.status !== 200) return undefined;
   const agents = (r.body as { agents?: unknown }).agents;
-  return Array.isArray(agents) ? agents as Array<{ id: string; name: string; status: string }> : undefined;
+  return Array.isArray(agents) ? agents as Array<{ id: string; name: string; status: string; hostBlock?: string }> : undefined;
 }
 
 /**
@@ -117,6 +117,18 @@ export async function doctor(d: Deps): Promise<number> {
         add(bad.length
           ? { name: "Agents", level: "warn", detail: bad.map((a) => `${a.name}: ${a.status === "unhealthy" ? "not starting" : "its AI provider is not signed in"}`).join("; "), fix: "See `orcie logs` for why an agent doesn't start; sign in under Settings → AI providers." }
           : { name: "Agents", level: "ok", detail: `${agents.length} agent${agents.length === 1 ? "" : "s"}, none stuck` });
+        // D121 head 4: on Docker Desktop for Windows every agent is blocked from this computer before it starts.
+        if (d.os === "win32") {
+          const of = (k: string) => agents.filter((a) => a.hostBlock === k).map((a) => a.name);
+          const [waiting, failed, reachable] = [of("waiting"), of("failed"), of("reachable")];
+          const parts = [...(reachable.length ? [`could still reach this computer after the host block, so not started: ${reachable.join(", ")}`] : []),
+            ...(failed.length ? [`the host block couldn't be set, so not started: ${failed.join(", ")}`] : []),
+            ...(waiting.length ? [`waiting for host block: ${waiting.join(", ")}`] : [])];
+          add(parts.length === 0
+            ? { name: "Agents and localhost", level: "ok", detail: "every agent is blocked from this computer before it starts" }
+            : { name: "Agents and localhost", level: reachable.length || failed.length ? "fail" : "warn", detail: parts.join("; "),
+                fix: reachable.length || failed.length ? "Update Docker Desktop, then `orcie recreate <agent>`. If it still doesn't start, see `orcie logs`." : "This takes a few seconds per agent; run `orcie doctor` again." });
+        }
       }
     }
     const reach = memberReach(d.dataDir, d.workspaceId);
@@ -168,7 +180,8 @@ export async function doctor(d: Deps): Promise<number> {
               ? { name: "Browser profile consent", level: "ok", detail: `allowed for your Colima VM "${vm.profile}" (withdraw with \`orcie browser-profile off\`)` }
               : { name: "Browser profile consent", level: "warn", detail: `${c === false ? "not allowed" : "not asked yet"} for your Colima VM "${vm.profile}", so agents' browsers are off`, fix: "Run `orcie browser-profile on` to allow it." });
           }
-          if (readVmHardening(d.dataDir)) add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost (their browser can't: its proxy refuses private addresses)", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
+          // Windows: the host block's own row (above) says it, from the server.
+          if (d.os !== "win32" && readVmHardening(d.dataDir)) add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost (their browser can't: its proxy refuses private addresses)", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
         }
       }
     }

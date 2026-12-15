@@ -271,6 +271,8 @@ export interface ServerOptions {
   readonly serverMode?: boolean;
   /** Windows audit m2: the OS the server runs on (default: this process). On win32 host agents are unavailable and Settings says why. Tests set it. */
   readonly hostOs?: NodeJS.Platform;
+  /** D121: the runtime blocks every agent from the host before it starts (Docker Desktop on Windows); doctor reports it. */
+  readonly hostBlock?: boolean;
   readonly clock?: Clock;
   /** Peer listener for direct pairing (C2, D44): same address rules as the external listener; absent means none opens. */
   readonly peer?: { readonly host: string; readonly port: number };
@@ -1170,6 +1172,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       startFailed: agents.filter((a) => failed.has(a.id)).map((a) => ({ id: a.id, name: a.name })),
       agentCount: agents.length,
       browserOff: agents.flatMap((a) => { const why = browserKeptOff.get(a.id); return why ? [{ name: a.name, why }] : []; }),
+      ...(opts.hostBlock && starts ? { hostBlock: {
+        waiting: agents.filter((a) => starts.hostBlock(a.id) === "waiting").map((a) => a.name),
+        failed: agents.filter((a) => starts.hostBlock(a.id) === "failed").map((a) => a.name),
+        reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
+      } } : {}),
       diskFreeBytes, logBytes,
     };
   };
@@ -2071,7 +2078,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
-          return send(res, 200, { agents: store.agents().map((a) => ({ id: a.id, name: a.name, status: router.status(a.id) })) });
+          // D121 head 4: `hostBlock` only while an agent isn't blocked from the host yet (waiting, failed or reachable).
+          return send(res, 200, { agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }) });
         }
         case "POST /api/fleet/recreate": {
           const auth = req.headers.authorization ?? "";

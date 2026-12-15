@@ -37,7 +37,8 @@ function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"];
       if (u.endsWith("/api/fleet")) {
         if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
         const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
-        return { status: 200, body: { agents: list.map((s, i) => ({ id: `a${i}`, name: `Agent${i}`, status: s })) } };
+        // "idle/waiting": status idle, hostBlock waiting (D121 head 4)
+        return { status: 200, body: { agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
       }
       return undefined;
     },
@@ -192,6 +193,23 @@ describe("orcie doctor", () => {
       expect(w.out.join("\n")).toMatch(/warn {2}Browser sandbox: Docker didn't confine a test container/);
       expect(w.out.join("\n")).not.toMatch(/ok {4}Browser sandbox/);
     }
+  });
+  it("D121 head 4: on Windows doctor names agents waiting for the host block, and fails those it couldn't block", async () => {
+    settings();
+    const row = async (statuses: string[]) => {
+      const w = world({ statuses: [statuses] });
+      w.deps = { ...w.deps, os: "win32" };
+      await doctor(w.deps);
+      return w.out.join("\n");
+    };
+    expect(await row(["idle", "idle"])).toMatch(/ok {4}Agents and localhost: every agent is blocked from this computer before it starts/);
+    expect(await row(["idle", "stopped/waiting"])).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent1/);
+    const bad = await row(["stopped/reachable", "stopped/failed", "stopped/waiting"]);
+    expect(bad).toMatch(/FAIL {2}Agents and localhost: could still reach this computer after the host block, so not started: Agent0; the host block couldn't be set, so not started: Agent1; waiting for host block: Agent2/);
+    // not Windows: no such row
+    const w = world({ statuses: [["idle/waiting"]] });
+    await doctor(w.deps);
+    expect(w.out.join("\n")).not.toMatch(/host block/);
   });
   it("fake mode, running, nothing stuck: all fine", async () => {
     settings();

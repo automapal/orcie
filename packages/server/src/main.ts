@@ -182,6 +182,8 @@ const stopUpdateChecks = startUpdateChecks({
 });
 const server = await startServer({
   onStopRequest: () => stop(),
+  // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
+  ...(process.platform === "win32" && image ? { hostBlock: true } : {}),
   updateInfo: () => updateInfo(updateKind, updateCurrent, parseCache(readCacheText(dataDir)), updateOff),
   ...(hostAgents ? { hostAgents } : {}),
   ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),

@@ -37,6 +37,14 @@ describe("doctorChecks", () => {
     expect(c.find((x) => x.id === "server-log")?.level).toBe("warn");
     expect(doctorChecks(facts({ diskFreeBytes: 1024 ** 3 })).find((x) => x.id === "disk")?.level).toBe("fail");
   });
+  it("D121 head 4: the host block row only where it is on: ok, waiting (warn), failed or reachable (fail)", () => {
+    expect(doctorChecks(facts()).some((c) => c.id === "agents-localhost")).toBe(false);
+    const row = (h: DoctorFacts["hostBlock"]) => doctorChecks(facts({ hostBlock: h })).find((c) => c.id === "agents-localhost");
+    expect(row({ waiting: [], failed: [], reachable: [] })).toMatchObject({ level: "ok", detail: "every agent is blocked from this computer before it starts" });
+    expect(row({ waiting: ["Bella"], failed: [], reachable: [] })).toMatchObject({ level: "warn", detail: "waiting for host block: Bella" });
+    expect(row({ waiting: [], failed: ["Bo"], reachable: [] })).toMatchObject({ level: "fail", detail: "the host block couldn't be set for Bo, so it doesn't start" });
+    expect(row({ waiting: ["C"], failed: [], reachable: ["Bo", "Bella"] })).toMatchObject({ level: "fail", detail: "Bo, Bella could still reach this computer after the host block, so they don't start; waiting for host block: C" });
+  });
   it("without containers (fake provider) only the disk and log rows", () => {
     expect(doctorChecks(facts({ containers: false })).map((x) => x.id)).toEqual(["disk"]);
   });
@@ -63,6 +71,26 @@ describe("trackStarts", () => {
     await t.containers.ensure("a1");
     await t.containers.retire("a2");
     expect(t.failed()).toEqual([]);
+  });
+  it("D121 head 4: a start in flight is waiting for the host block; host_block_failed and host_reachable say which; success clears", async () => {
+    let release: () => void = () => undefined; let err: unknown;
+    const inner = { ensure: () => new Promise((ok, no) => { release = () => (err ? no(err) : ok({ state: "running" })); }),
+      recreate: async () => ({ state: "running" }), halt: async () => undefined, retire: async () => undefined } as unknown as AgentContainers;
+    const t = trackStarts(inner);
+    expect(t.hostBlock("a1")).toBeUndefined();
+    let p = t.containers.ensure("a1");
+    expect(t.hostBlock("a1")).toBe("waiting");
+    release(); await p;
+    expect(t.hostBlock("a1")).toBeUndefined();
+    for (const [code, state] of [["host_reachable", "reachable"], ["host_block_failed", "failed"], ["image_mismatch", undefined]] as const) {
+      err = Object.assign(new Error(code), { code });
+      p = t.containers.ensure("a1"); release();
+      await expect(p).rejects.toThrow(code);
+      expect([code, t.hostBlock("a1")]).toEqual([code, state]);
+    }
+    err = Object.assign(new Error("x"), { code: "host_reachable" }); p = t.containers.ensure("a1"); release(); await expect(p).rejects.toThrow();
+    await t.containers.halt("a1");
+    expect(t.hostBlock("a1")).toBeUndefined();
   });
 });
 
@@ -124,5 +152,35 @@ describe("GET /api/doctor", () => {
     const r = await doctor(m.cookie);
     expect(r.status).not.toBe(200);
     expect([403, 404]).toContain(r.status);
+  });
+});
+
+describe("D121 head 4: the host block in GET /api/doctor and /api/fleet", () => {
+  it("an agent the host block found able to reach this computer: doctor fails it, /api/fleet says so; without the option, neither", async () => {
+    for (const on of [true, false]) {
+      const dir = mkdtempSync(join(tmpdir(), "orcie-doctor-hb-"));
+      const containers = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : k === "ensure" || k === "recreate"
+        ? async () => { throw Object.assign(new Error("host_reachable"), { code: "host_reachable" }); }
+        : async () => ({ state: "running" }) }) as unknown as AgentContainers;
+      const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers, ...(on ? { hostBlock: true } : {}) });
+      try {
+        const bearer = { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` };
+        const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", ...bearer }, body: JSON.stringify({ as: "owner" }) });
+        const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+        const { csrfToken } = await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string };
+        const h = await fetch(`${srv.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrfToken }, body: JSON.stringify({ name: "Pia", providerId: "fake", profile: { role: "Writer" } }) });
+        const id = (await h.json() as { id: string }).id;
+        await fetch(`${srv.url}/api/agents/${id}/restart`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrfToken }, body: "{}" });
+        const row = (await (await fetch(`${srv.url}/api/doctor`, { headers: { cookie } })).json() as DoctorBody).checks.find((c) => c.id === "agents-localhost");
+        const fleet = (await (await fetch(`${srv.url}/api/fleet`, { headers: bearer })).json() as { agents: Array<{ id: string; hostBlock?: string }> }).agents.find((a) => a.id === id);
+        if (on) {
+          expect(row).toMatchObject({ level: "fail", detail: "Pia could still reach this computer after the host block, so it doesn't start" });
+          expect(fleet?.hostBlock).toBe("reachable");
+        } else {
+          expect(row).toBeUndefined();
+          expect(fleet && "hostBlock" in fleet).toBe(false);
+        }
+      } finally { await srv.stop(); rmSync(dir, { recursive: true, force: true }); }
+    }
   });
 });
