@@ -88,6 +88,22 @@ describe("vault_request end to end", () => {
     expect(((await j(await call(s, "GET", "/api/conversations/dm-echo/messages"))).messages as any[]).filter((m) => m.text.startsWith("[Answer to request #1"))).toHaveLength(1);
   });
 
+  it("QA on 176c273f: the login granted to another agent doesn't answer this agent's request, nor tell it anything", async () => {
+    const s = await ownerSession(srv.url, dir, true);
+    await turn(s, [{ name: "vault_request", args: { site: "https://github.com/login", reason: "to push the fix" } }], "q1");
+    const h = await call(s, "POST", "/api/agents", { name: "Bea", providerId: "fake", profile: { role: "Writer" } });
+    const bea = (await j(h)).id as string;
+    const gh = await j(await call(s, "POST", "/api/vault", { service: "github", account: "me", secret: SECRET, url: "https://github.com/login" }));
+    expect((await call(s, "PUT", `/api/vault/${gh.id}/grants`, { agentIds: [bea] })).status).toBe(200);
+    await srv.idle();
+    expect((await j(await call(s, "GET", "/api/requests"))).requests.map((r: any) => [r.id, r.agentId, r.state])).toEqual([[1, "echo", "open"]]);
+    expect(((await j(await call(s, "GET", "/api/conversations/dm-echo/messages"))).messages as any[]).some((m) => m.text.startsWith("[Answer to request #1"))).toBe(false);
+    // Granted to echo as well: now it is answered.
+    expect((await call(s, "PUT", `/api/vault/${gh.id}/grants`, { agentIds: [bea, "echo"] })).status).toBe(200);
+    await srv.idle();
+    expect((await j(await call(s, "GET", "/api/requests"))).openCount).toBe(0);
+  });
+
   it("a login granted first and given its site later answers it too (PATCH)", async () => {
     const s = await ownerSession(srv.url, dir, true);
     await turn(s, [{ name: "vault_request", args: { site: "https://mail.example.com/", reason: "read the invoice" } }], "b1");
