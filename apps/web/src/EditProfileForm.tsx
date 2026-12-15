@@ -11,10 +11,15 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
  * Turning web access on needs an explicit acknowledgement first (off by default; it opens the internet).
  * The browser (agent-browser B2) needs web: it is disabled while web is off, and turning web off turns it off.
  */
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, onSave, onCancel }: {
+/** D106 part 4: a room the agent is a member of, as the conversation list already has it. */
+export interface ProfileRoom { readonly id: string; readonly title: string }
+
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, onSave, onCancel }: {
   name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
   /** D114: a host agent has no container, so no web access or browser to switch (the server refuses them). */
   hostAgent?: boolean;
+  /** D106 part 4: its rooms; undefined hides the section (a member's view, or no list yet). */
+  rooms?: readonly ProfileRoom[] | undefined; onOpenRoom?: ((id: string) => void) | undefined;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
@@ -33,6 +38,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   const turningOn = webChanged && webOn;
   const browserChanged = browserOn !== (web && browser);
   const tooLong = profileTooLong(draft);
+  const dirty = Object.keys(changes).length > 0 || teamChanged || webChanged || browserChanged;
   const canSave = !busy && tooLong === undefined && !teamTooLong && (Object.keys(changes).length > 0 || teamChanged || webChanged || browserChanged) && (!turningOn || ack);
 
   async function submit(e?: FormEvent) {
@@ -63,6 +69,24 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         <input data-testid="profile-team" value={teamDraft} placeholder="e.g. Marketing" onChange={(e) => setTeamDraft(e.target.value)} autoComplete="off" aria-invalid={teamTooLong || undefined} />
         <span className="hint">Groups it with others on the org chart. Up to {ORG_LIMITS.team} characters.</span>
       </label>
+      {rooms ? (
+        <section className="profile-rooms" data-testid="profile-rooms" aria-labelledby="profile-rooms-title">
+          <h2 className="form-section" id="profile-rooms-title">Its rooms</h2>
+          {rooms.length === 0 ? <p className="hint" data-testid="profile-rooms-none">{name} isn't in any room yet. Add it from a room's members.</p> : <>
+            <p className="hint">{name} is told about these rooms in its turns, and can read and post in them by name.</p>
+            <ul>
+              {rooms.map((r) => (
+                <li key={r.id}>
+                  {onOpenRoom && !dirty
+                    ? <button type="button" className="link" data-testid="profile-room" data-id={r.id} onClick={() => onOpenRoom(r.id)}># {r.title}</button>
+                    : <span data-testid="profile-room" data-id={r.id}># {r.title}</span>}
+                </li>
+              ))}
+            </ul>
+            {onOpenRoom && dirty ? <p className="hint" data-testid="profile-rooms-dirty">Save or cancel your changes to open a room.</p> : null}
+          </>}
+        </section>
+      ) : null}
       <h2 className="form-section">What it can use</h2>
       {hostAgent ? <p className="hint" data-testid="profile-host-tools">{name} runs on this Mac with no container, so it has no web access or browser of its own to switch on.</p> : <>
       <label className="check web-toggle">
