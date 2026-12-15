@@ -42,23 +42,20 @@ The owner names it. Rotation (section 1) happens the day before, the export and 
 
 ## 4. Dry run of the export (done 2026-12-15, in `/tmp/pub-dry`, no remote)
 
-How: `git archive origin/main` into a new folder, delete `packages/cloud`, `tools/cloud-root.mjs`, `tools/cloud-seal.mjs`,
-`deploy/vm`, `docs/ops`, `tools/check-vm-units.mjs`, `tools/test-check-vm-units.sh`, `AGENTS.md`; copy `docs/publish/{README,
-CONTRIBUTING,SECURITY}.md` to the root; `git init`, one commit.
+How: `tools/export-public.sh <folder> [<ref>]` (a copy of the ref plus removals, one fresh commit, no remote): it removes
+`packages/cloud`, `deploy/vm`, `docs/ops`, `tools/cloud-root.mjs`, `tools/cloud-seal.mjs` and the VM-unit check, copies
+`docs/publish/{README,CONTRIBUTING,SECURITY,AGENTS}.md` to the root, and drops the cloud package from the lockfile.
 
-Results on `origin/main` `f82cadd9`: `publish-scan --tree-only` exit 0 (no open high finding; 0 anthropic, github, openai keys);
-`check-content.sh root HEAD` exit 0. What it found or what is still wrong in the exported tree:
+Result on `3d58c68`-era main: `publish-scan --tree-only` exit 0 (no open high finding), `check-content.sh root HEAD` exit 0,
+`npm ci --dry-run` passes. The four earlier problems (CLAUDE.md link, lockfile, `local-ci.sh:88`, Windows test paths) are
+fixed on main. What is left, all the owner's call:
 
-| Item | Fix before the export |
+| Item | Note |
 |---|---|
-| `CLAUDE.md` is `@AGENTS.md`; AGENTS.md is removed, so it points at nothing | Drop `CLAUDE.md` from the export (or write a public one) |
-| `package-lock.json` still lists `packages/cloud` (the workspace is a `packages/*` glob, so deleting the folder is enough) | Regenerate the lockfile in the export (`npm install --package-lock-only`), or the public `npm ci` fails |
-| `scripts/package-npm.sh` and `tools/local-ci.sh` refer to the removed `check-vm-units` tests (`local-ci.sh:88`) | Remove that line from the exported `local-ci.sh`; `package-npm.sh:60` only checks that cloud is absent, fine |
-| `site/` (the official website, `privacy.html`) is still in the tree | The owner's call: it is what the VM serves, and it names the Google sign-in. It can stay public or move to the private repo |
-| `docs/` links to `docs/ops/*`, `packages/cloud` (ARCHITECTURE, GAPS, design/cloud-connect, provenance, PROVENANCE.md) | Dangling links in prose; harmless, but the design docs describe the private service. Owner's call whether they go with it |
-| Windows `C:\...` paths in `win-*.test.ts`, `d121-update.test.ts` flagged `home-path` (medium, 4 values) | Fixtures, not a real user's; add to `tools/publish-scan.allow` or keep (the gate is high only) |
-| 2 `@github.com` addresses, 27 private IPs, 4 `token =` fixtures | As in `docs/ops/publish-findings.md`: fixtures, kept |
-| The company commit email `automapal.dev@gmail.com` (AGENTS.md, CONTRIBUTING, `release-brew.sh`) | Owner's call (publish as the contact or replace) |
-| The old history | Never exported; `--history-only` still exits 1 for the old token-shaped string until it is rotated |
+| `site/` (the official website, `privacy.html`) | What the VM serves; it names the Google sign-in. Stays public or moves to the private repo |
+| The company commit email `automapal.dev@gmail.com` (CONTRIBUTING, `release-brew.sh`) | Publish as the contact or replace |
+| `docs/` prose about the private cloud (ARCHITECTURE, GAPS, design/cloud-connect, provenance) and links to `docs/ops/*` | Dangling links; the design docs describe the private service |
+| 2 `@github.com` addresses, 27 private IPs, 4 `token =` fixtures | Fixtures, kept (see `docs/ops/publish-findings.md`) |
+| The old history | Never exported, so `--history-only` doesn't apply; the old token-shaped string is still rotated |
 
 Not covered: personal names in prose, images, files over 2 MB.
