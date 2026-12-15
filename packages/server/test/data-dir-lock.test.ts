@@ -23,7 +23,7 @@ describe("data directory lock (D87)", () => {
   it("a garbled lock file is taken over", () => {
     const d = dir();
     writeFileSync(lockPath(d), "");
-    acquireDataDirLock(d, { pid: 222, alive: () => true });
+    acquireDataDirLock(d, { pid: 222, alive: () => true, sleep: () => undefined }); // a fresh empty lock is waited for first (N6)
     expect(readFileSync(lockPath(d), "utf8").trim()).toBe("222");
   });
   it("a clean stop releases it, and only its own", () => {
@@ -86,5 +86,59 @@ describe("data directory lock: written whole, then linked into place", () => {
     acquireDataDirLock(d, { pid: 111, alive: () => true });
     expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true })).toThrow(DataDirLockedError);
     expect(readdirSync(d)).toEqual(["server.lock"]);
+  });
+});
+
+describe("data directory lock without hard links (Windows audit N6: FAT/exFAT, network shares)", () => {
+  const noLink = () => { throw Object.assign(new Error("link"), { code: "EPERM" }); };
+  it("takes the lock by creating the file, and a second server still refuses", () => {
+    const d = dir();
+    const l = acquireDataDirLock(d, { pid: 111, alive: () => true, link: noLink });
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("111");
+    expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true, link: noLink })).toThrow(DataDirLockedError);
+    l.release();
+    expect(existsSync(lockPath(d))).toBe(false);
+  });
+  it("a fresh empty lock is waited for (being written), and the starter that wrote it wins", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "");
+    let slept = 0;
+    const sleep = (ms: number) => { slept += ms; if (slept === 200) writeFileSync(lockPath(d), "111\n"); };
+    expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true, link: noLink, sleep })).toThrow(DataDirLockedError);
+    expect(slept).toBe(200);
+  });
+  it("an empty lock that stays empty for a second is stale and taken over", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "");
+    let slept = 0;
+    acquireDataDirLock(d, { pid: 222, alive: () => true, link: noLink, sleep: (ms) => { slept += ms; } });
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("222");
+    expect(slept).toBeGreaterThanOrEqual(1000);
+  });
+  it("an old empty lock is stale at once", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "");
+    let slept = 0;
+    acquireDataDirLock(d, { pid: 222, alive: () => true, link: noLink, sleep: (ms) => { slept += ms; }, now: () => Date.now() + 5000 });
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("222");
+    expect(slept).toBeLessThanOrEqual(100);
+  });
+  it("a dead pid's lock is taken over, and another link error is thrown", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), "999999\n");
+    acquireDataDirLock(d, { pid: 222, alive: () => false, link: noLink });
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("222");
+    expect(() => acquireDataDirLock(dir(), { pid: 1, link: () => { throw Object.assign(new Error("io"), { code: "EIO" }); } })).toThrow("io");
+    expect(readdirSync(d).filter((f) => f !== "server.lock")).toEqual([]);
+  });
+  it("a starter whose link says EEXIST (the lock is there) still waits for a fresh empty lock: QA on efad669a", () => {
+    const d = dir();
+    writeFileSync(lockPath(d), ""); // A has created its lock and not yet written its pid
+    // Linux and maybe Windows: EEXIST when the target exists, before saying the disk has no links
+    const link = (_: string, to: string) => { throw Object.assign(new Error("link"), { code: existsSync(to) ? "EEXIST" : "EPERM" }); };
+    let slept = 0;
+    const sleep = (ms: number) => { slept += ms; if (slept === 100) writeFileSync(lockPath(d), "111\n"); };
+    expect(() => acquireDataDirLock(d, { pid: 222, alive: () => true, link, sleep })).toThrow(DataDirLockedError);
+    expect(readFileSync(lockPath(d), "utf8").trim()).toBe("111");
   });
 });
