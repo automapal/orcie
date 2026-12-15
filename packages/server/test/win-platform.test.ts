@@ -43,6 +43,13 @@ describe("B1 daclIsPrivate (SIDs, so a German or Japanese Windows reads the same
     expect(daclIsPrivate(`${OWNER_ONLY}(A;;FA;;;S-1-5-21-9-9-9-1002)`, ME)).toBe(false);
     expect(daclIsPrivate(`${OWNER_ONLY}(OA;;FA;x;;S-1-5-21-9-9-9-1002)`, ME)).toBe(false);
   });
+  it("a file owned by another user, or with no owner, isn't private even with an owner-only ACL (QA)", () => {
+    const other = "S-1-5-21-9-9-9-1002";
+    expect(daclIsPrivate(`O:${other}D:PAI(A;;FA;;;${other})(A;;FA;;;SY)`, ME)).toBe(false);
+    expect(daclIsPrivate(`O:WDD:PAI(A;;FA;;;SY)`, ME)).toBe(false);
+    expect(daclIsPrivate(`D:PAI(A;;FA;;;SY)`, ME)).toBe(false);
+    expect(daclIsPrivate(`O:BAD:PAI(A;;FA;;;BA)(A;;FA;;;${ME})`, ME)).toBe(true);
+  });
   it("deny entries don't make a file less private", () => {
     expect(daclIsPrivate(`${OWNER_ONLY}(D;;FA;;;WD)`, ME)).toBe(true);
   });

@@ -23,6 +23,8 @@ export const isWin = (p: Platform = hostPlatform) => p.os === "win32";
 
 /** Well-known SIDs that may hold a private file besides its owner: SYSTEM and the local Administrators group. */
 const TRUSTED = new Set(["SY", "S-1-5-18", "BA", "S-1-5-32-544", "OW", "S-1-3-4"]);
+/** Who may own a private file besides this user. */
+const TRUSTED_OWNERS = new Set(["SY", "S-1-5-18", "BA", "S-1-5-32-544"]);
 
 /** One allow ACE of an SDDL DACL: `(A;flags;rights;object;inherit-object;sid)`. */
 interface Ace { readonly type: string; readonly rights: string; readonly sid: string }
@@ -42,13 +44,17 @@ export function parseDacl(sddl: string): { owner?: string; aces: Ace[] } | undef
 }
 
 /**
- * Windows: private when every allow ACE names the file's owner, this user, SYSTEM or Administrators. Any other principal
+ * Windows: private when the file is owned by this user, SYSTEM or Administrators, and every allow ACE names the owner, this
+ * user, SYSTEM or Administrators. Any other principal
  * (Everyone WD / S-1-1-0, Users BU / S-1-5-32-545, Authenticated Users AU / S-1-5-11, or anyone else) with any right means
  * not private. A DACL that can't be read, or a missing one (NO_ACCESS_CONTROL: everyone has full access), is not private.
  */
 export function daclIsPrivate(sddl: string, userSid: string | undefined): boolean {
   const d = parseDacl(sddl);
   if (!d || /D:[A-Z]*NO_ACCESS_CONTROL/.test(sddl)) return false;
+  // The owner can always change the ACL, so it must be this user, SYSTEM or Administrators (QA on f07a4cf7).
+  const ownerOk = d.owner !== undefined && (TRUSTED_OWNERS.has(d.owner) || (userSid !== undefined && d.owner === userSid));
+  if (!ownerOk) return false;
   for (const a of d.aces) {
     if (a.type !== "A" && a.type !== "OA") continue; // deny and audit entries take nothing away from privacy
     if (a.rights === "") continue;
