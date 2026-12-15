@@ -54,7 +54,7 @@ describe("D115: Settings for a co-owner", () => {
   const api = () => ({ authMethods: vi.fn(async () => ({ google: true })), people: vi.fn(async () => []), relaxedMode: vi.fn(async () => ({ on: false })) }) as unknown as Api;
   it("every owner setting but the first owner's own Google sign-in (the owner's decision)", async () => {
     render(<SettingsPage api={api()} onSignedOut={() => undefined} linkPending={false} coOwner onOpenPasswords={() => undefined} />);
-    expect(await screen.findByTestId("settings-version")).toBeInTheDocument();
+    expect(await screen.findByTestId("settings-section-account")).toBeInTheDocument();
     expect(screen.queryByTestId("google-link")).toBeNull();
     expect(screen.queryByTestId("google-unlink")).toBeNull();
     expect(screen.queryByTestId("settings-first-owner")).toBeNull();

@@ -37,7 +37,7 @@ async function openVm(page: Page, put: (body: unknown) => { status: number; body
     }
     return r.fulfill({ json: status(state) });
   });
-  await page.goto("/settings");
+  await page.goto("/settings/system");
   await expect(page.getByTestId("vm-section")).toBeVisible();
   return sent;
 }

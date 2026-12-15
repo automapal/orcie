@@ -6,7 +6,7 @@ export type Location =
   | { kind: "home" }
   | { kind: "conversation"; id: string; seq: number | undefined }
   | { kind: "people" }
-  | { kind: "settings" }
+  | { kind: "settings"; section?: SettingsSection }
   | { kind: "twofa" }
   | { kind: "passwords" }
   | { kind: "org" }
@@ -17,6 +17,11 @@ export type Location =
   | { kind: "unknown" };
 
 const UNKNOWN: Location = { kind: "unknown" };
+
+/** D122: the Settings sections, in the sub-nav's order; each has its own address, /settings/<id>. */
+export const SETTINGS_SECTIONS = ["account", "providers", "agents", "safety", "connections", "usage", "system"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+export const isSettingsSection = (v: unknown): v is SettingsSection => typeof v === "string" && (SETTINGS_SECTIONS as readonly string[]).includes(v);
 
 export function isValidConversationId(id: string): boolean {
   return isValidId(id);
@@ -33,6 +38,7 @@ export function parseLocation(pathname: string): Location {
   if (parts.length === 1 && parts[0] === "settings") return { kind: "settings" };
   if (parts.length === 2 && parts[0] === "settings" && parts[1] === "two-factor") return { kind: "twofa" };
   if (parts.length === 2 && parts[0] === "settings" && parts[1] === "passwords") return { kind: "passwords" };
+  if (parts.length === 2 && parts[0] === "settings" && isSettingsSection(parts[1])) return { kind: "settings", section: parts[1] };
   if (parts.length === 1 && parts[0] === "org") return { kind: "org" };
   if (parts.length === 1 && parts[0] === "audit") return { kind: "audit" };
   if (parts.length === 1 && parts[0] === "needs") return { kind: "needs" };
@@ -62,7 +68,11 @@ export function parseLocation(pathname: string): Location {
 
 export function formatLocation(loc: Location): string {
   if (loc.kind === "people") return "/people";
-  if (loc.kind === "settings") return "/settings";
+  if (loc.kind === "settings") {
+    if (loc.section === undefined) return "/settings";
+    if (!isSettingsSection(loc.section)) throw new Error("invalid settings section");
+    return `/settings/${loc.section}`;
+  }
   if (loc.kind === "twofa") return "/settings/two-factor";
   if (loc.kind === "passwords") return "/settings/passwords";
   if (loc.kind === "org") return "/org";
@@ -82,7 +92,7 @@ export function formatLocation(loc: Location): string {
 
 /** Where the 2FA set-up page goes when done, from its `then`: back to the page that needed it, else home. Fixed values only. */
 export function afterTwoFactor(then: string | null): string {
-  if (then === "claude") return `${formatLocation({ kind: "settings" })}?open=claude`;
+  if (then === "claude") return `${formatLocation({ kind: "settings", section: "providers" })}?open=claude`;
   if (then === "passwords") return formatLocation({ kind: "passwords" });
   return formatLocation({ kind: "home" });
 }

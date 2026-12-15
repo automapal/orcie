@@ -35,11 +35,11 @@ describe("version", () => {
   });
   it("Settings > About: nothing while loading, the version once known, 'Version unknown.' only when the call failed", () => {
     const api = { authMethods: vi.fn(async () => ({ google: false })), people: vi.fn(async () => []) } as unknown as Api;
-    const { rerender } = render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
+    const { rerender } = render(<SettingsPage api={api} section="system" onSignedOut={() => undefined} linkPending={false} />);
     expect(screen.getByTestId("settings-version").textContent).toBe("");
-    rerender(<SettingsPage api={api} version={{ version: "0.0.54", build: "6476cab" }} onSignedOut={() => undefined} linkPending={false} />);
+    rerender(<SettingsPage api={api} section="system" version={{ version: "0.0.54", build: "6476cab" }} onSignedOut={() => undefined} linkPending={false} />);
     expect(screen.getByTestId("settings-version").textContent).toBe("Orcie 0.0.54 (6476cab).");
-    rerender(<SettingsPage api={api} version={null} onSignedOut={() => undefined} linkPending={false} />);
+    rerender(<SettingsPage api={api} section="system" version={null} onSignedOut={() => undefined} linkPending={false} />);
     expect(screen.getByTestId("settings-version").textContent).toBe("Version unknown.");
   });
 });

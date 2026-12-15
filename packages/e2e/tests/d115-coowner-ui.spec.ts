@@ -52,11 +52,15 @@ for (const w of [1280, 390]) {
       await expect(co.getByTestId("conversation-list")).toBeVisible();
 
       // A co-owner's Settings has every owner setting (the owner's decision) except the first owner's own Google sign-in.
-      await co.goto(`${srv.base()}/settings`);
+      // D122: each Settings section has its own address.
+      await co.goto(`${srv.base()}/settings/account`);
       await expect(co.getByTestId("open-passwords")).toHaveCount(1); // D122: Passwords is in the sidebar (hidden behind Settings on a phone)
-      await expect(co.getByTestId("cloud-section")).toBeVisible();
-      await expect(co.getByTestId("safety-relaxed")).toBeEnabled();
+      await expect(co.getByTestId("settings-section-account")).toBeVisible();
       await expect(co.getByTestId("google-link")).toHaveCount(0);
+      await co.goto(`${srv.base()}/settings/connections`);
+      await expect(co.getByTestId("cloud-section")).toBeVisible();
+      await co.goto(`${srv.base()}/settings/safety`);
+      await expect(co.getByTestId("safety-relaxed")).toBeEnabled();
       await expect(co.getByTestId("host-agents-switch")).toBeEnabled(); // D114: any owner (a4a1c94b)
       expect(await noOverflow(co)).toBe(0);
       await co.screenshot({ path: test.info().outputPath(`coowner-settings-${w}.png`), fullPage: true });

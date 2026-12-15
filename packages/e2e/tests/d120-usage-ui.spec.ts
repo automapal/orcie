@@ -24,7 +24,7 @@ for (const w of [1280, 390]) {
 
       await page.context().addCookies(cookies);
       await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
-      await page.goto(`${srv.base()}/settings`);
+      await page.goto(`${srv.base()}/settings/usage`);
       const sec = page.getByTestId("usage-section");
       await expect(sec.getByRole("heading", { name: "Usage" })).toBeVisible();
       await expect(sec.getByTestId("usage-range-today")).toHaveAttribute("aria-checked", "true");
@@ -87,7 +87,7 @@ for (const w of [1280, 390]) {
       await page.context().addCookies(cookies);
       await page.route("**/api/usage?*", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(MOCK) }));
       await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
-      await page.goto(`${srv.base()}/settings`);
+      await page.goto(`${srv.base()}/settings/usage`);
       const sec = page.getByTestId("usage-section");
       const people = sec.getByTestId("usage-people-row");
       await expect(people).toHaveCount(5);
