@@ -87,6 +87,7 @@ tools/test-check-case-collisions.sh || fail "the case-collision check's own test
 tools/check-case-collisions.sh || fail "two tracked files collide on a case-insensitive disk (a Mac); rename one"
 [ ! -e tools/test-check-vm-units.sh ] || tools/test-check-vm-units.sh || fail "the VM unit check or its tests failed"
 tools/test-check-links.sh || fail "the link check's own tests failed"
+tools/test-fetch-ffmpeg.sh || fail "the ffmpeg fetch script's own tests failed"
 tools/test-workflows.sh || fail "the workflows must stay workflow_dispatch only, pinned, and the templates must point to SECURITY.md"
 tools/test-ci-pass-line.sh || fail "the pass-line builder's own tests failed"
 

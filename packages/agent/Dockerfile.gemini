@@ -40,7 +40,12 @@ RUN bin="$(HOME=/tmp/protoc-home sh /tmp/protoc-tools/fetch-protoc.sh)" \
  && install -m 0755 "$bin" /usr/local/bin/protoc && cp -r "$(dirname "$(dirname "$bin")")/include/." /usr/local/include/ \
  && rm -rf /tmp/protoc-tools /tmp/protoc-home \
  && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null
-# ffmpeg is NOT in the image yet: Debian's package is +158 MB. watch-video says so and exits 1 until a small static build is added.
+# ffmpeg for watch-video: one static binary (about 80 MB on x86_64, 51 MB on arm64, against +158 MB for Debian's package), pinned in
+# tools/versions.env and checked for size and SHA-256 by tools/fetch-ffmpeg.sh, so the build fails on a download nobody reviewed.
+COPY tools/fetch-ffmpeg.sh tools/versions.env /tmp/ffmpeg-tools/
+RUN bin="$(sh /tmp/ffmpeg-tools/fetch-ffmpeg.sh "" /tmp/ffmpeg-out)" \
+ && install -m 0755 "$bin" /usr/local/bin/ffmpeg && rm -rf /tmp/ffmpeg-tools /tmp/ffmpeg-out \
+ && ffmpeg -version | head -1
 COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # Everything the agent must not change is root-owned: the service, the hook script, the CLI and what is on PATH. The CLI's settings
 # (tools allowlist, hook) are rewritten by the runner before every turn.
