@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.argv[2];
 if (!out) { console.error("usage: bundle-server.mjs <out-dir>"); process.exit(2); }
-export const ENTRIES = ["main", "cli/orcie", "cli/signin", "cli/twofa-setup-code", "cli/twofa-reset", "cli/update-check"];
+export const ENTRIES = ["main", "cli/orcie", "cli/signin", "cli/twofa-setup-code", "cli/twofa-reset", "cli/update-check", "cli/login-start"];
 const server = join(repo, "packages/server");
 const dist = join(out, "packages/server/dist");
 

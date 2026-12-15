@@ -20,6 +20,8 @@ export interface AutostartDeps {
   readonly user?: string;
   /** Whether a person can answer a sudo password prompt; without one, sudo runs with -n and fails at once (QA). */
   readonly tty?: boolean;
+  /** Windows (audit B5): this user's SID for the task's logon trigger, Node, the release root and a temp folder for the XML. */
+  readonly win?: { readonly sid: string; readonly node: string; readonly root: string; readonly tmp: string };
 }
 
 /** One LaunchAgent per install (its Docker namespace), so a second stack on the machine gets its own. */
@@ -132,14 +134,81 @@ async function autostartLinux(d: Deps, a: AutostartDeps, sub: string): Promise<n
   }
 }
 
-/** `orcie autostart on | off | status`: a LaunchAgent on macOS, a systemd user service on Linux. */
+export const taskNameFor = (d: Deps): string => `Orcie-${readSettings(d)?.dockerNamespace ?? namespaceFor(d.dataDir)}`;
+
+/**
+ * Windows (audit B5): a Task Scheduler task at this user's logon, least privilege, no admin. A console program started by a
+ * task gets a visible window for as long as it runs, so the task runs `login-start.js`, which starts `orcie watch` hidden
+ * (windowsHide, detached) and exits.
+ */
+export function taskXml(d: Deps, w: NonNullable<AutostartDeps["win"]>): string {
+  const script = join(w.root, "packages", "server", "dist", "cli", "login-start.js");
+  const args = [script, d.dataDir, d.workspaceId].map((v) => `"${v}"`).join(" ");
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>${xml(`Orcie (${d.dataDir})`)}</Description></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${xml(w.sid)}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>${xml(w.sid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>${xml(w.node)}</Command><Arguments>${xml(args)}</Arguments><WorkingDirectory>${xml(w.root)}</WorkingDirectory></Exec></Actions>
+</Task>
+`;
+}
+
+async function autostartWindows(d: Deps, a: AutostartDeps, sub: string): Promise<number> {
+  const w = a.win;
+  if (!w) { d.log("Autostart on Windows needs this user's account id; nothing changed."); return 1; }
+  const name = taskNameFor(d);
+  const exists = async () => (await d.run("schtasks", ["/Query", "/TN", name])).code === 0;
+  switch (sub) {
+    case "on": {
+      // A quote can't be written inside a Windows command-line argument; Windows paths never hold one.
+      const bad = [d.dataDir, d.workspaceId, w.node, w.root].find((v) => /["\r\n\0]/.test(v));
+      if (bad !== undefined) { d.log(`Not turning autostart on: a path has a character a Windows task can't hold (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
+      const file = join(w.tmp, `${name}.xml`);
+      writeFileSync(file, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(taskXml(d, w), "utf16le")]), { mode: 0o600 }); // schtasks reads UTF-16
+      try {
+        const r = await d.run("schtasks", ["/Create", "/TN", name, "/XML", file, "/F"]);
+        if (r.code !== 0) { d.log(`Windows refused the logon task (${r.stderr.trim() || `schtasks exit ${r.code}`}). Nothing else changed.`); return 1; }
+      } finally { rmSync(file, { force: true }); }
+      d.log(`Autostart is on: Orcie starts when you log in, and the watchdog restarts it if it stops answering. Its log: ${watchLog(d)}`);
+      d.log("Turn it off with `orcie autostart off` (Orcie keeps running).");
+      return 0;
+    }
+    case "off": {
+      if (!(await exists())) { d.log("Autostart was not on."); return 0; }
+      const r = await d.run("schtasks", ["/Delete", "/TN", name, "/F"]);
+      if (r.code !== 0) { d.log(`Windows didn't remove the logon task (${r.stderr.trim() || `schtasks exit ${r.code}`}).`); return 1; }
+      d.log("Autostart is off. Orcie keeps running until `orcie down`.");
+      return 0;
+    }
+    case "status":
+      d.log((await exists()) ? "Autostart: on (Orcie starts when you log in)." : "Autostart: off. Run `orcie autostart on` to start Orcie when you log in.");
+      return 0;
+    default:
+      d.log("Usage: orcie autostart on | off | status");
+      return 1;
+  }
+}
+
+/** `orcie autostart on | off | status`: a LaunchAgent on macOS, a systemd user service on Linux, a logon task on Windows. */
 export async function autostart(d: Deps, a: AutostartDeps, args: readonly string[]): Promise<number> {
   const sub = args[0] ?? "status";
+  if (a.platform === "win32") {
+    if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+    return autostartWindows(d, a, sub);
+  }
   if (a.platform === "linux") {
     if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
     return autostartLinux(d, a, sub);
   }
-  if (a.platform !== "darwin") { d.log("Autostart works on macOS and Linux."); return 1; }
+  if (a.platform !== "darwin") { d.log("Autostart works on macOS, Linux and Windows."); return 1; }
   if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const label = labelFor(d), file = plistFor(a, label), domain = `gui/${a.uid}`;
   const loaded = async () => (await d.run("launchctl", ["print", `${domain}/${label}`])).code === 0;

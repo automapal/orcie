@@ -25,7 +25,8 @@ import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
-import { cpus, homedir, release, totalmem, userInfo } from "node:os";
+import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
+import { hostPlatform, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
@@ -261,6 +262,7 @@ const run = async (): Promise<number> => {
       return autostart(deps, {
         platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
         path: [...new Set(binDirs)].join(":"),
+        ...(process.platform === "win32" ? { win: { sid: userSid(hostPlatform), node: process.execPath, root, tmp: tmpdir() } } : {}),
       }, rest);
     }
     case "recreate": {
