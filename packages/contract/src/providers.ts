@@ -38,6 +38,11 @@ export interface ProviderInfo {
   readonly retired?: readonly string[];
   /** The account's own list is the list (OpenRouter: hundreds of models), not a narrowing of `models`; `models` are then the default and the fallback when the list can't be read. */
   readonly accountList?: boolean;
+  /**
+   * D123: when set, only these can be hired or switched to; a listed model outside it is "not supported yet" (OpenAI: the request
+   * shapes the model proxy's rules know, measured from the pinned Codex CLI). Unset: every listed model can be used.
+   */
+  readonly supported?: readonly string[];
 }
 
 /**
@@ -48,7 +53,9 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
   claude: { name: "Claude", models: ["sonnet", "opus", "haiku"] },
   // gpt-5.5 is refused for Codex on a ChatGPT login; the ChatGPT /codex/models list for the owner offers gpt-6-luna and
   // gpt-5.6-luna (not gpt-6-sol, the CLI default). The server narrows this list to what the signed-in account offers (D68).
-  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"] },
+  // D123 (owner, 2026-12-15): the picker lists every model the ChatGPT account offers (accountList), as for OpenRouter; only the
+  // ones in `supported` can be hired or switched to, the rest say "not supported yet" (their request shape isn't checked).
+  openai: { name: "OpenAI", models: ["gpt-6-luna", "gpt-5.6-luna"], retired: ["gpt-5.5", "gpt-6-sol"], accountList: true, supported: ["gpt-6-luna", "gpt-5.6-luna"] },
   // D103: runs the Gemini CLI, signed in with the owner's Google account ("Login with Google"). Models the pinned CLI (0.73.0) knows;
   // narrowed to what the account offers when that is known.
   // D112: Claude Code against OpenRouter's Anthropic-compatible API, signed in with the owner's OpenRouter key. OpenRouter's own ids;
@@ -58,6 +65,13 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];
+/** D123: whether a model of this provider can be used now (its request shape is checked); true for a provider with no such list. */
+export const modelSupported = (providerId: string, model: string): boolean => { const s = PROVIDERS[providerId]?.supported; return !s || s.includes(model); };
+/** D123: the plain reason a listed model can't be used yet. */
+export const modelNotSupportedText = (providerId: string, model: string): string => {
+  const p = PROVIDERS[providerId];
+  return `${p?.name ?? providerId}'s ${model} isn't supported in Orcie yet: the platform hasn't checked what its requests look like. Pick ${(p?.supported ?? []).join(" or ")}.`;
+};
 
 export interface ProviderModelsView {
   readonly id: string;
@@ -66,9 +80,11 @@ export interface ProviderModelsView {
   readonly signedIn: boolean;
   readonly models: readonly string[];
   readonly defaultModel: string;
+  /** D123: listed models that can't be hired or switched to yet ("not supported yet"); left out when there are none. */
+  readonly unsupported?: readonly string[];
 }
 
-export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources" | "provider_not_signed_in";
+export type ProviderRefusal = "model_not_for_provider" | "provider_via_resources" | "provider_not_signed_in" | "model_not_supported";
 
 /**
  * Signing in to a provider from the web (P1, Settings → AI providers), D49. OpenAI signs in only with the owner's ChatGPT

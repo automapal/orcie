@@ -100,11 +100,15 @@ describe("per-account models over HTTP", () => {
     const { openai, call, group, agent } = await boot();
     // Unknown list: the built-in one.
     expect(await group()).toMatchObject({ models: [...BUILT_IN], defaultModel: BUILT_IN[0] });
-    openai.account = ["gpt-5.6-luna", "gpt-not-reviewed"];
-    expect(await group()).toMatchObject({ models: ["gpt-5.6-luna"], defaultModel: "gpt-5.6-luna" });
-    // Hire: the default is the account's first; a built-in model the account doesn't offer is refused.
+    openai.account = ["gpt-not-reviewed", "gpt-5.6-luna"];
+    // D123: the whole account list is shown; a model openai-rules.ts hasn't checked is named, never the default.
+    expect(await group()).toMatchObject({ models: ["gpt-not-reviewed", "gpt-5.6-luna"], defaultModel: "gpt-5.6-luna", unsupported: ["gpt-not-reviewed"] });
+    // Hire: the default is the account's first supported one; a built-in model the account doesn't offer is refused,
+    // and a listed but unchecked one gets the clear "not supported yet" refusal.
     expect(await code(await call("POST", "/api/agents", { name: "Ada", providerId: "openai", model: "gpt-6-luna" }))).toEqual([400, "model_not_for_provider"]);
-    expect(await code(await call("POST", "/api/agents", { name: "Ada", providerId: "openai", model: "gpt-not-reviewed" }))).toEqual([400, "model_not_for_provider"]);
+    const notYet = await call("POST", "/api/agents", { name: "Ada", providerId: "openai", model: "gpt-not-reviewed" });
+    expect(notYet.status).toBe(400);
+    expect(await notYet.json()).toMatchObject({ code: "model_not_supported", error: expect.stringMatching(/gpt-not-reviewed isn't supported in Orcie yet.*Pick gpt-6-luna or gpt-5\.6-luna/) });
     const ada = (await (await call("POST", "/api/agents", { name: "Ada", providerId: "openai" })).json()) as { id: string; model: string };
     expect(ada.model).toBe("gpt-5.6-luna");
     // The account drops it: the agent keeps it, and a resources change that leaves the model as it is still goes through.
@@ -113,16 +117,22 @@ describe("per-account models over HTTP", () => {
     expect((await call("PUT", `/api/agents/${ada.id}/resources`, { model: "gpt-5.6-luna", cpus: 1 })).status).toBe(200);
     expect((await call("PUT", `/api/agents/${ada.id}/resources`, { model: "gpt-6-luna" })).status).toBe(200);
     expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { model: "gpt-5.6-luna" }))).toEqual([400, "model_not_for_provider"]);
-    // Nothing in common with the built-in list: the built-in list stays.
+    // A switch to a listed but unchecked model is refused the same way, before any turn runs.
+    openai.account = ["gpt-6-luna", "gpt-not-reviewed"];
+    expect(await code(await call("PUT", `/api/agents/${ada.id}/resources`, { model: "gpt-not-reviewed" }))).toEqual([400, "model_not_supported"]);
+    expect((await agent(ada.id))!.model).toBe("gpt-6-luna");
+    // Nothing checked in the account's list: it's still shown, all marked, and a hire without a model is refused
+    // as not supported (never silently put on an unchecked model).
     openai.account = ["gpt-elsewhere"];
-    expect((await group()).models).toEqual([...BUILT_IN]);
+    expect(await group()).toMatchObject({ models: ["gpt-elsewhere"], defaultModel: "gpt-elsewhere", unsupported: ["gpt-elsewhere"] });
+    expect(await code(await call("POST", "/api/agents", { name: "Bea", providerId: "openai" }))).toEqual([400, "model_not_supported"]);
   });
 
   it("HR's hire_agent gets the account's default and the same refusal", async () => {
     const { claude, openai, call, agent } = await boot();
-    openai.account = ["gpt-5.6-luna"];
+    openai.account = ["gpt-not-reviewed", "gpt-5.6-luna"];
     const hr = (await agent("hr"))!;
-    claude.script([{ tools: [{ name: "hire_agent", args: { name: "Bo", providerId: "openai", model: "gpt-6-luna" } }, { name: "hire_agent", args: { name: "Cy", providerId: "openai" } }] }]);
+    claude.script([{ tools: [{ name: "hire_agent", args: { name: "Bo", providerId: "openai", model: "gpt-6-luna" } }, { name: "hire_agent", args: { name: "Cy", providerId: "openai" } }, { name: "hire_agent", args: { name: "Di", providerId: "openai", model: "gpt-not-reviewed" } }] }]);
     await call("POST", `/api/conversations/${hr.dmId}/messages`, { text: "hire Bo and Cy", clientMessageId: "h1" });
     await srv!.idle();
     const results = claude.turns.at(-1)!.toolResults;

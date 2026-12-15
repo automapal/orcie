@@ -30,7 +30,7 @@ describe("openrouterModelsReader", () => {
   });
 });
 describe("the registry's list for OpenRouter", () => {
-  it("is OpenRouter's whole list when known (not a narrowing of the built-in four), the built-in list when not; Codex's stays a narrowing", async () => {
+  it("is OpenRouter's whole list when known (not a narrowing of the built-in four), the built-in list when not; Codex's is its whole list too (D123)", async () => {
     const reg = createProviderRegistry(); const or = new FakeProvider("openrouter"); const oa = new FakeProvider("openai");
     reg.register(or); reg.register(oa);
     or.account = ["meta-llama/llama-3.3-70b-instruct", "openai/gpt-5"];
@@ -38,6 +38,8 @@ describe("the registry's list for OpenRouter", () => {
     or.account = undefined;
     expect((await reg.models("openrouter"))[0]).toBe("anthropic/claude-sonnet-4.5");
     oa.account = ["gpt-6-luna", "something-new"];
-    expect(await reg.models("openai")).toEqual(["gpt-6-luna"]);
+    expect(await reg.models("openai")).toEqual(["gpt-6-luna", "something-new"]);
+    oa.account = undefined;
+    expect(await reg.models("openai")).toEqual(["gpt-6-luna", "gpt-5.6-luna"]);
   });
 });

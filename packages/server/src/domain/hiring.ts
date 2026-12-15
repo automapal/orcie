@@ -4,7 +4,7 @@ import type { AuditLog, Clock, Store, ToolContext } from "../ports.js";
 import type { HiringTools } from "./agent-tools.js";
 import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
-import { defaultModel } from "@orcie/contract";
+import { defaultModel, modelSupported } from "@orcie/contract";
 import { checkModelFor, listsWith, providerNotSignedIn } from "./provider-models.js";
 import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
@@ -71,7 +71,7 @@ export function createHiring(d: {
         // P0: the same refusals as the web route, as tool errors with the code first.
         const pid = parsed.value.providerId;
         return (d.models?.(pid) ?? Promise.resolve(undefined)).then((offered) => {
-        const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : offered?.[0] ?? defaultModel(pid) ?? caller.model);
+        const model = parsed.value.model ?? (pid === caller.providerId ? caller.model : offered?.find((m) => modelSupported(pid, m)) ?? offered?.[0] ?? defaultModel(pid) ?? caller.model);
         const wrong = checkModelFor(pid, model, offered ? listsWith(pid, offered) : undefined);
         if (wrong) return refuse(ctx, name, `${wrong.code}: ${wrong.error}`);
         return d.signedIn(pid).then((ok) => {

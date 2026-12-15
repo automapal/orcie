@@ -1,5 +1,5 @@
 // P0 (plan row P): the model is one of the agent's provider's. D100: the owner can switch the provider, with its model, after the hire.
-import { PROVIDERS, type ProviderInfo, type ProviderRefusal } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, type ProviderInfo, type ProviderRefusal } from "@orcie/contract";
 
 export type ModelRefusal = { error: string; code: ProviderRefusal };
 
@@ -9,8 +9,10 @@ export type ModelRefusal = { error: string; code: ProviderRefusal };
  */
 export function checkModelFor(providerId: string, model: string, lists: Readonly<Record<string, ProviderInfo>> = PROVIDERS): ModelRefusal | undefined {
   const p = lists[providerId];
-  if (!p || p.models.includes(model)) return undefined;
-  return { error: `model must be one of ${p.name}'s: ${p.models.join(", ")}`, code: "model_not_for_provider" };
+  if (p && !p.models.includes(model)) return { error: `model must be one of ${p.name}'s: ${p.models.join(", ")}`, code: "model_not_for_provider" };
+  // D123: listed by the account, but its request shape isn't checked yet: a clear refusal now, never a failure mid-turn.
+  if (p && !modelSupported(providerId, model)) return { error: modelNotSupportedText(providerId, model), code: "model_not_supported" };
+  return undefined;
 }
 
 /**
