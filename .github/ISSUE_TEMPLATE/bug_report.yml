@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security problems do not go here.** If you found a way around sign-in, two-step, the vault, an agent's sandbox or
+        taint, read SECURITY.md and report it privately. Issues are public.
+        Never paste a key, token, password or the contents of your data folder.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands or clicks, from a fresh `npm run setup -- --fake` if you can.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Orcie version (`orcie version`)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output of `orcie doctor` (check it for secrets first)
+      render: text
