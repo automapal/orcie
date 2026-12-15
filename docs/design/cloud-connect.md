@@ -10,7 +10,7 @@ Status: direction from the owner; steps to be scheduled by the lead. **Peers con
 
 The owner's rule: nobody sets up Google Cloud. `orcie setup` is all an install needs, and Automapal owns the Google OAuth client.
 
-Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloudflare, the project and the consent screen) is the owner's checklist in [`docs/ops/google-cloud-setup.md`](../ops/google-cloud-setup.md).
+Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloudflare, the project and the consent screen) is the owner's checklist in the private `orcie-cloud` repository (operations notes).
 
 - **Local use needs no cloud.** The owner signs in with the one-time link from `orcie signin` plus 2FA. That works without Google or the cloud, and keeps working when the cloud is down.
 - **Registering (optional, offered by `orcie setup` and Settings):**
@@ -200,7 +200,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
     the relay, on the same Let's Encrypt certificate (it names both `orcie.automapal.com` and the wildcard).
 - **Hosting and the traffic cap (owner and lead, 2026-12-05):**
   - **Where:** Google Cloud, project `automapal-orcie`. One always-free e2-micro VM in a US region runs both the cloud
-    service and the relay. The setup is in `docs/ops/cloud-vm.md`.
+    service and the relay. The setup is in the private operations notes (`orcie-cloud`).
   - **Before the VM exists:** the owner attaches billing and sets a budget alert, so any charge is caught at once.
   - **Why there's a cap:** the free tier includes 1 GB of outbound traffic a month. Going over costs money, and the owner
     said no spending. Relay traffic, screenshots and shared files all count.

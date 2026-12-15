@@ -17,6 +17,8 @@ node -e '
 const fs=require("fs"); const l=JSON.parse(fs.readFileSync("package-lock.json","utf8"));
 delete l.packages["packages/cloud"]; delete l.packages["node_modules/@orcie/cloud"];
 fs.writeFileSync("package-lock.json", JSON.stringify(l,null,2)+"\n");'
+# No dangling relative link, and no mention of the private operations folder, in any public markdown file (checked before the commit).
+node tools/check-links.mjs . --forbid 'docs/ops/' || { echo "export: the public tree has dangling links or private references; nothing committed" >&2; exit 1; }
 git init -q .
 git add -A
 git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -q -s -m "Orcie: first public commit"
