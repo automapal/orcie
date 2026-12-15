@@ -257,6 +257,11 @@ export type ReplyMode = "parallel" | "sequential";
 export interface UpdateRoomBody {
   /** 1 to 60 characters. */
   readonly title?: string;
+  /**
+   * D106 room purpose line: what the room is for, one line of at most ROOM_PURPOSE_MAX characters (no line breaks or control
+   * characters), set by the owner. "" clears it. Each turn's room list and list_rooms show it to the room's agents.
+   */
+  readonly purpose?: string;
   readonly replyMode?: ReplyMode;
   /** An archived room keeps its history, stays readable, and wakes no agent; posting to it is refused with 409 `archived`. */
   readonly archived?: boolean;
@@ -298,6 +303,8 @@ export interface AddRoomMemberBody {
 
 export const AGENT_NAME_PATTERN = /^[A-Za-z0-9 _-]{1,40}$/;
 export const ROOM_TITLE_MAX = 60;
+/** D106: a room's purpose line, at most this many characters. */
+export const ROOM_PURPOSE_MAX = 200;
 
 export interface AgentListBody { readonly agents: readonly AgentView[] }
 export type RoomView = ConversationView;

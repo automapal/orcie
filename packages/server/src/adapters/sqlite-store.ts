@@ -150,6 +150,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("member_person")) db.exec("ALTER TABLE conversations ADD COLUMN member_person TEXT"); // D116: a member's own DM with a granted agent
   if (!convCols.includes("relaxed")) db.exec("ALTER TABLE conversations ADD COLUMN relaxed TEXT NOT NULL DEFAULT 'default'"); // D108
   if (!convCols.includes("dm_agent")) db.exec("ALTER TABLE conversations ADD COLUMN dm_agent TEXT");
+  if (!convCols.includes("purpose")) db.exec("ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"); // D106 room purpose line
   if (!convCols.includes("archived")) db.exec("ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
   const seed = db.prepare("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title) VALUES (?, ?, ?, ?)");
   seed.run(workspaceId, "general", "room", "General");
@@ -185,6 +186,10 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       .get(workspaceId, cid, seq) as { n: number; last: string | null };
     return { replyCount: r.n, lastReplyAt: r.last };
   };
+  const roomPurpose = (id: string): { purpose?: string } => {
+    const p = (q("SELECT purpose FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, id) as { purpose: string } | undefined)?.purpose ?? "";
+    return p ? { purpose: p } : {};
+  };
   const convView = (c: { id: string; kind: string; title: string; read_seq: number; reply_mode: string; archived: number }): ConversationView => {
     const last = q("SELECT seq, created_at, text FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL ORDER BY seq DESC LIMIT 1")
       .get(workspaceId, c.id) as { seq: number; created_at: string; text: string } | undefined;
@@ -194,6 +199,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       "SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq IS NULL AND seq>? AND sender_role NOT IN ('owner','system')",
     ).get(workspaceId, c.id, c.read_seq) as { n: number };
     return { id: c.id, kind: c.kind as ConversationView["kind"], title: c.title, unread: unread.n, lastSeq: last?.seq ?? 0, lastMessageAt: last?.created_at ?? null, memberIds, lastPreview: last ? previewOf(last.text) : "",
+      ...(c.kind === "room" ? roomPurpose(c.id) : {}),
       ...(c.kind === "room" ? { replyMode: c.reply_mode === "sequential" ? "sequential" as const : "parallel" as const } : {}), ...(c.archived ? { archived: true } : {}) };
   };
   const emit = (event: object) => {
@@ -369,6 +375,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       // D106: only a current, unretired agent member; checked before anything in the patch is written.
       if (typeof patch.ownerFacing === "string" && !q("SELECT 1 FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id WHERE r.workspace_id=? AND r.room_id=? AND r.agent_id=? AND a.retired=0").get(workspaceId, roomId, patch.ownerFacing)) return "not-member";
       if (patch.ownerFacing !== undefined) q("UPDATE conversations SET owner_facing=? WHERE workspace_id=? AND id=?").run(patch.ownerFacing, workspaceId, roomId);
+      if (patch.purpose !== undefined) q("UPDATE conversations SET purpose=? WHERE workspace_id=? AND id=?").run(patch.purpose, workspaceId, roomId);
       if (patch.title !== undefined) q("UPDATE conversations SET title=? WHERE workspace_id=? AND id=?").run(patch.title, workspaceId, roomId);
       if (patch.replyMode !== undefined) q("UPDATE conversations SET reply_mode=? WHERE workspace_id=? AND id=?").run(patch.replyMode, workspaceId, roomId);
       if (patch.archived !== undefined) q("UPDATE conversations SET archived=? WHERE workspace_id=? AND id=?").run(patch.archived ? 1 : 0, workspaceId, roomId);
