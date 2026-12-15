@@ -51,7 +51,7 @@ export function precompressed(webRoot: string, file: string, enc: StaticEncoding
   const candidate = file + SUFFIX[enc];
   try {
     if (!existsSync(candidate) || !statSync(candidate).isFile()) return undefined;
-    const real = realpathSync(candidate);
+    const real = realpathSync.native(candidate);
     return real.startsWith(webRoot + sep) ? real : undefined;
   } catch { return undefined; }
 }

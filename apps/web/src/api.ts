@@ -154,10 +154,10 @@ const CLOUD_HOSTS: readonly string[] = ["orcie.automapal.com", "cloud.test.inval
 export type NameAvailability = { available: true } | { available: false; reason?: "taken" | "held" | "invalid" | "reserved" };
 
 /** D114 switch state. D117: `unavailable` on a server install (no Mac to run on): never on, and nothing to switch. */
-export interface HostAgentsState { readonly on: boolean; readonly since?: string; readonly unavailable?: true }
+export interface HostAgentsState { readonly on: boolean; readonly since?: string; readonly unavailable?: true; /** Windows audit m2: why it is unavailable, when it is the OS and not a server install. */ readonly platform?: "win32" }
 function hostAgentsOf(v: unknown): HostAgentsState {
-  const o = v as { on?: unknown; since?: unknown; unavailable?: unknown } | undefined;
-  if (o?.unavailable === true) return { on: false, unavailable: true };
+  const o = v as { on?: unknown; since?: unknown; unavailable?: unknown; platform?: unknown } | undefined;
+  if (o?.unavailable === true) return o.platform === "win32" ? { on: false, unavailable: true, platform: "win32" } : { on: false, unavailable: true };
   const since = typeof o?.since === "string" && !Number.isNaN(Date.parse(o.since)) ? o.since : undefined;
   return o?.on === true ? { on: true, ...(since ? { since } : {}) } : { on: false };
 }

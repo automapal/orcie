@@ -11,7 +11,7 @@ export interface AutostartDeps {
   /** The user's home folder; the LaunchAgent goes in ~/Library/LaunchAgents. */
   readonly home: string;
   /** The user id, for launchctl's gui/<uid> domain. */
-  readonly uid: number;
+  readonly uid?: number | undefined;
   /** The command a login should run: the `orcie` launcher as the user calls it (a brew link stays valid across upgrades). */
   readonly launcher: string;
   /** PATH for the LaunchAgent: launchd's own has neither Node nor Docker. */
@@ -209,6 +209,7 @@ export async function autostart(d: Deps, a: AutostartDeps, args: readonly string
     return autostartLinux(d, a, sub);
   }
   if (a.platform !== "darwin") { d.log("Autostart works on macOS, Linux and Windows."); return 1; }
+  if (a.uid === undefined) { d.log("Autostart on a Mac needs the user id, and this system gives none. Nothing changed."); return 1; }
   if (!readSettings(d)) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const label = labelFor(d), file = plistFor(a, label), domain = `gui/${a.uid}`;
   const loaded = async () => (await d.run("launchctl", ["print", `${domain}/${label}`])).code === 0;

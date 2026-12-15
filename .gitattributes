@@ -1,0 +1,11 @@
+# Windows audit m6: a Windows checkout must not turn scripts into CRLF (bash and `env node` shebangs break on it).
+* text=auto
+*.sh text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.yml text eol=lf
+orcie text eol=lf
+bin/orcie.cjs text eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary

@@ -19,7 +19,7 @@ export interface ServerIo {
   readonly platform: string;
   readonly arch: string;
   /** The effective user id: setup and uninstall need root. */
-  readonly uid: number;
+  readonly uid?: number | undefined; // none on Windows
   /** A person at a terminal; without one `--yes` is required. */
   readonly interactive: boolean;
   /** The `orcie` launcher as an absolute path, and the folder Orcie is installed in. */
@@ -97,6 +97,7 @@ export function supportedOs(osRelease: string): boolean {
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const say = io.log;
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
+  if (io.platform === "win32") { say("--server is for a Linux box (Ubuntu, Debian). On Windows, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform !== "linux") { say("--server works on Ubuntu 22.04/24.04 and Debian 12. Nothing changed."); return 1; }
   if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup --headless --server`. Nothing changed."); return 1; }
   if (!supportedOs(io.read("/etc/os-release") ?? "") || !["x64", "arm64"].includes(io.arch)) { say("--server supports Ubuntu 22.04/24.04 and Debian 12 on x86_64 or arm64. Nothing changed."); return 1; }
@@ -174,7 +175,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
 
 export async function serverUninstall(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const say = io.log;
-  if (io.platform !== "linux") { say("--server is for a Linux box. Nothing changed."); return 1; }
+  if (io.platform !== "linux") { say(io.platform === "win32" ? "--server is for a Linux box; there is no server install on Windows. Nothing changed." : "--server is for a Linux box. Nothing changed."); return 1; }
   if (io.uid !== 0) { say("Run `sudo orcie uninstall --server`. Nothing changed."); return 1; }
   if (!io.exists(SERVER_ENV_FILE) && !io.exists(SERVER_UNIT_FILE)) { say("There is no server install here. Nothing changed."); return 1; }
   if (flags.purge === true) {

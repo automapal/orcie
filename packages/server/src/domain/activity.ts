@@ -72,7 +72,12 @@ export function activitySummary(name: string, args?: unknown): string {
  */
 const PATH_TOOLS = new Set(["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"]);
 /** A path's last three parts, so a long workspace path still shows the file. */
-const lastParts = (v: string): string => { const parts = v.split("/").filter(Boolean); return (parts.length > 3 ? "…/" : "") + parts.slice(-3).join("/"); };
+const lastParts = (v: string): string => {
+  // Agents run in Linux containers, so a path is POSIX. Only a Windows drive path (C:\work\a.ts) splits on a backslash too, as a
+  // backslash in a POSIX file name is legal and must stay.
+  const parts = (/^[A-Za-z]:[\\/]/.test(v) ? v.split(/[\\/]/) : v.split("/")).filter(Boolean);
+  return (parts.length > 3 ? "…/" : "") + parts.slice(-3).join("/");
+};
 export function builtinSummary(name: string, detail: string): string {
   const label = toolLabel(name);
   // `detail` arrives whole (up to 1000) and already redacted, so shortening it here never splits a secret the redactor missed.

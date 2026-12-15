@@ -30,7 +30,7 @@ function world(code: (args: readonly string[]) => number = () => 0) {
     },
     portFree: async () => true, get: async () => undefined, post: async () => undefined, spawnServer: () => 1, alive: () => false, signal: () => {}, sleep: async () => {}, signInClaude: async () => {},
   } as unknown as Deps;
-  const a: AutostartDeps = { platform: "win32", home: root, uid: -1, launcher: "orcie", path: "", win: { sid: SID, node: "C:\\Program Files\\nodejs\\node.exe", root: "C:\\Users\\ann\\AppData\\Roaming\\npm\\node_modules\\orcie", tmp } };
+  const a: AutostartDeps = { platform: "win32", home: root, launcher: "orcie", path: "", win: { sid: SID, node: "C:\\Program Files\\nodejs\\node.exe", root: "C:\\Users\\ann\\AppData\\Roaming\\npm\\node_modules\\orcie", tmp } };
   return { deps, a, out, ran, xmls };
 }
 
