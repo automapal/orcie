@@ -1,6 +1,5 @@
 # Windows CI (D121). Author: automapal-backend-dev-2.
-# NOTE: install as .github/workflows/windows.yml. It sits in ci/ because the agents' GitHub token has no `workflow` scope, so a push that
-# creates a workflow file is refused. Someone with that scope copies it (see tools/test-windows-workflow.sh).
+# Actions are pinned to full commit shas (QA): once the repository is public, a moved tag must not run other code.
 # Manual only (workflow_dispatch) while the repository is private, so no paid minutes are spent. When the repository is public,
 # Actions is free: add `push` and `pull_request` triggers then (a deliberate change, reviewed like any other).
 # What it checks on windows-latest, Node 22: the typecheck, the unit tests of the packages that need no cloud service, the npm
@@ -27,8 +26,8 @@ jobs:
     steps:
       # Scripts are LF. Without this git turns them into CRLF on Windows and bash fails on them.
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: npm
@@ -55,4 +54,5 @@ jobs:
           echo "$out" | grep -E '^orcie 0\.0\.1 '
           orcie help | grep -i usage
           # A command that is not one: refused, exit code 2.
-          if orcie not-a-command; then echo "orcie accepted a bad command" >&2; exit 1; fi
+          rc=0; orcie not-a-command || rc=$?
+          [ "$rc" = 2 ] || { echo "orcie not-a-command exited $rc, expected 2" >&2; exit 1; }
