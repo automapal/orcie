@@ -11,6 +11,7 @@ npm run --silent build -w @orcie/contract
 npm run --silent build -w @orcie/web
 
 rm -rf "$out"; mkdir -p "$out"
+mkdir -p "$out/bin"; cp bin/orcie.cjs "$out/bin/"
 cp orcie LICENSE NOTICE THIRD_PARTY_NOTICES.md tsconfig.base.json "$out/"
 cp scripts/install.sh "$out/install.sh" # `sudo orcie upgrade` (D117) runs the installer of the release already on the box
 cp .dockerignore "$out/" 2>/dev/null || true

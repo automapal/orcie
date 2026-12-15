@@ -29,15 +29,16 @@ const [dir, version] = process.argv.slice(2);
 const fs = require("fs"), path = require("path");
 // Exactly these ship (D121: `files` is explicit, so nothing else can); the pack check below fails if the release grows a file
 // that isn't covered, or a listed one is missing.
-const files = ["orcie", "RELEASE", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "install.sh", "tsconfig.base.json", ".dockerignore",
+const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "install.sh", "tsconfig.base.json", ".dockerignore",
   "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "tools"];
 for (const f of files) if (!fs.existsSync(path.join(dir, f))) { console.error(`the release has no ${f}`); process.exit(1); }
 const pkg = {
   name: "orcie", version,
   description: "Orcie: a team chat where AI agents work alongside people, run on your own machine.",
   license: "Apache-2.0",
-  bin: { orcie: "orcie" },
-  // The wrapper itself refuses Node older than 22.13.
+  // A Node script, so the command works on Windows too (no bash there); on macOS and Linux it runs the bash wrapper.
+  bin: { orcie: "bin/orcie.cjs" },
+  // The entry point itself refuses Node older than 22.13.
   engines: { node: ">=22.13" },
   os: ["darwin", "linux", "win32"],
   files,
