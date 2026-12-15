@@ -1,6 +1,7 @@
 // Resources and model (R; D33, D36 rule 4): the owner changes an agent's CPU, memory and model after hire. Adapted under D38
 // from the earlier Orcie "Resources and model" dialog (model picker, sliders with a number box beside each, whole CPUs and
 // whole GB, bounds from the container engine): plain JSX and CSS classes only.
+import { ModelSelect } from "./ModelSelect";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
@@ -158,12 +159,9 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             ) : null}
             {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them here after the move.</p> : null}
             {moving && browser && provider !== "claude" ? <p className="res-note" data-testid="resources-provider-browser">On {target?.name ?? provider}, {name} has no web browser. Switching back to Claude brings it back.</p> : null}
-            <label className="res-row">
-              <span className="res-label">Model</span>
-              <select ref={canMove ? undefined : first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-                {modelChoices.map((m) => <option key={m} value={m} disabled={!shownModels.includes(m)}>{modelLabel(m)}{m === current.model && !moving ? " (now)" : ""}</option>)}
-              </select>
-            </label>
+            <ModelSelect className="res-row" caption={<span className="res-label">Model</span>} testId="resources-model" value={model} onChange={setModel}
+              selectRef={canMove ? undefined : first} disabled={busy}
+              options={modelChoices.map((m) => ({ value: m, label: `${modelLabel(m)}${m === current.model && !moving ? " (now)" : ""}`, disabled: !shownModels.includes(m) }))} />
             {!moving ? (
               <>
             {host.presets.length > 0 ? (

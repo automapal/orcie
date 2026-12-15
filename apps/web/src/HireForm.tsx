@@ -1,6 +1,7 @@
 // The hire wizard (lead, 2026-12-04): a guided form that writes the hire request into HR's DM. It hires nothing itself:
 // the owner reads the request in HR's message box and sends it, and HR does the hiring as always (no second way to hire).
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
+import { ModelSelect } from "./ModelSelect";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
 import { modelLabel } from "./ResourcesDialog";
@@ -246,11 +247,9 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
             <p className="hint" data-testid="hire-ai-signin">To hire on {known.filter((p) => !p.signedIn && p.models.length > 0).map((p) => p.name).join(" or ")}, {onOpenSettings
               ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>sign in under Settings</button> : "sign in under Settings"} first.</p>
           ) : null}
-          <label>Model
-            <select data-testid="hire-model" value={d.model ?? chosen.defaultModel} onChange={(e) => set("model", chosen.models.includes(e.target.value) ? e.target.value : chosen.defaultModel)}>
-              {chosen.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === chosen.defaultModel ? " (recommended)" : ""}</option>)}
-            </select>
-          </label>
+          <ModelSelect className="hire-model-field" caption="Model" testId="hire-model" value={d.model ?? chosen.defaultModel}
+            onChange={(v) => set("model", chosen.models.includes(v) ? v : chosen.defaultModel)}
+            options={chosen.models.map((m) => ({ value: m, label: `${modelLabel(m)}${m === chosen.defaultModel ? " (recommended)" : ""}` }))} />
           <p className="hint" data-testid="hire-provider-note">The AI and its model can both change later, under Manage → Resources and model.</p>
         </fieldset>
       ) : null}
