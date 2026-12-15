@@ -1,7 +1,8 @@
 // D97(a) slice 2, piece 3: the limits the relay used to enforce on traffic without a session, now kept by the instance that ends the
 // TLS itself (the relay sees only encrypted bytes for such a name). Same numbers as the relay's TrafficCap: 30 API requests and 120
 // page loads a minute per address, 256 KB per response (hashed assets excepted), 50 MB a month per name. Author: automapal-backend-dev-2.
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./rename.js";
 import { dirname } from "node:path";
 import { DEFAULT_CAP, DEFAULT_UNAUTH_PAGE_PER_MINUTE } from "./cap.js";
 
@@ -57,7 +58,7 @@ export class InstanceLimits {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${process.pid}.tmp`;
       writeFileSync(tmp, JSON.stringify({ month: this.month, used: this.used }), { mode: 0o600 });
-      chmodSync(tmp, 0o600); renameSync(tmp, this.file);
+      chmodSync(tmp, 0o600); renameWithRetry(tmp, this.file);
     } catch { this.dirty = true; /* try again at the next add */ }
   }
   private roll() { const m = this.now().toISOString().slice(0, 7); if (m !== this.month) { this.month = m; this.used = 0; } }

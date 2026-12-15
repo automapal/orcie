@@ -3,7 +3,8 @@
 // logs and the cloud's replies count too. Kept on disk, so it survives a restart and a reboot; reset on the 1st of each month
 // (UTC). Per name: a third of the global cap; traffic without a session: 50 MB a month per name, 30 requests a minute per IP,
 // and 256 KB per response (hashed /assets excepted). 80% of the global cap or of a name's share is told down that name's tunnel.
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { renameWithRetry } from "./rename.js";
 
 export interface CapConfig {
   readonly globalBytes: number;      // 900 MB
@@ -65,7 +66,7 @@ export class TrafficCap {
   save(): void {
     const tmp = `${this.o.file}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.s), { mode: 0o600 });
-    renameSync(tmp, this.o.file);
+    renameWithRetry(tmp, this.o.file);
   }
   /** A new month starts every count again. */
   private roll(): void {

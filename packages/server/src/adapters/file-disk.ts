@@ -1,7 +1,8 @@
 // The bytes of uploaded files (G5, D15): <dataDir>/files/<id>, folder 700, files 600. Names never reach the disk: the path is
 // the server's random id. An upload is written to a temporary file while it streams in and counted as it arrives, so an
 // oversized one is refused part way and nothing partial is kept.
-import { createReadStream, createWriteStream, mkdirSync, readdirSync, renameSync, rmSync, statSync, type ReadStream } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, readdirSync, rmSync, statSync, type ReadStream } from "node:fs";
+import { renameWithRetry } from "./platform.js";
 import { randomBytes } from "node:crypto";
 import type { Readable } from "node:stream";
 import { join } from "node:path";
@@ -72,7 +73,7 @@ export function openFileDisk(dataDir: string): FileDisk {
     commit(tmp, id) {
       const p = pathOf(id);
       if (!p) throw new Error("not a file id");
-      renameSync(tmp, p);
+      renameWithRetry(tmp, p);
     },
     discard(tmp) { if (TEMP.test(tmp.slice(dir.length + 1))) rmSync(tmp, { force: true }); },
     open(id) {

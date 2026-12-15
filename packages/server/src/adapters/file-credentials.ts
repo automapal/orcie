@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, lstatSync, writeFileSync } from "node:fs";
-import { hostPlatform, isPrivate, makePrivate, type Platform } from "./platform.js";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, lstatSync, writeFileSync } from "node:fs";
+import { hostPlatform, isPrivate, makePrivate, renameWithRetry, type Platform } from "./platform.js";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { CredentialStore } from "../ports.js";
@@ -32,7 +32,7 @@ export function openFileCredentials(dataDir: string, workspaceId: string, platfo
       const tmp = `${f}.tmp`;
       writeFileSync(tmp, secret, { mode: 0o600 });
       makePrivate(tmp, platform);
-      renameSync(tmp, f);
+      renameWithRetry(tmp, f);
     },
     get(kind, name) {
       const f = fileIn(pathOf(kind), name);
