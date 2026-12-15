@@ -65,9 +65,9 @@ export const cloudConformance: readonly ConformanceCheck[] = [
     must(b.name === "conform-free" && typeof b.available === "boolean", "name and available are in the answer");
     must((await get(c, "/api/v1/name-check?name=x&key=short")).status === 400, "a malformed key is 400");
   } },
-  { name: "certificate orders without a signature are refused (or the route is closed)", async run(c) {
+  { name: "the certificate route is closed (404) on a cloud with certificates off", async run(c) {
     const r = await post(c, "/api/v1/certs", {});
-    must([400, 401, 404].includes(r.status), `an unsigned order answered ${r.status}`);
+    must(r.status === 404, `POST /api/v1/certs answered ${r.status}; a cloud with certificates off must answer 404 (run the suite against one)`);
   } },
   { name: "an unknown route is 404 and a wrong method on a known one is 405", async run(c) {
     must((await get(c, "/api/v1/nonexistent")).status === 404, "unknown route is 404");
