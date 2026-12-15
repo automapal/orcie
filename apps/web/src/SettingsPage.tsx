@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { UpdateNotice } from "./UpdateNotice";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
 import { connectErrorText } from "./contract";
@@ -118,6 +119,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <UsageSection api={api} onSignedOut={onSignedOut} />
       <h2>About</h2>
       <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>
+      <UpdateNotice api={api} onSignedOut={onSignedOut} testId="settings-update" />
     </section>
   );
 }

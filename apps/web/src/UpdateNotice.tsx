@@ -1,0 +1,22 @@
+// D121: the owner's update notice. The server checks the registry once a day (npm and brew installs only) and
+// `GET /api/update` says whether a newer Orcie is out; nothing installs by itself, so the notice names the command.
+// Owner only: the route answers 404 to anyone else, and then this shows nothing. Any failure also shows nothing.
+import { useEffect, useState } from "react";
+import { SignedOutError, type Api, type UpdateStatus } from "./api";
+
+export const updateText = (latest: string) => `Orcie ${latest} is available.`;
+
+export function UpdateNotice({ api, onSignedOut, testId = "update-notice" }: { api: Pick<Api, "updateStatus">; onSignedOut: () => void; testId?: string }) {
+  const [status, setStatus] = useState<UpdateStatus>({});
+  useEffect(() => {
+    let live = true;
+    Promise.resolve().then(() => api.updateStatus()).then((s) => { if (live) setStatus(s); }, (err: unknown) => { if (live && err instanceof SignedOutError) onSignedOut(); });
+    return () => { live = false; };
+  }, [api, onSignedOut]);
+  if (!status.latest) return null;
+  return (
+    <p className="admin-note update-notice" role="status" data-testid={testId}>
+      {updateText(status.latest)} To update, run <code data-testid={`${testId}-command`}>{status.command}</code> on the computer Orcie runs on.
+    </p>
+  );
+}

@@ -865,6 +865,8 @@ export class Api {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(sessionId)) throw new Error("invalid session id");
     await this.call("POST", `/api/sessions/${sessionId}/revoke`, {});
   }
+  /** D121: is a newer Orcie out (the server's daily registry check)? Owner only; anyone else gets 404. */
+  async updateStatus(): Promise<UpdateStatus> { return updateStatusOf(await this.call<unknown>("GET", "/api/update")); }
   /** D94: the owner's security notices (new-device alerts). Owner only; anyone else gets 404. */
   async notices(): Promise<NoticeView[]> { return parseNotices(await this.call<unknown>("GET", "/api/notices")); }
   /** D94: dismiss one notice. 404 when it is unknown or already dismissed. */
@@ -1639,4 +1641,16 @@ export const versionText = (v: AppVersion): string => `Orcie ${v.version === "de
 export function isGoogleSignInUrl(v: unknown): v is string {
   if (typeof v !== "string" || v.length > 4096) return false;
   try { const u = new URL(v); return u.protocol === "https:" && u.hostname === "accounts.google.com" && u.username === "" && u.password === ""; } catch { return false; }
+}
+
+/** D121: what the owner's update notice shows. `latest` is set only when a newer version is out. */
+export interface UpdateStatus { readonly latest?: string; readonly command?: string }
+const VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
+const UPDATE_COMMANDS = new Set(["orcie update"]); // the server sends only this; a brew install runs brew for it
+/** Strict: anything but a plain x.y.z version shows no notice, and the command is always `orcie update`. */
+export function updateStatusOf(raw: unknown): UpdateStatus {
+  if (typeof raw !== "object" || raw === null) return {};
+  const r = raw as Record<string, unknown>;
+  if (r.checked !== true || r.available !== true || typeof r.latest !== "string" || !VERSION_RE.test(r.latest)) return {};
+  return { latest: r.latest, command: typeof r.command === "string" && UPDATE_COMMANDS.has(r.command) ? r.command : "orcie update" };
 }
