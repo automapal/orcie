@@ -213,3 +213,18 @@ export function openUrlCommand(url: string, os: NodeJS.Platform | string = hostP
   }
   return { cmd: "xdg-open", args: [href] };
 }
+
+/**
+ * One spelling of a host path as Docker may report it in a container's mounts (audit N8), for comparing two paths. On macOS
+ * and Linux: the path without a trailing slash. On Windows Docker gives `C:\Users\x`, `C:/Users/x`, `/c/Users/x`,
+ * `/mnt/host/c/Users/x`, `/run/desktop/mnt/host/c/Users/x` or `/host_mnt/c/Users/x` depending on the CLI and version; all
+ * become `c:/users/x` (lower case: Windows paths are case-insensitive, audit N9).
+ */
+export function dockerMountKey(p: string, os: NodeJS.Platform | string = hostPlatform.os): string {
+  if (os !== "win32") return p.replace(/\/+$/, "") || "/";
+  let s = p.replace(/\\/g, "/");
+  const m = /^(?:\/run\/desktop\/mnt\/host|\/mnt\/host|\/host_mnt)?\/([A-Za-z])(\/.*)?$/.exec(s);
+  if (m) s = `${m[1]}:${m[2] ?? "/"}`;
+  s = s.replace(/^([A-Za-z]):(?!\/)/, "$1:/");
+  return s.toLowerCase().replace(/\/+$/, "").replace(/^([a-z]:)$/, "$1/");
+}

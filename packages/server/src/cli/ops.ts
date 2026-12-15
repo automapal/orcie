@@ -125,8 +125,10 @@ export const imagesFor = (buildId: string | undefined): Images => {
 const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-agent:") ? img.agent : s.image);
 
 /** D48: a short id for this install's Docker objects, from its data folder's real path. */
-export function namespaceFor(dataDir: string): string {
-  return createHash("sha256").update(canonicalPath(dataDir)).digest("hex").slice(0, 12);
+export function namespaceFor(dataDir: string, os: NodeJS.Platform | string = process.platform): string {
+  // Windows paths are case-insensitive: C:\Users\Ann\x and c:\users\ann\x are one folder, so one namespace (audit N9).
+  const p = canonicalPath(dataDir);
+  return createHash("sha256").update(os === "win32" ? p.toLowerCase() : p).digest("hex").slice(0, 12);
 }
 /**
  * One spelling of a path whether or not it exists yet: the real path of its nearest existing folder, plus the rest as given.
