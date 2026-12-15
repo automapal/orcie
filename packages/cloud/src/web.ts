@@ -66,6 +66,9 @@ export const LINK_ADDR_WINDOW_MS = 10 * 60_000;
 /** D84 /link: wrong codes across all addresses in one clock hour after which every code is refused for the rest of the hour. */
 export const LINK_WRONG_GLOBAL = 200;
 const LINK_COOKIE = "__Host-orcie-link";
+/** D86: the sign-in's own flow token, set when its link (/link?f=…) is opened and kept out of the address bar. */
+const LINK_FLOW_COOKIE = "__Host-orcie-link-flow";
+const FLOW_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_LINK_ADDRS = 50_000;
 
 export interface WebHelpers {
@@ -242,8 +245,18 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     global.wrong++;
     if (global.wrong === LINK_WRONG_GLOBAL) log(`orcie-cloud: /link lockout started at ${new Date(now).toISOString()} after ${global.wrong} wrong codes this hour`);
   };
-  const link = async (req: IncomingMessage, res: ServerResponse, m: string): Promise<boolean> => {
-    if (m === "GET") { linkForm(res, 200); return true; }
+  const link = async (req: IncomingMessage, res: ServerResponse, m: string, url: URL): Promise<boolean> => {
+    if (m === "GET") {
+      // D86: the terminal's link carries the sign-in's flow token. It goes into a cookie and the browser is sent to plain /link, so
+      // the token is not in the address bar, history or any Referer (this response says no-referrer).
+      const f = url.searchParams.get("f");
+      if (f !== null) {
+        const hdr: Record<string, string> = { location: "/link", "content-length": "0", "cache-control": "no-store", "referrer-policy": "no-referrer" };
+        if (FLOW_TOKEN.test(f)) hdr["set-cookie"] = `${LINK_FLOW_COOKIE}=${f}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`;
+        res.writeHead(302, hdr); res.end(); return true;
+      }
+      linkForm(res, 200); return true;
+    }
     if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
@@ -251,6 +264,15 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const form = new URLSearchParams(raw?.toString("utf8") ?? "");
     const csrf = form.get("csrf") ?? "", cookie = cookieOf(req, LINK_COOKIE) ?? "";
     if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, "<p>This page has expired. Enter the code again.</p>"); return true; }
+    // D86: a code entered with its own sign-in's flow token is checked against that sign-in only, with its own small wrong-try limit
+    // (the token ends at the fifth wrong code), so a flood of junk codes from elsewhere cannot lock the owner out. An unknown, used,
+    // ended or expired token is treated as no token at all, so it learns nothing and gets today's limits.
+    const flow = cookieOf(req, LINK_FLOW_COOKIE);
+    if (flow) {
+      const got = o.registry.takeUserCodeForFlow(flow, form.get("code") ?? "");
+      if (got === "wrong") { linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
+      if (got !== "unknown") return approveRequest(req, res, got);
+    }
     // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing.
     const mins = lockedMinutes();
     if (mins > 0) { refuse(res, 429, `Too many attempts right now, try again in ${mins} minute${mins === 1 ? "" : "s"}.`); return true; }
@@ -258,6 +280,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (wrongFrom(addr).length >= LINK_WRONG_PER_ADDR) { refuse(res, 429, "Too many wrong codes from here. Wait 10 minutes and try again."); return true; }
     const request = o.registry.takeUserCode(form.get("code") ?? "");
     if (!request) { countWrong(addr); linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
+    return approveRequest(req, res, request);
+  };
+  const approveRequest = (req: IncomingMessage, res: ServerResponse, request: string): boolean => {
     const f = { kind: "approve" as const, what: "register" as const, request, via: "link" as const };
     const d = describe(f, undefined);
     if (!d.ok) { refuse(res, 404, d.text); return true; }
@@ -377,7 +402,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
 
-      if (path === "/link") return link(req, res, m);
+      if (path === "/link") return link(req, res, m, url);
 
       if (path === "/signin/confirm") {
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
