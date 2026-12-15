@@ -97,3 +97,21 @@ export function makePrivate(path: string, p: Platform = hostPlatform, o: { dir?:
   p.run("icacls", [path, "/remove:g", "*S-1-1-0", "*S-1-5-32-545", "*S-1-5-11", "/Q"]);
   aclCache.delete(path);
 }
+
+// ---------------------------------------------------------------- B2: host folders for Docker mounts
+
+/** POSIX form: absolute, and no ":" or "," (either would change a --mount option). */
+const POSIX_HOST_PATH = /^\/[^:,\0\r\n]*$/;
+/** Windows form (Docker Desktop): a drive letter, then no further ":" and no ","; \ or / separators. */
+const WIN_HOST_PATH = /^[A-Za-z]:[\\/][^:,\0\r\n]*$/;
+
+/**
+ * A host folder or file Orcie hands to `docker --mount ...,src=<path>` or `--security-opt seccomp=<path>`: absolute, no
+ * mount-option characters, no control characters, and no ".." segment (split on both separators on Windows). The Windows form
+ * is accepted only on Windows.
+ */
+export function hostPathOk(path: string, p: Platform = hostPlatform): boolean {
+  if (POSIX_HOST_PATH.test(path)) return !path.split("/").includes("..");
+  if (isWin(p) && WIN_HOST_PATH.test(path)) return !path.split(/[\\/]/).includes("..");
+  return false;
+}
