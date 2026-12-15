@@ -16,7 +16,9 @@ describe("D106 room purpose", () => {
     expect(purposeProblem("Plan the spring launch")).toBeUndefined();
     expect(purposeProblem("  " + "x".repeat(200) + "  ")).toBeUndefined();
     expect(purposeProblem("x".repeat(201))).toBe("Up to 200 characters.");
-    for (const bad of ["a\nb", "a\tb", "a\rb", "a\u0000b", "a b"]) expect(purposeProblem(bad)).toBe("Use one line, without tabs.");
+    for (const bad of ["a\nb", "a\tb", "a\rb", "a\u0000b", "a\u2028b", "a\u202eb", "a\u2066b", "a\u200fb"]) expect(purposeProblem(bad)).toBe("Use one line of plain text, without tabs or hidden marks.");
+    expect(purposeProblem("\u{1F600}".repeat(200))).toBeUndefined(); // 200 code points, 400 UTF-16 units
+    expect(purposeProblem("\u{1F600}".repeat(201))).toBe("Up to 200 characters.");
     expect(roomPurpose(room({ purpose: "  Launch  " }))).toBe("Launch");
     for (const p of [undefined, "", "   ", 7, "a\nb", "x".repeat(201)]) expect(roomPurpose(room({ purpose: p }))).toBeUndefined();
   });

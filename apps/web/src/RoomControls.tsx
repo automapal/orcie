@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { notShareableText } from "./NoSharedRooms";
 import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
-import { purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
+import { purposeLength, purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
 export { roomPurpose } from "./roomPurpose";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 
@@ -141,14 +141,14 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
               <form className="pop-form" onSubmit={savePurpose}>
                 <label className="pop-label">Purpose
                   <span className="pop-inline">
-                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX + 20} placeholder="e.g. Plan the spring launch" autoComplete="off"
+                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder="e.g. Plan the spring launch" autoComplete="off"
                       aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
                     <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{aim.trim() === "" && purpose ? "Clear" : "Save"}</button>
                   </span>
                 </label>
                 <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
                   ? <span className="error">{aimProblem}</span>
-                  : <>One line under the room name. The agents here see it too. {aim.trim().length}/{ROOM_PURPOSE_MAX}</>}</p>
+                  : <>One line under the room name. The agents here see it too. {purposeLength(aim)}/{ROOM_PURPOSE_MAX}</>}</p>
               </form>
             ) : null}
             {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">
