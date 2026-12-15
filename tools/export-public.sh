@@ -11,6 +11,7 @@ cd "$out"
 rm -rf packages/cloud deploy/vm docs/ops tools/cloud-root.mjs tools/cloud-seal.mjs tools/check-vm-units.mjs tools/test-check-vm-units.sh
 # The public versions of the root files.
 for f in README CONTRIBUTING SECURITY AGENTS; do cp "docs/publish/$f.md" "$f.md"; done
+rm -rf docs/publish   # STEP4.md names where every secret lives: it never goes public
 # The lockfile without the private package (its workspace folder is gone).
 node -e '
 const fs=require("fs"); const l=JSON.parse(fs.readFileSync("package-lock.json","utf8"));
@@ -18,5 +19,5 @@ delete l.packages["packages/cloud"]; delete l.packages["node_modules/@orcie/clou
 fs.writeFileSync("package-lock.json", JSON.stringify(l,null,2)+"\n");'
 git init -q .
 git add -A
-git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -q -m "Orcie: first public commit"
+git -c user.name="automapal inc" -c user.email=automapal.dev@gmail.com commit -q -s -m "Orcie: first public commit"
 echo "exported $ref to $out: $(git rev-parse --short HEAD)"
