@@ -175,6 +175,7 @@ const stopUpdateChecks = startUpdateChecks({
   every: (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); },
 });
 const server = await startServer({
+  onStopRequest: () => stop(),
   updateInfo: () => updateInfo(updateKind, updateCurrent, parseCache(readCacheText(dataDir)), updateOff),
   ...(hostAgents ? { hostAgents } : {}),
   ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),
