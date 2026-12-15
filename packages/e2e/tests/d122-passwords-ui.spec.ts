@@ -11,6 +11,7 @@ test.beforeAll(async () => { await srv.setup(); });
 test.afterAll(async () => { await srv.teardown(); });
 
 const AT = "2026-12-01T09:00:00.000Z";
+const sup = "supplier portal", ana = "analytics", shop = "test shop", stat = "status page";
 const row = (n: number, service: string, account: string, url: string, grantedTo: string[], lastUsed?: { ago: number; by?: string }) => ({
   id: `v_d122${String(n).padStart(10, "0")}`, service, account, url, grantedTo, short: false, createdAt: AT, updatedAt: AT, kind: "login", grantPrefixes: [], excludePrefixes: [],
   ...(lastUsed ? { lastUsedAt: new Date(Date.now() - lastUsed.ago).toISOString(), ...(lastUsed.by ? { lastUsedBy: lastUsed.by } : {}) } : {}),
@@ -39,31 +40,31 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
 
     // The list.
     const list = [
-      row(1, "supplier portal", "orders@example.com", "https://portal.supplier.example/login", [mia, theo], { ago: 3 * 3600_000, by: mia }),
-      row(2, "analytics", "reports@example.com", "https://analytics.example/signin", [theo], { ago: 2 * 86400_000, by: theo }),
-      row(3, "test shop", "qa-buyer@example.com", "https://shop.example/account/login", []),
-      row(4, "status page", "ops@example.com", "https://status.example/admin", [mia], { ago: 20 * 60_000, by: mia }),
+      row(1, sup, "orders@example.com", "https://portal.supplier.example/login", [mia, theo], { ago: 3 * 3600_000, by: mia }),
+      row(2, ana, "reports@example.com", "https://analytics.example/signin", [theo], { ago: 2 * 86400_000, by: theo }),
+      row(3, shop, "qa-buyer@example.com", "https://shop.example/account/login", []),
+      row(4, stat, "ops@example.com", "https://status.example/admin", [mia], { ago: 20 * 60_000, by: mia }),
     ];
     await page.unroute("**/api/vault");
     await page.route("**/api/vault", (r) => r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ entries: list }) }) : r.continue());
     await page.reload();
     await expect(page.getByTestId("vault-list")).toBeVisible();
-    await expect(page.getByTestId("vault-open-supplier portal")).toContainText("portal.supplier.example");
-    await expect(page.getByTestId("vault-who-supplier portal")).toHaveText(`Used by Mia${w}, Theo${w}.`);
-    await expect(page.getByTestId("vault-used-supplier portal")).toHaveText(`Last used 3 h ago by Mia${w}`);
-    await expect(page.getByTestId("vault-used-test shop")).toHaveCount(0);
+    await expect(page.getByTestId(`vault-open-${sup}`)).toContainText("portal.supplier.example");
+    await expect(page.getByTestId(`vault-who-${sup}`)).toHaveText(`Used by Mia${w}, Theo${w}.`);
+    await expect(page.getByTestId(`vault-used-${sup}`)).toHaveText(`Last used 3 h ago by Mia${w}`);
+    await expect(page.getByTestId(`vault-used-${shop}`)).toHaveCount(0);
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`d122-passwords-list-${w}.png`), fullPage: true });
 
     // One login's panel: the site, the agent switches, Edit and Delete.
-    await page.getByTestId("vault-open-supplier portal").click();
-    const panel = page.getByTestId("vault-panel-supplier portal");
+    await page.getByTestId(`vault-open-${sup}`).click();
+    const panel = page.getByTestId(`vault-panel-${sup}`);
     await expect(panel).toBeVisible();
-    await expect(page.getByTestId(`vault-grant-supplier portal-Mia${w}`)).toBeChecked();
-    await expect(page.getByTestId("vault-edit-supplier portal")).toBeVisible();
-    await expect(page.getByTestId("vault-remove-supplier portal")).toBeVisible();
+    await expect(page.getByTestId(`vault-grant-${sup}-Mia${w}`)).toBeChecked();
+    await expect(page.getByTestId(`vault-edit-${sup}`)).toBeVisible();
+    await expect(page.getByTestId(`vault-remove-${sup}`)).toBeVisible();
     if (w === 390) {
-      for (const id of [`vault-grant-supplier portal-Mia${w}`, "vault-edit-supplier portal", "vault-remove-supplier portal", "vault-search", "vault-add"]) {
+      for (const id of [`vault-grant-${sup}-Mia${w}`, `vault-edit-${sup}`, `vault-remove-${sup}`, "vault-search", "vault-add"]) {
         const el = page.getByTestId(id);
         const box = (await (id.startsWith("vault-grant-") ? el.locator("xpath=ancestor::label[1]") : el).boundingBox())!;
         expect(box.height, id).toBeGreaterThanOrEqual(40);
@@ -74,15 +75,15 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d122-passwords-panel-${w}.png`), fullPage: true });
 
     // Delete asks first.
-    await page.getByTestId("vault-remove-supplier portal").click();
-    await expect(page.getByTestId("vault-remove-ask-supplier portal")).toContainText("The agents using it lose it too.");
+    await page.getByTestId(`vault-remove-${sup}`).click();
+    await expect(page.getByTestId(`vault-remove-ask-${sup}`)).toContainText("The agents using it lose it too.");
     await page.screenshot({ path: test.info().outputPath(`d122-passwords-delete-${w}.png`), fullPage: true });
-    await page.getByTestId("vault-remove-cancel-supplier portal").click();
+    await page.getByTestId(`vault-remove-cancel-${sup}`).click();
 
     // Search, by agent name.
     await page.getByTestId("vault-search").fill(`theo${w}`);
-    await expect(page.getByTestId("vault-entry-analytics")).toBeVisible();
-    await expect(page.getByTestId("vault-entry-status page")).toHaveCount(0);
+    await expect(page.getByTestId(`vault-entry-${ana}`)).toBeVisible();
+    await expect(page.getByTestId(`vault-entry-${stat}`)).toHaveCount(0);
     await page.getByTestId("vault-search").fill("nothing");
     await expect(page.getByTestId("vault-no-match")).toBeVisible();
   });
