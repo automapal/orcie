@@ -65,12 +65,17 @@ macOS and Linux; on Windows every agent runs in a container. Keep a custom data 
 ## A team Orcie on a Linux server
 
 For an Ubuntu 22.04 or 24.04 or Debian 12 box (x86_64 or arm64) with no desktop, as a system service. Docker comes from the
-distribution's packages. The program folder must be owned by root and not sit under `/home` or `/root`, so install it with sudo:
+distribution's packages. The program folder must be owned by root and not sit under `/home` or `/root`, and `sudo orcie upgrade`
+updates it with the installer, so install with the installer (`scripts/install.sh` in this repository, also shipped in every
+release), not with npm:
 
 ```sh
-sudo npm install -g orcie
+sudo env ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh scripts/install.sh --yes
 sudo orcie setup --headless --server --name=<name> --port=<port>
 ```
+
+The installer checks the download against its sha256, uses your Node.js 22.13 or newer (or puts the official build in Orcie's own
+folder, never system-wide), and links `orcie` into `/usr/local/bin`. Docker is only installed with your say-so.
 
 Run it once over SSH. It creates the system user `orcie` (no login shell, no sudo; it is added to the `docker` group, which is
 root-equivalent on that machine), keeps the data and the server key in separate folders under `/var/lib/orcie`, writes
@@ -99,7 +104,7 @@ What `orcie update` does depends on how you installed:
 |---|---|
 | npm | Installs the newest version with npm (it checks the registry's integrity hash), refuses a downgrade, restarts Orcie once no agent is working, and checks that it came up. If it did not, it puts the previous version back and says so. Your data is kept. |
 | Homebrew | Runs `brew upgrade --cask orcie`. |
-| A server install | Prints `sudo orcie upgrade`, which downloads the newest release, checks it and restarts the service. |
+| A server install | Prints `sudo orcie upgrade`, which runs the installer of the release already on the box (it downloads the newest release, checks it) and restarts the service. |
 | A source checkout | Prints `git pull && ./orcie up`. |
 
 A daily check shows a notice and a line in `orcie status` when a newer version exists. Nothing installs by itself.
