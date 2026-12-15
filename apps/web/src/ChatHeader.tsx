@@ -1,6 +1,6 @@
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
@@ -109,7 +109,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
         </p>
-        {isRoom && purposeLine ? <p className="chat-status room-purpose-line" data-testid="room-purpose-line" title={purposeLine}>{purposeLine}</p> : null}
+        {isRoom && purposeLine ? <PurposeLine key={purposeLine} text={purposeLine} /> : null}
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
@@ -173,3 +173,12 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
 }
 
 function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }
+
+/** D106: the room's purpose under its name. Cut to one line (two on a phone); a tap or click shows all of it (commander's nit). */
+function PurposeLine({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className={`chat-status room-purpose-line${open ? " open" : ""}`} data-testid="room-purpose-line" title={text}
+      aria-expanded={open} aria-label={open ? `Purpose: ${text}. Show less` : `Purpose: ${text}`} onClick={() => setOpen((o) => !o)}>{text}</button>
+  );
+}

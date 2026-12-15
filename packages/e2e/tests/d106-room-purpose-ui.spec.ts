@@ -51,6 +51,12 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     expect(b!.height).toBeLessThan(width < 700 ? 44 : 30); // one line on desktop, two at most on a phone, then cut
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: test.info().outputPath(`room-purpose-${width}.png`) });
+    await line.click(); // a cut purpose opens in full on a tap
+    await expect(line).toHaveAttribute("aria-expanded", "true");
+    expect((await line.boundingBox())!.height).toBeGreaterThan(b!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: test.info().outputPath(`room-purpose-open-${width}.png`) });
+    await line.click();
     await page.getByTestId("room-menu").click();
     await box.fill("");
     await expect(page.getByTestId("room-purpose-save")).toHaveText("Clear");

@@ -27,6 +27,10 @@ describe("D106 room purpose", () => {
     expect(line.textContent).toBe("Ship <b>it</b> **now**");
     expect(line.querySelector("b, strong")).toBeNull();
     expect(line).toHaveAttribute("title", "Ship <b>it</b> **now**");
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(line).toHaveClass("open");
     rerender(<ChatHeader conversation={room()} working={false} isOwner />);
     expect(screen.queryByTestId("room-purpose-line")).toBeNull();
   });
