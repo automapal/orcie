@@ -27,7 +27,7 @@ import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
-import { hostPlatform, userSid } from "../adapters/platform.js";
+import { childEnv, findOnPath, hostPlatform, launcherSpawn, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
@@ -97,7 +97,10 @@ const deps: Deps = {
   ask: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { return (await rl.question(`${q} [${fallback}]: `)).trim() || fallback; } finally { rl.close(); } },
   confirm: async (q, fallback) => { const rl = createInterface({ input: process.stdin, output: process.stdout }); try { const a = (await rl.question(`${q} [${fallback ? "Y/n" : "y/N"}]: `)).trim().toLowerCase(); return a === "" ? fallback : a.startsWith("y"); } finally { rl.close(); } },
   run: (cmd, args, opts = {}) => new Promise((res) => {
-    const child = spawn(cmd, [...args], { cwd: opts.cwd, stdio: opts.inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
+    // Windows (audit N2): `npm` is npm.cmd, which runs only through cmd.exe, and only with plain fixed arguments (spawnPlan).
+    const plan = spawnPlan(cmd, args, process.platform, (n) => findOnPath(n, { os: process.platform, path: process.env["PATH"] ?? "", pathext: process.env["PATHEXT"], exists: existsSync }));
+    if (!plan) { res({ code: 126, stdout: "", stderr: `${cmd}: refused, an argument has characters the Windows command shell would read\n` }); return; }
+    const child = spawn(plan.cmd, [...plan.args], { cwd: opts.cwd, shell: plan.shell, windowsHide: true, stdio: opts.inherit ? "inherit" : ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout?.on("data", (d: Buffer) => { stdout = (stdout + d.toString()).slice(-20_000); });
     child.stderr?.on("data", (d: Buffer) => { stderr = (stderr + d.toString()).slice(-20_000); });
@@ -119,7 +122,8 @@ const deps: Deps = {
       // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
       // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
-        PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
+        // PATH and HOME, and on Windows what a child needs to run at all (SystemRoot, USERPROFILE, TEMP, ...: audit N3).
+        ...childEnv(process.env),
         ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
@@ -225,7 +229,9 @@ const run = async (): Promise<number> => {
       kind, root, platform: process.platform, current: version, latest: () => npmLatest(), install: npmInstall,
       running: async () => (await statusOf(deps)).running,
       restart: () => new Promise((done) => {
-        const p = spawn(launcherFrom(process.env, root), ["restart"], { stdio: "inherit" });
+        // Windows: the launcher is bin/orcie.cjs, run by Node (launcherSpawn); macOS and Linux run it directly.
+        const l = launcherSpawn(launcherFrom(process.env, root, process.platform), ["restart"]);
+        const p = spawn(l.cmd, l.args, { stdio: "inherit" });
         p.on("error", () => done(1)); p.on("exit", (c) => done(c ?? 1));
       }),
       // status() is running only when /api/health answers 200 and the server's pid is alive; three answers in a row.

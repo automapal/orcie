@@ -3,6 +3,7 @@
 //   B1: isPrivate / makePrivate (POSIX mode bits; on Windows the file's ACL, read by SID so a non-English Windows reads the same)
 import { chmodSync, statSync, type Stats } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { posix, win32 } from "node:path";
 
 export interface Platform {
   readonly os: NodeJS.Platform;
@@ -120,4 +121,74 @@ export function hostPathOk(path: string, p: Platform = hostPlatform): boolean {
   if (POSIX_HOST_PATH.test(path)) return !path.split("/").includes("..");
   if (isWin(p) && WIN_HOST_PATH.test(path)) return !path.split(/[\\/]/).includes("..");
   return false;
+}
+
+/** Where findOnPath looks, and how it tests a candidate (an executable file on POSIX; any file on Windows). */
+export interface PathLookup {
+  readonly os: NodeJS.Platform | string;
+  readonly path: string;
+  /** Windows: the PATHEXT list; default .COM;.EXE;.BAT;.CMD. */
+  readonly pathext?: string | undefined;
+  readonly exists: (p: string) => boolean;
+}
+
+/**
+ * A command by name on the PATH, then in any extra folders (audit N1). Relative PATH entries (".", "bin") are skipped, so a
+ * program in whatever folder we run from is never picked. Windows: PATH is ;-separated, absolute means a drive or UNC path,
+ * and a bare name is tried with each PATHEXT ending.
+ */
+export function findOnPath(name: string, l: PathLookup, extra: readonly string[] = []): string | undefined {
+  if (l.os === "win32") {
+    const exts = (l.pathext ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => /^\.[A-Za-z0-9]+$/.test(e));
+    const names = win32.extname(name) ? [name] : exts.map((e) => name + e.toLowerCase());
+    const dirs = [...l.path.split(";").filter((d) => d !== "" && win32.isAbsolute(d) && /^([A-Za-z]:\\|\\\\)/.test(d)), ...extra];
+    for (const d of dirs) for (const n of names) { const p = win32.join(d, n); if (l.exists(p)) return p; }
+    return undefined;
+  }
+  const dirs = [...l.path.split(posix.delimiter).filter((d) => d !== "" && posix.isAbsolute(d)), ...extra];
+  for (const d of dirs) { const p = posix.join(d, name); if (l.exists(p)) return p; }
+  return undefined;
+}
+
+/** An argument cmd.exe passes through unchanged: no quotes, spaces, %, !, ^, &, |, <, > or line breaks. */
+const CMD_SAFE_ARG = /^[A-Za-z0-9@._\/:=+,-]+$/;
+
+/**
+ * How to start a command (audit N2). A Windows .cmd or .bat (npm.cmd, the Claude CLI's shim) runs only through cmd.exe since
+ * Node's CVE-2024-27980 fix, and cmd.exe re-reads the line, so it is allowed only with fixed, plain arguments: anything cmd.exe
+ * could read as syntax is refused (undefined), never escaped. Everything else runs directly, without a shell.
+ */
+export function spawnPlan(cmd: string, args: readonly string[], os: NodeJS.Platform | string, resolve: (name: string) => string | undefined):
+  { cmd: string; args: readonly string[]; shell: boolean } | undefined {
+  if (os !== "win32") return { cmd, args, shell: false };
+  const full = win32.isAbsolute(cmd) ? cmd : resolve(cmd) ?? cmd;
+  if (!/\.(cmd|bat)$/i.test(full)) return { cmd: full, args, shell: false };
+  if (/["%!^&|<>\r\n]/.test(full) || !args.every((a) => CMD_SAFE_ARG.test(a))) return undefined;
+  return { cmd: `"${full}"`, args, shell: true };
+}
+
+/** Windows: what a child process needs besides PATH (without SystemRoot Node can't load sockets or crypto in the child). */
+const WIN_CHILD_ENV = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+  "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] as const;
+
+/**
+ * The OS part of a child's environment, from an allowlist (audit N3): PATH as is and HOME; on Windows also the variables above.
+ * Nothing else from the shell is passed on. `src` is read by name, so Windows' case-insensitive process.env gives "Path" as PATH.
+ */
+export function childEnv(src: NodeJS.ProcessEnv, os: NodeJS.Platform | string = hostPlatform.os): Record<string, string> {
+  const keys = ["PATH", "HOME", ...(os === "win32" ? WIN_CHILD_ENV : [])];
+  const out: Record<string, string> = {};
+  for (const k of keys) { const v = src[k] ?? (os === "win32" ? lookupCaseless(src, k) : undefined); if (v !== undefined && v !== "") out[k] = v; }
+  if (out["PATH"] === undefined) out["PATH"] = "";
+  return out;
+}
+const lookupCaseless = (src: NodeJS.ProcessEnv, k: string) => { const u = k.toUpperCase(); for (const [n, v] of Object.entries(src)) if (n.toUpperCase() === u) return v; return undefined; };
+
+/**
+ * How to run the launcher (`orcie restart` after an update). On Windows it is bin/orcie.cjs, which Windows can't start by
+ * itself, so it runs under this Node; on macOS and Linux the launcher (a script with a #! line) runs directly.
+ */
+export function launcherSpawn(launcher: string, args: readonly string[], os: NodeJS.Platform | string = hostPlatform.os, execPath = process.execPath):
+  { cmd: string; args: string[] } {
+  return os === "win32" ? { cmd: execPath, args: ["--no-warnings", launcher, ...args] } : { cmd: launcher, args: [...args] };
 }
