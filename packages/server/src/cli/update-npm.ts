@@ -50,10 +50,13 @@ export function writeCache(dataDir: string, c: UpdateCache): void {
   } catch { /* the check is best effort */ }
 }
 
-/** Starts `node update-check.js <dataDir>` detached, so the calling command never waits on the registry. */
-export function refreshInBackground(dataDir: string): void {
+/**
+ * Starts `node update-check.js <dataDir>` detached, so the caller never waits on the registry. `script` defaults to the copy next
+ * to this file, right for the CLI; the server (dist/main.js) passes dist/cli/update-check.js.
+ */
+export function refreshInBackground(dataDir: string, script = join(dirname(fileURLToPath(import.meta.url)), "update-check.js")): void {
   try {
-    const p = spawn(process.execPath, ["--no-warnings", join(dirname(fileURLToPath(import.meta.url)), "update-check.js"), dataDir], { detached: true, stdio: "ignore", windowsHide: true });
+    const p = spawn(process.execPath, ["--no-warnings", script, dataDir], { detached: true, stdio: "ignore", windowsHide: true });
     p.on("error", () => { /* best effort */ });
     p.unref();
   } catch { /* best effort */ }

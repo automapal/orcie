@@ -158,6 +158,8 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
+  readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
   readonly host?: string;
   readonly dataDir: string;
   /** D97(a): where the instance's TLS key and certificate are (default: beside the server key). Tests set it. */
@@ -2790,6 +2792,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
         }
+        case "GET /api/update": return send(res, 200, opts.updateInfo?.() ?? { checked: false, available: false });
         case "GET /api/cloud": {
           // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
           const mine = connectFlow && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
