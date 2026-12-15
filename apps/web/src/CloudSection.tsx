@@ -99,7 +99,7 @@ function useAvailability(name: string, check: ((n: string) => Promise<NameAvaila
   return answer && answer.name === name ? answer.a : undefined;
 }
 
-function NameField({ value, onChange, disabled, testId, availability }: { value: string; onChange: (v: string) => void; disabled: boolean; testId: string; availability: NameAvailability | undefined }) {
+function NameField({ value, onChange, disabled, testId, availability, domain }: { domain: string; value: string; onChange: (v: string) => void; disabled: boolean; testId: string; availability: NameAvailability | undefined }) {
   const problem = nameProblem(value) ?? availabilityText(availability);
   return (
     <div className="cloud-name">
@@ -108,7 +108,7 @@ function NameField({ value, onChange, disabled, testId, availability }: { value:
         inputMode="url" aria-describedby={`${testId}-hint`} aria-invalid={problem ? true : undefined}
         onChange={(e) => onChange(e.target.value.trim().toLowerCase())} />
       <p className={problem ? "error" : "admin-sub"} id={`${testId}-hint`} data-testid={`${testId}-hint`}>{problem
-        ?? (value ? <>{availability?.available ? "That name is free. " : null}Your address will be <code>https://{value}.{NAME_DOMAIN}</code></> : `${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and -. It becomes your address, https://<name>.${NAME_DOMAIN}.`)}</p>
+        ?? (value ? <>{availability?.available ? "That name is free. " : null}Your address will be <code>https://{value}.{domain}</code></> : `${NAME_MIN} to ${NAME_MAX} characters: a-z, 0-9 and -. It becomes your address, https://<name>.${domain}.`)}</p>
     </div>
   );
 }
@@ -242,8 +242,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
             <div data-testid="cloud-address-block">
               <p className="cloud-address">Your address: {s.address
                 ? <a data-testid="cloud-address" href={s.address} target="_blank" rel="noopener noreferrer">{breakAtDots(s.address)}</a>
-                : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${NAME_DOMAIN}`)}</code>}
-                {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
+                : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}</code>}
+                {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{copied ? "Copied" : "Copy"}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
               {s.nameState !== "pending" && certText(s.cert) ? (
@@ -270,7 +270,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
             <div data-testid="cloud-name-pick">
               <p>Pick a name for this Orcie. It becomes the address you open from your phone or any computer.</p>
               {s.nameState === "refused" && s.nameError ? <p className="error" role="alert" data-testid="cloud-name-refused">{nameRefusal(s.nameError)}</p> : null}
-              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} />
+              <NameField value={name} onChange={(v) => { setName(v); setSuggested(false); }} disabled={busy} testId="cloud-name" availability={availability} domain={s.nameDomain ?? NAME_DOMAIN} />
               <div className="cloud-suggest" data-testid="cloud-name-suggested">
                 <p className="admin-sub">{suggested ? "A random name, so your address says nothing about you. Keep it or change it." : "Want a random name that says nothing about you?"}</p>
                 <button type="button" data-testid="cloud-name-suggest" disabled={busy} onClick={() => { suggestTries.current = 0; newSuggestion(); }}>{suggested ? "Get another" : "Suggest one"}</button>

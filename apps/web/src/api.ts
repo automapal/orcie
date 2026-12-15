@@ -103,7 +103,7 @@ export interface CloudClaim { state: "active" | "pending" | "refused"; approveUr
 export type CloudTunnel = "off" | "connecting" | "on" | "error";
 export interface CloudStatus {
   offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
-  nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
+  nameDomain?: string; nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
   tunnel?: CloudTunnel; tunnelError?: string;
   /** The start of this Orcie's public key, which the cloud's approve page shows too: exactly 8 (0.0.98) or 16 base64url characters. */
   keyPrefix?: string;
@@ -139,6 +139,8 @@ export function safeHttpsUrl(v: unknown): string | undefined {
 }
 
 /** An approve address: https on the Automapal cloud's own host only, so a bad answer can't send the owner to a look-alike page. */
+/** The domain the server says names live under: a lower-case DNS name or nothing (the fixed default then applies). */
+export const domainOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 200 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(v) ? v : undefined);
 export function cloudUrl(v: unknown): string | undefined {
   const u = safeHttpsUrl(v);
   return u && CLOUD_HOSTS.includes(new URL(u).host) ? u : undefined;
@@ -1223,12 +1225,13 @@ export class Api {
     const tunnel = (["off", "connecting", "on", "error"] as const).find((x) => x === r.tunnel) ?? (typeof r.tunnel === "string" ? "connecting" : undefined);
     const name = label(r.name), pendingName = label(r.pendingName), nameError = code(r.nameError), connectError = code(r.connectError);
     // The address is shown only when it is exactly the name under the cloud's domain: never a link the server didn't mean.
-    const address = name && r.address === `https://${name}.${NAME_DOMAIN}` ? r.address : undefined;
+    const nameDomain = domainOf(r.nameDomain);
+    const address = name && r.address === `https://${name}.${nameDomain ?? NAME_DOMAIN}` ? r.address : undefined;
     const nameApproveUrl = cloudUrl(r.nameApproveUrl);
     const keyPrefix = typeof r.keyPrefix === "string" && /^(?:[A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{16})$/.test(r.keyPrefix) ? r.keyPrefix : undefined;
     const tunnelError = typeof r.tunnelError === "string" && r.tunnelError.trim() ? r.tunnelError.slice(0, 200) : undefined;
     const cert = cloudCertOf(r.cert);
-    return { offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
+    return { ...(nameDomain ? { nameDomain } : {}), offered: r.offered === true, registered: r.registered === true, signInReady: r.signInReady === true, ...(instanceId ? { instanceId } : {}), ...(approveUrl ? { approveUrl } : {}),
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
       ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}), ...(cert ? { cert } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
@@ -1512,10 +1515,11 @@ export class Api {
   }
   /** C2: pairings and waiting codes. Cut pairings are already left out by the server; they are dropped here too. */
   async peers(): Promise<PeersView> {
-    const r = await this.call<{ peers?: unknown; codes?: unknown }>("GET", "/api/peers");
+    const r = await this.call<{ nameDomain?: unknown; peers?: unknown; codes?: unknown }>("GET", "/api/peers");
     const peers = (Array.isArray(r?.peers) ? r.peers : []).map(normalizePeer).filter((p): p is PeerView => p !== undefined && p.state !== "cut");
     const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
-    return { peers, codes };
+    const nameDomain = domainOf(r?.nameDomain);
+    return { ...(nameDomain ? { nameDomain } : {}), peers, codes };
   }
   /** C2 is hidden while the server answers 501 here. */
   async peersAvailable(): Promise<boolean> {

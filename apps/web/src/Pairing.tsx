@@ -214,13 +214,13 @@ function statusLine(p: PeerView, now: number): string {
 }
 
 /** How this side reaches the peer: through the Automapal cloud (with its cloud address when known) or directly. */
-export function routeLine(p: PeerView): string {
+export function routeLine(p: PeerView, domain: string = NAME_DOMAIN): string {
   if (p.via !== "tunnel") return "Direct";
   const name = parseRelayAddress(p.address);
-  return name ? `Through the Automapal cloud (${name}.${NAME_DOMAIN})` : "Through the Automapal cloud";
+  return name ? `Through the Automapal cloud (${name}.${domain})` : "Through the Automapal cloud";
 }
 
-function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void> }) {
+function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void> }) {
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -228,7 +228,7 @@ function PeerRow({ p, now, onCheck, onCut }: { p: PeerView; now: number; onCheck
       <div className="pair-row-main">
         <b className="pair-name" data-testid="pair-row-name">{p.name}</b>
         <span className={`pair-status${p.state === "pending_confirm" ? " todo" : p.connected ? " on" : ""}`} data-testid="pair-row-status">{statusLine(p, now)}</span>
-        <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
+        <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p, domain)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
       <div className="pair-row-actions">
         {p.state === "pending_confirm" && !p.confirmedByMe ? <button type="button" data-testid="pair-row-check" onClick={onCheck}>Check fingerprint</button> : null}
@@ -249,6 +249,7 @@ type Panel = { kind: "none" } | { kind: "code"; made: { id: string; code: string
 export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = false, invitesChanges = 0 }: { api: Api; onSignedOut: () => void; pollMs?: number; invites?: boolean; invitesChanges?: number }) {
   const [available, setAvailable] = useState<boolean | undefined>(undefined);
   const [peers, setPeers] = useState<readonly PeerView[]>([]);
+  const [nameDomain, setNameDomain] = useState<string>(NAME_DOMAIN);
   const [codes, setCodes] = useState<readonly PendingCodeView[]>([]);
   const [panel, setPanel] = useState<Panel>({ kind: "none" });
   const [label, setLabel] = useState("");
@@ -266,7 +267,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       const done = v.peers.find((p) => p.state === "active" && waiting.current.has(p.id));
       waiting.current = new Set(v.peers.filter((p) => p.state === "pending_confirm" && p.confirmedByMe).map((p) => p.id));
       if (done) setNote(`Paired with ${done.name}.`);
-      setPeers(v.peers); setCodes(v.codes); return v.peers;
+      setPeers(v.peers); setCodes(v.codes); setNameDomain(v.nameDomain ?? NAME_DOMAIN); return v.peers;
     }
     catch (e) { fail(e); return []; }
   }, [api, fail]);
@@ -341,7 +342,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
         ? <p className="muted" data-testid="pair-empty">No other Orcies yet.</p>
         : (
           <ul className="pair-list" data-testid="pair-list">
-            {peers.map((p) => <PeerRow key={p.id} p={p} now={now} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)} />)}
+            {peers.map((p) => <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)} />)}
           </ul>
         )}
     </section>

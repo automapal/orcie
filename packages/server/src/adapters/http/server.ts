@@ -3645,7 +3645,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // Direct peer pairing (C2, D44).
         case "GET /api/peers": {
           const list = await Promise.all(peerStore.peers().filter((p) => p.state !== "cut").map((p) => peers!.view(p))); // a cut stays in the audit log only
-          return send(res, 200, { peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
+          return send(res, 200, { nameDomain, peers: list, codes: peerStore.codes(clock.now()).map((c) => ({ id: c.id, label: c.label, expiresAt: c.expiresAt })) });
         }
         case "GET /api/peers/listener": return send(res, 200, { listener: peers!.listener() });
         case "POST /api/peers/codes": {
@@ -4711,6 +4711,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const st = cloudStore.nameState();
     const state = st.pending && st.pending.until > clock.now().getTime() ? "pending" : st.active ? "active" : st.error ? "refused" : "none";
     return {
+      nameDomain,
       ...(st.active ? { name: st.active, address: `https://${c1PublicHost(st.active)}` } : {}),
       nameState: state,
       ...(state === "pending" ? { pendingName: st.pending!.name, nameApproveUrl: st.pending!.approveUrl } : {}),
