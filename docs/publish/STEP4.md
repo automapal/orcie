@@ -36,6 +36,13 @@ them.
    repo at a named sha, commit the lockfile and switch CI to `npm ci`.
 5. Confirm the NOTICE name ("Automapal Inc." is a guess) and the contact address the scan reported.
 
+## 2b. What the public install docs assume
+
+`docs/publish/README.md`, `INSTALL.md` and `BETA.md` give `npm install -g orcie` and `brew install --cask automapal/tap/orcie`.
+Both only work once, in this order: the owner has approved the first npm publish (it claims the name; D121) and the npm token is
+in the vault, and the Homebrew tap and release repositories (`automapal/homebrew-tap`, `automapal/orcie-releases`) are public.
+If either is not, take that line out of the three files before the export.
+
 ## 3. Date
 
 The owner names it. Rotation (section 1) happens the day before, the export and push the day of.

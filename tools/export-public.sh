@@ -11,6 +11,7 @@ cd "$out"
 rm -rf packages/cloud deploy/vm docs/ops tools/cloud-root.mjs tools/cloud-seal.mjs tools/check-vm-units.mjs tools/test-check-vm-units.sh
 # The public versions of the root files.
 for f in README CONTRIBUTING SECURITY AGENTS; do cp "docs/publish/$f.md" "$f.md"; done
+cp docs/publish/INSTALL.md docs/INSTALL.md; cp docs/publish/BETA.md docs/BETA.md # public docs the README links to
 rm -rf docs/publish   # STEP4.md names where every secret lives: it never goes public
 # The lockfile without the private package (its workspace folder is gone).
 node -e '
