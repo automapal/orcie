@@ -69,8 +69,10 @@ export function acquireDataDirLock(dataDir: string, opts: LockOpts = {}): DataDi
     let other = NaN; let mtime = 0;
     let text = "";
     try { text = readFileSync(path, "utf8").trim(); other = Number(text); mtime = statSync(path).mtimeMs; } catch { continue; } // vanished between the calls: try again
-    // Without hard links a starter's lock is empty until it has written its pid: wait for it (up to a second) before calling it stale.
-    if (noLinks && text === "" && now() - mtime < WRITING_MS && waited < WRITING_MS) { sleep(100); waited += 100; attempt--; continue; }
+    // Without hard links a starter's lock is empty until it has written its pid: wait for it (up to a second) before calling it
+    // stale. Not only once our own link failed for want of links: with a lock already there, link reports EEXIST before it says
+    // the disk has none (QA on efad669a), so we can't know. With links a lock is never empty, so this costs nothing there.
+    if (text === "" && now() - mtime < WRITING_MS && waited < WRITING_MS) { sleep(100); waited += 100; attempt--; continue; }
     // A lock written before this machine booted cannot belong to a running server, whatever now holds its pid (pids are reused).
     const bootMs = opts.bootMs ?? Date.now() - uptime() * 1000;
     const live = Number.isInteger(other) && other > 0 && other !== pid && mtime >= bootMs && alive(other);
@@ -84,7 +86,7 @@ export function acquireDataDirLock(dataDir: string, opts: LockOpts = {}): DataDi
     let got = "";
     try { got = readFileSync(mine, "utf8").trim(); } catch { /* unreadable: treat as stale */ }
     // Without links, an empty file may be a starter's lock caught before its pid was written (it writes through its open handle): look again.
-    if (got === "" && noLinks) { sleep(100); try { got = readFileSync(mine, "utf8").trim(); } catch { /* treat as stale */ } }
+    if (got === "") { sleep(100); try { got = readFileSync(mine, "utf8").trim(); } catch { /* treat as stale */ } }
     if (got === String(other) || got === "") { rmSync(mine, { force: true }); continue; }
     try { place(mine, `${got}\n`); } catch { /* a newer lock exists: it wins */ }
     rmSync(mine, { force: true });
