@@ -38,6 +38,8 @@ function dirOf(name, version) {
   for (const t of tries) { try { if (JSON.parse(readFileSync(join(t, "package.json"), "utf8")).version === version) return t; } catch { /* not here */ } }
   return undefined;
 }
+/** Licence texts a package keeps outside its root, as the repo ships them (QA on 93b06401: noVNC's MPL-2.0, BSD and pako texts). */
+const EXTRA_TEXTS = { "@novnc/novnc": "apps/web/public/third-party/novnc" };
 const LICENCE_FILE = /^(?:licen[cs]e|copying|notice)(?:[.-].*)?$/i;
 const problems = [], noFile = [];
 const entries = [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version, undefined, { numeric: true })).map((p) => {
@@ -46,6 +48,8 @@ const entries = [...found.values()].sort((a, b) => a.name.localeCompare(b.name) 
   const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const licence = typeof pkg.license === "string" ? pkg.license : Array.isArray(pkg.licenses) ? pkg.licenses.map((l) => l.type).join(" OR ") : pkg.license?.type ?? "";
   const texts = readdirSync(dir).filter((f) => LICENCE_FILE.test(f) && existsSync(join(dir, f))).sort().map((f) => ({ file: f, text: readFileSync(join(dir, f), "utf8").replace(/\r\n/g, "\n").trim() }));
+  const extra = EXTRA_TEXTS[p.name];
+  if (extra) for (const f of readdirSync(join(root, extra)).sort()) if (!texts.some((t) => t.file === f)) texts.push({ file: `${extra}/${f}`, text: readFileSync(join(root, extra, f), "utf8").replace(/\r\n/g, "\n").trim() });
   if (!licence) problems.push(`${p.name}@${p.version}: no licence in package.json`);
   if (texts.length === 0) noFile.push(`${p.name}@${p.version} (${licence || "no licence"})`); // listed in the file; not a failure
   return { ...p, licence: licence || "?", repo: typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url, texts };
