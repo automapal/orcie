@@ -25,7 +25,7 @@ example.com's in browser tests, no tailnet name apart from test fixtures, and no
 |---|---|---|
 | Commit authors on the agents' old local domain (5 identities) | commit metadata | The agents' old identity. Not published with a fresh history. |
 | A home path with a user name (2 values) | the earlier Orca code (`server/src/index.ts`, `harness/bin/desktop-app`), since removed | Gone with the history. Nothing to rotate. |
-| Addresses at two real-looking organisation domains (`konakai.org`, `club.org`), 11 values | the earlier code's vault tests and `harness/entrypoint.sh`, since removed | Gone with the history. The owner should say whether these are real people's addresses, because the old repo still carries them. |
+| Addresses at two real-looking organisation domains (fingerprints `3ead2618` and `622c98c4` in the full report), 11 values | the earlier code's vault tests and `harness/entrypoint.sh`, since removed | Gone with the history. The owner should say whether these are real people's addresses, because the old repo still carries them. |
 | Secret-shaped placeholders (13) | old test versions | Placeholders (`test`, `fake`, repeated characters). Nothing to rotate. |
 | Tailnet names (3) | old test versions | Fixtures (`mac.tail1234.ts.net`). |
 
