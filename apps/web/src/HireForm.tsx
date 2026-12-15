@@ -249,7 +249,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
           ) : null}
           <ModelSelect className="hire-model-field" caption="Model" testId="hire-model" value={d.model ?? chosen.defaultModel}
             onChange={(v) => set("model", chosen.models.includes(v) ? v : chosen.defaultModel)}
-            options={chosen.models.map((m) => ({ value: m, label: `${modelLabel(m)}${m === chosen.defaultModel ? " (recommended)" : ""}` }))} />
+            options={[...chosen.models.map((m) => ({ value: m, label: `${modelLabel(m)}${m === chosen.defaultModel ? " (recommended)" : ""}` })),
+              ...(chosen.unsupported ?? []).map((m) => ({ value: m, label: `${modelLabel(m)} (not supported yet)`, disabled: true }))]} />
           <p className="hint" data-testid="hire-provider-note">The AI and its model can both change later, under Manage → Resources and model.</p>
         </fieldset>
       ) : null}
