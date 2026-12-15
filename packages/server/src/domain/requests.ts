@@ -2,7 +2,7 @@
 // answers, the grant's action hash, list order and the answer's tag. Storage is in adapters/sqlite-requests.ts; wiring in
 // adapters/http/server.ts. Ported from the old Orcie's server/src/requests.ts, reshaped to packages/contract/src/requests.ts.
 import { createHash } from "node:crypto";
-import { REQUEST_KINDS, REQUEST_LIMITS, REQUEST_URGENCIES, type RequestAnswer, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
+import { ASK_KINDS, REQUEST_LIMITS, VAULT_REQUEST_REASON_MAX, REQUEST_URGENCIES, type RequestAnswer, type RequestKind, type RequestUrgency, type RequestView } from "@orcie/contract";
 
 export const APPROVAL_OPTIONS = ["approve", "deny"] as const;
 /** Open approvals expire, and unused grants lapse, this long after they start (spec 05.4). */
@@ -18,6 +18,8 @@ export interface Ask {
   readonly urgency: RequestUrgency;
   readonly action?: string;
   readonly conversationId?: string;
+  /** password only: the origin. */
+  readonly site?: string;
 }
 
 // Plain text only: no control characters but tab and line breaks in multi-line fields, no line or paragraph separators.
@@ -32,7 +34,7 @@ export function parseAsk(v: unknown): Ask | string {
   const o = v as Record<string, unknown>;
   const bad = Object.keys(o).find((k) => !ASK_KEYS.includes(k));
   if (bad !== undefined) return `unexpected argument: ${bad.slice(0, 40)} (the server sets the agent, state, taint, times and id)`;
-  if (!REQUEST_KINDS.includes(o["kind"] as RequestKind)) return `kind must be one of ${REQUEST_KINDS.join(", ")}`;
+  if (!(ASK_KINDS as readonly string[]).includes(o["kind"] as string)) return `kind must be one of ${ASK_KINDS.join(", ")}${o["kind"] === "password" ? " (to ask for a login, use vault_request)" : ""}`;
   const kind = o["kind"] as RequestKind;
   if (!plain(o["title"], REQUEST_LIMITS.titleMax) || o["title"].trim() === "") return `title must be 1 to ${REQUEST_LIMITS.titleMax} characters of plain text on one line`;
   if (o["body"] !== undefined && !plain(o["body"], REQUEST_LIMITS.bodyMax, true)) return `body must be at most ${REQUEST_LIMITS.bodyMax} characters of plain text`;
@@ -65,8 +67,34 @@ export function parseAsk(v: unknown): Ask | string {
   };
 }
 
+/**
+ * D122 vault_request {site, reason}: what the agent may ask. Only an https site with a host (no user-info, which hides the real
+ * host); kept as its origin. The title is the server's, never the agent's text.
+ */
+export function parseVaultRequest(v: unknown, agentName: string): Ask | string {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return "arguments must be an object";
+  const o = v as Record<string, unknown>;
+  const bad = Object.keys(o).find((k) => k !== "site" && k !== "reason");
+  if (bad !== undefined) return `unexpected argument: ${bad.slice(0, 40)}`;
+  const site = siteOrigin(o["site"]);
+  if (!site) return "site must be the https address of the sign-in page, for example https://github.com/login";
+  if (!plain(o["reason"], VAULT_REQUEST_REASON_MAX) || o["reason"].trim() === "") return `reason must be 1 to ${VAULT_REQUEST_REASON_MAX} characters of plain text on one line`;
+  const host = new URL(site).host;
+  return { kind: "password", title: `Add a password for ${host} for ${agentName}`.slice(0, REQUEST_LIMITS.titleMax), body: o["reason"].trim(), urgency: "normal", site };
+}
+/** An https URL's origin, or undefined: no user-info, a host, at most 2048 characters. Also used to match a saved login's site. */
+export function siteOrigin(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 2048 || CTRL.test(v) || /\s/.test(v)) return undefined;
+  let u: URL;
+  try { u = new URL(v); } catch { return undefined; }
+  if (u.protocol !== "https:" || !u.hostname || u.username || u.password) return undefined;
+  return u.origin;
+}
+
 /** The owner's answer (contract: AnswerRequestBody). Exactly one of {option} or {text}; approvals take {option} 0 or 1 only. */
 export function parseAnswer(v: unknown, r: Pick<RequestView, "kind" | "options">): RequestAnswer | string {
+  // D122: a password request is never answered by hand (a typed answer could be the password): saving the login answers it.
+  if (r.kind === "password") return "a password request is answered by saving the login in Passwords, never with text";
   if (typeof v !== "object" || v === null || Array.isArray(v)) return "send exactly one of {option} or {text}";
   const keys = Object.keys(v);
   if (keys.length !== 1 || (keys[0] !== "option" && keys[0] !== "text")) return "send exactly one of {option} or {text}";
@@ -103,8 +131,9 @@ export const openOrder = (a: RequestView, b: RequestView) => urgencyRank(a.urgen
  * request id and the chosen option, then free text as written. The agent's title and labels are its own untrusted text, so none of
  * it goes into a message the owner authors; the option is its index, as check_request reports it.
  */
-export function answerMessage(r: Pick<RequestView, "id" | "kind">, a: RequestAnswer): string {
+export function answerMessage(r: Pick<RequestView, "id" | "kind"> & { readonly site?: string }, a: RequestAnswer): string {
   const head = `[Answer to request #${r.id}`;
+  if (r.kind === "password") return `${head}: a login for ${r.site ? new URL(r.site).host : "that site"} is in your vault; see vault_list]`;
   if ("option" in a) return `${head}: ${r.kind === "approval" ? (a.option === 0 ? "approved" : "denied") : `option ${a.option}`}]`;
   return `${head}]\n${a.text}`;
 }

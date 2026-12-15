@@ -15,6 +15,8 @@ export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_r
   "remind_me", "still_working", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
   // The vault (D37): never in a tainted turn. vault-tools.ts refuses it again on its own.
   "vault_list", "vault_get",
+  // D122: a web page or a member could have an agent ask for a lookalike site's login (phishing the owner), so never then.
+  "vault_request",
   // Spec 04 (taint) and scenario 13: no approval is redeemed while handling untrusted input. Asking and checking stay open.
   "use_approval",
   // D63: a file goes out to people from share_file, so never from a tainted turn. fetch_file is not gated: it only brings a
@@ -48,7 +50,7 @@ const oneLine = (s: string) => flatten(s).slice(0, 600);
 
 /** Requests for input and approvals (spec 05.2, G1): ask_owner, check_request, use_approval. Only use_approval is gated by taint (GATED). */
 export interface RequestTools {
-  call(ctx: ToolContext, name: "ask_owner" | "check_request" | "use_approval", args: unknown): string;
+  call(ctx: ToolContext, name: "ask_owner" | "check_request" | "use_approval" | "vault_request", args: unknown): string;
 }
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
@@ -212,6 +214,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "ask_owner":
       case "check_request":
       case "use_approval":
+      case "vault_request": // D122: a request, never a secret: handled with the requests
         if (!requests) throw new Error("unknown tool");
         return requests.call(ctx, name, args);
       case "hire_agent":

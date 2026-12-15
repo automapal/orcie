@@ -129,7 +129,10 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
   });
   it("the server's wiring decides only for Claude and the fake provider, or any container agent in relaxed mode (D102 #102) (wiring)", () => {
     const src = readFileSync(join(__dirname, "../src/adapters/http/server.ts"), "utf8");
-    const line = src.split("\n").find((l) => l.includes("serverDecides:"));
+    // D122: the condition is one function, used by the vault tools and by vault_request alike.
+    expect(src.split("\n").filter((l) => l.includes("serverDecides:")).map((l) => l.trim())).toEqual(["serverDecides: vaultProviderOk,"]);
+    expect(src.match(/vaultProviderOk\(ctx\.agentId\)/g)).toHaveLength(1); // vault_request's check
+    const line = src.split("\n").find((l) => l.includes("const vaultProviderOk ="));
     expect(line).toBeDefined();
     // D102 #102: the third clause only in relaxed mode; d102-relaxed.test checks the behaviour over HTTP.
     expect(line!.replace(/\s+/g, " ")).toContain(`return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER);`);
