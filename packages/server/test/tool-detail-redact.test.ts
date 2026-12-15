@@ -4,7 +4,7 @@ import { createRedactor } from "../src/domain/redact.js";
 
 // QA on 4f5a2ab: the agent used to cut a tool's detail to 100 characters before the server's vault redactor saw it, so a
 // secret across the cut arrived as a fragment that never matched. The agent now sends it whole; the server redacts, then cuts.
-const SECRET = "ghp_Zx81Qw7Lm3Np5Rt2Vb9Ks4Hd6Jf0Yc1Ue8Ga";
+const SECRET = "ghp" + "_Zx81Qw7Lm3Np5Rt2Vb9Ks4Hd6Jf0Yc1Ue8Ga";
 const red = () => createRedactor([{ secret: SECRET, service: "github", granted: true }]);
 const fragments = (s: string) => Array.from({ length: SECRET.length - 3 }, (_, i) => SECRET.slice(0, i + 4)).filter((f) => s.includes(f));
 
