@@ -5,12 +5,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { Invites } from "../../cloud/src/invites.js";
-import { Names, SIGN_CLAIM } from "../../cloud/src/names.js";
-import { Registry } from "../../cloud/src/registry.js";
-import { rawX } from "../../cloud/test/helpers.js";
-import { cloudClockMs } from "../src/adapters/cloud-time.js";
-import { createInviteClient } from "../src/adapters/invite-client.js";
+import { Invites } from "../../src/invites.js";
+import { Names, SIGN_CLAIM } from "../../src/names.js";
+import { Registry } from "../../src/registry.js";
+import { rawX } from "../helpers.js";
+import { cloudClockMs } from "../../../server/src/adapters/cloud-time.js";
+import { createInviteClient } from "../../../server/src/adapters/invite-client.js";
 
 const closers: (() => void)[] = [];
 afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });

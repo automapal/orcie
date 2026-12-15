@@ -141,7 +141,7 @@ Automapal's own one-time setup of that client (Cloud Identity Free, DNS on Cloud
       token endpoint. Config: `ORCIE_CLOUD_PUBLIC_ORIGIN` (default `https://orcie.automapal.com`) and
       `ORCIE_CLOUD_NAME_DOMAIN` (default `NAME_DOMAIN`, `user.orcie.automapal.com`).
     - Tested end to end: the instance's own client (`cloud-client.ts`) against this server, with only Google stood in
-      (`packages/server/test/c0-real-cloud.test.ts`).
+      (`packages/cloud/test/instance-side/c0-real-cloud.test.ts`).
   - **Domain separation (QA on C0):** every signature made with the instance key covers a fixed ASCII prefix and a newline,
     followed by the bytes it signs, and the cloud checks the same prefix:
     - `orcie-c0-register\n` + the challenge string (registration `complete`);
