@@ -5,19 +5,22 @@ import { npmCommand } from "../src/cli/update-npm.js";
 
 const NPM_ROOT = "/opt/n/lib/node_modules/orcie";
 
-function deps(o: Partial<UpdateDeps> & { latestV?: string | undefined; installRc?: number; isRunning?: boolean } = {}) {
+function deps(o: Partial<UpdateDeps> & { latestV?: string | undefined; installRc?: number; isRunning?: boolean; health?: boolean[]; restartRc?: number } = {}) {
   const lines: string[] = [], installs: Array<[string, string]> = [], caches: UpdateCache[] = [];
-  let restarts = 0;
+  let restarts = 0, brews = 0;
+  const health = [...(o.health ?? [true])];
   const d: UpdateDeps = {
     kind: "npm", root: NPM_ROOT, platform: "linux", current: "0.1.5",
     latest: async () => ("latestV" in o ? o.latestV : "0.1.6"),
     install: async (p, v) => { installs.push([p, v]); return o.installRc ?? 0; },
     running: async () => o.isRunning ?? false,
-    restart: async () => { restarts++; return 0; },
+    restart: async () => { restarts++; return o.restartRc ?? 0; },
+    healthy: async () => health.shift() ?? false,
+    brewUpgrade: async () => { brews++; return 0; },
     writeCache: (c) => caches.push(c), now: () => 1000, log: (l) => lines.push(l),
     ...o,
   };
-  return { d, lines, installs, caches, restarts: () => restarts };
+  return { d, lines, installs, caches, restarts: () => restarts, brews: () => brews };
 }
 
 describe("D121 orcie update", () => {
@@ -27,6 +30,29 @@ describe("D121 orcie update", () => {
     expect(t.installs).toEqual([["/opt/n", "0.1.6"]]);
     expect(t.caches).toEqual([{ checkedAt: 1000, latest: "0.1.6" }]);
     expect(t.restarts()).toBe(1);
+  });
+  it("puts the previous version back when the new one doesn't come up", async () => {
+    const t = deps({ isRunning: true, health: [false, true] });
+    expect(await update(t.d)).toBe(1);
+    expect(t.installs).toEqual([["/opt/n", "0.1.6"], ["/opt/n", "0.1.5"]]);
+    expect(t.restarts()).toBe(2);
+    expect(t.lines.join("\n")).toContain("0.1.5 is running again");
+  });
+  it("says so when the previous version doesn't come up either", async () => {
+    const t = deps({ isRunning: true, health: [false, false] });
+    expect(await update(t.d)).toBe(1);
+    expect(t.lines.join("\n")).toContain("did not start either");
+  });
+  it("can't put back an unknown previous version", async () => {
+    const t = deps({ isRunning: true, current: undefined, health: [false] });
+    expect(await update(t.d)).toBe(1);
+    expect(t.installs).toEqual([["/opt/n", "0.1.6"]]);
+  });
+  it("a restart held back by working agents keeps the old server up and puts nothing back", async () => {
+    const t = deps({ isRunning: true, restartRc: 1, health: [true] });
+    expect(await update(t.d)).toBe(1);
+    expect(t.installs).toEqual([["/opt/n", "0.1.6"]]);
+    expect(t.lines.join("\n")).toContain("Run `orcie restart` when the agents are done");
   });
   it("does not restart a server that isn't running", async () => {
     const t = deps();
@@ -64,13 +90,24 @@ describe("D121 orcie update", () => {
     expect(t.installs).toEqual([]);
   });
   it("other installs get the command that updates them, and nothing runs", async () => {
-    for (const [kind, text] of [["brew", "brew upgrade"], ["server", "sudo orcie upgrade"], ["clone", "git pull"], ["release", "install command again"]] as const) {
+    for (const [kind, text] of [["server", "sudo orcie upgrade"], ["clone", "git pull"], ["release", "install command again"]] as const) {
       const t = deps({ kind });
       expect(await update(t.d)).toBe(1);
       expect(await update(t.d, { check: true })).toBe(0);
       expect(t.installs).toEqual([]);
       expect(t.lines[0]).toContain(text);
     }
+  });
+});
+
+describe("D121 orcie update on a Homebrew install", () => {
+  it("runs brew upgrade, and --check only says it would", async () => {
+    const t = deps({ kind: "brew" });
+    expect(await update(t.d, { check: true })).toBe(0);
+    expect(t.brews()).toBe(0);
+    expect(await update(t.d)).toBe(0);
+    expect(t.brews()).toBe(1);
+    expect(t.installs).toEqual([]);
   });
 });
 

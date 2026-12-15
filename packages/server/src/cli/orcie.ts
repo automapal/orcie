@@ -222,6 +222,12 @@ const run = async (): Promise<number> => {
         const p = spawn(launcherFrom(process.env, root), ["restart"], { stdio: "inherit" });
         p.on("error", () => done(1)); p.on("exit", (c) => done(c ?? 1));
       }),
+      healthy: async () => { for (let i = 0; i < 30; i++) { if ((await statusOf(deps)).running) return true; await new Promise((r) => setTimeout(r, 2000)); } return false; },
+      brewUpgrade: () => new Promise((done) => {
+        const brew = (deps.engineEnv ? findCommand(deps.engineEnv, "brew") : undefined) ?? "brew";
+        const p = spawn(brew, ["upgrade", "--cask", "orcie"], { stdio: "inherit" });
+        p.on("error", () => { console.log("Homebrew was not found. Update with: brew upgrade --cask orcie"); done(1); }); p.on("exit", (c) => done(c ?? 1));
+      }),
       writeCache: (c) => writeCache(dataDir, c), now: Date.now, log: (l) => console.log(l),
     }, { check: flag("--check") });
     case "setup": if (flag("--server")) return serverSetup(serverIo(), serverFlags()); return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });

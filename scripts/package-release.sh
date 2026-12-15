@@ -8,20 +8,18 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 npm run --silent build -w @orcie/contract
-npm run --silent build -w @orcie/relay
-npm run --silent build -w @orcie/server
 npm run --silent build -w @orcie/web
 
 rm -rf "$out"; mkdir -p "$out"
-cp orcie LICENSE tsconfig.base.json "$out/"
+cp orcie LICENSE NOTICE THIRD_PARTY_NOTICES.md tsconfig.base.json "$out/"
 cp scripts/install.sh "$out/install.sh" # `sudo orcie upgrade` (D117) runs the installer of the release already on the box
 cp .dockerignore "$out/" 2>/dev/null || true
 printf '%s\n' "$version" > "$out/RELEASE"
 
-# Server and contract: package.json and built output only.
-for w in packages/contract packages/server; do
-  mkdir -p "$out/$w"; cp "$w/package.json" "$out/$w/"; cp -R "$w/dist" "$out/$w/dist"
-done
+# Server (D121): one bundle per entry the wrapper and the CLI run, with the contract and the relay client inside, so the release
+# carries no node_modules and npm installs no dependencies. Its package.json is only what Node reads: ESM.
+node scripts/bundle-server.mjs "$out"
+printf '{ "name": "@orcie/server", "private": true, "type": "module" }\n' > "$out/packages/server/package.json"
 # Web app: the static build only.
 mkdir -p "$out/apps/web"; cp -R apps/web/dist "$out/apps/web/dist"
 # Agent image source: built into a container image on first setup.
@@ -34,13 +32,6 @@ mkdir -p "$out/packages/browser"
 # chromium-policy.json is COPY'd by the Dockerfile; apparmor/orcie-browser is the profile the owner loads on the Docker host (D58a).
 ( cd packages/browser && tar --exclude node_modules -cf - Dockerfile src mcp/package.json mcp/package-lock.json seccomp chromium-policy.json apparmor/orcie-browser ) | ( cd "$out/packages/browser" && tar -xf - )
 
-# Run-time dependencies: the contract and the relay's tunnel client (C1) as real folders, not workspace links, and the contract's
-# one dependency.
-mkdir -p "$out/node_modules/@orcie/contract" "$out/node_modules/@orcie/relay" "$out/node_modules/@bufbuild"
-cp packages/contract/package.json "$out/node_modules/@orcie/contract/"; cp -R packages/contract/dist "$out/node_modules/@orcie/contract/dist"
-cp packages/relay/package.json "$out/node_modules/@orcie/relay/"; cp -R packages/relay/dist "$out/node_modules/@orcie/relay/dist"
-cp -R node_modules/@bufbuild/protobuf "$out/node_modules/@bufbuild/protobuf"
-
-# No source maps: they carry build paths.
-find "$out" -name '*.map' -delete
+# Source maps: only the server bundles' (relative paths, checked by bundle-server.mjs); any other map is dropped.
+find "$out" -name '*.map' ! -path "$out/packages/server/dist/*" -delete
 echo "orcie $version packaged in $out ($(du -sh "$out" | cut -f1))"

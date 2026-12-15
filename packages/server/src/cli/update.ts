@@ -58,19 +58,26 @@ export interface UpdateDeps {
   readonly running: () => Promise<boolean>;
   /** `orcie restart` by the stable launcher, so the new version's code restarts the server. */
   readonly restart: () => Promise<number>;
+  /** After a restart: the server answers its health check and runs (polls for a while). */
+  readonly healthy: () => Promise<boolean>;
+  /** `brew upgrade --cask orcie`; the exit code. */
+  readonly brewUpgrade: () => Promise<number>;
   readonly writeCache: (c: UpdateCache) => void;
   readonly now: () => number;
   readonly log: (line: string) => void;
 }
 
-const OTHER: Record<Exclude<InstallKind, "npm">, string> = {
-  brew: "This Orcie was installed with Homebrew. Update it with: brew update && brew upgrade --cask orcie",
+const OTHER: Record<Exclude<InstallKind, "npm" | "brew">, string> = {
   server: "This is a server install. Update it with: sudo orcie upgrade",
   release: "Run the install command again to update this Orcie.",
   clone: "This Orcie runs from a source checkout. Update it with: git pull && ./orcie up",
 };
 
 export async function update(d: UpdateDeps, o: { check?: boolean } = {}): Promise<number> {
+  if (d.kind === "brew") {
+    if (o.check) { d.log("This Orcie was installed with Homebrew; `orcie update` runs: brew upgrade --cask orcie"); return 0; }
+    return d.brewUpgrade();
+  }
   if (d.kind !== "npm") { d.log(OTHER[d.kind]); return o.check ? 0 : 1; }
   const prefix = npmPrefixOf(d.root, d.platform);
   if (!prefix) { d.log("This npm copy of Orcie is not a global install (npm i -g orcie), so it can't update itself."); return 1; }
@@ -84,8 +91,22 @@ export async function update(d: UpdateDeps, o: { check?: boolean } = {}): Promis
   const rc = await d.install(prefix, latest);
   if (rc !== 0) { d.log(`npm could not install orcie@${latest} (exit ${rc}); Orcie ${current} is unchanged.`); return rc; }
   d.log(`Orcie ${latest} is installed. Your data is kept.`);
-  if (await d.running()) { d.log("Restarting Orcie on the new version once no agent is working ..."); return d.restart(); }
-  return 0;
+  if (!(await d.running())) return 0;
+  d.log("Restarting Orcie on the new version once no agent is working ...");
+  const restarted = await d.restart();
+  if (await d.healthy()) {
+    if (restarted === 0) { d.log(`Orcie ${latest} is running.`); return 0; }
+    // A restart that didn't happen (agents still working past the wait) leaves the old server up: nothing to put back.
+    d.log(`Orcie ${latest} is installed but the server was not restarted yet. Run \`orcie restart\` when the agents are done.`);
+    return restarted;
+  }
+  // The new version didn't come up: put the previous one back (by version from the registry, so npm checks its hash again).
+  if (!d.current) { d.log(`Orcie ${latest} did not start, and the previous version isn't known, so it can't be put back. See: orcie logs`); return 1; }
+  d.log(`Orcie ${latest} did not start. Putting ${current} back ...`);
+  if ((await d.install(prefix, current)) !== 0) { d.log(`npm could not reinstall orcie@${current}. Install it with: npm i -g orcie@${current}`); return 1; }
+  if ((await d.restart()) === 0 && (await d.healthy())) { d.log(`Orcie ${current} is running again. ${latest} is not installed; see: orcie logs`); return 1; }
+  d.log(`Orcie ${current} is reinstalled but did not start either. See: orcie doctor`);
+  return 1;
 }
 
 // The daily check: `orcie up` and `orcie status` print one line from the cache, and refresh it in the background at most once a

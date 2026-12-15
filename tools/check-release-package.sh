@@ -12,12 +12,18 @@ bad() { echo "release package: $*" >&2; fail=1; }
 while IFS= read -r p; do bad "must not contain $p"; done < <(cd "$pkg" && find . \( \
   -name .data -o -name 'service-token' -o -name 'server.key' -o -name '*.key.*' -o -name 'credentials*' -o -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' \
   -o -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name 'id_rsa*' -o -name '.git' -o -name '.npmrc' \
-  -o -name '*.map' -o -name '*.test.*' -o -name '*.spec.*' -o -name test -o -name tests -o -name e2e -o -name 'playwright*' \
+  -o \( -name '*.map' ! -path './packages/server/dist/*' \) -o -name '*.test.*' -o -name '*.spec.*' -o -name test -o -name tests -o -name e2e -o -name 'playwright*' \
   -o -name '*.log' -o -name '*.pid' -o -name 'settings.json' -o -name TEST-BUILD \) -print | sed 's|^\./||')
 # Secret-shaped strings anywhere (tokens, private keys).
 if grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" >/dev/null 2>&1; then
   bad "contains a token or private key: $(grep -rIlE 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' "$pkg" | head -3 | tr '\n' ' ')"
 fi
+
+# D121: the server bundles' source maps may ship, but only with relative paths (a build path names the machine).
+while IFS= read -r m; do
+  node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit((m.sources||[]).some(s=>/^(\/|[A-Za-z]:[\\/]|file:)/.test(s))||m.sourceRoot?1:0)' "$m" \
+    || bad "source map with an absolute path: ${m#$pkg/}"
+done < <(find "$pkg/packages/server/dist" -name '*.map' 2>/dev/null)
 
 # 2. The personal-path scan over every file (the clean-room deny list is gone, D64).
 patterns='/Users/[A-Za-z0-9._-]+
@@ -31,7 +37,11 @@ done <<< "$patterns"
 
 # 3. Defaults: the test controls and the fake provider are never on unless asked for.
 main="$pkg/packages/server/dist/main.js"; ops="$pkg/packages/server/dist/cli/ops.js"
-[ -f "$main" ] && [ -f "$ops" ] || bad "server build missing (main.js, cli/ops.js)"
+# D121: in a bundled release, ops.js is inside the CLI's bundle, cli/orcie.js, and the route table inside main.js.
+routes_js="$pkg/packages/server/dist/adapters/http/server.js"
+[ -f "$ops" ] || ops="$pkg/packages/server/dist/cli/orcie.js"
+[ -f "$routes_js" ] || routes_js="$main"
+[ -f "$main" ] && [ -f "$ops" ] || bad "server build missing (main.js, cli/ops.js or the cli/orcie.js bundle)"
 if [ -f "$main" ]; then
   grep -q 'ORCIE_TEST_LOGIN"\] === "1"' "$main" || bad "test login is not strictly opt-in (ORCIE_TEST_LOGIN === \"1\") in main.js"
 fi
@@ -57,7 +67,7 @@ if [ -f "$main" ] && command -v node >/dev/null; then
   else
     tok=$(cat "$data/data/service-token" 2>/dev/null)
     # Every /api/test route the packaged server declares, read from its own route table, so a new one can't be missed.
-    routes=$(grep -ohE 'method: *"[A-Z]+", *pattern: *"/api/test/[^"]*"' "$pkg/packages/server/dist/adapters/http/server.js" 2>/dev/null \
+    routes=$(grep -ohE 'method: *"[A-Z]+", *pattern: *"/api/test/[^"]*"' "$routes_js" 2>/dev/null \
       | sed -E 's/method: *"([A-Z]+)", *pattern: *"([^"]*)"/\1 \2/' | sed 's|^GET /api/test/google/authorize$|&?state=x\&sub=x\&email=x@example.com\&verified=true|')
     [ "$(printf '%s\n' "$routes" | grep -c /api/test/)" -ge 5 ] || bad "could not read the /api/test routes from the packaged server's route table"
     while IFS= read -r route; do [ -n "$route" ] || continue
