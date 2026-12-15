@@ -14,7 +14,7 @@ import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEq
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody } from "@orcie/contract";
+import type { DoctorBody, VaultEntryView } from "@orcie/contract";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
@@ -123,7 +123,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
-import { answerMessage, parseAnswer, parseAsk, parseSnooze } from "../../domain/requests.js";
+import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -1227,9 +1227,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     void next.finally(() => { if (holdChain.get(agentId) === next) holdChain.delete(agentId); });
     return next;
   };
+  // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS). D122: vault_request too.
+  const vaultProviderOk = (agentId: string) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
-    // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS).
-    serverDecides: (agentId) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); },
+    serverDecides: vaultProviderOk,
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
       if (ctx.relaxed === true) return; // D102: no post-get lockdown (no egress hold, no browser hold) in relaxed mode
@@ -1245,6 +1246,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // carry ids, kind and agent, never title or body (05.6). Expiry and snooze wake-up run on the 5 s tick and before every read
   // or change, so a late timer never lets an expired approval be answered (05.7).
   const publishRequest = (r: RequestView) => store.publishEvent({ type: "request", request: r, openCount: requests.openCount() });
+  /**
+   * D122: the owner saved or granted a login (Passwords): every open password request (vault_request) for its site from an agent
+   * it is now granted to is answered by the server, and that agent is told in the request's conversation, as the owner. Only a
+   * login entry with a site and a secret long enough to grant; the answer names the host, never the secret or the account.
+   */
+  const settlePasswordRequests = (e: VaultEntryView, by: Person) => {
+    if (e.kind !== "login" || e.short || !e.url) return;
+    const site = siteOrigin(e.url);
+    if (!site) return;
+    const now = clock.now();
+    for (const agentId of e.grantedTo) {
+      for (const r of requests.passwordSaved(agentId, site, now)) {
+        const agent = store.agent(r.agentId);
+        const conv = store.conversation(r.conversationId);
+        const target = conv && !conv.archived && delivery.members(r.conversationId).some((m) => m.id === r.agentId) ? r.conversationId : agent?.dmId;
+        if (target) {
+          store.append({ conversationId: target, senderId: ownerSenderId(by), senderName: ownerName(by), senderRole: "owner", text: answerMessage(r, r.answer ?? { text: "" }), ...(r.tainted ? { tainted: true } : {}) });
+          router.wakeAgent(r.agentId);
+        }
+        audit.record({ kind: "request.answered", agentId: r.agentId, detail: `#${r.id} password saved ${e.id}` }, now);
+        publishRequest(r);
+      }
+    }
+  };
   const agentNotice = (agentId: string, text: string) => {
     const a = store.agent(agentId);
     if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text });
@@ -1297,6 +1322,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           publishRequest(r.request);
         }
         return JSON.stringify(r.request);
+      }
+      if (name === "vault_request") {
+        // D122: the agent needs a login it hasn't been granted. The server writes the title; no secret passes through here.
+        if (!VAULT_ENABLED) { audit.record({ kind: "vault.off", agentId: ctx.agentId, detail: "vault_request" }, now); throw new Error("the vault is off on this Orcie"); }
+        // An agent that couldn't use a login once it's saved (its AI provider, outside relaxed mode) isn't offered asking for one.
+        if (!vaultProviderOk(ctx.agentId)) { audit.record({ kind: "vault.off", agentId: ctx.agentId, detail: "vault_request: provider" }, now); throw new Error("the vault is not available to agents on this AI provider yet"); }
+        const agent = store.agent(ctx.agentId);
+        if (!agent) throw new Error("unknown agent");
+        // The gate (GATED) refuses it in a tainted turn first; this is the same refusal if the gate is ever bypassed.
+        if (ctx.tainted) { audit.record({ kind: "tool.refused", agentId: ctx.agentId, detail: "vault_request: tainted" }, now); throw new Error("not available while handling untrusted input"); }
+        const a = parseVaultRequest(args, agent.name);
+        if (typeof a === "string") throw new Error(a);
+        const r = requests.ask(ctx.agentId, agent.dmId, a, ctx.tainted, now);
+        if ("refused" in r) {
+          audit.record({ kind: "request.refused", agentId: ctx.agentId, detail: `password ${r.refused}` }, now);
+          throw new Error(r.error);
+        }
+        if (!r.existing) {
+          audit.record({ kind: "request.asked", agentId: ctx.agentId, detail: `#${r.request.id} password${r.request.tainted ? " tainted" : ""}` }, now);
+          publishRequest(r.request);
+        } else if (r.marked) publishRequest(r.request);
+        return JSON.stringify({ id: r.request.id, state: r.request.state, site: r.request.site, note: "the owner sees it in Needs you; you are told here once a login for this site is in your vault (vault_list). Never ask anyone to paste a password into a message." });
       }
       if (name === "check_request") {
         const id = requestId(toolArgs(args, ["id"])["id"]);
@@ -4385,6 +4432,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const e = v.update(vid, p.value);
                 audit.record({ kind: "vault.updated", detail: `${e.id} ${Object.keys(p.value).sort().join(",")}` }, clock.now()); // field names only
                 recordSensitive(session!, "vault_used");
+                settlePasswordRequests(e, session!.person); // D122: e.g. the site set on a login already granted
                 return send(res, 200, e);
               }
               case "DELETE /api/vault/:id": {
@@ -4420,6 +4468,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const e = v.setGrants(vid, ids, { grantPrefixes: p.value.grantPrefixes, excludePrefixes: p.value.excludePrefixes });
                 audit.record({ kind: "vault.grants", detail: `${e.id} -> ${e.grantedTo.join(",") || "none"}${e.kind === "code_host" ? ` prefixes ${e.grantPrefixes.length} excluded ${e.excludePrefixes.length}` : ""}` }, clock.now());
                 recordSensitive(session!, "vault_used");
+                settlePasswordRequests(e, session!.person); // D122
                 return send(res, 200, e);
               }
             }

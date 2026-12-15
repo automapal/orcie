@@ -9,9 +9,20 @@
 //   check_request {id}           -> RequestView, the agent's own requests only
 //   use_approval {id, action}    -> {used: true}; own approved request, unused, unexpired, and `action` byte-equal to the one
 //     approved. Single use; any other case is refused with a reason.
+//   vault_request {site, reason}  -> RequestView (D122), kind "password": the agent needs a login it hasn't been granted. `site` is
+//     an https address; the server keeps only its origin (scheme, host, port) as `site`, and writes the title itself ("Add a
+//     password for <host> for <agent>"); `reason` (1 to 300 characters of plain text) is the body. No secret ever goes through the
+//     agent or the request: it is never answered with text or an option (POST .../answer is 400 bad_answer). It is answered by
+//     the server when the owner saves a login for that site, or grants one, to that agent (Passwords); then the agent is told
+//     "[Answer to request #N: a login for <host> is in your vault]". Same limits as ask_owner; the same site asked again while
+//     open returns the open one.
 // An agent can never answer, snooze, dismiss or approve a request. A chat message never answers one.
 
-export const REQUEST_KINDS = ["decision", "approval", "input", "fyi"] as const;
+export const REQUEST_KINDS = ["decision", "approval", "input", "fyi", "password"] as const;
+/** The kinds ask_owner may ask; "password" is vault_request's alone. */
+export const ASK_KINDS = ["decision", "approval", "input", "fyi"] as const;
+/** D122 vault_request: the longest reason. */
+export const VAULT_REQUEST_REASON_MAX = 300;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 export const REQUEST_STATES = ["open", "snoozed", "answered", "dismissed", "expired", "fyi"] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
@@ -46,6 +57,8 @@ export interface RequestView {
   readonly options?: readonly string[];
   /** approval only: the exact action text the grant is bound to. */
   readonly action?: string;
+  /** password only (D122): the sign-in site's origin, for example "https://github.com". Passwords opens prefilled with it and the agent. */
+  readonly site?: string;
   readonly tainted?: true;
   readonly createdAt: string;
   /** Open approvals expire 24 hours after creation. */

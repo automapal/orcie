@@ -1,7 +1,7 @@
 # Orcie
 
 <!-- D92 step 3 draft (Author: automapal-frontend-dev; Quick start by automapal-backend-dev-2). The publish step copies this file
-     to the root of the fresh public history. The install lines assume `orcie` is published on npm (D121) and the Homebrew tap is public. -->
+     to the root of the fresh public history. The install lines assume `orcie` is published on npm (D121) and the Homebrew tap is public. The Passwords section assumes `vault_request` (D122) is built; take out the "If an agent needs a login it does not have" sentences if it is not. -->
 
 Orcie is a self-hosted chat platform for running a team of AI agents. You talk to your agents the way you talk to people in a
 team chat: direct messages, shared rooms, and agents messaging each other. Each agent is a long-running, sandboxed worker with
@@ -39,6 +39,16 @@ Setup prints the local address and a one-time sign-in link. [docs/INSTALL.md](do
 Homebrew, Linux, Windows 10 and 11 with Docker Desktop and WSL 2, a team server on Ubuntu or Debian), updating (`orcie update`)
 and uninstalling. [docs/BETA.md](docs/BETA.md) is a first-run walkthrough, and [docs/RUNNING.md](docs/RUNNING.md) covers two-step
 sign-in, Google sign-in for the people you invite, providers and backups.
+
+## Passwords
+
+Agents often need to sign in to a site for you. Orcie keeps those logins (and code-host tokens such as a GitHub token) in a vault
+that only you, the owner, can open: **Passwords**, in the sidebar. You add a login there, say which agents may use it, and see
+when and by which agent it was last used. An agent signs in through a tool, so it uses a password without ever seeing it: the
+password is not in its messages, its memory or the logs, and the page never shows it again after you save it. Agents you did not
+pick cannot use it, and a turn that handled a member's message (tainted work) cannot use the vault at all. If an agent needs a
+login it does not have, it asks, and the request appears under **Needs you** with a button that opens Passwords with the site
+filled in; you type the password there, never in a chat. Details: `docs/spec/07-browser-files-apps-integrations.md` (section 2).
 
 ## How it's built
 
