@@ -244,6 +244,15 @@ describe("vault api client", () => {
     expect(isVaultUrl("https://user:pass@evil.example/"), "user-info hides the real host").toBe(false);
     expect(isVaultUrl("https://github.com/login?next=a@b")).toBe(true);
   });
+  it("D122: keeps last used only as a pair: a readable time and an agent id", () => {
+    const at = "2026-12-15T09:01:00.000Z";
+    expect(normalizeVaultEntry({ ...entry("github"), lastUsedAt: at, lastUsedBy: "ada" })).toMatchObject({ lastUsedAt: at, lastUsedBy: "ada" });
+    for (const bad of [{ lastUsedAt: at }, { lastUsedBy: "ada" }, { lastUsedAt: "yesterday", lastUsedBy: "ada" }, { lastUsedAt: at, lastUsedBy: "../x" }, { lastUsedAt: 5, lastUsedBy: "ada" }]) {
+      const e = normalizeVaultEntry({ ...entry("github"), ...bad });
+      expect(e).not.toHaveProperty("lastUsedAt");
+      expect(e).not.toHaveProperty("lastUsedBy");
+    }
+  });
 });
 
 describe("Passwords route", () => {

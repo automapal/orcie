@@ -55,6 +55,11 @@ export interface VaultStore {
   codeHostEntries(host: string): VaultEntryView[];
   /** The one login entry granted to this agent for this service (case-insensitive), or undefined. Never says whether it exists otherwise. */
   grantedEntry(agentId: string, service: string): VaultEntryView | undefined;
+  /**
+   * D122: an agent was just handed this entry's secret (vault_get) or had it filled (vault_fill): sets last used (time and
+   * agent id). Not an edit: updatedAt stays. An unknown id does nothing.
+   */
+  markUsed?(id: string, agentId: string): void;
   /** Opens one secret. Throws VaultUnavailable(VAULT_ENTRY_UNREADABLE) if the value was changed, truncated or moved. */
   secretFor(id: string): string;
   /** Every grantable (8+ character) secret in the workspace, opened, with whether it is granted to this agent: the turn's
@@ -117,7 +122,7 @@ function lockDown(dataDir: string): void {
 }
 
 interface Row { id: string; service: string; account: string; url: string | null; short: number; created_at: string; updated_at: string;
-  kind: string; host: string | null; access: string | null; grant_prefixes: string; exclude_prefixes: string }
+  kind: string; host: string | null; access: string | null; grant_prefixes: string; exclude_prefixes: string; last_used_at: string | null; last_used_by: string | null }
 const prefixList = (raw: string): string[] => { try { const v = JSON.parse(raw) as unknown; return Array.isArray(v) ? v.filter(isAgentPrefix) : []; } catch { return []; } };
 const cleanPrefixes = (v: readonly string[] | undefined): string[] | undefined => {
   if (v === undefined) return [];
@@ -154,6 +159,9 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     if (!cols.has("access")) db.exec("ALTER TABLE vault_entries ADD COLUMN access TEXT");
     if (!cols.has("grant_prefixes")) db.exec("ALTER TABLE vault_entries ADD COLUMN grant_prefixes TEXT NOT NULL DEFAULT '[]'");
     if (!cols.has("exclude_prefixes")) db.exec("ALTER TABLE vault_entries ADD COLUMN exclude_prefixes TEXT NOT NULL DEFAULT '[]'");
+    // D122: last used, added in place; an older row was never used as far as this vault knows.
+    if (!cols.has("last_used_at")) db.exec("ALTER TABLE vault_entries ADD COLUMN last_used_at TEXT");
+    if (!cols.has("last_used_by")) db.exec("ALTER TABLE vault_entries ADD COLUMN last_used_by TEXT");
   } finally { process.umask(oldUmask); }
   lockDown(dataDir);
   const q = (sql: string) => db.prepare(sql);
@@ -193,9 +201,10 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
       kind: code ? "code_host" : "login",
       ...(code && r.host ? { host: r.host } : {}), ...(code ? { access: r.access === "write" ? "write" as const : "read" as const } : {}),
       grantPrefixes: code ? prefixList(r.grant_prefixes) : [], excludePrefixes: code ? prefixList(r.exclude_prefixes) : [],
+      ...(r.last_used_at && r.last_used_by ? { lastUsedAt: r.last_used_at, lastUsedBy: r.last_used_by } : {}),
     };
   };
-  const COLS = "id, service, account, url, short, created_at, updated_at, kind, host, access, grant_prefixes, exclude_prefixes";
+  const COLS = "id, service, account, url, short, created_at, updated_at, kind, host, access, grant_prefixes, exclude_prefixes, last_used_at, last_used_by";
   const row = (id: string) => q(`SELECT ${COLS} FROM vault_entries WHERE workspace_id=? AND id=?`).get(workspaceId, id) as Row | undefined;
   const must = (id: string) => { const r = row(id); if (!r) throw new VaultRefused("not_found"); return r; };
   const text = (v: unknown, max = 512) => typeof v === "string" && v.length > 0 && v.length <= max && !/[\0\r\n]/.test(v);
@@ -281,6 +290,9 @@ export function openSqliteVault(opts: { dataDir: string; workspaceId: string; se
     codeHostEntries(host) {
       if (!isCodeHost(host)) return [];
       return (q(`SELECT ${COLS} FROM vault_entries WHERE workspace_id=? AND kind='code_host' AND host=? ORDER BY service_lc`).all(workspaceId, host) as unknown as Row[]).map(view);
+    },
+    markUsed(id, agentId) {
+      q("UPDATE vault_entries SET last_used_at=?, last_used_by=? WHERE workspace_id=? AND id=?").run(now(), agentId, workspaceId, id);
     },
     secretFor(id) {
       const r = q("SELECT secret_enc FROM vault_entries WHERE workspace_id=? AND id=?").get(workspaceId, id) as { secret_enc: string } | undefined;

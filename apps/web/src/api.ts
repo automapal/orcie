@@ -586,7 +586,7 @@ export function isVaultUrl(s: string): boolean { return s.length <= 2048 && VAUL
 /** A vault entry from the server, or undefined if it isn't one. Anything extra (never a secret, but still) is dropped. */
 export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   const e = raw as { id?: unknown; service?: unknown; account?: unknown; url?: unknown; grantedTo?: unknown; short?: unknown; createdAt?: unknown; updatedAt?: unknown;
-    kind?: unknown; host?: unknown; access?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown } | null;
+    kind?: unknown; host?: unknown; access?: unknown; grantPrefixes?: unknown; excludePrefixes?: unknown; lastUsedAt?: unknown; lastUsedBy?: unknown } | null;
   if (!e || typeof e !== "object") return undefined;
   if (typeof e.id !== "string" || !VAULT_ID.test(e.id) || typeof e.service !== "string" || !VAULT_SERVICE.test(e.service)) return undefined;
   if (typeof e.account !== "string") return undefined;
@@ -598,7 +598,9 @@ export function normalizeVaultEntry(raw: unknown): VaultEntryView | undefined {
   return { id: e.id, service: e.service, account: e.account, ...(url && !code ? { url } : {}), grantedTo, short: e.short === true,
     createdAt: typeof e.createdAt === "string" ? e.createdAt : "", updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : "",
     kind: code ? "code_host" : "login", ...(code ? { host: e.host as string, access: e.access === "write" ? "write" : "read" } : {}),
-    grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes) } as VaultEntryView;
+    grantPrefixes: prefixes(e.grantPrefixes), excludePrefixes: prefixes(e.excludePrefixes),
+    // D122: last used, both or neither: a time the page can read and an agent id.
+    ...(typeof e.lastUsedAt === "string" && !Number.isNaN(Date.parse(e.lastUsedAt)) && typeof e.lastUsedBy === "string" && isValidId(e.lastUsedBy) ? { lastUsedAt: e.lastUsedAt, lastUsedBy: e.lastUsedBy } : {}) } as VaultEntryView;
 }
 
 export type DeviceSignInStatus = "waiting" | "done" | "expired" | "denied";

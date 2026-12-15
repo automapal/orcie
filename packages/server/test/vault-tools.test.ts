@@ -135,3 +135,55 @@ describe("QA, D65: an agent whose provider the server doesn't decide for (Codex)
     expect(line!.replace(/\s+/g, " ")).toContain(`return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER);`);
   });
 });
+
+describe("D122: last used", () => {
+  let t = Date.UTC(2026, 11, 15, 9);
+  const at = () => new Date(t);
+  const reopen = () => { vault.close(); vault = openSqliteVault({ dataDir: dir, workspaceId: "w", serverKey: openServerKey({ dataDir: dir, path: join(keyDir, "server.key") }), now: at }); };
+  it("a vault_get that hands the secret out sets lastUsedAt and lastUsedBy; nothing else does, and an owner edit keeps it", () => {
+    reopen();
+    const e = add("github", SECRET, ["ada", "bob"]);
+    expect(vault.get(e.id)).not.toHaveProperty("lastUsedAt");
+    on().call(ctx(), "vault_list", {});
+    expect(refusedGet("nope")).toBe(VAULT_NOT_GRANTED);
+    expect(refusedGet("github", ctx("eve"))).toBe(VAULT_NOT_GRANTED); // not granted: not a use
+    expect(refusedGet("github", ctx("ada", true))).not.toBe("allowed"); // tainted: not a use
+    expect(vault.get(e.id)).not.toHaveProperty("lastUsedAt");
+    t += 60_000; get("github");
+    expect(vault.get(e.id)).toMatchObject({ lastUsedAt: new Date(t).toISOString(), lastUsedBy: "ada" });
+    const updated = vault.get(e.id)!.updatedAt;
+    expect(updated).not.toBe(new Date(t).toISOString()); // a use isn't an edit
+    t += 60_000; get("github", ctx("bob"));
+    expect(vault.get(e.id)).toMatchObject({ lastUsedAt: new Date(t).toISOString(), lastUsedBy: "bob" });
+    t += 60_000; vault.update(e.id, { account: "other" });
+    expect(vault.get(e.id)).toMatchObject({ lastUsedBy: "bob", lastUsedAt: new Date(t - 60_000).toISOString() });
+    expect(vault.list().find((x) => x.id === e.id)?.lastUsedBy).toBe("bob");
+    expect(JSON.stringify(vault.list())).not.toContain(SECRET);
+  });
+  it("a get whose hold to the site fails is not a use; a vault_fill that filled is, one that didn't isn't", async () => {
+    reopen();
+    const e = add("mail");
+    const held = createVaultTools({ enabled: true, vault: () => vault, audit, clock, onGet: () => { throw new Error("refused: no"); } });
+    expect(() => held.call(ctx(), "vault_get", { service: "mail" })).toThrow();
+    expect(vault.get(e.id)).not.toHaveProperty("lastUsedAt");
+    let filled = false;
+    const fill = createVaultTools({ enabled: true, vault: () => vault, audit, clock, fill: async () => (filled ? { filled: true } : { error: "no_field" }), hasBrowser: () => true });
+    await expect(fill.call(ctx(), "vault_fill", { service: "mail" })).rejects.toThrow();
+    expect(vault.get(e.id)).not.toHaveProperty("lastUsedAt");
+    filled = true; t += 1000;
+    await fill.call(ctx("ada"), "vault_fill", { service: "mail" });
+    expect(vault.get(e.id)).toMatchObject({ lastUsedAt: new Date(t).toISOString(), lastUsedBy: "ada" });
+  });
+  it("an older vault without the columns opens, gets them, and shows no last use", async () => {
+    const e = add("old");
+    vault.close();
+    const { DatabaseSync } = await import("node:sqlite");
+    const { vaultDbPath } = await import("../src/adapters/sqlite-vault.js");
+    const db = new DatabaseSync(vaultDbPath(dir));
+    db.exec("ALTER TABLE vault_entries DROP COLUMN last_used_at"); db.exec("ALTER TABLE vault_entries DROP COLUMN last_used_by"); db.close();
+    vault = openSqliteVault({ dataDir: dir, workspaceId: "w", serverKey: openServerKey({ dataDir: dir, path: join(keyDir, "server.key") }), now: at });
+    expect(vault.get(e.id)).not.toHaveProperty("lastUsedAt");
+    get("old");
+    expect(vault.get(e.id)?.lastUsedBy).toBe("ada");
+  });
+});
