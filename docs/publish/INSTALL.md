@@ -65,17 +65,26 @@ macOS and Linux; on Windows every agent runs in a container. Keep a custom data 
 ## A team Orcie on a Linux server
 
 For an Ubuntu 22.04 or 24.04 or Debian 12 box (x86_64 or arm64) with no desktop, as a system service. Docker comes from the
-distribution's packages. The program folder must be owned by root and not sit under `/home` or `/root`, and `sudo orcie upgrade`
-updates it with the installer, so install with the installer (`scripts/install.sh` in this repository, also shipped in every
-release), not with npm:
+distribution's packages. The program folder must be owned by root and not sit under `/home` or `/root`, and `sudo orcie upgrade` updates it with the
+installer, so install with the installer, not with npm. A server has no checkout, so get the release, check it, and run the
+`install.sh` inside it:
 
 ```sh
-sudo env ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh scripts/install.sh --yes
+rel=https://github.com/automapal/orcie-releases/releases
+v=$(curl -fsSL $rel/latest/download/LATEST)
+cd "$(mktemp -d)"
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
+curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
+sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
+tar -xzf orcie-$v.tar.gz
+sudo env ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh orcie-$v/install.sh --version $v
 sudo orcie setup --headless --server --name=<name> --port=<port>
 ```
 
-The installer checks the download against its sha256, uses your Node.js 22.13 or newer (or puts the official build in Orcie's own
-folder, never system-wide), and links `orcie` into `/usr/local/bin`. Docker is only installed with your say-so.
+The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your
+Node.js 22.13 or newer (or puts the official build in Orcie's own folder, never system-wide) and links `orcie` into
+`/usr/local/bin`. If Docker is not running it shows the exact `apt-get` command that would install Docker (`docker.io`) and asks
+first; answer no and install Docker your own way. (Adding `--yes` to the installer answers that question yes for you.)
 
 Run it once over SSH. It creates the system user `orcie` (no login shell, no sudo; it is added to the `docker` group, which is
 root-equivalent on that machine), keeps the data and the server key in separate folders under `/var/lib/orcie`, writes
