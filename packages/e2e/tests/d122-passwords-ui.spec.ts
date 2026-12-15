@@ -35,6 +35,11 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.goto(`${srv.base()}/`);
     await page.getByTestId("open-passwords").click();
     await expect(page.getByTestId("vault-empty")).toContainText("No passwords yet");
+    // Commander's check: only Passwords is marked in the sidebar (the screenshot waits for the 0.12 s background fade).
+    await expect(page.getByTestId("open-passwords")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("open-home")).not.toHaveAttribute("aria-current", "page");
+    await page.mouse.move(w - 5, h - 5);
+    await page.waitForTimeout(300);
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`d122-passwords-empty-${w}.png`), fullPage: true });
 
@@ -56,6 +61,10 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     expect(await noOverflow(page)).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`d122-passwords-list-${w}.png`), fullPage: true });
 
+    // The row says it opens: an Open label with a 20px caret.
+    const chev = page.getByTestId(`vault-open-${sup}`).locator(".vault-chevron");
+    await expect(chev).toHaveText("Open");
+    expect((await chev.locator("svg").boundingBox())!.width).toBeGreaterThanOrEqual(16);
     // One login's panel: the site, the agent switches, Edit and Delete.
     await page.getByTestId(`vault-open-${sup}`).click();
     const panel = page.getByTestId(`vault-panel-${sup}`);

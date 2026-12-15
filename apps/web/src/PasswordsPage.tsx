@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
+import { Icon } from "./Icons";
 import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
 
@@ -175,7 +176,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
                     </span>
                     {used ? <span className="admin-sub vault-used" data-testid={`vault-used-${e.service}`}>{used}</span> : null}
                   </span>
-                  <span className="vault-chevron" aria-hidden="true">{isOpen ? "▴" : "▾"}</span>
+                  <span className="vault-chevron" aria-hidden="true">{isOpen ? "Close" : "Open"}<Icon name="caret" /></span>
                 </button>
                 {isOpen ? (
                   <div className="vault-panel" id={panelId} data-testid={`vault-panel-${e.service}`}>
