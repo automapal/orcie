@@ -204,6 +204,21 @@ describe("up, down, status", () => {
     expect((await w.runtime.inspect("ada")).state).toBe("stopped");
     expect(w.logs.join("\n")).toMatch(/1 agent container stopped/);
   });
+  // Windows audit B3: the server is asked to stop first, on every OS; on Windows no SIGTERM, which would end it at once.
+  it("down asks the server to stop with the service token; when it does, no signal is sent", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    const asks: Array<{ url: string; auth?: string }> = [];
+    w.deps = { ...w.deps, post: async (u, h) => { asks.push({ url: u, ...(h?.authorization ? { auth: h.authorization } : {}) }); if (u.endsWith("/api/local/stop")) { for (const p of [...w.alive]) w.alive.delete(p); w.healthy.value = false; return { status: 202, body: undefined }; } return undefined; } };
+    expect(await down(w.deps)).toBe(0);
+    expect(asks).toEqual([{ url: "http://127.0.0.1:8088/api/local/stop", auth: "Bearer tok-1234567890" }]);
+    expect(w.signals).toEqual([]);
+  });
+  it("on Windows, a server that doesn't take the request gets no SIGTERM, only the forced end after the grace period", async () => {
+    const w = world(); await setup(w.deps, { fake: true });
+    w.deps = { ...w.deps, os: "win32", post: async () => undefined, signal: (pid, sig) => { w.signals.push(`${sig} ${pid}`); if (sig === "SIGKILL") w.alive.delete(pid); } };
+    await down(w.deps, 400);
+    expect(w.signals).toEqual(["SIGKILL 4001"]);
+  });
   it("status shows running/stopped, address, mode, release and providers; unset stack says so", async () => {
     const w = world();
     expect(await (await import("../src/cli/ops.js")).printStatus(w.deps)).toBe(1);

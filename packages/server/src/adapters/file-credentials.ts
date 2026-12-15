@@ -1,10 +1,12 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, lstatSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, lstatSync, writeFileSync } from "node:fs";
+import { hostPlatform, isPrivate, makePrivate, type Platform } from "./platform.js";
 import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { CredentialStore } from "../ports.js";
 
-/** One file per credential, mode 600, in `<dataDir>/credentials/<workspace>/<kind>/`, directories 700. */
-export function openFileCredentials(dataDir: string, workspaceId: string): CredentialStore {
+/** One file per credential, mode 600, in `<dataDir>/credentials/<workspace>/<kind>/`, directories 700 (on Windows: an ACL for this
+ * user only, B1 of the Windows audit). */
+export function openFileCredentials(dataDir: string, workspaceId: string, platform: Platform = hostPlatform): CredentialStore {
   if (!isValidId(workspaceId)) throw new Error("invalid workspace id");
   const root = join(dataDir, "credentials", workspaceId);
   const KINDS = new Set(["provider", "connector", "agent", "signin"]);
@@ -17,7 +19,7 @@ export function openFileCredentials(dataDir: string, workspaceId: string): Crede
   const dirFor = (kind: string) => {
     const d = pathOf(kind);
     mkdirSync(d, { recursive: true, mode: 0o700 });
-    for (const p of [join(dataDir, "credentials"), root, d]) chmodSync(p, 0o700);
+    for (const p of [join(dataDir, "credentials"), root, d]) makePrivate(p, platform, { dir: true });
     return d;
   };
   const fileIn = (dir: string, name: string) => {
@@ -29,7 +31,7 @@ export function openFileCredentials(dataDir: string, workspaceId: string): Crede
       const f = fileIn(dirFor(kind), name);
       const tmp = `${f}.tmp`;
       writeFileSync(tmp, secret, { mode: 0o600 });
-      chmodSync(tmp, 0o600);
+      makePrivate(tmp, platform);
       renameSync(tmp, f);
     },
     get(kind, name) {
@@ -37,7 +39,7 @@ export function openFileCredentials(dataDir: string, workspaceId: string): Crede
       let st;
       try { st = lstatSync(f); } catch { return undefined; }
       if (!st.isFile()) throw new Error("credential is not a regular file");
-      if ((st.mode & 0o077) !== 0) throw new Error("credential file permissions too open");
+      if (!isPrivate(f, platform, st)) throw new Error("credential file permissions too open");
       return readFileSync(f, "utf8");
     },
     remove(kind, name) {

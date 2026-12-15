@@ -112,7 +112,8 @@ const deps: Deps = {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const fd = openSync(logFile(deps), "a", 0o600);
     const child = spawn(process.execPath, ["--no-warnings", join(root, "packages/server/dist/main.js")], {
-      cwd: root, detached: true, stdio: ["ignore", fd, fd],
+      // windowsHide: a detached child gets its own console window on Windows otherwise (Windows audit B4).
+      cwd: root, detached: true, windowsHide: true, stdio: ["ignore", fd, fd],
       // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
       // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
@@ -130,6 +131,7 @@ const deps: Deps = {
     try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
   },
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
+  os: process.platform,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   nodeVersion: process.version,
   now: () => Date.now(),

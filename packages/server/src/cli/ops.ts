@@ -62,6 +62,8 @@ export interface Deps {
   readonly mayNotStart?: () => string | undefined;
   readonly alive: (pid: number) => boolean;
   readonly signal: (pid: number, sig: "SIGTERM" | "SIGKILL") => void;
+  /** Windows audit B3: on win32 `down` never sends SIGTERM (it would end the server at once); unset counts as POSIX. */
+  readonly os?: NodeJS.Platform;
   readonly sleep: (ms: number) => Promise<void>;
   readonly nodeVersion: string;
   readonly credentials: CredentialStore;
@@ -435,7 +437,9 @@ export async function up(d: Deps): Promise<number> {
 }
 
 /**
- * Stops the server (letting it finish: SIGTERM, then SIGKILL after the grace period) and this workspace's agent containers.
+ * Stops the server and this workspace's agent containers. The server is asked first (POST /api/local/stop with the service
+ * token, Windows audit B3), so it finishes its work as on SIGTERM on every OS. If it doesn't take the request: SIGTERM, except
+ * on Windows, where that would end it at once. After the grace period it is ended (SIGKILL).
  * Says which data folder and port it acted on, and exits 1 when nothing was running there (D34), so a `down`
  * aimed at the wrong folder never looks like success.
  */
@@ -445,7 +449,9 @@ export async function down(d: Deps, graceMs = 15_000): Promise<number> {
   const pid = readPid(d);
   const serverRan = pid !== undefined && d.alive(pid);
   if (serverRan) {
-    d.signal(pid, "SIGTERM");
+    const token = (() => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; } })();
+    const asked = s && token ? (await d.post(`${url(s.port)}/api/local/stop`, { authorization: `Bearer ${token}` }).catch(() => undefined))?.status === 202 : false;
+    if (!asked && d.os !== "win32") d.signal(pid, "SIGTERM");
     let waited = 0;
     while (d.alive(pid) && waited < graceMs) { await d.sleep(200); waited += 200; }
     if (d.alive(pid)) { d.signal(pid, "SIGKILL"); d.log("The server did not stop in time and was killed."); }

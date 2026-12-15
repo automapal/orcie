@@ -1,6 +1,7 @@
 // The server key (spec 04 section 2): 32 random bytes in a file outside the data and repository folders, owner-only, or given
 // by ORCIE_SERVER_KEY (base64). It encrypts the TOTP secret and keys the recovery-code hashes. It never appears in logs.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isPrivate, makePrivate } from "./platform.js";
 import { homedir, platform } from "node:os";
 import { dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -37,16 +38,17 @@ export function openServerKey(opts: { path?: string; envKey?: string; dataDir: s
         return (cached = k);
       }
       if (existsSync(path)) {
-        chmodSync(path, 0o600);
+        if (!isPrivate(path)) makePrivate(path); // Windows audit B1: an ACL there, mode 600 elsewhere
         const k = Buffer.from(readFileSync(path, "utf8").trim(), "base64");
         if (k.length !== 32) return undefined;
         return (cached = k);
       }
       if (!create) return undefined;
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      chmodSync(dirname(path), 0o700);
+      makePrivate(dirname(path), undefined, { dir: true });
       const k = randomBytes(32);
       writeFileSync(path, k.toString("base64") + "\n", { mode: 0o600, flag: "wx" });
+      makePrivate(path);
       return (cached = k);
     },
   };
