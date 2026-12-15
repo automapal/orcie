@@ -1012,7 +1012,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const [host, providers] = await Promise.all([api.resourceHost(), api.modelsByProvider()]);
     const own = providerId ?? "claude";
     const p = providers.find((x) => x.id === own);
-    return { host, models: p ? [...p.models] : [], providerName: p?.name, providerId: own, providers };
+    return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers };
   };
   const sizeOf = (a: { resources?: { cpus: number; memoryMb: number }; model?: string }) => {
     const r = resourcesOf(a as AgentView);

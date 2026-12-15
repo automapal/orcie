@@ -634,9 +634,13 @@ export function isOpenAISignInUrl(u: unknown): u is string {
 }
 export interface ProviderInfo { readonly id: string; readonly label: string; readonly signedIn: boolean; readonly kind?: "chatgpt" | "google"; /** No agent image on this install yet: it can't be signed in to or hired until setup adds it. */ readonly notSetUp?: true }
 /** One provider from GET /api/models (P0): its own models, and whether the owner has signed in to it. */
-export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
+export interface ProviderModels { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string;
+  /** D123: models the account lists that Orcie can't drive yet; shown greyed, never picked, and never in `models`. */
+  readonly unsupported?: readonly string[] }
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
-const modelList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)) : []);
+/** An account can list every model it offers (dozens); a bad entry or a repeat is dropped, and 500 is plenty. */
+const MAX_MODELS = 500;
+const modelList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((m): m is string => typeof m === "string" && MODEL_NAME.test(m)))].slice(0, MAX_MODELS) : []);
 export interface ThreadView { readonly parent: MessageView; readonly replies: readonly MessageView[] }
 export interface PostResult { readonly message: MessageView; readonly thread?: ThreadSummary }
 
@@ -1412,12 +1416,14 @@ export class Api {
       return models.length > 0 ? [{ id: "claude", name: "Claude", signedIn: true, models, defaultModel: models[0]! }] : [];
     }
     const out: ProviderModels[] = [];
-    for (const p of r.providers as Array<{ id?: unknown; name?: unknown; signedIn?: unknown; models?: unknown; defaultModel?: unknown }>) {
+    for (const p of r.providers as Array<{ id?: unknown; name?: unknown; signedIn?: unknown; models?: unknown; defaultModel?: unknown; unsupported?: unknown }>) {
       if (typeof p?.id !== "string" || !isValidId(p.id)) continue;
-      const models = modelList(p.models);
+      const listed = modelList(p.models);
+      const no = new Set(modelList(p.unsupported).filter((m) => listed.includes(m)));
+      const models = listed.filter((m) => !no.has(m));
       if (models.length === 0) continue;
       const def = typeof p.defaultModel === "string" && models.includes(p.defaultModel) ? p.defaultModel : models[0]!;
-      out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def });
+      out.push({ id: p.id, name: typeof p.name === "string" && p.name.trim() ? p.name.trim().slice(0, 40) : p.id, signedIn: p.signedIn === true, models, defaultModel: def, ...(no.size > 0 ? { unsupported: [...no] } : {}) });
     }
     return out;
   }

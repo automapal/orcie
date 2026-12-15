@@ -1632,3 +1632,11 @@ select:disabled { opacity: .55; cursor: default; }
 .vault-ask-panel { display: grid; gap: 8px; }
 .vault-ask-panel .row { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 640px) { .vault-ask-panel .row button { flex: 1 1 0; min-height: 44px; } [data-testid="request-add-password"] { min-height: 44px; } }
+
+/* Model pickers: a long account list (dozens of models) gets a filter box above the select. */
+.model-field { display: flex; flex-direction: column; gap: 4px; }
+.hire-model-field { font-size: 13px; }
+.model-field select { max-width: 100%; }
+.model-filter { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; max-width: 100%; }
+@media (max-width: 640px) { .model-field select, .model-filter { min-height: 44px; font-size: 16px; } }
+.model-field .hint { font-size: 13px; color: var(--muted); }

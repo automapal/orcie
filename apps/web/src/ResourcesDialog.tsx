@@ -1,6 +1,7 @@
 // Resources and model (R; D33, D36 rule 4): the owner changes an agent's CPU, memory and model after hire. Adapted under D38
 // from the earlier Orcie "Resources and model" dialog (model picker, sliders with a number box beside each, whole CPUs and
 // whole GB, bounds from the container engine): plain JSX and CSS classes only.
+import { ModelSelect } from "./ModelSelect";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
@@ -13,11 +14,13 @@ export interface AgentSize {
 /** CPU, memory and model go together; the disk size always goes on its own. */
 export type SizeChange = { cpus?: number; memoryMb?: number; model?: string; providerId?: string } | { diskGb: number };
 /** A provider the agent can move to (D100); only signed-in ones can be picked. */
-export interface ProviderChoice { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string }
+export interface ProviderChoice { readonly id: string; readonly name: string; readonly signedIn: boolean; readonly models: readonly string[]; readonly defaultModel: string; readonly unsupported?: readonly string[] }
 /** What the dialog reads when it opens. `models` are the agent's own provider's; `providers` (D100) every provider this Orcie knows. */
 export interface ResourcesLoad {
   readonly host: ResourceHostView | undefined; readonly models: string[]; readonly providerName?: string | undefined;
   readonly providerId?: string | undefined; readonly providers?: readonly ProviderChoice[] | undefined;
+  /** D123: the own provider's models it lists but Orcie can't drive yet (greyed, never picked). */
+  readonly unsupported?: readonly string[] | undefined;
 }
 
 export function resourcesErrorText(e: unknown): string {
@@ -56,6 +59,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
 }) {
   const [host, setHost] = useState<ResourceHostView | undefined>(undefined);
   const [models, setModels] = useState<string[]>([]);
+  const [ownUnsupported, setOwnUnsupported] = useState<readonly string[]>([]);
   const [providerName, setProviderName] = useState<string | undefined>(undefined);
   const [providers, setProviders] = useState<readonly ProviderChoice[]>([]);
   const [ownProvider, setOwnProvider] = useState<string | undefined>(undefined);
@@ -77,7 +81,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     load().then((r) => {
       if (!live) return;
       if (!r.host) { setLoadError(true); return; }
-      setHost(r.host); setModels(r.models); setProviderName(r.providerName);
+      setHost(r.host); setModels(r.models); setOwnUnsupported(r.unsupported ?? []); setProviderName(r.providerName);
       if (r.providers && r.providerId && r.providers.some((p) => p.id === r.providerId)) { setProviders(r.providers); setOwnProvider(r.providerId); setProvider(r.providerId); }
       setCpus((c) => Math.min(r.host!.cpusMax, Math.max(r.host!.cpusMin, c)));
       setGb((g) => Math.min(r.host!.memoryMaxMb / 1024, Math.max(r.host!.memoryMinMb / 1024, g)));
@@ -126,6 +130,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     try { await onSave({ diskGb: disk }); onClose(); }
     catch (err) { setDiskError(resourcesErrorText(err)); setDiskBusy(false); }
   }
+  const shownUnsupported: readonly string[] = moving ? (target?.unsupported ?? []) : ownUnsupported;
   const modelChoices: readonly string[] = moving || shownModels.includes(current.model) ? shownModels : [current.model, ...shownModels];
 
   async function submit(e: FormEvent) {
@@ -158,12 +163,11 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             ) : null}
             {moving ? <p className="res-note" data-testid="resources-provider-move">Saving restarts {name} on {target?.name ?? provider}, once its current reply is done. Memory and work carry over. CPU and memory stay as they are; change them here after the move.</p> : null}
             {moving && browser && provider !== "claude" ? <p className="res-note" data-testid="resources-provider-browser">On {target?.name ?? provider}, {name} has no web browser. Switching back to Claude brings it back.</p> : null}
-            <label className="res-row">
-              <span className="res-label">Model</span>
-              <select ref={canMove ? undefined : first} data-testid="resources-model" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-                {modelChoices.map((m) => <option key={m} value={m} disabled={!shownModels.includes(m)}>{modelLabel(m)}{m === current.model && !moving ? " (now)" : ""}</option>)}
-              </select>
-            </label>
+            <ModelSelect className="res-row" caption={<span className="res-label">Model</span>} testId="resources-model" value={model} onChange={setModel}
+              selectRef={canMove ? undefined : first} disabled={busy}
+              options={[...modelChoices.map((m) => ({ value: m, disabled: !shownModels.includes(m),
+                label: `${modelLabel(m)}${m === current.model && !moving ? " (now)" : ""}${!shownModels.includes(m) && shownUnsupported.includes(m) ? " (not supported yet)" : ""}` })),
+                ...shownUnsupported.filter((m) => !modelChoices.includes(m)).map((m) => ({ value: m, label: `${modelLabel(m)} (not supported yet)`, disabled: true }))]} />
             {!moving ? (
               <>
             {host.presets.length > 0 ? (
