@@ -3,14 +3,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isPrivate, makePrivate } from "./platform.js";
 import { homedir, platform } from "node:os";
-import { dirname, join, relative, resolve, isAbsolute } from "node:path";
+import { dirname, join, relative, resolve, isAbsolute, win32 } from "node:path";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 
-/** Where the key file lives: $XDG_CONFIG_HOME when set, else the platform's config folder, in automapal-orcie/. */
-export function defaultKeyPath(env: NodeJS.ProcessEnv = process.env): string {
+/**
+ * Where the key file lives: $XDG_CONFIG_HOME when set, else the platform's config folder, in automapal-orcie/. Windows (audit
+ * N4, D121): %LOCALAPPDATA%\Orcie\config\server.key, local so keys never roam to another machine, outside the data folder.
+ */
+export function defaultKeyPath(env: NodeJS.ProcessEnv = process.env, os: NodeJS.Platform = platform()): string {
+  const local = env["LOCALAPPDATA"];
+  if (os === "win32" && !env["XDG_CONFIG_HOME"] && local && win32.isAbsolute(local)) return win32.join(local, "Orcie", "config", "server.key");
   const xdg = env["XDG_CONFIG_HOME"];
   const base = xdg && isAbsolute(xdg) ? xdg
-    : platform() === "darwin" ? join(homedir(), "Library", "Application Support")
+    : os === "darwin" ? join(homedir(), "Library", "Application Support")
     : join(homedir(), ".config");
   return join(base, "automapal-orcie", "server.key");
 }
