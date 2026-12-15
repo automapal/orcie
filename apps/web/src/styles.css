@@ -1654,3 +1654,6 @@ select:disabled { opacity: .55; cursor: default; }
 .profile-rooms ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
 .profile-rooms li > * { display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; text-align: left; }
 @media (max-width: 640px) { .profile-rooms li > *, .profile-rooms li button.link { display: flex; min-height: 44px; padding-block: 0; margin-block: 0; } }
+/* D106 purpose line under the room name: one line, the full text on hover. */
+.room-purpose-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+@media (max-width: 640px) { .room-purpose-line { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; } }

@@ -1,6 +1,7 @@
 // HTTP client for the platform API. Everything goes through one place so that the rules hold
 // everywhere: ids are validated before they reach a path, writes carry the anti-forgery token
 // (from the session body, never a URL), and a 401 anywhere means signed out.
+import { purposeProblem } from "./roomPurpose";
 import { parseHeld, parseNext, type HeldSession, type Slot } from "./sessions";
 import { parseNotices, type NoticeView } from "./notices-d94";
 import { isAgentBrowserStatus } from "./browser-status";
@@ -1170,9 +1171,10 @@ export class Api {
     return r?.trusted === true;
   }
   /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
-  async updateRoom(roomId: string, change: { title?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
+  async updateRoom(roomId: string, change: { title?: string; purpose?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }
+    if (change.purpose !== undefined) { const p = change.purpose.trim(); if (purposeProblem(p) !== undefined) throw new Error("invalid room purpose"); body["purpose"] = p; }
     if (change.replyMode !== undefined) { if (change.replyMode !== "parallel" && change.replyMode !== "sequential") throw new Error("invalid reply mode"); body["replyMode"] = change.replyMode; }
     if (change.archived !== undefined) body["archived"] = change.archived === true;
     if (Object.keys(body).length === 0) throw new Error("nothing to change");

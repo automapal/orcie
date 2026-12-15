@@ -6,6 +6,7 @@ import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
+import { roomPurpose } from "./roomPurpose";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -86,6 +87,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
+  const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   return (
     <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
@@ -107,6 +109,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
         </p>
+        {isRoom && purposeLine ? <p className="chat-status room-purpose-line" data-testid="room-purpose-line" title={purposeLine}>{purposeLine}</p> : null}
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (

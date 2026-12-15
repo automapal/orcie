@@ -45,7 +45,7 @@ import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
 import { RoomSharing, sharingOf } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
-import { RoomControls } from "./RoomControls";
+import { RoomControls, roomPurpose } from "./RoomControls";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -1179,7 +1179,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
               roomControls={selected.kind === "room" && isOwner && !selected.mirror ? (
-                <RoomControls title={selected.title} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
+                <RoomControls title={selected.title} purpose={roomPurpose(selected)} memberIds={(selected as { memberIds?: readonly string[] }).memberIds ?? []}
                   agents={sharedPick(selected).agents}
                   hiddenNote={sharedPick(selected).hiddenNote}
                   replyMode={(selected as { replyMode?: "parallel" | "sequential" }).replyMode} archived={(selected as { archived?: boolean }).archived === true}
