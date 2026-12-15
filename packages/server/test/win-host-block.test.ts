@@ -184,8 +184,20 @@ if (a[0] === "-D" && a[1] === "OUTPUT" && /^\\d+$/.test(a[2])) { st.OUTPUT.splic
 process.exit(2);
 `;
     for (const n of ["iptables", "iptables-restore", "ip6tables", "ip6tables-restore"]) { writeFileSync(join(bin, n), fake); chmodSync(join(bin, n), 0o755); }
-    const script = HOST_BLOCK_SCRIPT.replaceAll('"/out/ready"', JSON.stringify(join(out, "ready")));
-    const ns = execFileSync("readlink", ["/proc/self/ns/net"]).toString().trim();
+    // The container's /proc and /etc as files of the test's own (macOS has no /proc: commander's release run on 3e93109), so this
+    // runs the same on every OS. The namespace link is a symlink whose target is the id, as the kernel's is.
+    const { symlinkSync } = await import("node:fs");
+    const ns = "net:[4026532777]";
+    const fakeRoot = join(dir, "root"); mkdirSync(fakeRoot);
+    symlinkSync(ns, join(fakeRoot, "ns-net"));
+    writeFileSync(join(fakeRoot, "route"), "Iface\tDestination\tGateway\teth0\neth0\t00000000\t010011AC\n");
+    writeFileSync(join(fakeRoot, "ipv6_route"), "");
+    writeFileSync(join(fakeRoot, "if_inet6"), "00000000000000000000000000000001 01 80 10 80       lo\n");
+    writeFileSync(join(fakeRoot, "resolv.conf"), "nameserver 192.168.65.7\n");
+    const paths: Record<string, string> = { "/out/ready": join(out, "ready"), "/proc/self/ns/net": join(fakeRoot, "ns-net"), "/proc/net/route": join(fakeRoot, "route"),
+      "/proc/net/ipv6_route": join(fakeRoot, "ipv6_route"), "/proc/net/if_inet6": join(fakeRoot, "if_inet6"), "/etc/resolv.conf": join(fakeRoot, "resolv.conf") };
+    let script = HOST_BLOCK_SCRIPT;
+    for (const [from, to] of Object.entries(paths)) { expect(script, from).toContain(`"${from}"`); script = script.replaceAll(`"${from}"`, JSON.stringify(to)); }
     const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000` };
     execFileSync(process.execPath, ["-e", script], { env });
     const first = JSON.parse(readFileSync(log, "utf8")).length;
@@ -195,6 +207,8 @@ process.exit(2);
     for (const s of states.slice(first)) {
       expect(s.OUTPUT[0]).toBe(`-A OUTPUT -j ${HOST_BLOCK_CHAIN}`);
       expect((s.chain ?? []).some((r) => r.includes(DOCKER_DESKTOP_VM_RANGE) && r.endsWith("-j DROP"))).toBe(true);
+      expect(s.chain).toContain(`-A ${HOST_BLOCK_CHAIN} -d 172.17.0.1/32 -j DROP`); // the default gateway, from the route table
+      expect(s.chain).toContain(`-A ${HOST_BLOCK_CHAIN} -d 192.168.65.7 -p udp --dport 53 -j RETURN`); // DNS stays
     }
     const last = states.at(-1)!;
     expect(last.OUTPUT.filter((r) => r.endsWith(HOST_BLOCK_CHAIN))).toHaveLength(1);
