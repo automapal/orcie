@@ -15,7 +15,10 @@ export function createProviderRegistry(): ProviderRegistry {
     async models(id) {
       const builtIn = PROVIDERS[id]?.models ?? [];
       const account = await providers.get(id)?.accountModels?.().catch(() => undefined);
-      return PROVIDERS[id]?.accountList && account && account.length > 0 ? account : offeredModels(builtIn, account);
+      // D123: an account list is shown whole, less the retired ids (they stay hidden even if the account still lists them).
+      const retired = PROVIDERS[id]?.retired ?? [];
+      const listed = account?.filter((m) => !retired.includes(m));
+      return PROVIDERS[id]?.accountList && listed && listed.length > 0 ? listed : offeredModels(builtIn, account);
     },
     async resolve(id): Promise<ProviderLookup> {
       const provider = providers.get(id);

@@ -1,4 +1,4 @@
-import { PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import type { VaultEgress } from "./vault-egress.js";
 import type { UsageCounter } from "./usage.js";
@@ -399,6 +399,12 @@ export function createRouter(d: RouterDeps): Router {
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
       notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
+      return;
+    }
+    // D123: an agent on a model openai-rules.ts hasn't checked (set before D123, or by a restore) gets a clear reply before
+    // any turn runs, never a mid-turn failure. Hire and switch already refuse such a model (checkModelFor).
+    if (!modelSupported(agent.providerId, agent.model)) {
+      notice(conversationId, `${agent.name} cannot answer: ${modelNotSupportedText(agent.providerId, agent.model)} Change its model under Resources.`, undefined, true, agent.id);
       return;
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.

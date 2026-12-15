@@ -91,7 +91,7 @@ import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -3884,7 +3884,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => {
             const signedIn = providers.ids().includes(pid) && await providerSignedIn(pid);
             const models = signedIn ? await providers.models(pid) : p.models;
-            return { id: pid, name: p.name, signedIn, models, defaultModel: models[0]! };
+            // D123: every model the account lists; the ones that can't be used yet are named, and never the default.
+            const unsupported = models.filter((m) => !modelSupported(pid, m));
+            return { id: pid, name: p.name, signedIn, models, defaultModel: models.find((m) => modelSupported(pid, m)) ?? models[0] ?? p.models[0]!, ...(unsupported.length ? { unsupported } : {}) };
           }));
           return send(res, 200, { providers: groups, models: AGENT_MODELS });
         }
@@ -3984,7 +3986,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (parsed.value.browser === true && !browserAvailable) return send(res, 409, BROWSER_HELD);
           // P0: a model of the chosen provider's, and a provider the owner has signed in to.
           const offered = await providers.models(parsed.value.providerId);
-          const hireModel = parsed.value.model ?? offered[0] ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId;
+          const hireModel = parsed.value.model ?? offered.find((m) => modelSupported(parsed.value.providerId, m)) ?? offered[0] ?? defaultModel(parsed.value.providerId) ?? parsed.value.providerId; // D123: never an unsupported default
           const wrongModel = checkModelFor(parsed.value.providerId, hireModel, listsWith(parsed.value.providerId, offered));
           if (wrongModel) return send(res, 400, wrongModel);
           if (!(await providerSignedIn(parsed.value.providerId))) return send(res, 400, providerNotSignedIn(parsed.value.providerId));
