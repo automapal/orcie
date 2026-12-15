@@ -68,8 +68,9 @@ test.describe("default deny", () => {
 });
 
 test.describe("status route (09 5b)", () => {
-  test("a local request gets version and build and nothing else", async () => {
-    const r = await raw("GET", "/api/status");
+  test("a local request with the service token gets version and build and nothing else; without it, 401 (D121 head 3)", async () => {
+    expect((await raw("GET", "/api/status")).status).toBe(401);
+    const r = await raw("GET", "/api/status", { authorization: `Bearer ${serviceToken()}` });
     expect(r.status).toBe(200);
     expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(["build", "version"]);
   });
@@ -82,7 +83,7 @@ test.describe("status route (09 5b)", () => {
       "public host": { host: "chat.example.org" },
     };
     for (const [name, headers] of Object.entries(cases)) {
-      const r = await raw("GET", "/api/status", headers);
+      const r = await raw("GET", "/api/status", { ...headers, authorization: `Bearer ${serviceToken()}` });
       expect([...DENIED, 421], name).toContain(r.status); // 421: Host refused outright
       expect(r.body, name).not.toMatch(/"version"|"build"/);
     }

@@ -2045,7 +2045,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
       switch (key) {
         case "GET /api/health": return send(res, 200, { ok: true });
-        case "GET /api/status":
+        case "GET /api/status": {
+          // D121 head 3: `orcie status` on this computer, with the service token like every other local-only route. Being on the
+          // local address is not enough (a container that reaches the host's localhost is local too); the page reads /api/version.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
+        }
         case "GET /api/version": return send(res, 200, { version: process.env["ORCIE_VERSION"] ?? "0.0.0", build: process.env["ORCIE_BUILD"] ?? "dev" });
         case "GET /api/local-signin": {
           // Local requests only; a session cookie alone is not enough. Wrong, expired and reused tokens look the same.

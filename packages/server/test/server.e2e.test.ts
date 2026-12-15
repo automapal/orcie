@@ -48,14 +48,21 @@ describe("public surface", () => {
     expect(r.status).toBe(200);
     expect(await j(r)).toEqual({ ok: true });
   });
-  it("answers status to a local request, version and build only", async () => {
-    const r = await fetch(`${srv.url}/api/status`);
+  it("answers status to a local request with the service token, version and build only", async () => {
+    const r = await fetch(`${srv.url}/api/status`, { headers: { authorization: `Bearer ${serviceToken()}` } });
     expect(r.status).toBe(200);
     expect(Object.keys(await j(r)).sort()).toEqual(["build", "version"]);
   });
   it("refuses a forwarded status request", async () => {
-    const r = await fetch(`${srv.url}/api/status`, { headers: { "x-forwarded-for": "1.2.3.4" } });
+    const r = await fetch(`${srv.url}/api/status`, { headers: { "x-forwarded-for": "1.2.3.4", authorization: `Bearer ${serviceToken()}` } });
     expect(r.status).toBe(401);
+  });
+  it("refuses status on the local address without the service token (D121 head 3)", async () => {
+    for (const h of [{}, { authorization: "Bearer not-the-token" }, { authorization: serviceToken() }] as Array<Record<string, string>>) {
+      const r = await fetch(`${srv.url}/api/status`, { headers: h });
+      expect(r.status).toBe(401);
+      expect(await r.text()).not.toMatch(/"version"/);
+    }
   });
   it("sends the security headers and a static CSP on every response", async () => {
     const r = await fetch(`${srv.url}/api/health`);
