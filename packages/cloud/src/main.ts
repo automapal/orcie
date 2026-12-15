@@ -37,7 +37,7 @@ export function subSecret(dataDir: string): Buffer {
 
 export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
-  const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root });
+  const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root, issuer: cfg.publicOrigin });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
   let certs: CertOrders | undefined;
   let revokeTimer: NodeJS.Timeout | undefined;

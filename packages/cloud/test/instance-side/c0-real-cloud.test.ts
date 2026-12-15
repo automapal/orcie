@@ -33,14 +33,15 @@ async function world() {
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   // The cloud, with keys as the Mac's daily run uploads them (version numbered as tools/cloud-root.mjs does).
   const root = makeRoot();
-  const wrap = newWrappingKey();
-  const store = new KeyStore({ dbPath: join(dir, "cloud.db"), wrappingPrivatePem: wrap.privatePem, root: root.publicKey });
-  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
-  expect(store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] })).toMatchObject({ ok: true });
-  const registry = new Registry({ dbPath: join(dir, "cloud.db") });
   // The cloud hands out links on its own origin: here, the test listener's.
   const port = await new Promise<number>((r) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => r(p)); }); });
   const base = `http://127.0.0.1:${port}`;
+  // D92: the cloud signs as its own origin (a self-hosted cloud never signs as the official one); the instance is told to expect it.
+  const wrap = newWrappingKey();
+  const store = new KeyStore({ dbPath: join(dir, "cloud.db"), wrappingPrivatePem: wrap.privatePem, root: root.publicKey, issuer: base });
+  const k = macKey(wrappingPublicFromRaw(wrap.publicRaw)!, "k1", nowS() + 6 * DAY);
+  expect(store.importRun({ wrapping_key_id: wrap.id, keys: [k], lists: [root.signList({ iss: base, version: nowS() * 100, iat: nowS() - 60, keys: [{ kid: "k1", x: k.x, exp: k.exp }] })] })).toMatchObject({ ok: true });
+  const registry = new Registry({ dbPath: join(dir, "cloud.db") });
   const names = new Names({ dbPath: join(dir, "cloud.db"), registry, origin: base });
   const g = makeFakeGoogle({ clientId: CLIENT_ID, secret: SECRET, nowS });
   const subSecret = randomBytes(32);
@@ -52,7 +53,7 @@ async function world() {
   const ik = generateKeyPairSync("ed25519");
   const istore = openSqliteCloud(join(dir, "instance"));
   cleanup.push(() => istore.close());
-  const client = createCloudSignIn({ store: istore, root: root.publicKey, instanceKey: ik.privateKey, instancePublic: Buffer.from(ik.publicKey.export({ format: "jwk" }).x as string, "base64url"), nowS, nowMs: Date.now, base });
+  const client = createCloudSignIn({ store: istore, root: root.publicKey, instanceKey: ik.privateKey, instancePublic: Buffer.from(ik.publicKey.export({ format: "jwk" }).x as string, "base64url"), nowS, nowMs: Date.now, base, issuer: base });
 
   /** The owner's browser on the cloud's pages: the link, Google, then (for /approve) the Approve button. */
   const browser = {

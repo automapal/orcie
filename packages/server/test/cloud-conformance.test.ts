@@ -13,8 +13,8 @@ function under(f: HttpTestCloud, relayKey: KeyObject): CloudUnderTest {
 }
 beforeAll(async () => {
   const relayKey = generateKeyPairSync("ed25519");
-  off = await startHttpTestCloud(undefined, { uniqueIds: true, relayPublic: relayKey.publicKey }); offCloud = under(off, relayKey.privateKey);
-  on = await startHttpTestCloud(undefined, { uniqueIds: true, relayPublic: relayKey.publicKey, certs: { issue: async () => { await new Promise((r) => setTimeout(r, 300)); return CHAIN; } } }); onCloud = under(on, relayKey.privateKey);
+  off = await startHttpTestCloud(undefined, { selfIssuer: true, uniqueIds: true, relayPublic: relayKey.publicKey }); offCloud = under(off, relayKey.privateKey);
+  on = await startHttpTestCloud(undefined, { selfIssuer: true, uniqueIds: true, relayPublic: relayKey.publicKey, certs: { issue: async () => { await new Promise((r) => setTimeout(r, 300)); return CHAIN; } } }); onCloud = under(on, relayKey.privateKey);
 });
 afterAll(async () => { await off?.close(); await on?.close(); });
 describe("the public fake cloud meets the conformance checks", () => {

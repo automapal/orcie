@@ -27,7 +27,9 @@ import { join, resolve, relative, isAbsolute } from "node:path";
 import { execFileSync } from "node:child_process";
 import { newSigningKey, seal, wrappingKeyId } from "./cloud-seal.mjs";
 
-const ISSUER = "https://orcie.automapal.com";
+// The `iss` of every list: the cloud's public origin (D92: a self-hosted cloud signs as itself, never as the official one). The official cloud's by default;
+// ORCIE_CLOUD_ISSUER names another, and it must be the same value as that cloud's public origin.
+const ISSUER = (process.env.ORCIE_CLOUD_ISSUER ?? "https://orcie.automapal.com").replace(/\/+$/, "");
 const MAX_LIFE_S = 8 * 24 * 3600; // instances refuse a key valid more than 8 days after the list was signed
 const KID = /^[A-Za-z0-9_-]{1,64}$/;
 

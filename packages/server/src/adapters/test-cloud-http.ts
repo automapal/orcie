@@ -13,10 +13,12 @@ export interface HttpTestCloud {
 }
 const body = (req: IncomingMessage): Promise<string> => new Promise((ok) => { let b = ""; req.on("data", (d: Buffer) => { b += d.toString("utf8"); if (b.length > 65_536) req.destroy(); }); req.on("end", () => ok(b)); });
 
-export async function startHttpTestCloud(nowS: () => number = () => Math.floor(Date.now() / 1000), opts: Omit<InProcessCloudOptions, "base"> = {}): Promise<HttpTestCloud> {
+export async function startHttpTestCloud(nowS: () => number = () => Math.floor(Date.now() / 1000), opts: Omit<InProcessCloudOptions, "base" | "issuer"> & { /** Sign as this cloud's own origin, as a self-hosted cloud does (default: as the official cloud). */ selfIssuer?: boolean } = {}): Promise<HttpTestCloud> {
   // The approve links carry the cloud's origin, so the port is chosen before the cloud is built.
   const port = await new Promise<number>((ok) => { const t = createNetServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as AddressInfo).port; t.close(() => ok(p)); }); });
-  const cloud = createInProcessCloud(nowS, undefined, { ...opts, base: `http://127.0.0.1:${port}` });
+  const base = `http://127.0.0.1:${port}`;
+  const { selfIssuer, ...rest } = opts;
+  const cloud = createInProcessCloud(nowS, undefined, { ...rest, base, ...(selfIssuer ? { issuer: base } : {}) });
   const server: Server = createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET";

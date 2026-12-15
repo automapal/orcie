@@ -135,6 +135,14 @@ async function claimName(c: CloudUnderTest, i: Inst, name: string): Promise<Resp
 }
 
 export const cloudSignedFlows: readonly ConformanceCheck[] = [
+  { name: "the key list and a name statement are signed as this cloud's own origin, never as another cloud", async run(c) {
+    const origin = new URL(c.base).origin;
+    const list = (await (await get(c, "/api/v1/keys")).text()).trim().split(".");
+    must(JSON.parse(Buffer.from(list[1]!, "base64url").toString())["iss"] === origin, "the key list's iss is the cloud's origin");
+    const a = await named(c, "confiss");
+    const st = (await (await get(c, "/api/v1/names/confiss/statement")).text()).trim().split(".");
+    must(JSON.parse(Buffer.from(st[1]!, "base64url").toString())["iss"] === origin && a.id.length > 0, "the statement's iss is the cloud's origin");
+  } },
   { name: "a registered instance claims a name, and the name statement is a cloud-signed orcie-name+jwt for it", async run(c) {
     const a = await registerInstance(c, "confa");
     const done = await claimName(c, a, "confa");
