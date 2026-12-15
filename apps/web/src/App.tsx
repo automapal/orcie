@@ -65,7 +65,7 @@ export interface AppProps {
   EventSourceImpl?: new (url: string) => never;
   /** Every session the page reads again (the 5-second check, and after a refused post), so the parent can follow canSend. */
   onSession?: (s: SessionBody) => void;
-  /** How often to look up which Orcie runs (GET /api/status), to notice an update. 0: only at start. */
+  /** How often to look up which Orcie runs (GET /api/version), to notice an update. 0: only at start. */
   versionPollMs?: number;
   /** How often to recheck the session as a fallback to the stream. 0 turns it off. */
   pollMs?: number;

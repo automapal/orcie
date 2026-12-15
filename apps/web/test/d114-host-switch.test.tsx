@@ -50,6 +50,13 @@ describe("Windows audit m2: host agents on Windows", () => {
     expect(await screen.findByTestId("host-agents-unavailable")).toHaveTextContent("need macOS or Linux");
     expect(screen.queryByTestId("host-agents-switch")).toBeNull();
   });
+  it("D121 head 4: shows the browser isolation note, the same words as doctor", async () => {
+    const { WINDOWS_ISOLATION_NOTE } = await import("../../../packages/server/src/cli/fleet.js");
+    render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const, platform: "win32" as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("windows-isolation")).toHaveTextContent(WINDOWS_ISOLATION_NOTE);
+    expect(screen.getByTestId("host-agents-section")).toHaveTextContent("Agents on this computer (no container)");
+    expect(screen.getByTestId("host-agents-section")).not.toHaveTextContent("this Mac");
+  });
 });
 
 describe("D117: host agents on a server install", () => {
@@ -57,6 +64,7 @@ describe("D117: host agents on a server install", () => {
     render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("host-agents-unavailable")).toHaveTextContent("server install");
     expect(screen.queryByTestId("host-agents-switch")).toBeNull();
+    expect(screen.queryByTestId("windows-isolation")).toBeNull();
   });
   it("a 409 host_agents_unavailable on turning on switches to that line", async () => {
     render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false })), setHostAgents: vi.fn(async () => { throw new ApiError(409, "host_agents_unavailable"); }) }} onSignedOut={() => undefined} />);

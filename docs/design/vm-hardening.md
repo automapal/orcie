@@ -23,7 +23,7 @@ When Docker is another Colima profile (`default` included), Orcie may load **onl
 - **Same hash check** as in Orcie's own VM.
 - **Uninstall and reset** unload `orcie-browser` from that VM, only with a yes on record and only while no other Orcie browser container is on it.
 - **Why no rule:** the browser is already kept off the host inside Orcie (its `--internal` network's only peer is the egress proxy, which refuses private, loopback and link-local addresses: `packages/browser/src/egress.mjs`). Agents on the default bridge can reach the host's localhost there, as before; moving them to an Orcie-owned bridge with an `-i` rule is orcie-backend-dev's, after C4.
-- **Docker Desktop and OrbStack:** the browser stays off; doctor says it needs Colima.
+- **Docker Desktop and OrbStack:** the browser stays off; doctor says it needs Colima. (D121 head 4, [automapal-backend-dev]: Docker Desktop is now handled as on Windows, see below; OrbStack is unchanged.)
 
 ## What runs
 
@@ -59,6 +59,10 @@ Both steps run in `orcie setup` and in every `orcie up` (the VM can be recreated
 ## Gaps
 
 GAPS gets a line: on Docker Desktop, OrbStack, a Colima profile Orcie didn't create, and Linux installs, the rule doesn't apply, and only the cookie and service-token checks protect Orcie's routes. Anything else on the owner's localhost is reachable from an agent there.
+
+## Docker Desktop (D121, Windows and macOS)
+
+[automapal-backend-dev] Docker Desktop is detected (always on Windows; on a Mac when `docker info --format {{.OperatingSystem}}` says exactly `Docker Desktop`). There Orcie doesn't change the engine's VM either. Instead each agent container gets the host block, run by a helper in the agent's network namespace with NET_ADMIN on every start, before the agent's service runs: drop rules for Docker Desktop's VM range, `host.docker.internal`, `gateway.docker.internal` and the gateways, IPv4 and IPv6, DNS on port 53 kept. The helper then tries Orcie's own ports on those addresses and refuses to start the agent if any answers (`host_reachable`). The agent waits for the helper's stamp and fails closed (`host_block_failed`). The browser sidecar runs without AppArmor there (Docker Desktop has none) and is held to seccomp, no-new-privileges, no capabilities, a read-only root, its own network and its two mounts. Doctor and Settings say so; doctor also names agents "waiting for host block". Not yet run on a real Docker Desktop.
 
 ## Not in this change
 
