@@ -20,8 +20,8 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     const box = await row.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(width < 700 ? 44 : 32);
     // Rows don't overlap: each starts at or below the previous one's bottom.
-    const boxes = await rooms.getByTestId("profile-room").evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return [b.top, b.bottom]; }));
-    for (let i = 1; i < boxes.length; i++) expect(boxes[i]![0]).toBeGreaterThanOrEqual(boxes[i - 1]![1] - 0.5);
+    const boxes = await rooms.getByTestId("profile-room").evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom }; }));
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.top).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom - 0.5);
     await page.screenshot({ path: test.info().outputPath(`profile-rooms-${width}.png`) });
     await row.click();
     await expect(page).toHaveURL(new RegExp(`/c/${room.id}$`));
