@@ -1109,7 +1109,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
         ) : null}
-        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"} onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
+        {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
+          rooms={isOwner ? conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title })) : undefined}
+          onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
+          onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
