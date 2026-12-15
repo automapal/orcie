@@ -401,13 +401,31 @@ export function normalizeAudit(v: unknown): AuditEntry[] {
   return out;
 }
 
+/**
+ * D122 vault_request: the site an agent asked for, only as a bare https origin (scheme, host, optional port): no user name, path,
+ * query or fragment, and exactly what the URL parser makes of it, so a lookalike shows as the parser spells it (xn-- for punycode).
+ */
+export function requestSiteOf(v: unknown): string | undefined {
+  if (typeof v !== "string" || v.length > 300) return undefined;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.origin !== v.replace(/\/$/, "")) return undefined;
+    return u.origin;
+  } catch { return undefined; }
+}
+/** The origin of a saved login's site, for an exact match with a request's site. */
+export function originOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try { const u = new URL(url); return u.protocol === "https:" ? u.origin : undefined; } catch { return undefined; }
+}
+
 const ISO = (v: unknown): v is string => typeof v === "string" && !Number.isNaN(Date.parse(v));
 
 /** Requests as the page may trust them (U6): known kind, state and urgency, valid ids and times, text cut to the contract limits. */
 export function normalizeRequests(v: unknown): RequestView[] {
   if (!Array.isArray(v)) return [];
   const out: RequestView[] = [];
-  const KINDS = ["decision", "approval", "input", "fyi"], STATES = ["open", "snoozed", "answered", "dismissed", "expired", "fyi"], URG = ["low", "normal", "high"];
+  const KINDS = ["decision", "approval", "input", "fyi", "password"], STATES = ["open", "snoozed", "answered", "dismissed", "expired", "fyi"], URG = ["low", "normal", "high"];
   for (const e of v) {
     if (!e || typeof e !== "object") continue;
     const r = e as Record<string, unknown>;
@@ -416,6 +434,9 @@ export function normalizeRequests(v: unknown): RequestView[] {
     if (typeof agentId !== "string" || !isValidId(agentId) || typeof conversationId !== "string" || !isValidId(conversationId)) continue;
     if (typeof kind !== "string" || !KINDS.includes(kind) || typeof state !== "string" || !STATES.includes(state)) continue;
     if (typeof title !== "string" || title.trim() === "" || !ISO(r["createdAt"])) continue;
+    // D122: a password request is shown only with a plain https origin for its site; anything else drops the request.
+    const site = kind === "password" ? requestSiteOf(r["site"]) : undefined;
+    if (kind === "password" && !site) continue;
     const urgency = typeof r["urgency"] === "string" && URG.includes(r["urgency"]) ? r["urgency"] as RequestView["urgency"] : "normal";
     let options: string[] | undefined;
     if (kind === "approval") options = ["approve", "deny"];
@@ -434,6 +455,7 @@ export function normalizeRequests(v: unknown): RequestView[] {
       ...(typeof r["body"] === "string" && r["body"] !== "" ? { body: r["body"].slice(0, REQUEST_LIMITS.bodyMax) } : {}),
       ...(options ? { options } : {}),
       ...(kind === "approval" && typeof r["action"] === "string" ? { action: r["action"].slice(0, REQUEST_LIMITS.actionMax) } : {}),
+      ...(site ? { site } : {}),
       ...(r["tainted"] === true ? { tainted: true as const } : {}),
       ...(ISO(r["expiresAt"]) ? { expiresAt: r["expiresAt"] as string } : {}),
       ...(ISO(r["snoozedUntil"]) ? { snoozedUntil: r["snoozedUntil"] as string } : {}),

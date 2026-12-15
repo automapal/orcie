@@ -2,8 +2,8 @@
 // QA's rules for secrets (D59) hold here as on the Claude card: the secret is typed into a SecretInput only, read from the
 // field when sending and cleared at once (on save, Cancel and leaving the page), never kept in React state, storage, the
 // address or the page's text. No route ever sends a secret back, so the page can't show one.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, SignedOutError, isVaultService, isVaultUrl, type Api } from "./api";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
 import { Icon } from "./Icons";
 import { ago } from "./relativeTime";
@@ -70,8 +70,16 @@ export function lastUsedText(e: VaultRow, nameOf: (id: string) => string | undef
   return `Last used ${when}${by ? ` by ${by}` : ""}`;
 }
 
-export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
+/** D122 vault_request: what a Needs-you card hands to this page. The site is a bare https origin the agent asked for. */
+export interface PasswordAsk { readonly requestId: number; readonly site: string; readonly agentId: string }
+
+/** Whether this agent may be given a password at all (D37: not on another computer; D71: not with sudo). */
+const grantable = (a: VaultAgent | undefined) => a !== undefined && !a.external && a.sudo !== true;
+
+export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask, onAskDone }: {
   api: Api; agents: readonly VaultAgent[]; agentsUse: boolean; onSignedOut: () => void; onBack?: (() => void) | undefined;
+  /** D122: opened from an agent's password request: the login for exactly that site opens, or Add opens prefilled with it. */
+  ask?: PasswordAsk | undefined; onAskDone?: (() => void) | undefined;
 }) {
   const [entries, setEntries] = useState<readonly VaultRow[] | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
@@ -85,6 +93,25 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setLoadError(vaultErrorText(e)); }
   }, [api, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
+  // D122: an agent's request, applied once the list is in. Only a login whose site has exactly the asked origin matches; a
+  // lookalike never does. Nothing is granted here: the owner confirms on the panel or in the Add form.
+  const asked = useRef<number | undefined>(undefined);
+  const askAgent = ask ? agents.find((a) => a.id === ask.agentId) : undefined;
+  const askMatch = ask && entries ? entries.find((e) => e.kind === "login" && originOf(e.url) === ask.site) : undefined;
+  useEffect(() => {
+    if (!ask || entries === undefined || asked.current === ask.requestId) return;
+    asked.current = ask.requestId;
+    setNote(undefined);
+    setMode(askMatch ? { kind: "open", id: askMatch.id, view: "details" } : { kind: "add" });
+  }, [ask, entries, askMatch]);
+  const askName = askAgent?.name ?? "an agent";
+  const askLine = ask ? (
+    <div className="admin-note vault-ask" role="status" data-testid="vault-ask">
+      <p><b>{askName}</b> asked for a login on this site (request #{ask.requestId}):</p>
+      <code className="vault-ask-site" data-testid="vault-ask-site">{ask.site}</code>
+      <p className="admin-sub">The agent chose this address. Check it is the real sign-in site before you type a password.{askAgent && !grantable(askAgent) ? ` ${askName} can't be given passwords${askAgent.sudo ? " while it has sudo" : ""}.` : ""}</p>
+    </div>
+  ) : null;
 
   const replace = (e: VaultRow) => setEntries((list) => {
     const old = (list ?? []).find((x) => x.id === e.id);
@@ -122,8 +149,22 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
       {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>Try again</button></p> : null}
 
       {mode.kind === "add" ? (
-        <VaultForm key="add" busy={busy} onCancel={() => open({ kind: "list" })}
-          onSave={(v) => write(async () => { const e = await api.vaultCreate(v); replace(e); return `Saved the password for ${e.service}. Choose which agents can use it below.`; }, v.service)} />
+        <VaultForm key={ask && !askMatch ? `add-ask-${ask.requestId}` : "add"} busy={busy} onCancel={() => { if (ask && !askMatch) onAskDone?.(); open({ kind: "list" }); }}
+          prefill={ask && !askMatch ? { service: new URL(ask.site).hostname, url: ask.site } : undefined}
+          askLine={ask && !askMatch ? askLine : undefined}
+          askGrant={ask && !askMatch && grantable(askAgent) ? { name: askName } : undefined}
+          onSave={(v) => write(async () => {
+            const e = await api.vaultCreate(v);
+            // The asking agent gets it only when the owner left its box ticked, and only once the login is saved.
+            if (v.grantAsker && ask && grantable(askAgent)) {
+              replace(await api.vaultSetGrants(e.id, [ask.agentId]));
+              onAskDone?.();
+              return `Saved the password for ${e.service}, and ${askName} can use it.`;
+            }
+            replace(e);
+            if (ask) onAskDone?.();
+            return `Saved the password for ${e.service}. Choose which agents can use it below.`;
+          }, v.service)} />
       ) : mode.kind === "addCode" ? (
         <CodeHostForm key="add-code" busy={busy} onCancel={() => open({ kind: "list" })}
           onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return `Saved the code-host token ${e.service}. Choose which agents get it with Agents.`; }, v.service)} />
@@ -188,6 +229,18 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
                       <p className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>No sign-in site, so agents can't use it.{" "}
                         {mode.view === "edit" ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit", site: true })}>Set the sign-in site</button>}</p>
                     )}
+                    {mode.view === "details" && !code && ask && askMatch?.id === e.id ? (
+                      <div className="vault-ask-panel">
+                        {askLine}
+                        {grantable(askAgent) && !e.grantedTo.includes(ask.agentId) && !e.short ? (
+                          <div className="row">
+                            <button type="button" className="primary" data-testid="vault-ask-grant" disabled={busy}
+                              onClick={() => void write(async () => { replace(await api.vaultSetGrants(e.id, [...e.grantedTo, ask.agentId])); onAskDone?.(); return `${askName} can use ${e.service} now.`; }, e.service, { kind: "open", id: e.id, view: "details" })}>Give {askName} this login</button>
+                            <button type="button" data-testid="vault-ask-dismiss" disabled={busy} onClick={() => onAskDone?.()}>Not now</button>
+                          </div>
+                        ) : e.grantedTo.includes(ask.agentId) ? <p className="admin-sub" data-testid="vault-ask-already">{askName} can already use it.</p> : null}
+                      </div>
+                    ) : null}
                     {mode.view === "details" && !code ? (
                       <GrantToggles entry={e} agents={agents} busy={busy}
                         onSet={(ids) => write(async () => { const n = await api.vaultSetGrants(e.id, ids); replace(n); return n.grantedTo.length === 0 ? `No agent can use ${e.service} now.` : `Saved who can use ${e.service}.`; }, e.service, { kind: "open", id: e.id, view: "details" })} />
@@ -249,15 +302,18 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack }: {
 }
 
 /** Add (no `entry`) or change one entry. On change, an empty password field keeps the saved password. */
-function VaultForm({ entry, busy, onSave, onCancel, focusSite = false }: {
+function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, askLine, askGrant }: {
   entry?: VaultEntryView; busy: boolean;
   /** Opened from "Set the sign-in site": the Site field takes the focus. */
   focusSite?: boolean;
-  onSave: (v: { service: string; account: string; secret: string; url?: string | undefined }) => Promise<boolean>; onCancel: () => void;
+  /** D122: from an agent's request, the name and site to start with, the request line, and the asking agent's box (ticked). */
+  prefill?: { service: string; url: string } | undefined; askLine?: ReactNode; askGrant?: { name: string } | undefined;
+  onSave: (v: { service: string; account: string; secret: string; url?: string | undefined; grantAsker?: boolean }) => Promise<boolean>; onCancel: () => void;
 }) {
-  const [service, setService] = useState(entry?.service ?? "");
+  const [grantAsker, setGrantAsker] = useState(true);
+  const [service, setService] = useState(entry?.service ?? prefill?.service ?? "");
   const [account, setAccount] = useState(entry?.account ?? "");
-  const [url, setUrl] = useState(entry?.url ?? "");
+  const [url, setUrl] = useState(entry?.url ?? prefill?.url ?? "");
   const [filled, setFilled] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const secret = useRef<HTMLInputElement>(null);
@@ -284,11 +340,12 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false }: {
     if (!adding && typed !== "" && typed.length < VAULT_MIN_GRANTABLE && entry.grantedTo.length > 0) {
       setProblem(`Agents use this one, and they can only be given passwords of ${VAULT_MIN_GRANTABLE} characters or more. Use a longer one, or stop sharing it first.`); return;
     }
-    await onSave({ service: adding ? s : entry.service, account: a, secret: typed, url: u === "" ? undefined : u });
+    await onSave({ service: adding ? s : entry.service, account: a, secret: typed, url: u === "" ? undefined : u, ...(askGrant ? { grantAsker } : {}) });
   }
 
   return (
     <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "vault-form-new" : `vault-form-${entry.service}`}>
+      {askLine}
       {adding ? (
         <label className="vault-field">Name
           <input data-testid="vault-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="github" autoFocus
@@ -311,6 +368,11 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false }: {
         <SecretInput testId={`${id}-secret`} label={adding ? "Password" : "New password"} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
       <p className="admin-sub" data-testid={`${id}-secret-hint`}>{adding ? `Agents can only be given passwords of ${VAULT_MIN_GRANTABLE} characters or more.` : "Leave it empty to keep the saved password."}</p>
+      {askGrant ? (
+        <label className="vault-agent" data-testid="vault-ask-grant-row">
+          <input type="checkbox" data-testid="vault-ask-grant-new" checked={grantAsker} disabled={busy} onChange={(e) => setGrantAsker(e.target.checked)} /> Let {askGrant.name} use it
+        </label>
+      ) : null}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
         <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
