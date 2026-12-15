@@ -43,7 +43,7 @@ scan() { # file, patterns
 while IFS= read -r -d '' f; do
   [ -f "$f" ] || continue
   # Third-party licenses: a license file other than the repo's own, or a non-Apache SPDX header, must be credited.
-  if [ "$f" != LICENSE ] && printf '%s' "${f##*/}" | grep -Eqi '^(licen[cs]e|copying|notice)(\.(txt|md))?$'; then
+  if [ "$f" != LICENSE ] && [ "$f" != NOTICE ] && printf '%s' "${f##*/}" | grep -Eqi '^(licen[cs]e|copying|notice)(\.(txt|md))?$'; then
     credited "$f" || { printf '%s: a third-party license file; list its folder in docs/THIRD_PARTY.md\n' "$f" >&2; fail=1; }
   fi
   if [ "${f#tools/check-}" = "$f" ] && grep -Eq 'SPDX-License-Identifier:' "$f" && ! grep -Eq 'SPDX-License-Identifier: *Apache-2\.0' "$f"; then

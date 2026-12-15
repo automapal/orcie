@@ -26,3 +26,5 @@
 ^packages/server/test/[^\t]*\t(?:registry|router)\.[a-z.]+$
 # Example home folders in tests (path handling), never a real user's.
 ^(?:apps/web/test|packages/[a-z]+/test)/[^\t]*\t(?:/Users/|/home/)[A-Za-z0-9._-]+$
+# Third-party licence texts, generated: their authors' addresses are part of the licences.
+^THIRD_PARTY_NOTICES\.md\t

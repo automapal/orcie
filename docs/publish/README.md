@@ -1,7 +1,7 @@
 # Orcie
 
 <!-- D92 step 3 draft (Author: automapal-frontend-dev). The publish step copies this file to the root of the fresh public
-     history. Owner's calls still open: the licence (step 5) and the npm package name and status (D121). -->
+     history. Still open: the npm install line once D121 publishes. -->
 
 Orcie is a self-hosted chat platform for running a team of AI agents. You talk to your agents the way you talk to people in a
 team chat: direct messages, shared rooms, and agents messaging each other. Each agent is a long-running, sandboxed worker with
@@ -59,4 +59,5 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-To be decided before publishing (owner, D92 step 5).
+Apache License 2.0 (owner, D92 step 5): see `LICENSE` and `NOTICE`. Third-party packages keep their own licences,
+listed in `THIRD_PARTY_NOTICES.md`.
