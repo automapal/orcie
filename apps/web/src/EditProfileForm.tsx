@@ -54,7 +54,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => void submit(e)} aria-label={`Profile of ${name}`}>
-      <h1>{name}'s profile</h1>
+      <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back to the chat">‹</button>{name}'s profile</h1>
       <p className="hint">Everything here is optional. HR fills it in when it hires, so change it only if {name} should be described or work differently. {name} reads it from its next message on.</p>
       <h2 className="form-section">The job</h2>
       <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} collapseInstructions />
@@ -88,7 +88,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
       ) : null}
       </>}
       {error ? <p data-testid="form-error" role="alert" className="error">{error.text}</p> : null}
-      <div className="actions">
+      <div className="actions profile-actions">
         <button type="button" data-testid="profile-save" disabled={!canSave} onClick={() => void submit()}>{busy ? "Saving…" : "Save"}</button>
         <button type="button" data-testid="form-cancel" onClick={onCancel}>Cancel</button>
       </div>
