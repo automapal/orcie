@@ -11,7 +11,7 @@ import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/ope
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
-import { createDockerRuntime, isDockerDesktop, loadEnvLabelKey } from "./adapters/docker-runtime.js";
+import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
@@ -48,11 +48,20 @@ process.on("exit", () => dataLock.release());
 // owner's subscription token. Without it the server keeps the fake provider (no Docker, no token), as CI does.
 const image = env["ORCIE_AGENT_IMAGE"];
 /** D121 head 4: the engine's own name (`docker info`), only to tell Docker Desktop on a Mac; undefined when Docker doesn't answer. */
-const dockerOperatingSystem = (): Promise<string | undefined> => new Promise((done) => {
+const dockerOperatingSystemOnce = (): Promise<string | undefined> => new Promise((done) => {
   execFile("docker", ["info", "--format", "{{.OperatingSystem}}"], { timeout: 20_000, env: process.env }, (err, stdout) => done(err ? undefined : String(stdout).trim()));
 });
-/** Set below once the engine is known (only with real agents). */
-let desktop = false;
+/** QA on e4ed0592: asked a few times (Docker Desktop may still be starting at login); still nothing: undefined (enginePlan's safe side). */
+const dockerOperatingSystem = async (): Promise<string | undefined> => {
+  for (let i = 0; i < 6; i++) {
+    const a = await dockerOperatingSystemOnce();
+    if (a !== undefined && a !== "") return a;
+    await new Promise((r) => setTimeout(r, 5_000));
+  }
+  return undefined;
+};
+/** Set below once the engine is known (only with real agents): whether every agent gets the host block. */
+let hostBlockOn = false;
 // e2e only (D49): ORCIE_TEST_OPENAI_ISSUER moves the ChatGPT sign-in's calls and refresh to a local fake issuer; ignored
 // without test login. The link the owner is shown stays OpenAI's own.
 const openaiIssuer = testOpenAIIssuer(env);
@@ -79,12 +88,14 @@ if (image) {
   // D121: Docker Desktop (Windows, and head 4: macOS when `docker info` says so) has no AppArmor; there the browser sidecar is
   // held to the other checks alone. Fixed arguments, no shell; a Docker that doesn't answer counts as not Docker Desktop on a Mac
   // (then the AppArmor profile is still required, so the browser stays off rather than running with less).
-  desktop = isDockerDesktop(process.platform, process.platform === "darwin" ? await dockerOperatingSystem() : undefined);
-  if (desktop && process.platform === "darwin") console.log("orcie: Docker Desktop: agents' browsers run without AppArmor, and every agent is blocked from this computer before it starts");
-  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id), browserAppArmor: !desktop,
+  const plan = enginePlan(process.platform, process.platform === "darwin" ? await dockerOperatingSystem() : undefined);
+  hostBlockOn = plan.hostBlock;
+  if (process.platform === "darwin" && plan.unknown) console.log("orcie: Docker didn't say which engine it is; every agent is blocked from this computer before it starts, and agents' browsers need the AppArmor profile");
+  else if (process.platform === "darwin" && plan.hostBlock) console.log("orcie: Docker Desktop: agents' browsers run without AppArmor, and every agent is blocked from this computer before it starts");
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id), browserAppArmor: plan.browserAppArmor,
     // D121: on Docker Desktop, every agent is blocked from the host (its 127.0.0.1 is where Orcie listens).
     // Head 3: after the rules, the helper checks that none of Orcie's ports answers from the agent's network.
-    ...(desktop ? { hostBlock: { image, ports: [env["ORCIE_PORT"] ?? 8088, env["ORCIE_PUBLIC_PORT"], env["ORCIE_PEER_PORT"] ?? 7792, env["ORCIE_EXTERNAL_PORT"] ?? 7790].filter((p) => p !== undefined).map(Number) } } : {}) });
+    ...(plan.hostBlock ? { hostBlock: { image, ports: [env["ORCIE_PORT"] ?? 8088, env["ORCIE_PUBLIC_PORT"], env["ORCIE_PEER_PORT"] ?? 7792, env["ORCIE_EXTERNAL_PORT"] ?? 7790].filter((p) => p !== undefined).map(Number) } } : {}) });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
@@ -194,7 +205,7 @@ const stopUpdateChecks = startUpdateChecks({
 const server = await startServer({
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
-  ...(desktop && image ? { hostBlock: true } : {}),
+  ...(hostBlockOn && image ? { hostBlock: true } : {}),
   updateInfo: () => updateInfo(updateKind, updateCurrent, parseCache(readCacheText(dataDir)), updateOff),
   ...(hostAgents ? { hostAgents } : {}),
   ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),

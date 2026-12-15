@@ -18,7 +18,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
 
 /** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
-function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown } } = {}) {
+function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown } } = {}) {
   const posts: Array<{ url: string; json: unknown; timeoutMs?: number; auth?: string }> = [];
   const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
   const alive = new Set<number>(o.running === false ? [] : [7]);
@@ -38,7 +38,7 @@ function world(o: { running?: boolean; statuses?: string[][]; run?: Deps["run"];
         if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
         const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
         // "idle/waiting": status idle, hostBlock waiting (D121 head 4)
-        return { status: 200, body: { agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
+        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
       }
       return undefined;
     },
@@ -196,8 +196,9 @@ describe("orcie doctor", () => {
   });
   it("D121 head 4: on Windows doctor names agents waiting for the host block, and fails those it couldn't block", async () => {
     settings("docker");
-    const row = async (statuses: string[]) => {
-      const w = world({ statuses: [statuses] });
+    // serverBlock null: an older server whose /api/fleet doesn't say
+    const row = async (statuses: string[], serverBlock: boolean | null = true) => {
+      const w = world({ statuses: [statuses], ...(serverBlock === null ? {} : { serverBlock }) });
       w.deps = { ...w.deps, os: "win32" };
       await doctor(w.deps);
       return w.out.join("\n");
@@ -206,16 +207,24 @@ describe("orcie doctor", () => {
     expect(await row(["idle", "stopped/waiting"])).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent1/);
     const bad = await row(["stopped/reachable", "stopped/failed", "stopped/waiting"]);
     expect(bad).toMatch(/FAIL {2}Agents and localhost: could still reach this computer after the host block, so not started: Agent0; the host block couldn't be set, so not started: Agent1; waiting for host block: Agent2/);
+    // QA on e4ed0592: the server says its block is off (or is older and doesn't say): fail, whatever the agents carry
+    for (const sb of [false, null]) {
+      const t = await row(["idle", "idle"], sb);
+      expect(t).toMatch(/FAIL {2}Agents and localhost: Docker Desktop is running, but the running Orcie isn't blocking agents from this computer/);
+      expect(t).toMatch(/Restart Orcie/);
+      expect(t).not.toMatch(/ok {4}Agents and localhost/);
+    }
     // not Windows (Linux): no such row
     const w = world({ statuses: [["idle/waiting"]] });
     w.deps = { ...w.deps, os: "linux" };
     await doctor(w.deps);
     expect(w.out.join("\n")).not.toMatch(/host block|Agents and localhost: every/);
   });
-  it.each([["Docker Desktop", true], ["Ubuntu 24.04 LTS", false], ["", false]] as const)("D121 head 4: on a Mac, engine %j: Docker Desktop gets the confined-container probe and the host block row, others the AppArmor probe", async (engine, desktop) => {
+  it.each([["Docker Desktop", true, true], ["Docker Desktop", true, false], ["Ubuntu 24.04 LTS", false, false], ["", false, true]] as const)("D121 head 4: on a Mac, engine %j (server block %s/%s): Docker Desktop gets the confined-container probe and the host block row, others the AppArmor probe", async (engine, desktop, serverBlock) => {
     settings("docker");
     const probes: string[] = [];
     const w = world({
+      serverBlock,
       buildId: "0.0.71+bbb", statuses: [["idle/waiting"]],
       run: async (cmd, args) => {
         if (cmd === "docker" && args[0] === "info") return engine ? { code: 0, stdout: `${engine}\n`, stderr: "" } : { code: 1, stdout: "", stderr: "no engine" };
@@ -233,11 +242,15 @@ describe("orcie doctor", () => {
     if (desktop) {
       expect(probes[0]).not.toContain("apparmor");
       expect(t).toContain(`ok    Browser sandbox: ${DOCKER_DESKTOP_ISOLATION_NOTE}`);
-      expect(t).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent0/);
+      // QA on e4ed0592: Docker answered doctor, but the server started without the block (Docker wasn't up yet): fail, restart
+      if (serverBlock) expect(t).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent0/);
+      else expect(t).toMatch(/FAIL {2}Agents and localhost: Docker Desktop is running, but the running Orcie isn't blocking agents from this computer/);
     } else {
       expect(probes[0]).toContain("apparmor=orcie-browser");
       expect(t).toMatch(/ok {4}Browser sandbox: orcie-browser AppArmor profile in enforce/);
-      expect(t).not.toMatch(/host block/);
+      // the server blocks agents (it couldn't tell the engine at start): the row goes by it
+      if (serverBlock) expect(t).toMatch(/warn {2}Agents and localhost: waiting for host block: Agent0/);
+      else expect(t).not.toMatch(/host block/);
     }
   });
   it("fake mode, running, nothing stuck: all fine", async () => {

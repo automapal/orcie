@@ -29,12 +29,16 @@ export async function logs(d: Deps, o: { lines?: number; follow?: boolean } = {}
 
 /** Each agent's live status, from the running server; undefined when it can't be asked. */
 export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; name: string; status: string; hostBlock?: string }> | undefined> {
+  return (await fleetOf(d, port))?.agents;
+}
+/** D121 head 4: the same answer with the server's own word on whether its host block is on (false from an older server). */
+export async function fleetOf(d: Deps, port: number): Promise<{ hostBlock: boolean; agents: Array<{ id: string; name: string; status: string; hostBlock?: string }> } | undefined> {
   const token = serviceToken(d);
   if (!token) return undefined;
   const r = await d.get(`${url(port)}/api/fleet`, { authorization: `Bearer ${token}` });
   if (r?.status !== 200) return undefined;
-  const agents = (r.body as { agents?: unknown }).agents;
-  return Array.isArray(agents) ? agents as Array<{ id: string; name: string; status: string; hostBlock?: string }> : undefined;
+  const b = r.body as { agents?: unknown; hostBlock?: unknown };
+  return Array.isArray(b.agents) ? { hostBlock: b.hostBlock === true, agents: b.agents as Array<{ id: string; name: string; status: string; hostBlock?: string }> } : undefined;
 }
 
 /**
@@ -101,6 +105,7 @@ export async function doctor(d: Deps): Promise<number> {
   // D121 head 4: Docker Desktop (always on Windows; on a Mac when the engine says so) has no AppArmor and gets the host block.
   // Asked once, and only in docker mode, the same way main.ts asks it.
   const os = d.os ?? process.platform;
+  let serverBlock = false; // the running server's own word that its host block is on (GET /api/fleet)
   const desktop = s?.mode === "docker" && isDockerDesktop(os, os === "darwin"
     ? (await d.run("docker", ["info", "--format", "{{.OperatingSystem}}"]).catch(() => ({ code: 1, stdout: "", stderr: "" }))).stdout : undefined);
   if (!s) {
@@ -117,14 +122,20 @@ export async function doctor(d: Deps): Promise<number> {
       if (d.buildId && st.build !== d.buildId) {
         add({ name: "Server build", level: "fail", detail: `running ${st.build ?? "an unknown build"}, installed ${d.buildId}`, fix: "Run `orcie up` (it restarts on the new build)." });
       }
-      const agents = await fleet(d, s.port);
+      const f = await fleetOf(d, s.port);
+      const agents = f?.agents;
+      serverBlock = f?.hostBlock === true;
       if (agents) {
         const bad = agents.filter((a) => a.status === "unhealthy" || a.status === "provider_signed_out");
         add(bad.length
           ? { name: "Agents", level: "warn", detail: bad.map((a) => `${a.name}: ${a.status === "unhealthy" ? "not starting" : "its AI provider is not signed in"}`).join("; "), fix: "See `orcie logs` for why an agent doesn't start; sign in under Settings → AI providers." }
           : { name: "Agents", level: "ok", detail: `${agents.length} agent${agents.length === 1 ? "" : "s"}, none stuck` });
-        // D121 head 4: on Docker Desktop every agent is blocked from this computer before it starts.
-        if (desktop) {
+        // D121 head 4: on Docker Desktop every agent is blocked from this computer before it starts. QA on e4ed0592: the row
+        // goes by the server's own word that its block is on, never by what Docker says to doctor now.
+        if (!serverBlock && desktop) {
+          add({ name: "Agents and localhost", level: "fail", detail: "Docker Desktop is running, but the running Orcie isn't blocking agents from this computer (it started before Docker answered, or it's an older build), so agents can reach this computer's localhost",
+            fix: "Restart Orcie (`orcie restart`) so every agent is blocked from this computer again." });
+        } else if (serverBlock) {
           const of = (k: string) => agents.filter((a) => a.hostBlock === k).map((a) => a.name);
           const [waiting, failed, reachable] = [of("waiting"), of("failed"), of("reachable")];
           const parts = [...(reachable.length ? [`could still reach this computer after the host block, so not started: ${reachable.join(", ")}`] : []),
@@ -186,8 +197,8 @@ export async function doctor(d: Deps): Promise<number> {
               ? { name: "Browser profile consent", level: "ok", detail: `allowed for your Colima VM "${vm.profile}" (withdraw with \`orcie browser-profile off\`)` }
               : { name: "Browser profile consent", level: "warn", detail: `${c === false ? "not allowed" : "not asked yet"} for your Colima VM "${vm.profile}", so agents' browsers are off`, fix: "Run `orcie browser-profile on` to allow it." });
           }
-          // Docker Desktop: the host block's own row (above) says it, from the server.
-          if (!desktop && readVmHardening(d.dataDir)) add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost (their browser can't: its proxy refuses private addresses)", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
+          // The host block's own row (above) says it, from the server; and a Docker Desktop the server isn't blocking already failed.
+          if (!serverBlock && !desktop && readVmHardening(d.dataDir)) add({ name: "Agents and localhost", level: "warn", detail: "Docker here isn't Orcie's own VM, so agents can reach this computer's localhost (their browser can't: its proxy refuses private addresses)", fix: "Orcie's own pages still need your sign-in; keep other local services behind a password." });
         }
       }
     }

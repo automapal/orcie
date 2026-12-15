@@ -2079,7 +2079,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           // D121 head 4: `hostBlock` only while an agent isn't blocked from the host yet (waiting, failed or reachable).
-          return send(res, 200, { agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }) });
+          // QA on e4ed0592: and whether this server's host block is on at all, so doctor never takes Docker's word for it.
+          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }) });
         }
         case "POST /api/fleet/recreate": {
           const auth = req.headers.authorization ?? "";

@@ -54,6 +54,8 @@ describe("Windows audit m2: host agents on Windows", () => {
     const { WINDOWS_ISOLATION_NOTE } = await import("../../../packages/server/src/cli/fleet.js");
     render(<HostAgentsSection api={{ hostAgents: vi.fn(async () => ({ on: false, unavailable: true as const, platform: "win32" as const })), setHostAgents: vi.fn() }} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("windows-isolation")).toHaveTextContent(WINDOWS_ISOLATION_NOTE);
+    expect(screen.getByTestId("host-agents-section")).toHaveTextContent("Agents on this computer (no container)");
+    expect(screen.getByTestId("host-agents-section")).not.toHaveTextContent("this Mac");
   });
 });
 

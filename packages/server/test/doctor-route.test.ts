@@ -172,7 +172,9 @@ describe("D121 head 4: the host block in GET /api/doctor and /api/fleet", () => 
         const id = (await h.json() as { id: string }).id;
         await fetch(`${srv.url}/api/agents/${id}/restart`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrfToken }, body: "{}" });
         const row = (await (await fetch(`${srv.url}/api/doctor`, { headers: { cookie } })).json() as DoctorBody).checks.find((c) => c.id === "agents-localhost");
-        const fleet = (await (await fetch(`${srv.url}/api/fleet`, { headers: bearer })).json() as { agents: Array<{ id: string; hostBlock?: string }> }).agents.find((a) => a.id === id);
+        const fb = await (await fetch(`${srv.url}/api/fleet`, { headers: bearer })).json() as { hostBlock?: boolean; agents: Array<{ id: string; hostBlock?: string }> };
+        expect(fb.hostBlock).toBe(on); // QA on e4ed0592: the server's own word, for doctor
+        const fleet = fb.agents.find((a) => a.id === id);
         if (on) {
           expect(row).toMatchObject({ level: "fail", detail: "Pia could still reach this computer after the host block, so it doesn't start" });
           expect(fleet?.hostBlock).toBe("reachable");

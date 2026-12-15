@@ -6,6 +6,8 @@ import { ApiError, SignedOutError, type Api } from "./api";
 
 export const HOST_TEXT = {
   label: "Agents on this Mac (no container)",
+  /** Commander's copy nit on e4ed0592: Windows isn't a Mac. */
+  labelAny: "Agents on this computer (no container)",
   risk: "A host agent runs as you, with your files and your programs, outside any container. Orcie's checks guard against mistakes, but an agent determined to get around them can. Turn this on only if you accept that.",
   on: "Host agents are on. You can hire one with \"Run on this Mac\".",
   off: "Host agents are off. Every host session has ended.",
@@ -51,7 +53,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   // D117: a server install has no Mac to run them on; say so once, with no switch (unless one is somehow still on to turn off).
   if (unavailable && on !== true) return (
     <div data-testid="host-agents-section">
-      <p className="sudo-text"><strong>{HOST_TEXT.label}</strong></p>
+      <p className="sudo-text"><strong>{onWin ? HOST_TEXT.labelAny : HOST_TEXT.label}</strong></p>
       <p className="admin-sub" data-testid="host-agents-unavailable">{onWin ? HOST_TEXT.windows : HOST_TEXT.serverInstall}</p>
       {onWin ? <p className="admin-sub" data-testid="windows-isolation">{HOST_TEXT.windowsIsolation}</p> : null}
     </div>
