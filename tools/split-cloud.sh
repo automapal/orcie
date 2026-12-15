@@ -40,6 +40,7 @@ cat > "$out/package.json" <<'J'
   "devDependencies": { "typescript": "^5.6.0", "vitest": "^5.1.2", "@types/node": "^22.0.0" }
 }
 J
+printf 'node_modules\ndist\n*.tsbuildinfo\n' > "$out/.gitignore"
 cat > "$out/.gitmodules" <<'J'
 [submodule "vendor/orcie"]
 	path = vendor/orcie
