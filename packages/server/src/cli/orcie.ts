@@ -12,7 +12,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { browserProfileCommand, down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -28,6 +28,8 @@ import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs"
 import { cpus, homedir, release, totalmem, userInfo } from "node:os";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
+import { currentVersion, installKind, parseCache, update, updateNotice } from "./update.js";
+import { npmInstall, npmLatest, readCacheText, refreshInBackground, writeCache } from "./update-npm.js";
 
 // The server always starts from this checkout, whatever folder the shell is in (spec 09.1).
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -201,12 +203,31 @@ const serverIo = (): ServerIo => ({
 });
 const serverFlags = () => { const n = rest.find((a) => a.startsWith("--name=")); return { yes: flag("--yes"), purge: flag("--purge"), ...(n ? { name: n.slice(7) } : {}), ...(portValue !== undefined ? { port: portValue } : {}) }; };
 
+// D121: what kind of install this is, for `orcie update` and the daily update line under `up` and `status`.
+const readText = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } };
+const kind = installKind({ root, exists: existsSync, read: readText, serverEnv: process.env["ORCIE_SERVER_ENV_FILE"] ?? "/etc/orcie/orcie.env" });
+const version = currentVersion(readText, root);
+const notice = () => updateNotice({
+  kind, current: version, disabled: process.env["ORCIE_NO_UPDATE_CHECK"] === "1", cache: parseCache(readCacheText(dataDir)), now: Date.now,
+  refresh: () => refreshInBackground(dataDir), log: (l) => console.log(l),
+});
+const withNotice = async (rc: Promise<number>) => { const r = await rc; notice(); return r; };
+
 const run = async (): Promise<number> => {
   switch (cmd) {
+    case "update": return update({
+      kind, root, platform: process.platform, current: version, latest: () => npmLatest(), install: npmInstall,
+      running: async () => (await statusOf(deps)).running,
+      restart: () => new Promise((done) => {
+        const p = spawn(launcherFrom(process.env, root), ["restart"], { stdio: "inherit" });
+        p.on("error", () => done(1)); p.on("exit", (c) => done(c ?? 1));
+      }),
+      writeCache: (c) => writeCache(dataDir, c), now: Date.now, log: (l) => console.log(l),
+    }, { check: flag("--check") });
     case "setup": if (flag("--server")) return serverSetup(serverIo(), serverFlags()); return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
-    case "up": return up(deps);
+    case "up": return withNotice(up(deps));
     case "down": return down(deps);
-    case "status": return printStatus(deps);
+    case "status": return withNotice(printStatus(deps));
     case "restart": {
       const w = rest.find((a) => a.startsWith("--wait="));
       const secs = w ? Number(w.slice(7)) : undefined;
