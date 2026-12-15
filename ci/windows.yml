@@ -1,0 +1,58 @@
+# Windows CI (D121). Author: automapal-backend-dev-2.
+# NOTE: install as .github/workflows/windows.yml. It sits in ci/ because the agents' GitHub token has no `workflow` scope, so a push that
+# creates a workflow file is refused. Someone with that scope copies it (see tools/test-windows-workflow.sh).
+# Manual only (workflow_dispatch) while the repository is private, so no paid minutes are spent. When the repository is public,
+# Actions is free: add `push` and `pull_request` triggers then (a deliberate change, reviewed like any other).
+# What it checks on windows-latest, Node 22: the typecheck, the unit tests of the packages that need no cloud service, the npm
+# package (the same build `orcie` ships), and an `npm install -g` of that package with the `orcie` command run from the shim.
+name: windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash # Git Bash, which the runner has: the repo's scripts are bash
+    steps:
+      # Scripts are LF. Without this git turns them into CRLF on Windows and bash fails on them.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run typecheck
+      # The packages that need no cloud service (packages/cloud is private and tested in its own repository).
+      - run: npm run build -w @orcie/contract
+      - run: npm test -w @orcie/contract
+      - run: npm test -w @orcie/server
+      - run: npm test -w @orcie/relay
+      - name: npm package
+        id: pack
+        run: |
+          set -euo pipefail
+          tgz=$(scripts/package-npm.sh 0.0.1 "$RUNNER_TEMP/npm" "$GITHUB_SHA")
+          echo "tgz=$tgz" >> "$GITHUB_OUTPUT"
+          test -f "$tgz"
+      - name: npm install -g smoke test
+        run: |
+          set -euo pipefail
+          npm install --global --no-audit --no-fund "${{ steps.pack.outputs.tgz }}"
+          out=$(orcie version)
+          echo "$out"
+          echo "$out" | grep -E '^orcie 0\.0\.1 '
+          orcie help | grep -i usage
+          # A command that is not one: refused, exit code 2.
+          if orcie not-a-command; then echo "orcie accepted a bad command" >&2; exit 1; fi
