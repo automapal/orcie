@@ -59,7 +59,9 @@ describe("D114 Hire: Run on this Mac", () => {
   });
   it("Windows audit m2: on Windows host agents are unavailable, and the state names the OS", async () => {
     const { call, code } = await boot(false, "win32");
-    expect(await code(await call("PUT", "/api/safety/host-agents", { on: true }))).toEqual([409, "host_agents_unavailable"]);
+    const put = await call("PUT", "/api/safety/host-agents", { on: true });
+    expect(((await put.clone().json()) as { error: string }).error).toMatch(/macOS or Linux/);
+    expect(await code(put)).toEqual([409, "host_agents_unavailable"]);
     expect(await code(await call("POST", "/api/agents", { name: "PC", providerId: "claude", host: { folder: "~/projects/site" } }))).toEqual([409, "host_agents_unavailable"]);
     expect(await (await call("GET", "/api/safety/host-agents")).json()).toEqual({ on: false, unavailable: true, platform: "win32" });
   });

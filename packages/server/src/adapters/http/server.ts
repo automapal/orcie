@@ -1342,7 +1342,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * container. Its session starts on its first turn.
    */
   const onWindows = (opts.hostOs ?? process.platform) === "win32";
-  const HOST_UNAVAILABLE = { error: "host agents are not available on a server install: there is no owner desktop to run them on", code: "host_agents_unavailable" };
+  const HOST_UNAVAILABLE = onWindows
+    ? { error: "host agents need macOS or Linux: on Windows, every agent runs in a container", code: "host_agents_unavailable" }
+    : { error: "host agents are not available on a server install: there is no owner desktop to run them on", code: "host_agents_unavailable" };
   const hireHostAgent = async (res: ServerResponse, v: import("@orcie/contract").CreateAgentBody & { host: { folder: string } }) => {
     if (opts.serverMode || onWindows) return send(res, 409, HOST_UNAVAILABLE);
     if (!control.hostAgentsSince?.() || !control.setHostFolder) return send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" });
