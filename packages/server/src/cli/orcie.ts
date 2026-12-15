@@ -27,7 +27,7 @@ import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
-import { findOnPath, hostPlatform, spawnPlan, userSid } from "../adapters/platform.js";
+import { childEnv, findOnPath, hostPlatform, launcherSpawn, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
@@ -122,7 +122,8 @@ const deps: Deps = {
       // Nothing else from this shell is passed on; the 2FA settings, the config folder (where the server key lives) and the
       // external agents' listener address (07.5: an IP on loopback or a private network, checked by the server) are.
       env: {
-        PATH: process.env["PATH"] ?? "", HOME: process.env["HOME"] ?? "",
+        // PATH and HOME, and on Windows what a child needs to run at all (SystemRoot, USERPROFILE, TEMP, ...: audit N3).
+        ...childEnv(process.env),
         ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
         ...env,
       },
@@ -228,7 +229,9 @@ const run = async (): Promise<number> => {
       kind, root, platform: process.platform, current: version, latest: () => npmLatest(), install: npmInstall,
       running: async () => (await statusOf(deps)).running,
       restart: () => new Promise((done) => {
-        const p = spawn(launcherFrom(process.env, root), ["restart"], { stdio: "inherit" });
+        // Windows: the launcher is bin/orcie.cjs, run by Node (launcherSpawn); macOS and Linux run it directly.
+        const l = launcherSpawn(launcherFrom(process.env, root, process.platform), ["restart"]);
+        const p = spawn(l.cmd, l.args, { stdio: "inherit" });
         p.on("error", () => done(1)); p.on("exit", (c) => done(c ?? 1));
       }),
       // status() is running only when /api/health answers 200 and the server's pid is alive; three answers in a row.

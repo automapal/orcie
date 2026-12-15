@@ -166,3 +166,29 @@ export function spawnPlan(cmd: string, args: readonly string[], os: NodeJS.Platf
   if (/["%!^&|<>\r\n]/.test(full) || !args.every((a) => CMD_SAFE_ARG.test(a))) return undefined;
   return { cmd: `"${full}"`, args, shell: true };
 }
+
+/** Windows: what a child process needs besides PATH (without SystemRoot Node can't load sockets or crypto in the child). */
+const WIN_CHILD_ENV = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP",
+  "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] as const;
+
+/**
+ * The OS part of a child's environment, from an allowlist (audit N3): PATH as is and HOME; on Windows also the variables above.
+ * Nothing else from the shell is passed on. `src` is read by name, so Windows' case-insensitive process.env gives "Path" as PATH.
+ */
+export function childEnv(src: NodeJS.ProcessEnv, os: NodeJS.Platform | string = hostPlatform.os): Record<string, string> {
+  const keys = ["PATH", "HOME", ...(os === "win32" ? WIN_CHILD_ENV : [])];
+  const out: Record<string, string> = {};
+  for (const k of keys) { const v = src[k] ?? (os === "win32" ? lookupCaseless(src, k) : undefined); if (v !== undefined && v !== "") out[k] = v; }
+  if (out["PATH"] === undefined) out["PATH"] = "";
+  return out;
+}
+const lookupCaseless = (src: NodeJS.ProcessEnv, k: string) => { const u = k.toUpperCase(); for (const [n, v] of Object.entries(src)) if (n.toUpperCase() === u) return v; return undefined; };
+
+/**
+ * How to run the launcher (`orcie restart` after an update). On Windows it is bin/orcie.cjs, which Windows can't start by
+ * itself, so it runs under this Node; on macOS and Linux the launcher (a script with a #! line) runs directly.
+ */
+export function launcherSpawn(launcher: string, args: readonly string[], os: NodeJS.Platform | string = hostPlatform.os, execPath = process.execPath):
+  { cmd: string; args: string[] } {
+  return os === "win32" ? { cmd: execPath, args: ["--no-warnings", launcher, ...args] } : { cmd: launcher, args: [...args] };
+}

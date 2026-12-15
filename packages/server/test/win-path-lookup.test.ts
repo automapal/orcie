@@ -1,6 +1,8 @@
 // Windows audit N1 (one PATH lookup, PATHEXT) and N2 (a .cmd such as npm.cmd runs through cmd.exe only with plain arguments).
 import { describe, it, expect } from "vitest";
-import { findOnPath, spawnPlan } from "../src/adapters/platform.js";
+import { join } from "node:path";
+import { childEnv, findOnPath, launcherSpawn, spawnPlan } from "../src/adapters/platform.js";
+import { launcherFrom } from "../src/cli/autostart.js";
 
 const has = (...files: string[]) => (p: string) => files.includes(p);
 
@@ -41,5 +43,34 @@ describe("spawnPlan (N2)", () => {
   it("Windows: a .cmd with an argument cmd.exe would read as syntax is refused, not escaped", () => {
     for (const bad of ["a&calc", "%PATH%", "x|y", "a b", "\"q\"", "a^b", "!x!", "a>b", "a\r\nb"]) expect(spawnPlan("npm", ["run", bad], "win32", resolve)).toBeUndefined();
     expect(spawnPlan("C:\\a&b\\x.cmd", [], "win32", resolve)).toBeUndefined();
+  });
+});
+
+describe("childEnv (N3)", () => {
+  const shell = { PATH: "/usr/bin", HOME: "/h", SECRET_TOKEN: "x", SystemRoot: "C:\\Windows" };
+  it("POSIX passes PATH and HOME only", () => {
+    expect(childEnv(shell, "linux")).toEqual({ PATH: "/usr/bin", HOME: "/h" });
+  });
+  it("Windows adds what a child needs to run (SystemRoot, profile, temp, Program Files), read whatever the case", () => {
+    const e = childEnv({ Path: "C:\\Windows\\System32;C:\\D\\bin", SYSTEMROOT: "C:\\Windows", USERPROFILE: "C:\\Users\\u", TEMP: "C:\\T", TMP: "C:\\T",
+      LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local", APPDATA: "C:\\Users\\u\\AppData\\Roaming", ComSpec: "C:\\Windows\\system32\\cmd.exe", PATHEXT: ".EXE;.CMD",
+      ProgramFiles: "C:\\Program Files", SECRET_TOKEN: "x", ORCIE_SERVER_KEY: "k" }, "win32");
+    expect(e["PATH"]).toBe("C:\\Windows\\System32;C:\\D\\bin");
+    expect(e["SystemRoot"]).toBe("C:\\Windows");
+    for (const k of ["USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "ComSpec", "PATHEXT", "ProgramFiles"]) expect(e[k]).toBeTruthy();
+    expect(e["SECRET_TOKEN"]).toBeUndefined();
+    expect(e["ORCIE_SERVER_KEY"]).toBeUndefined();
+  });
+});
+
+describe("launcherSpawn and launcherFrom (orcie update's restart on Windows)", () => {
+  it("Windows runs bin/orcie.cjs under this Node; POSIX runs the launcher itself", () => {
+    expect(launcherSpawn("C:\\npm\\node_modules\\orcie\\bin\\orcie.cjs", ["restart"], "win32", "C:\\node\\node.exe"))
+      .toEqual({ cmd: "C:\\node\\node.exe", args: ["--no-warnings", "C:\\npm\\node_modules\\orcie\\bin\\orcie.cjs", "restart"] });
+    expect(launcherSpawn("/usr/local/bin/orcie", ["restart"], "darwin")).toEqual({ cmd: "/usr/local/bin/orcie", args: ["restart"] });
+  });
+  it("with no ORCIE_LAUNCHER, Windows falls back to the Node entry point, not the bash wrapper", () => {
+    expect(launcherFrom({}, "/r", "win32")).toBe(join("/r", "bin", "orcie.cjs"));
+    expect(launcherFrom({}, "/r", "linux")).toBe(join("/r", "orcie"));
   });
 });

@@ -297,8 +297,9 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
 }
 
 /** The launcher's own path as given in ORCIE_LAUNCHER, when it is a file that exists. */
-export function launcherFrom(env: NodeJS.ProcessEnv, root: string): string {
+export function launcherFrom(env: NodeJS.ProcessEnv, root: string, os: NodeJS.Platform | string = process.platform): string {
   const l = env["ORCIE_LAUNCHER"];
   if (l && existsSync(l)) { try { if (readFileSync(l, "utf8").startsWith("#!")) return l; } catch { /* fall through */ } }
-  return join(root, "orcie");
+  // Windows has no bash: its launcher is the Node entry point (D121), run by launcherSpawn.
+  return os === "win32" ? join(root, "bin", "orcie.cjs") : join(root, "orcie");
 }
