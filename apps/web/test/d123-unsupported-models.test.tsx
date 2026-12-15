@@ -2,8 +2,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { HireForm } from "../src/HireForm";
-import { ResourcesDialog } from "../src/ResourcesDialog";
-import { Api, type ProviderModels } from "../src/api";
+import { ResourcesDialog, resourcesErrorText } from "../src/ResourcesDialog";
+import { Api, ApiError, type ProviderModels } from "../src/api";
 
 const opts = (id: string) => [...(screen.getByTestId(id) as HTMLSelectElement).options].map((o) => ({ v: o.value, t: o.textContent, off: o.disabled }));
 const host = { cpus: 8, memoryMb: 16384, cpusMin: 1, cpusMax: 4, memoryMinMb: 1024, memoryMaxMb: 8192, presets: [] };
@@ -49,5 +49,9 @@ describe("D123 unsupported models", () => {
     expect(screen.getByTestId("resources-save")).toBeDisabled();
     fireEvent.change(screen.getByTestId("resources-model"), { target: { value: "gpt-5.1" } });
     expect(screen.getByTestId("resources-save")).toBeEnabled();
+  });
+
+  it("explains the server's model_not_supported refusal", () => {
+    expect(resourcesErrorText(new ApiError(400, "model_not_supported"))).toBe("Orcie can't run that model yet. Pick another one. Nothing was changed.");
   });
 });
