@@ -1,7 +1,7 @@
 // The instance registry (C0 registration, docs/design/cloud-connect.md). An instance proves it holds its Ed25519 key by signing
 // a challenge; the owner approves on /approve after Google sign-in (a later slice calls `approve`). The cloud stores the
 // instance id, its public key and its owner, never the private key.
-import { createPublicKey, randomBytes, verify } from "node:crypto";
+import { createPublicKey, randomBytes, timingSafeEqual, verify } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { checkName } from "@orcie/contract";
 
@@ -11,6 +11,8 @@ export const SIGN_D84_REGISTER = "orcie-d84-register\n";
 /** D84: how far the register's `iat` may be from the cloud's clock, in seconds. */
 export const D84_IAT_SKEW_S = 10 * 60;
 /** D84: the user code's letters: no vowels (no words) and no look-alikes. */
+/** D86: wrong codes with one flow token that end the token. */
+export const LINK_FLOW_WRONG = 5;
 export const USER_CODE_LETTERS = "BCDFGHJKMNPQRSTVWXZ";
 /** D84: how long the id_token waits for the instance after approval, if nobody asks for it. */
 export const ID_TOKEN_TTL_S = 10 * 60;
@@ -28,7 +30,7 @@ export const REQUEST_ID = /^[A-Za-z0-9_-]{22}$/;
 
 export type StartResult = { ok: true; requestId: string; challenge: string } | { ok: false; code: "malformed" | "rate_limited" };
 export type D84StartResult =
-  | { ok: true; requestId: string; challenge: string; userCode: string; approveToken: string }
+  | { ok: true; requestId: string; challenge: string; userCode: string; approveToken: string; linkFlow: string }
   | { ok: false; code: "malformed" | "bad_signature" | "stale" | "rate_limited" };
 export type CompleteResult =
   | { status: "registered"; instanceId: string; name?: string; idToken?: string }
@@ -73,7 +75,8 @@ export class Registry {
     if (!cols.has("approved_at")) this.db.exec("ALTER TABLE registrations ADD COLUMN approved_at INTEGER");
     // D84: the instance's nonce (passed to Google), the user code and approve token, Google's id_token until handed over,
     // and whether it was handed over (every poll after that is "unknown").
-    for (const c of ["nonce", "user_code", "approve_token", "id_token", "shown_name"]) if (!cols.has(c)) this.db.exec(`ALTER TABLE registrations ADD COLUMN ${c} TEXT`);
+    if (!cols.has("link_wrong")) this.db.exec("ALTER TABLE registrations ADD COLUMN link_wrong INTEGER NOT NULL DEFAULT 0");
+    for (const c of ["nonce", "user_code", "approve_token", "id_token", "shown_name", "link_flow"]) if (!cols.has(c)) this.db.exec(`ALTER TABLE registrations ADD COLUMN ${c} TEXT`);
     if (!cols.has("handed")) this.db.exec("ALTER TABLE registrations ADD COLUMN handed INTEGER NOT NULL DEFAULT 0");
     if (!cols.has("last_poll")) this.db.exec("ALTER TABLE registrations ADD COLUMN last_poll INTEGER");
     // D84: every signed start, kept an hour: the per-address hourly cap, and each nonce used once even after its request is gone.
@@ -121,9 +124,9 @@ export class Registry {
     this.db.prepare("DELETE FROM registrations WHERE public_key = ? AND state = 'pending' AND nonce IS NOT NULL").run(pk);
     const r = this.start(pk, client, name);
     if (!r.ok) return r;
-    const userCode = makeUserCode(), approveToken = token(32);
-    this.db.prepare("UPDATE registrations SET nonce = ?, user_code = ?, approve_token = ?, shown_name = ? WHERE request_id = ?").run(nonce, userCode, approveToken, name, r.requestId);
-    return { ok: true, requestId: r.requestId, challenge: r.challenge, userCode, approveToken };
+    const userCode = makeUserCode(), approveToken = token(32), linkFlow = token(32);
+    this.db.prepare("UPDATE registrations SET nonce = ?, user_code = ?, approve_token = ?, shown_name = ?, link_flow = ?, link_wrong = 0 WHERE request_id = ?").run(nonce, userCode, approveToken, name, linkFlow, r.requestId);
+    return { ok: true, requestId: r.requestId, challenge: r.challenge, userCode, approveToken, linkFlow };
   }
 
   /** D84: the pending request an approve link's own token stands for (never the request id itself). The token works once. */
@@ -145,6 +148,25 @@ export class Registry {
     const r = this.db.prepare("SELECT request_id, created FROM registrations WHERE user_code = ? AND state = 'pending'").get(c) as { request_id: string; created: number } | undefined;
     if (!r || r.created + CHALLENGE_TTL_S < this.nowS()) return undefined;
     this.db.prepare("UPDATE registrations SET user_code = NULL WHERE request_id = ?").run(r.request_id);
+    return r.request_id;
+  }
+
+  /**
+   * D86: a typed code entered with the flow token (`f`, 256 random bits) of the sign-in that showed it. Returns "unknown" when the
+   * token is unknown, used, ended or expired (the caller then treats the entry like one without a token), "wrong" for a wrong code
+   * (the fifth wrong code ends the flow's token), else the request id, and the code is used up.
+   */
+  takeUserCodeForFlow(flow: string, typed: string): "unknown" | "wrong" | string {
+    if (flow.length !== 43 || !B64U.test(flow)) return "unknown";
+    const r = this.db.prepare("SELECT request_id, created, user_code, link_wrong FROM registrations WHERE link_flow = ? AND state = 'pending'").get(flow) as { request_id: string; created: number; user_code: string | null; link_wrong: number } | undefined;
+    if (!r || !r.user_code || r.created + CHALLENGE_TTL_S < this.nowS()) return "unknown";
+    const c = typed.toUpperCase().replace(/[\s-]/g, "");
+    if (c.length !== 8 || c.length !== r.user_code.length || !timingSafeEqual(Buffer.from(c), Buffer.from(r.user_code))) {
+      const n = r.link_wrong + 1;
+      this.db.prepare("UPDATE registrations SET link_wrong = ?, link_flow = ? WHERE request_id = ?").run(n, n >= LINK_FLOW_WRONG ? null : flow, r.request_id);
+      return "wrong";
+    }
+    this.db.prepare("UPDATE registrations SET user_code = NULL, link_flow = NULL WHERE request_id = ?").run(r.request_id);
     return r.request_id;
   }
 

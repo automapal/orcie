@@ -162,7 +162,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           if (!r.ok) return r.code === "rate_limited" ? json(res, 429, { error: "rate_limited" }, { "retry-after": "60" }) : json(res, 400, { error: r.code === "malformed" ? "malformed" : "bad_request" });
           return json(res, 200, {
             request_id: r.requestId, challenge: r.challenge, user_code: `${r.userCode.slice(0, 4)}-${r.userCode.slice(4)}`,
-            link_url: `${origin}/link`, approve_url: `${origin}/approve?t=${r.approveToken}`, expires_in: 600, interval: 5,
+            link_url: `${origin}/link?f=${r.linkFlow}`, approve_url: `${origin}/approve?t=${r.approveToken}`, expires_in: 600, interval: 5,
           });
         }
         const r = o.registry.start(isRec(body) ? body["public_key"] : undefined, clientAddress(req), isRec(body) ? body["name"] : undefined);

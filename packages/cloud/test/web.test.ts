@@ -342,7 +342,7 @@ describe("C0 /approve at the cloud", () => {
     expect(reg.status).toBe(200);
     const r = await reg.json() as Record<string, string | number>;
     expect(r.user_code).toMatch(/^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/);
-    expect(r.link_url).toBe(`${ORIGIN}/link`);
+    expect(r.link_url).toMatch(new RegExp(`^${ORIGIN}/link\\?f=[A-Za-z0-9_-]{43}$`));
     expect(r).toMatchObject({ expires_in: 600, interval: 5 });
     const approve = new URL(String(r.approve_url));
     expect(approve.origin + approve.pathname).toBe(`${ORIGIN}/approve`);
@@ -396,9 +396,21 @@ describe("C0 /approve at the cloud", () => {
     const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${n}\n${now}`), k.privateKey).toString("base64url");
     const r = await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: pk, name, nonce: n, iat: now, sig }) });
     expect(r.status).toBe(200);
-    const a = await r.json() as { request_id: string; challenge: string; user_code: string; approve_url: string };
+    const a = await r.json() as { request_id: string; challenge: string; user_code: string; approve_url: string; link_url: string };
     const done = () => fetch(`${t.base}/api/v1/instances/${a.request_id}/complete`, { method: "POST", body: JSON.stringify({ signature: sign(null, Buffer.from(SIGN_REGISTER + a.challenge), k.privateKey).toString("base64url") }) });
     return { k, pk, n, ...a, done };
+  }
+  /** Opens the sign-in's own link (/link?f=…) as the owner's browser does and types the code with the flow cookie it gets. */
+  async function enterWithFlow(t: T, linkUrl: string, code: string, ip = "203.0.113.9") {
+    const open = await fetch(`${t.base}${new URL(linkUrl).pathname}${new URL(linkUrl).search}`, { redirect: "manual", headers: { "orcie-client-ip": ip } });
+    expect(open.status).toBe(302);
+    expect(open.headers.get("location")).toBe("/link");
+    expect(open.headers.get("referrer-policy")).toBe("no-referrer");
+    const flow = /__Host-orcie-link-flow=([^;]+)/.exec(open.headers.get("set-cookie")!)![1]!;
+    const form = await fetch(`${t.base}/link`, { redirect: "manual", headers: { cookie: `__Host-orcie-link-flow=${flow}`, "orcie-client-ip": ip } });
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await form.text())![1]!;
+    const c = /__Host-orcie-link=([^;]+)/.exec(form.headers.get("set-cookie")!)![1]!;
+    return fetch(`${t.base}/link`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `__Host-orcie-link=${c}; __Host-orcie-link-flow=${flow}`, origin: ORIGIN, "orcie-client-ip": ip }, body: new URLSearchParams({ csrf, code }).toString() });
   }
   /** Types a code at /link from an address: the form (its cookie and CSRF), then the post. */
   async function enter(t: T, code: string, ip = "198.51.100.7") {
@@ -461,6 +473,47 @@ describe("C0 /approve at the cloud", () => {
     now += 50 * 60;
     const b = await d84(t, "bob");
     expect((await enter(t, b.user_code, "192.0.2.1")).status).toBe(302);
+  });
+
+  it("D86 /link: a flood of wrong codes from many addresses locks everyone else out, but the right code with its own flow link works at once", async () => {
+    const lines: string[] = [];
+    now = Math.floor(TEST_NOW / 3600) * 3600 + 600;
+    const t = await boot({ log: (l) => lines.push(l) });
+    const a = await d84(t), b = await d84(t, "bob");
+    for (let n = 0; n < LINK_WRONG_GLOBAL; n++) await enter(t, "BBBB-BBBB", `2001:db8::${n.toString(16)}`);
+    expect((await enter(t, b.user_code, "192.0.2.1")).status).toBe(429); // no flow token: today's limits
+    const r = await enterWithFlow(t, a.link_url, a.user_code);
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toContain("accounts.google");
+    expect(lines).toHaveLength(1);
+  });
+
+  it("D86 /link: five wrong codes with a flow link end that link: a right code with it is then treated like any other entry (here refused by the global lockout)", async () => {
+    now = Math.floor(TEST_NOW / 3600) * 3600 + 600;
+    const t = await boot();
+    const a = await d84(t);
+    for (let n = 0; n < 5; n++) expect((await enterWithFlow(t, a.link_url, "BBBB-BBBB", `203.0.113.${n}`)).status).toBe(400);
+    for (let n = 0; n < LINK_WRONG_GLOBAL; n++) await enter(t, "BBBB-BBBB", `2001:db8::${n.toString(16)}`);
+    expect((await enterWithFlow(t, a.link_url, a.user_code, "203.0.113.50")).status).toBe(429);
+  });
+
+  it("D86 /link: with sign-in A's flow cookie, sign-in B's right code still works (the wrong code is counted against A, then tried normally)", async () => {
+    const t = await boot();
+    const a = await d84(t), b = await d84(t, "bob");
+    expect((await enterWithFlow(t, a.link_url, b.user_code)).status).toBe(302);
+  });
+
+  it("D86 /link: a guessed or malformed flow token gets the same refusal as a wrong code and today's limits", async () => {
+    const t = await boot();
+    const a = await d84(t);
+    const bad = `${ORIGIN}/link?f=${randomBytes(32).toString("base64url")}`;
+    const r = await enterWithFlow(t, bad, "BBBB-BBBB");
+    expect(r.status).toBe(400);
+    expect(await r.text()).toContain("That code didn't work");
+    const r2 = await fetch(`${t.base}/link?f=short`, { redirect: "manual" });
+    expect(r2.status).toBe(302);
+    expect(r2.headers.get("set-cookie")).toBeNull();
+    expect(a.link_url).toContain("?f=");
   });
 
   it("D84: the request id alone opens nothing; the approve link works once", async () => {
