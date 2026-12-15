@@ -802,6 +802,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const localCloud = wiring.root === "local" ? opts.localCloud : undefined;
   const profile = wiring.root === "profile" ? opts.cloudProfile : undefined;
   const googleClientId = profile?.googleClientId ?? GOOGLE_CLIENT_ID;
+  const nameDomain = profile?.nameDomain ?? NAME_DOMAIN;
   const testCloud = wiring.root === "test" ? createInProcessCloud(() => Math.floor(clock.now().getTime() / 1000), opts.testCloudKeep) : undefined;
   // Otherwise the real cloud, checked against the root key pinned in this release (never fetched, no override).
   const peerId = loadPeerIdentity(opts.dataDir);
@@ -1503,7 +1504,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ns = linked ? c1View().nameState : "none";
     return {
       ...(o?.email ? { owner: { email: o.email } } : {}),
-      cloud: { name: active ? `${active}.${NAME_DOMAIN}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}) },
+      cloud: { name: active ? `${active}.${nameDomain}` : null, email: account ?? null, linked, ...(account ? { account } : {}), ...(ns === "active" || ns === "pending" || ns === "refused" ? { nameState: ns } : {}) },
     };
   };
   /** Records the holder; when control leaves the owner, every open view lets go of the keys and buttons it let through. */
@@ -4554,7 +4555,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publicPortBound = (ps.address() as AddressInfo).port;
   }
   // C1: this instance's name and its tunnel to the relay.
-  const c1PublicHost = (name: string) => `${name}.${NAME_DOMAIN}`;
+  const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
   if (!staticPublic && cloudStore.nameState().active) publicHost = c1PublicHost(cloudStore.nameState().active!);
   /** Starts the public listener (loopback, any free port) the tunnel forwards into, once. */
   const ensurePublic = async (): Promise<number> => {
@@ -4572,7 +4573,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const c1Limits = new InstanceLimits({ file: join(opts.dataDir, "unauth-budget.json") });
   const certsOn = opts.instanceCerts ?? process.env["ORCIE_INSTANCE_CERTS"] === "1";
   const certDir = opts.instanceTlsDir ?? defaultTlsDir();
-  const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain: NAME_DOMAIN, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
+  const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
   let c1CertTimer: NodeJS.Timeout | undefined;
   let c1CertServing = false;
   /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
@@ -4753,7 +4754,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
-    ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth) } } : {}),
+    ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
     onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.

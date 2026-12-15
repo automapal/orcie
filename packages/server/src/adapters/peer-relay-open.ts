@@ -5,10 +5,10 @@ import { request as httpsRequest } from "node:https";
 import type { Duplex } from "node:stream";
 import { NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH, PEER_RELAY_UPGRADE, PEER_LIMITS } from "@orcie/contract";
 
-export function openPeerRelay(relay: { readonly url: string; readonly ca?: string | Buffer }, name: string, auth: string): Promise<Duplex | undefined> {
+export function openPeerRelay(relay: { readonly url: string; readonly ca?: string | Buffer }, name: string, auth: string, nameDomain: string = NAME_DOMAIN): Promise<Duplex | undefined> {
   let base: URL;
   try { base = new URL(relay.url); } catch { return Promise.resolve(undefined); }
-  const host = `${name}.${NAME_DOMAIN}`;
+  const host = `${name}.${nameDomain}`;
   const tlsOuter = base.protocol === "https:";
   return new Promise((resolve) => {
     let done = false;
