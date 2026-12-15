@@ -27,7 +27,7 @@ import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
-import { childEnv, findOnPath, hostPlatform, launcherSpawn, spawnPlan, userSid } from "../adapters/platform.js";
+import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
@@ -156,7 +156,9 @@ const deps: Deps = {
     if (browser) {
       const l = await startChatGPTLogin({ credentials });
       console.log(`Sign in with your ChatGPT account in a browser on this computer (the link works for 10 minutes):\n${l.url}`);
-      if (process.platform === "darwin") spawn("open", [l.url], { stdio: "ignore", detached: true }).on("error", () => undefined).unref();
+      // N7: the browser on macOS, Windows and Linux (no shell; without a desktop the printed link is enough).
+      const o = openUrlCommand(l.url);
+      if (o) { try { spawn(o.cmd, o.args, { stdio: "ignore", detached: true, windowsHide: true }).on("error", () => undefined).unref(); } catch { /* the link is printed */ } }
       console.log("Waiting for the sign-in to finish (Ctrl-C to stop)...");
       await l.done;
       return;
