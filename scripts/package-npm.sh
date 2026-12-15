@@ -2,18 +2,28 @@
 # D121: the npm package `orcie`, made from the release package (scripts/package-release.sh), so npm ships exactly what brew and
 # the Linux installer ship. Prints the tarball's path.
 #   scripts/package-npm.sh <version> <out-dir> [<source commit>]
+#   scripts/package-npm.sh --from <release-dir> <version> <out-dir>   (release-brew.sh: the brew release's own build, as it is)
 # The release folder becomes the package root: package.json is added and the `orcie` wrapper is the command. The server is
 # already bundled (scripts/bundle-server.mjs), so the package has no dependencies and no install scripts.
 # Publishing is separate (tools/npm-dry-run.sh publishes to a local registry; a real publish needs the owner's npm token).
 set -euo pipefail
+from=""; if [ "${1:-}" = "--from" ]; then from="${2:?release dir}"; shift 2; fi
 version="${1:?version}"; out="${2:?out dir}"; commit="${3:-}"
 printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || { echo "version must be x.y.z, got '$version'" >&2; exit 1; }
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 pkg="$out/package"
-scripts/package-release.sh "$version" "$pkg" >/dev/null 2>"$out/build.log" || { cat "$out/build.log" >&2; exit 1; }
-rm -f "$out/build.log"
-[ -n "$commit" ] && printf '%s\n%s\n' "$version" "$commit" > "$pkg/RELEASE"
+if [ -n "$from" ]; then
+  # The same build brew ships: copied as it is, RELEASE included, and its version must be this one.
+  [ -f "$from/RELEASE" ] || { echo "not a release folder: $from" >&2; exit 1; }
+  [ "$(sed -n 1p "$from/RELEASE")" = "$version" ] || { echo "the release folder is $(sed -n 1p "$from/RELEASE"), not $version" >&2; exit 1; }
+  rm -rf "$pkg"; mkdir -p "$pkg"; cp -R "$from/." "$pkg/"
+  [ ! -e "$pkg/package.json" ] && [ ! -e "$pkg/README.md" ] || { echo "the release folder already has a package.json or README.md" >&2; exit 1; }
+else
+  scripts/package-release.sh "$version" "$pkg" >/dev/null 2>"$out/build.log" || { cat "$out/build.log" >&2; exit 1; }
+  rm -f "$out/build.log"
+  [ -n "$commit" ] && printf '%s\n%s\n' "$version" "$commit" > "$pkg/RELEASE"
+fi
 node - "$pkg" "$version" <<'JS'
 const [dir, version] = process.argv.slice(2);
 const fs = require("fs"), path = require("path");
