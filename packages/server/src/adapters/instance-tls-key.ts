@@ -3,7 +3,8 @@
 // the cloud sees only a CSR (its public half) when a certificate is ordered. Made once; the same file after a restart.
 // Author: automapal-backend-dev-2.
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isPrivate, makePrivate } from "./platform.js";
 import { dirname, join } from "node:path";
 import { defaultKeyPath, inside } from "./server-key.js";
 
@@ -20,7 +21,7 @@ export function ensureInstanceTlsKey(opts: { dataDir: string; repoDir?: string; 
     if (dir && inside(path, dir)) throw new Error(`refusing: the instance TLS key file must be outside the ${what} folder`);
   }
   if (existsSync(path)) {
-    if ((statSync(path).mode & 0o077) !== 0) chmodSync(path, 0o600);
+    if (!isPrivate(path)) makePrivate(path); // Windows audit B1: an ACL there, mode 600 elsewhere
     const pem = readFileSync(path, "utf8");
     let key: KeyObject;
     try { key = createPrivateKey(pem); } catch { throw new Error(`${TLS_KEY_FILE} is not a private key`); }
@@ -32,5 +33,6 @@ export function ensureInstanceTlsKey(opts: { dataDir: string; repoDir?: string; 
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string;
   writeFileSync(path, pem, { mode: 0o600, flag: "wx" }); // wx: never over another process's key
+  makePrivate(path);
   return { key: privateKey, pem, created: true };
 }
