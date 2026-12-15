@@ -26,6 +26,7 @@ export interface ResourcesLoad {
 export function resourcesErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "limits_failed") return "The container refused that size. It may be using more memory than that right now. Nothing was changed.";
+    if (e.code === "model_not_supported") return "Orcie can't run that model yet. Pick another one. Nothing was changed.";
     if (e.code === "model_not_for_provider") return "That model isn't one of this agent's provider's models. Nothing was changed.";
     if (e.code === "provider_via_resources") return "The provider changes from Resources and model only. Nothing was changed.";
     if (e.code === "provider_switch_running") return "This agent is already moving to another provider or being laid off. Wait for that to finish, then try again.";
