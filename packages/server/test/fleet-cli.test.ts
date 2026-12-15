@@ -166,6 +166,25 @@ describe("orcie doctor", () => {
     expect(w2.out.join("\n")).not.toMatch(/Browser sandbox/);
     expect(w2.out.join("\n")).toMatch(/warn {2}Browser image: orcie-browser:0\.0\.71-bbb is missing/);
   });
+  it("on Windows doctor doesn't probe AppArmor and warns that the browser isn't available yet (QA on 14f607a3)", async () => {
+    settings("docker");
+    const probes: string[] = [];
+    const w = world({
+      buildId: "0.0.71+bbb", statuses: [["idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") { probes.push(args.join(" ")); return { code: 0, stdout: "orcie-browser (enforce)\n", stderr: "" }; }
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    w.deps = { ...w.deps, os: "win32" };
+    w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
+    await doctor(w.deps);
+    expect(probes).toEqual([]);
+    expect(w.out.join("\n")).toMatch(/warn {2}Browser sandbox: the agent's browser isn't available on Windows yet/);
+    expect(w.out.join("\n")).not.toMatch(/ok {4}Browser sandbox/);
+  });
   it("fake mode, running, nothing stuck: all fine", async () => {
     settings();
     const w = world({ statuses: [["idle", "working"]] });

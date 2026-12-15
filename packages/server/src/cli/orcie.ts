@@ -25,7 +25,8 @@ import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
-import { cpus, homedir, release, totalmem, userInfo } from "node:os";
+import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
+import { hostPlatform, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
@@ -141,7 +142,9 @@ const deps: Deps = {
     host: { cpus: cpus().length, memGiB: totalmem() / 1024 ** 3 },
     home: homedir(), path: process.env["PATH"] ?? "", exists: existsSync,
     ...(process.platform === "linux" ? { osRelease: (() => { try { return readFileSync("/etc/os-release", "utf8"); } catch { return ""; } })() } : {}),
+    ...(process.platform === "win32" ? { ...(process.env["ProgramFiles"] ? { programFiles: process.env["ProgramFiles"] } : {}), ...(process.env["PATHEXT"] ? { pathext: process.env["PATHEXT"] } : {}) } : {}),
   },
+  startDetached: (cmd, args) => { try { spawn(cmd, [...args], { detached: true, windowsHide: true, stdio: "ignore" }).on("error", () => undefined).unref(); } catch { /* the wait below reports it */ } },
   // Request #7, D49: the owner's ChatGPT account, by device code (any browser). The code goes only to this terminal.
   // --browser: the callback flow, in a browser on this machine (for when OpenAI has turned sign-in by code off).
   signInOpenAI: async (browser) => {
@@ -261,6 +264,7 @@ const run = async (): Promise<number> => {
       return autostart(deps, {
         platform: process.platform, home: homedir(), uid: userInfo().uid, user: userInfo().username, tty: process.stdin.isTTY === true, launcher: launcherFrom(process.env, root),
         path: [...new Set(binDirs)].join(":"),
+        ...(process.platform === "win32" ? { win: { sid: userSid(hostPlatform), node: process.execPath, root, tmp: tmpdir() } } : {}),
       }, rest);
     }
     case "recreate": {

@@ -72,8 +72,8 @@ describe("orcie autostart (macOS LaunchAgent)", () => {
   });
   it("refuses off macOS, before setup, and a refused bootstrap says so", async () => {
     let w = world();
-    expect(await autostart(w.deps, { ...w.a, platform: "win32" }, ["on"])).toBe(1);
-    expect(w.out[0]).toBe("Autostart works on macOS and Linux.");
+    expect(await autostart(w.deps, { ...w.a, platform: "freebsd" }, ["on"])).toBe(1); // Windows has its own task now (win-autostart.test.ts)
+    expect(w.out[0]).toBe("Autostart works on macOS, Linux and Windows.");
     expect(await autostart(w.deps, w.a, ["on"])).toBe(1);
     expect(w.out.at(-1)).toMatch(/Not set up yet/);
     settings();
