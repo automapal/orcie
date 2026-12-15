@@ -24,6 +24,7 @@ Usage: ./orcie <command>
   logs [-n N] [-f]                              the server log's last lines; -f follows it
   doctor [--vault-leaks]                        check the install and the running stack; --vault-leaks: any vault password in plain text?
   autostart on | off | status                   start Orcie at login and keep it up (macOS); off leaves it running
+  update [--check]                              update an npm install to the newest version (others: prints the command that updates it)
   upgrade                                       (server install, sudo) download the newest release, check it, restart the service
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link
@@ -48,7 +49,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|images|browser-profile|uninstall|reset) ;;
+  setup|up|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|images|browser-profile|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 

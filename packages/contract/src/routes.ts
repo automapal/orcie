@@ -53,6 +53,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/register", access: "owner" },
   /** D94: is this name free at the cloud? The Connect screen asks as the owner types (30 a minute per session). Owner. */
   { method: "GET", pattern: "/api/connect/name", access: "owner" },
+  /** D121: is a newer Orcie out? From the daily registry check; the version and the command that updates. Owner. */
+  { method: "GET", pattern: "/api/update", access: "owner" },
   /** D94: the owner's security notices (Needs you: access.unusual_device); dismissing one. Owner. */
   { method: "GET", pattern: "/api/notices", access: "owner" },
   { method: "POST", pattern: "/api/notices/:id/dismiss", access: "owner" },
@@ -92,6 +94,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/sessions/:id/revoke", access: "owner" },
   /** Lost phone: `orcie 2fa-reset` on the machine (local request and the service token). The only way to remove 2FA. */
   { method: "POST", pattern: "/api/2fa/reset", access: "local" },
+  /** Windows audit B3: `orcie down` asks the server to stop (a signal can't, on Windows). A local request with the service token. */
+  { method: "POST", pattern: "/api/local/stop", access: "local" },
   /** D85: `orcie 2fa setup-code` (service token): a single-use code, valid for 10 minutes, that first-time two-step setup on the public address needs. */
   { method: "POST", pattern: "/api/2fa/setup-code", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },

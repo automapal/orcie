@@ -41,7 +41,7 @@ describe("the local address alone grants nothing", () => {
 
   it("the service-token routes refuse a missing, wrong or cookie-only caller", async () => {
     srv = await startServer({ port: 0, dataDir: dir });
-    for (const [method, path] of [["POST", "/api/2fa/reset"], ["POST", "/api/2fa/setup-code"], ["POST", "/api/local-signin/new"]] as const) {
+    for (const [method, path] of [["POST", "/api/2fa/reset"], ["POST", "/api/2fa/setup-code"], ["POST", "/api/local-signin/new"], ["POST", "/api/local/stop"]] as const) {
       for (const h of [{}, { authorization: "Bearer not-the-token" }, { cookie: "sid=nothing" }] as Array<Record<string, string>>) {
         const r = await fetch(`${srv.url}${path}`, { method, headers: { ...h, "content-type": "application/json" }, body: "{}" });
         expect([path, r.status]).toEqual([path, 401]);

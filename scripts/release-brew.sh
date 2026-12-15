@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Cut a Homebrew release of one commit on main, only when that commit passes the full local CI here (D50).
-#   scripts/release-brew.sh [--force] [<commit>]     (no commit: the tip of main; --force only lifts a "do not release" hold)
+#   scripts/release-brew.sh [--no-npm] [--force] [<commit>]     (no commit: the tip of main; --force only lifts a "do not release" hold)
+#   --no-npm: no npm tarball (D121), only for an emergency re-release of a commit from before npm packaging; said in the log.
 # Needs push access to the releases repo and the tap. Prints what it did, or why it did nothing.
 set -euo pipefail
+# --no-npm may come first; the rest of the arguments are read as before.
+no_npm=0; if [ "${1:-}" = "--no-npm" ]; then no_npm=1; shift; fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 REL_REPO="automapal/orcie-releases"; TAP_REPO="automapal/homebrew-tap"; SRC_REPO="automapal/orcie"
 export GIT_AUTHOR_NAME="automapal inc" GIT_AUTHOR_EMAIL="automapal.dev@gmail.com" GIT_COMMITTER_NAME="automapal inc" GIT_COMMITTER_EMAIL="automapal.dev@gmail.com"
@@ -153,6 +156,19 @@ rm -rf "$work/pkg/.git"
 # Every package is checked before it ships (lead's rule): no data, tokens or test files, the content scan, and no test
 # controls or fake provider by default. Uses the check from the commit being released. --force does not skip it.
 if ! "$work/src/tools/check-release-package.sh" "$work/pkg"; then echo "The package for $short failed its check; not releasing."; exit 1; fi
+# D121 (owner: brew stays alongside npm): the npm tarball from this same build, same version and RELEASE, before anything is
+# pushed. It is kept here, not published (that needs the public repo and the owner's npm token). It must match the brew
+# release file for file (tools/check-npm-matches-release.sh); package-npm.sh runs the release check on it again.
+printf '%s\n%s\n' "$ver" "$sha" > "$work/pkg/RELEASE"
+npm_tgz=""
+if [ "$no_npm" = 1 ]; then echo "note: --no-npm: no npm package for $ver (emergency re-release)."
+else
+if [ ! -x "$work/src/tools/check-npm-matches-release.sh" ]; then echo "$short has no npm packaging (from before D121); not releasing. An emergency re-release of it: --no-npm."; exit 1; fi
+npm_tgz="$("$work/src/scripts/package-npm.sh" --from "$work/pkg" "$ver" "$work/npm")" || { echo "The npm package for $short could not be made; not releasing."; exit 1; }
+"$work/src/tools/check-npm-matches-release.sh" "$work/pkg" "$npm_tgz" || { echo "The npm package for $short does not match the brew release; not releasing."; exit 1; }
+npm_keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release/npm"; mkdir -p "$npm_keep"; cp "$npm_tgz" "$npm_keep/"
+rm -rf "$work/npm"
+fi
 ( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && cp "$work/src/scripts/install.sh" install.sh && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
@@ -181,3 +197,5 @@ else
     || echo "note: could not tag v$ver in $SRC_REPO; tag it by hand at $sha."
 fi
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"
+# (An if, not `[ ] &&`: as the last line, a false test would make a good --no-npm release exit 1.)
+if [ -n "$npm_tgz" ]; then echo "npm package (not published): $(tilde "$npm_keep/$(basename "$npm_tgz")")"; fi

@@ -159,6 +159,10 @@ export interface ProviderKeys {
 
 export interface ServerOptions {
   readonly port: number;
+  /** D121: is a newer Orcie out (the daily registry check, cli/update.ts)? `GET /api/update`; unset answers "not checked". */
+  readonly updateInfo?: () => import("../../cli/update.js").UpdateInfo;
+  /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
+  readonly onStopRequest?: () => void;
   readonly host?: string;
   readonly dataDir: string;
   /** D97(a): where the instance's TLS key and certificate are (default: beside the server key). Tests set it. */
@@ -374,7 +378,7 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
  * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
  * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
  */
-export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code"];
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/local/stop"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
@@ -2013,7 +2017,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -2798,6 +2802,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const code = fakeIdp.issue({ clientId: googleClient()!.clientId, redirectUri: flow.redirectUri, challenge: pkceChallenge(flow.verifier), nonce: flow.nonce, sub, email, verified: url.searchParams.get("verified") !== "false", ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}) });
           return send(res, 200, { callback: `/api/auth/google/callback?${new URLSearchParams({ code, state })}` });
         }
+        case "GET /api/update": return send(res, 200, opts.updateInfo?.() ?? { checked: false, available: false });
         case "GET /api/cloud": {
           // D94: the Connect in flight is polled here, and only by the session that pressed Connect; no other session sees its link.
           const mine = connectFlow && connectFlow.sessionKey === session!.key ? connectFlow : undefined;
@@ -3127,6 +3132,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           enrollingSession = undefined;
           audit.record({ kind: "2fa.setup_code_issued", detail: "" }, clock.now());
           return send(res, 200, { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: new Date(until).toISOString() });
+        }
+        case "POST /api/local/stop": {
+          // `orcie down` on every OS (on Windows a signal ends the process at once, with no handler): a local request with the
+          // service token. Answers first, then the process stops as on SIGTERM.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          req.resume();
+          if (!local || !given || !sameToken(given, serviceToken) || !opts.onStopRequest) return send(res, 401);
+          audit.record({ kind: "server.stop_requested", detail: "orcie down" }, clock.now());
+          send(res, 202);
+          setImmediate(() => opts.onStopRequest?.());
+          return;
         }
         case "POST /api/2fa/reset": {
           // `orcie 2fa-reset` (lost phone): a local request with the service token. Signs the owner out everywhere.

@@ -1,5 +1,5 @@
 import { openSqliteAudit } from "./adapters/sqlite-audit.js";
-import { accessSync, constants as fsConstants, existsSync, mkdirSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
@@ -18,6 +18,8 @@ import { openColimaVm } from "./adapters/colima-vm.js";
 import { acquireDataDirLock, DataDirLockedError, type DataDirLock } from "./adapters/data-dir-lock.js";
 import { parseLocalCloud } from "./adapters/local-cloud.js";
 import { parseCloudProfile } from "./adapters/cloud-profile.js";
+import { currentVersion, installKind, parseCache, startUpdateChecks, updateInfo } from "./cli/update.js";
+import { readCacheText, refreshInBackground } from "./cli/update-npm.js";
 
 const env = process.env;
 // A packaged release (RELEASE at the package root, written by scripts/package-release.sh) never runs with a test switch: test
@@ -164,7 +166,19 @@ const onPath = (name: string): string | undefined => {
 };
 const hostTmux = env["ORCIE_TMUX"] ?? onPath("tmux"), hostClaude = env["ORCIE_CLAUDE_BIN"] ?? onPath("claude");
 const hostAgents = real && process.platform === "darwin" && env["ORCIE_SERVER_MODE"] !== "1" && hostTmux && hostClaude ? { tmux: hostTmux, claude: hostClaude, node: process.execPath } : undefined;
+// D121: the daily update check, for npm and brew installs (cli/update.ts). The server reads the cache the CLI also uses and,
+// when it is a day old, starts the same detached refresh; `GET /api/update` tells the owner. ORCIE_NO_UPDATE_CHECK=1: off.
+const updateKind = installKind({ root: releaseRoot, exists: existsSync, read: (p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } }, serverEnv: env["ORCIE_SERVER_ENV_FILE"] ?? "/etc/orcie/orcie.env" });
+const updateCurrent = currentVersion((p) => { try { return readFileSync(p, "utf8"); } catch { return undefined; } }, releaseRoot);
+const updateOff = env["ORCIE_NO_UPDATE_CHECK"] === "1";
+const stopUpdateChecks = startUpdateChecks({
+  kind: updateKind, disabled: updateOff, cache: () => parseCache(readCacheText(dataDir)), now: Date.now,
+  refresh: () => refreshInBackground(dataDir, join(releaseRoot, "packages/server/dist/cli/update-check.js")),
+  every: (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); },
+});
 const server = await startServer({
+  onStopRequest: () => stop(),
+  updateInfo: () => updateInfo(updateKind, updateCurrent, parseCache(readCacheText(dataDir)), updateOff),
   ...(hostAgents ? { hostAgents } : {}),
   ...(env["ORCIE_SERVER_MODE"] === "1" ? { serverMode: true } : {}),
   ...(browserIdleMin !== undefined ? { browserIdleMs: browserIdleMin * 60_000 } : {}),
@@ -214,6 +228,6 @@ if (server.externalUrl) console.log(`external agents connect to ${server.externa
 // event only, and `orcie up` / `orcie signin` fetch a link of their own with the service token and print it to their terminal.
 if (process.stdout.isTTY) console.log(`Open this one-time sign-in link in your browser (valid for 10 minutes, works once, this machine only):\n${server.newSignInLink()}`);
 else console.log("sign-in: no link written to this log; run `orcie signin` for a one-time link");
-const stop = () => void server.stop().then(() => process.exit(0));
+const stop = () => { stopUpdateChecks(); void server.stop().then(() => process.exit(0)); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);

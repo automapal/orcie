@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { isValidId } from "@orcie/contract";
 import type { BrowserOff, BrowserLiveStream, ContainerInfo, ContainerRuntime, ContainerSpec } from "../ports.js";
 import { createDisks, type DiskEvent } from "./agent-disks.js";
+import { hostPathOk, hostPlatform, type Platform } from "./platform.js";
 
 // Every container we start gets a capped json-file log (QA, 2026-12-05): Docker keeps all output by default, so
 // an agent stuck in a noisy loop would fill the host disk. 3 files of 10 MB at most per container.
@@ -30,8 +31,8 @@ export const cliExec = (bin = "docker"): Exec => (argv, input, timeoutMs) =>
 
 // Registry/name[:tag][@digest]; never starts with "-" so it cannot be read as a flag.
 const IMAGE_REF = /^[a-z0-9][a-z0-9._\-/:@]{0,254}$/i;
-// Absolute host path; ":" and "," would change a mount option, control characters and ".." are never needed.
-const STORAGE_DIR = /^\/[^:,\0\r\n]*$/;
+// Host paths for mounts: platform.ts hostPathOk (absolute; ":" and "," would change a mount option; no control characters or
+// ".."; on Windows also C:\... for Docker Desktop, Windows audit B2).
 const PIDS_LIMIT = 256; // processes per container (D31); a fork bomb stops here
 const USER_SPEC = /^\d{1,10}:\d{1,10}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -156,7 +157,8 @@ export function sudoUserScript(uid: string, gid: string): string {
     + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
 }
 
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number }): ContainerRuntime {
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number; platform?: Platform }): ContainerRuntime {
+  const platform = opts.platform ?? hostPlatform;
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
   if (envKey.length < 32) throw new Error("env label key too short");
@@ -339,8 +341,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   async function ensureBrowserNow(spec: Pick<ContainerSpec, "agentId" | "browser">, user: string, cpus: string) {
     const b = spec.browser!;
     if (!IMAGE_REF.test(b.image)) throw new Error("invalid browser image reference");
-    if (!STORAGE_DIR.test(b.storageDir) || b.storageDir.split("/").includes("..")) throw new Error("invalid browser storage folder");
-    if (!STORAGE_DIR.test(b.seccompProfile) || b.seccompProfile.split("/").includes("..")) throw new Error("invalid seccomp profile path");
+    if (!hostPathOk(b.storageDir, platform)) throw new Error("invalid browser storage folder");
+    if (!hostPathOk(b.seccompProfile, platform)) throw new Error("invalid seccomp profile path");
     const base = nameOf(spec.agentId), sc = `${base}-browser`, net = `${base}-browser-net`, vol = `${base}-browser-sock`;
     const l = await lookup(spec.agentId, "-browser");
     if (l.kind === "foreign") throw new Error("container runtime refused: a container with this name is not ours (D34)");
@@ -543,7 +545,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       for (const k of Object.keys(spec.env)) if (!ENV_NAME.test(k)) throw new Error("invalid environment name");
       for (const v of Object.values(spec.env)) if (/[\r\n\0]/.test(v)) throw new Error("invalid environment value");
       if (!IMAGE_REF.test(spec.image)) throw new Error("invalid image reference");
-      if (!STORAGE_DIR.test(spec.storageDir) || spec.storageDir.split("/").includes("..")) throw new Error("invalid storage folder");
+      if (!hostPathOk(spec.storageDir, platform)) throw new Error("invalid storage folder");
       const user = spec.user ?? "1000:1000";
       if (!USER_SPEC.test(user)) throw new Error("invalid user");
       if (user.split(":").some((n) => Number(n) === 0)) throw new Error("containers must not run as root (uid or gid 0)");
