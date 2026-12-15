@@ -1,6 +1,7 @@
 // The Codex agent image's entry point (row P, P1): the same agent service as main.ts, with the Codex runner. Its tool rule
 // comes with the runner (codexToolAllowed); the service has no default. Chosen by the image's CMD, not by an environment
 // variable, so nothing at run time can switch a Codex container to Claude's rules or back.
+import "./host-block.js"; // D121: first, so nothing starts before the host block is in place
 import { chmodSync, mkdirSync } from "node:fs";
 import { createAgentService } from "./service.js";
 import { createCodexRunner } from "./codex.js";

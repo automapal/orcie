@@ -1,6 +1,7 @@
 // The Gemini agent image's entry point (D103): the same agent service as main.ts, with the Gemini runner. Its tool rule comes with
 // the runner (geminiToolAllowed); the service has no default. Chosen by the image's CMD, not by an environment variable, so
 // nothing at run time can switch a Gemini container to Claude's rules or back.
+import "./host-block.js"; // D121: first, so nothing starts before the host block is in place
 import { chmodSync, mkdirSync } from "node:fs";
 import { createAgentService } from "./service.js";
 import { createGeminiRunner } from "./gemini.js";

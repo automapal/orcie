@@ -189,10 +189,85 @@ export function sudoUserScript(uid: string, gid: string): string {
     + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
 }
 
+/**
+ * D121, Docker Desktop (Windows and macOS): a container there can reach the host's 127.0.0.1, where Orcie listens, through
+ * host.docker.internal and the host-gateway address. The host block: a short-lived helper joins the agent container's network
+ * namespace with NET_ADMIN (the agent itself has none, so it can't undo this) and adds drop rules, IPv4 and IPv6, for the
+ * addresses host.docker.internal and gateway.docker.internal resolve to, the default gateways, and Docker Desktop's internal VM
+ * range. DNS to the container's own nameservers (port 53 only) stays allowed. It then writes this run's stamp (namespace, boot
+ * id, PID 1 start time) to a volume the agent mounts read-only; the agent's service waits for exactly that stamp before it
+ * starts (packages/agent/src/host-block.ts). Run on every start. Fixed script; its only input is the stamp, checked by pattern.
+ */
+export const HOST_BLOCK_CHAIN = "ORCIE-HOSTBLOCK";
+/** The label saying a container was made with the host block's marker volume (recreated when it differs). */
+export const HOST_BLOCK_LABEL = "com.automapal.orcie.hostblock";
+/** Where the agent sees the marker volume, read-only (packages/agent/src/host-block.ts). */
+export const HOST_BLOCK_DIR = "/run/orcie-hostblock";
+/** The host block failed or couldn't be checked: the agent waits and never starts (fail closed), and the start says why. */
+export class HostBlockError extends Error {
+  readonly code = "host_block_failed";
+  constructor() { super("host_block_failed: Orcie couldn't block this agent from the host (Docker Desktop), so the agent doesn't start; see orcie doctor"); }
+}
+/** Docker Desktop's internal VM network (its default; the host-gateway address 192.168.65.254 is in it). */
+export const DOCKER_DESKTOP_VM_RANGE = "192.168.65.0/24";
+export const HOST_BLOCK_SCRIPT = String.raw`
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const dns = require("node:dns").promises;
+const run = (t, a) => execFileSync(t, a, { stdio: ["ignore", "pipe", "pipe"] }).toString();
+const hex4 = (h) => [3, 2, 1, 0].map((i) => parseInt(h.slice(i * 2, i * 2 + 2), 16)).join(".");
+const hex6 = (h) => h.match(/.{4}/g).join(":");
+(async () => {
+  const ns = fs.readlinkSync("/proc/self/ns/net");
+  fs.rmSync("/out/ready", { force: true });
+  const stamp = process.env.ORCIE_HOSTBLOCK_STAMP || "";
+  if (!/^net:\[\d+\] [0-9a-f-]{36} \d{1,20}$/.test(stamp) || stamp.split(" ")[0] !== ns) throw new Error("bad stamp");
+  const v4 = new Set(["${DOCKER_DESKTOP_VM_RANGE}"]), v6 = new Set();
+  for (const h of ["host.docker.internal", "gateway.docker.internal"]) {
+    try { for (const a of await dns.lookup(h, { all: true })) (a.family === 4 ? v4 : v6).add(a.family === 4 ? a.address + "/32" : a.address + "/128"); } catch {}
+  }
+  for (const l of fs.readFileSync("/proc/net/route", "utf8").split("\n").slice(1)) {
+    const f = l.trim().split(/\s+/); if (f[1] === "00000000" && f[2] && f[2] !== "00000000") v4.add(hex4(f[2]) + "/32");
+  }
+  try {
+    for (const l of fs.readFileSync("/proc/net/ipv6_route", "utf8").split("\n")) {
+      const f = l.trim().split(/\s+/); if (f[0] === "0".repeat(32) && f[1] === "00" && f[4] && !/^0+$/.test(f[4])) v6.add(hex6(f[4]) + "/128");
+    }
+  } catch {}
+  const dnsServers = fs.readFileSync("/etc/resolv.conf", "utf8").split("\n").map((l) => /^nameserver\s+(\S+)/.exec(l)?.[1]).filter(Boolean);
+  let hasV6 = false;
+  try { hasV6 = fs.readFileSync("/proc/net/if_inet6", "utf8").split("\n").some((l) => l.trim() && !/\slo$/.test(l.trim())); } catch {}
+  // QA on 965202d7: the chain's rules are swapped in one step (iptables-restore --noflush: declaring the chain empties it and
+  // the new rules go in within the same commit), so a running agent never sees an empty chain between two turns. The jump
+  // from OUTPUT is only ever added before an old one is removed, so there is always one.
+  const apply = (t, dsts, nsv) => {
+    const lines = ["*filter", ":${HOST_BLOCK_CHAIN} - [0:0]"];
+    for (const d of nsv) for (const p of ["udp", "tcp"]) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -p " + p + " --dport 53 -j RETURN");
+    for (const d of dsts) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -j DROP");
+    lines.push("COMMIT", "");
+    execFileSync(t + "-restore", ["--noflush"], { input: lines.join("\n"), stdio: ["pipe", "pipe", "pipe"] });
+    const jump = (l) => l === "-A OUTPUT -j ${HOST_BLOCK_CHAIN}";
+    const out = () => run(t, ["-S", "OUTPUT"]).split("\n").filter((l) => l.startsWith("-A OUTPUT"));
+    if (!out().length || !jump(out()[0])) run(t, ["-I", "OUTPUT", "1", "-j", "${HOST_BLOCK_CHAIN}"]);
+    // Extra jumps after the first (from an earlier run) go, last first; the first stays throughout.
+    for (let k = out().length - 1; k > 0; k--) if (jump(out()[k])) run(t, ["-D", "OUTPUT", String(k + 1)]);
+    const n = run(t, ["-S", "${HOST_BLOCK_CHAIN}"]).split("\n").filter((l) => / -j DROP$/.test(l)).length;
+    if (n !== dsts.size || !jump(out()[0])) throw new Error(t + ": " + n + " of " + dsts.size + " rules");
+  };
+  apply("iptables", v4, dnsServers.filter((d) => !d.includes(":")));
+  // IPv6 too (host.docker.internal can resolve to an IPv6 address): required whenever the container has an IPv6 address.
+  if (hasV6 || v6.size) apply("ip6tables", v6, dnsServers.filter((d) => d.includes(":")));
+  fs.writeFileSync("/out/ready", stamp + "\n");
+  console.log("blocked " + v4.size + " " + v6.size);
+})().catch((e) => { console.error(String(e && e.message || e)); process.exit(1); });
+`;
 export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number; platform?: Platform;
   /** D121: false where the engine has no AppArmor (Docker Desktop's WSL 2 engine on Windows): the sidecar runs without the
    * orcie-browser profile and is held to the other checks alone. Default true. */
-  browserAppArmor?: boolean }): ContainerRuntime {
+  browserAppArmor?: boolean;
+  /** D121: on Docker Desktop, the host block for every agent container, run with this image (the Claude agent image, which has
+   * iptables). Undefined: off (Orcie's own Colima VM blocks the gateway itself, vm-hardening.md; Linux has no such route). */
+  hostBlock?: { readonly image: string } }): ContainerRuntime {
   const platform = opts.platform ?? hostPlatform;
   const appArmor = opts.browserAppArmor ?? true;
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
@@ -209,7 +284,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * A disk-backed container is never restarted by the engine on its own (`--restart no`, QA): after an engine restart its
    * volume may name a loop device another disk now holds, so only ensure starts it, after the device check.
    */
-  const restartFor = (disk: unknown) => ["--restart", disk ? "no" : "unless-stopped"];
+  // D121 (QA on e8bb3a1f): a host-blocked agent is never restarted by Docker on its own. A restart is a fresh namespace with
+  // no rules, and only Orcie's ensure adds them, so Orcie restarts it (the next turn's ensure) and blocks it first.
+  const restartFor = (disk: unknown) => ["--restart", disk || opts.hostBlock ? "no" : "unless-stopped"];
   const diskWant = (d: { gb: number } | undefined) => (d ? String(d.gb) : "none");
   /** Readiness waits in progress, by agent: removing or stopping the agent ends its wait at once. */
   const waits = new Map<string, AbortController>();
@@ -321,6 +398,64 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * Reads the profile inside this run of the sidecar, addressed by its container id (never its name, which another container
    * could take between the lookup and the exec). True only for exactly BROWSER_APPARMOR_CURRENT; an error or a timeout is false.
    */
+  /**
+   * D121: the host block's marker volume for this agent, ours by label (one named like it but not ours is refused). `fresh`
+   * (before every `docker run` of the agent, QA on 93ebb907): the volume is removed and made again empty, so no marker from an
+   * earlier run is there when the new one starts. It is in no container's use at that point: the old agent is already gone.
+   */
+  async function ensureHostBlockVolume(agentId: string, fresh = false): Promise<string> {
+    const vol = `${nameOf(agentId)}-hostblock`;
+    const r = await exec(["volume", "inspect", "--format", `{{index .Labels "${WORKSPACE_LABEL}"}}`, vol]);
+    if (r.code === 0) {
+      if (r.stdout.trim() !== opts.workspaceId) throw new Error("container runtime refused: a volume with this name is not ours (D34)");
+      if (!fresh) return vol;
+      await must(["volume", "rm", vol]);
+    }
+    await must(["volume", "create", "--label", label, vol]);
+    return vol;
+  }
+  /**
+   * D121: this run of the agent's container as the marker must name it: `net:[inode] <boot id> <PID 1 start time>`, read from
+   * inside it. The namespace id alone isn't enough (QA on 93ebb907): the kernel reuses a freed inode number, so a fresh
+   * namespace with no rules can carry the old one's id. Undefined when it can't be read.
+   */
+  async function runStampOf(id: string): Promise<string | undefined> {
+    const r = await exec(["exec", id, "sh", "-c", "readlink /proc/1/ns/net; cat /proc/sys/kernel/random/boot_id; cat /proc/1/stat"], undefined, 10_000);
+    if (r.code !== 0) return undefined;
+    const [ns = "", boot = "", ...rest] = r.stdout.split("\n");
+    const stat = rest.join("\n");
+    const start = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+    if (!/^net:\[\d+\]$/.test(ns.trim()) || !/^[0-9a-f-]{36}$/.test(boot.trim()) || !start || !/^\d{1,20}$/.test(start)) return undefined;
+    return `${ns.trim()} ${boot.trim()} ${start}`;
+  }
+  /**
+   * D121: makes sure this run of the agent's container is blocked from the host: the helper runs in its namespace every time
+   * and writes the run's stamp. Fails closed: if the helper fails, the marker isn't written, the agent keeps waiting, and the
+   * start fails with host_block_failed.
+   */
+  async function hostBlockNow(agentId: string): Promise<void> {
+    const hb = opts.hostBlock!;
+    const l = await lookup(agentId);
+    if (l.kind !== "ours" || !l.j.Id) throw new HostBlockError();
+    const id = l.j.Id;
+    // The stamp is only what the agent's own wait compares; nothing here trusts it to skip the helper (QA on e8bb3a1f: a sudo
+    // agent has a writable root and could make sh, cat or readlink report an old stamp). The helper runs on every ensure; its
+    // rules are rebuilt from scratch each time, so running it again changes nothing on a container that is already blocked.
+    const stamp = await runStampOf(id);
+    if (!stamp) throw new HostBlockError();
+    const vol = await ensureHostBlockVolume(agentId);
+    const r = await exec([
+      "run", "--rm", "--label", label, "--network", `container:${id}`, "--user", "0",
+      "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW", "--security-opt", "no-new-privileges", "--read-only",
+      // The stamp is the helper's only input, checked by its pattern here and again in the script.
+      "--env", `ORCIE_HOSTBLOCK_STAMP=${stamp}`,
+      "--mount", `type=volume,src=${vol},dst=/out`, "--entrypoint", "node", "--", hb.image, "-e", HOST_BLOCK_SCRIPT,
+    ], undefined, 60_000);
+    if (r.code !== 0) { console.error(`host block failed for an agent: ${r.stderr.trim().slice(0, 300)}`); throw new HostBlockError(); }
+    // Read back from the agent's side: the marker must now name this run, and the run must still be the same one.
+    const again = await exec(["exec", id, "cat", `${HOST_BLOCK_DIR}/ready`], undefined, 10_000);
+    if (again.code !== 0 || again.stdout.trim() !== stamp || await runStampOf(id) !== stamp) throw new HostBlockError();
+  }
   async function sidecarConfined(j: Inspected, agentId: string): Promise<boolean> {
     const key = runKey(j);
     if (!key || !j.Id) return false;
@@ -618,7 +753,13 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const sameDisk = l.kind === "ours" && (l.j.Config?.Labels?.[DISK_LABEL] ?? "none") === diskWant(spec.disk);
       const sudoWant = spec.sudo === true ? "1" : "0";
       const sameSudo = l.kind === "ours" && (l.j.Config?.Labels?.[SUDO_LABEL] ?? "0") === sudoWant;
-      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo) return browserOff ? { ...current, browserOff } : current;
+      const blockWant = opts.hostBlock ? "1" : "0";
+      const sameBlock = l.kind === "ours" && (l.j.Config?.Labels?.[HOST_BLOCK_LABEL] ?? "0") === blockWant;
+      if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock) {
+        // D121: a running agent is checked too, since Docker may have restarted it (a fresh namespace) without us.
+        if (opts.hostBlock) await hostBlockNow(spec.agentId);
+        return browserOff ? { ...current, browserOff } : current;
+      }
       if (current.state !== "missing") await must(["rm", "--force", name]);
       // The disk limit: made, checked and attached (or grown) only once the old container is gone, so the agent can't write
       // while its files are copied in. The copy is from storageDir, once, read-only; the folder is kept.
@@ -646,6 +787,9 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           "--mount", dataMount,
           // The browser sidecar's MCP socket, and nothing else of the browser's (never its profile or downloads).
           ...(withBrowser ? ["--label", `${BROWSER_LABEL}=1`, "--mount", `type=volume,src=${nameOf(spec.agentId)}-browser-sock,dst=/browser-sock`] : []),
+          // D121: the host block's marker, read-only here; the service waits for it (ORCIE_HOST_BLOCK=1).
+          "--label", `${HOST_BLOCK_LABEL}=${blockWant}`,
+          ...(opts.hostBlock ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
           ...restartFor(spec.disk),
           "--", spec.image,
         ]);
@@ -660,6 +804,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       }
       // Turned off: the sidecar, its network and socket volume go once the agent's container no longer mounts the volume.
       if (hadBrowser && !withBrowser) await removeBrowserAll(spec.agentId);
+      if (opts.hostBlock) await hostBlockNow(spec.agentId);
       let info = await inspect(spec.agentId);
       if (opts.waitReady) {
         if (info.state !== "running" || info.hostPort === undefined) throw new Error("the agent didn't come up: its container is not running");

@@ -27,7 +27,7 @@ RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache
 # user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,
 # no-new-privileges and a read-only root, where the setuid bit does nothing. gh from Debian (no extra apt source).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq \
+ && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq iptables \
  && rm -rf /var/lib/apt/lists/* \
  && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
 # protoc (pinned, SHA-256 checked) through the repository's own tools/fetch-protoc.sh, run in this image with its own curl and

@@ -70,7 +70,9 @@ if (image) {
   // Lead: nothing privileged runs for an id that isn't an agent in the database; the store is the server's, so it is set there.
   let agentKnown: (agentId: string) => boolean = () => false;
   // D121: Docker Desktop's WSL 2 engine on Windows has no AppArmor; there the browser sidecar is held to the other checks alone.
-  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id), browserAppArmor: process.platform !== "win32" });
+  const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id), browserAppArmor: process.platform !== "win32",
+    // D121: on Docker Desktop for Windows, every agent is blocked from the host (its 127.0.0.1 is where Orcie listens).
+    ...(process.platform === "win32" && image ? { hostBlock: { image } } : {}) });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);
