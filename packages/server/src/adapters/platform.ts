@@ -200,11 +200,16 @@ export function launcherSpawn(launcher: string, args: readonly string[], os: Nod
  * normalised by URL (so spaces and quotes are percent-encoded). No shell anywhere: macOS `open`, Linux `xdg-open`, Windows
  * `rundll32 url.dll,FileProtocolHandler` (`start` would go through cmd.exe, which reads &, ^ and % in the link).
  */
-export function openUrlCommand(url: string, os: NodeJS.Platform | string = hostPlatform.os): { cmd: string; args: string[] } | undefined {
+export function openUrlCommand(url: string, os: NodeJS.Platform | string = hostPlatform.os, env: NodeJS.ProcessEnv = hostPlatform.env): { cmd: string; args: string[] } | undefined {
   let href: string;
   try { const u = new URL(url); if (u.protocol !== "http:" && u.protocol !== "https:") return undefined; href = u.href; } catch { return undefined; }
   if (/[\s"\u0000-\u001f\u007f]/.test(href)) return undefined;
   if (os === "darwin") return { cmd: "open", args: [href] };
-  if (os === "win32") return { cmd: "rundll32", args: ["url.dll,FileProtocolHandler", href] };
+  if (os === "win32") {
+    // rundll32 from System32 itself, never a rundll32 found first on the PATH (QA on 1b9d2015).
+    const root = env["SystemRoot"] ?? env["SYSTEMROOT"];
+    if (!root || !/^[A-Za-z]:\\/.test(root)) return undefined;
+    return { cmd: win32.join(root, "System32", "rundll32.exe"), args: ["url.dll,FileProtocolHandler", href] };
+  }
   return { cmd: "xdg-open", args: [href] };
 }
