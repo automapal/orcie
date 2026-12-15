@@ -11,7 +11,7 @@ test.describe("host agents on a server install", () => {
     const { cookies } = await srv.owner();
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${srv.base()}/settings`);
+    await page.goto(`${srv.base()}/settings/safety`);
     await expect(page.getByTestId("host-agents-unavailable")).toContainText("server install");
     await expect(page.getByTestId("host-agents-switch")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);

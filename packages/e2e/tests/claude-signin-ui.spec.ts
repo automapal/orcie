@@ -41,7 +41,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     await page.screenshot({ path: test.info().outputPath("claude-banner-1280.png"), fullPage: true });
 
     await page.getByTestId("claude-banner-signin").click();
-    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page).toHaveURL(/\/settings\/providers$/);
     const field = page.getByTestId("claude-token");
     await expect(field).toBeFocused();
     expect(await field.evaluate((e: HTMLInputElement) => ({ type: e.type, auto: e.getAttribute("autocomplete"), mask: getComputedStyle(e).getPropertyValue("-webkit-text-security"), form: e.form !== null })))
@@ -76,7 +76,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     const lines: string[] = [];
     page.on("console", (m) => lines.push(m.text()));
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto(`${srv.base()}/settings`);
+    await page.goto(`${srv.base()}/settings/providers`);
     // One tap only asks (it stops every Claude agent); Cancel keeps the sign-in, and only the confirm signs out.
     await page.getByTestId("provider-signout-claude").click();
     await expect(page.getByTestId("provider-signout-ask-claude")).toContainText("Sign out of Claude?");
@@ -96,7 +96,7 @@ test.describe("Claude sign-in on the page (D59)", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "no sideways scroll at 390").toBe(true);
     await page.screenshot({ path: test.info().outputPath("claude-banner-390.png"), fullPage: true });
     await page.getByTestId("claude-banner-phone-signin").click();
-    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page).toHaveURL(/\/settings\/providers$/);
     const field = page.getByTestId("claude-token");
     await expect(field).toBeVisible();
     const box = (await field.boundingBox())!;

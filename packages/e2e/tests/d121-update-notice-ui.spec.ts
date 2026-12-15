@@ -16,12 +16,12 @@ for (const w of [1280, 390]) {
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 800 });
 
-    await page.goto(`${srv.base()}/settings`);
+    await page.goto(`${srv.base()}/settings/system`);
     await expect(page.getByTestId("settings-version")).toBeVisible();
     await expect(page.getByTestId("settings-update")).toHaveCount(0);
 
     await page.route("**/api/update", (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ checked: true, current: "0.1.45", latest: "0.1.46", available: true, command: "orcie update", checkedAt: "2026-12-15T10:00:00.000Z" }) }));
-    for (const [path, id] of [["/settings", "settings-update"], ["/needs", "update-notice"]] as const) {
+    for (const [path, id] of [["/settings/system", "settings-update"], ["/needs", "update-notice"]] as const) {
       await page.goto(`${srv.base()}${path}`);
       const n = page.getByTestId(id);
       await expect(n).toHaveText("Orcie 0.1.46 is available. To update, run orcie update on the computer Orcie runs on.");

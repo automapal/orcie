@@ -51,7 +51,7 @@ import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
 import { Outbox } from "./outbox";
-import { parseLocation, formatLocation, afterTwoFactor } from "./routes";
+import { parseLocation, formatLocation, afterTwoFactor, type Location, type SettingsSection } from "./routes";
 import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
@@ -1054,19 +1054,20 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       { key: "page-reminders", kind: "page" as const, label: "Reminders and promises", run: () => openReminders() },
     ] : []),
   ];
-  function openPage(p: "people" | "settings") {
+  function openPage(p: "people" | "settings", section?: SettingsSection) {
     setPanel("none");
-    window.history.pushState({}, "", formatLocation({ kind: p }));
-    setLocation({ kind: p });
+    const loc: Location = p === "settings" && section ? { kind: "settings", section } : { kind: p };
+    window.history.pushState({}, "", formatLocation(loc));
+    setLocation(loc);
   }
   // Doctor (item 4): a provider check's button goes to Settings and brings AI providers into view once the page is there.
   function openProviders() {
-    openPage("settings");
+    openPage("settings", "providers");
     let tries = 0;
     const go = () => { const el = document.querySelector<HTMLElement>("[data-testid=providers-section]"); if (el) el.scrollIntoView({ block: "start" }); else if (++tries < 20) requestAnimationFrame(go); };
     requestAnimationFrame(go);
   }
-  function signInClaude() { setClaudeOpen(true); openPage("settings"); }
+  function signInClaude() { setClaudeOpen(true); openPage("settings", "providers"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
   const otherProviderIn = realProviders.some((p) => p.id !== "claude" && p.signedIn);
@@ -1141,7 +1142,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
-          onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords} /> : null}
+          onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
+          section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}) }))} /> : null}
         {panel === "none" && unknown ? (
