@@ -1,6 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
-import { verifyKeyList } from "../../server/src/domain/cloud-signin.js";
+import { verifyKeyList } from "./public.js";
 import { clientAddress, createCloudServer } from "../src/server.js";
 import { macKey, makeCloud, TEST_NOW } from "./helpers.js";
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { NAME_STATEMENT_TTL_S } from "@orcie/contract";
 import { afterEach, describe, expect, it } from "vitest";
-import { liveKeys, verifyKeyList, verifyNameStatement } from "../../server/src/domain/cloud-signin.js";
+import { liveKeys, verifyKeyList, verifyNameStatement } from "./public.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";

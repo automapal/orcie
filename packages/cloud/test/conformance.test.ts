@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NAME_DOMAIN } from "@orcie/contract";
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { cloudConformance, type CloudUnderTest } from "../../contract/test/cloud-conformance.js";
+import { cloudConformance, type CloudUnderTest } from "./public.js";
 import { createGoogleClient } from "../src/google.js";
 import { Invites } from "../src/invites.js";
 import { KeyStore } from "../src/keystore.js";

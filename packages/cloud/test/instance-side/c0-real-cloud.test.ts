@@ -18,8 +18,8 @@ import { FLOW_COOKIE, instanceSub } from "../../src/web.js";
 import { makeFakeGoogle } from "../fake-google.js";
 import { macKey, makeRoot } from "../helpers.js";
 import { newWrappingKey, wrappingPublicFromRaw } from "../../src/seal.js";
-import { createCloudSignIn } from "../../../server/src/adapters/cloud-client.js";
-import { openSqliteCloud } from "../../../server/src/adapters/sqlite-cloud.js";
+import { createCloudSignIn } from "../public.js";
+import { openSqliteCloud } from "../public.js";
 
 const DAY = 86_400;
 const CLIENT_ID = "client-e2e.apps.googleusercontent.com";
