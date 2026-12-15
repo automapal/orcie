@@ -126,7 +126,7 @@ const agentImageOf = (s: Settings, img: Images) => (s.image.startsWith("orcie-ag
 
 /** D48: a short id for this install's Docker objects, from its data folder's real path. */
 export function namespaceFor(dataDir: string, os: NodeJS.Platform | string = process.platform): string {
-  // Windows paths are case-insensitive: C:\Users\Ann\x and c:\users\ann\x are one folder, so one namespace (audit N9).
+  // Windows paths are case-insensitive: C:\Work\Box and c:\work\box are one folder, so one namespace (audit N9).
   const p = canonicalPath(dataDir);
   return createHash("sha256").update(os === "win32" ? p.toLowerCase() : p).digest("hex").slice(0, 12);
 }

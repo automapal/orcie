@@ -216,9 +216,9 @@ export function openUrlCommand(url: string, os: NodeJS.Platform | string = hostP
 
 /**
  * One spelling of a host path as Docker may report it in a container's mounts (audit N8), for comparing two paths. On macOS
- * and Linux: the path without a trailing slash. On Windows Docker gives `C:\Users\x`, `C:/Users/x`, `/c/Users/x`,
- * `/mnt/host/c/Users/x`, `/run/desktop/mnt/host/c/Users/x` or `/host_mnt/c/Users/x` depending on the CLI and version; all
- * become `c:/users/x` (lower case: Windows paths are case-insensitive, audit N9).
+ * and Linux: the path without a trailing slash. On Windows Docker gives `C:\Orcie\x`, `C:/Orcie/x`, `/c/Orcie/x`,
+ * `/mnt/host/c/Orcie/x`, `/run/desktop/mnt/host/c/Orcie/x` or `/host_mnt/c/Orcie/x` depending on the CLI and version; all
+ * become `c:/orcie/x` (lower case: Windows paths are case-insensitive, audit N9).
  */
 export function dockerMountKey(p: string, os: NodeJS.Platform | string = hostPlatform.os): string {
   if (os !== "win32") return p.replace(/\/+$/, "") || "/";

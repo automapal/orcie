@@ -8,21 +8,21 @@ import { namespaceFor } from "../src/cli/ops.js";
 
 describe("dockerMountKey (N8)", () => {
   it("Windows: every form Docker reports for one folder is the same key", () => {
-    const forms = ["C:\\Users\\Ann\\AppData\\Local\\Orcie\\data", "C:/Users/Ann/AppData/Local/Orcie/data", "/c/Users/Ann/AppData/Local/Orcie/data",
-      "/mnt/host/c/Users/Ann/AppData/Local/Orcie/data", "/run/desktop/mnt/host/c/Users/Ann/AppData/Local/Orcie/data",
-      "/host_mnt/c/Users/Ann/AppData/Local/Orcie/data", "c:\\users\\ann\\appdata\\local\\orcie\\data\\"];
-    for (const f of forms) expect(dockerMountKey(f, "win32"), f).toBe("c:/users/ann/appdata/local/orcie/data");
+    const forms = ["C:\\Work\\Box\\Orcie\\data", "C:/Work/Box/Orcie/data", "/c/Work/Box/Orcie/data",
+      "/mnt/host/c/Work/Box/Orcie/data", "/run/desktop/mnt/host/c/Work/Box/Orcie/data",
+      "/host_mnt/c/Work/Box/Orcie/data", "c:\\work\\box\\orcie\\data\\"];
+    for (const f of forms) expect(dockerMountKey(f, "win32"), f).toBe("c:/work/box/orcie/data");
   });
   it("Windows: another drive or folder stays different, and a bare drive is its root", () => {
-    expect(dockerMountKey("D:\\Users\\Ann", "win32")).toBe("d:/users/ann");
+    expect(dockerMountKey("D:\\Work\\Box", "win32")).toBe("d:/work/box");
     expect(dockerMountKey("/run/desktop/mnt/host/d/x", "win32")).toBe("d:/x");
     expect(dockerMountKey("C:\\", "win32")).toBe("c:/");
     expect(dockerMountKey("/c", "win32")).toBe("c:/");
-    expect(dockerMountKey("C:\\Users\\Ann2", "win32")).not.toBe(dockerMountKey("C:\\Users\\Ann", "win32"));
+    expect(dockerMountKey("C:\\Work\\Box2", "win32")).not.toBe(dockerMountKey("C:\\Work\\Box", "win32"));
   });
   it("macOS and Linux: unchanged apart from a trailing slash; /c is a folder there, not a drive", () => {
-    expect(dockerMountKey("/c/Users/Ann/", "linux")).toBe("/c/Users/Ann");
-    expect(dockerMountKey("/Users/Ann/Data", "darwin")).toBe("/Users/Ann/Data");
+    expect(dockerMountKey("/c/Work/Box/", "linux")).toBe("/c/Work/Box");
+    expect(dockerMountKey("/Work/Box/Data", "darwin")).toBe("/Work/Box/Data");
     expect(dockerMountKey("/", "linux")).toBe("/");
   });
 });
