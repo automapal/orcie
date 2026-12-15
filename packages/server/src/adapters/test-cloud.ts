@@ -2,7 +2,7 @@
 // keys, root-signed key lists and sign-in assertions in exactly the form the real cloud sends, so the instance runs the same
 // checks (domain/cloud-signin.ts) with no cloud.
 import { createPublicKey, generateKeyPairSync, randomBytes, sign, verify, type KeyObject } from "node:crypto";
-import { checkName, NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
+import { checkName, INVITE_REQUEST_SKEW_S, inviteRequestMessage, NAME_DOMAIN, NAME_STATEMENT_TTL_S, NAME_STATEMENT_TYP } from "@orcie/contract";
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
 import type { GoogleKeys } from "./google-keys.js";
@@ -100,6 +100,10 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
   const nonces = new Set<string>();
   const state: { holdNames: boolean; failDelete: boolean; oldCloud: boolean; lastRegister?: Record<string, unknown> } = { holdNames: false, failDelete: false, oldCloud: false };
   const base = opts.base ?? "https://cloud.test.invalid";
+  const inviteNonces = new Set<string>();
+  const invites = new Map<string, { id: string; a: string; b: string; aName: string; bName: string; state: "open" | "declined" | "cancelled" | "done"; last: string; bTold: boolean }>();
+  const frames: Array<{ seq: number; inviteId: string; to: string; kind: string; from: string; payload: unknown }> = [];
+  let frameSeq = 0;
   const certOrders = new Map<string, { instanceId: string; state: "pending" | "done" | "failed"; chain?: string }>();
   let list: string | undefined; // signed once: the same list again is accepted, a re-signed one of the same version is not
   const lookupName = (name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined => {
@@ -220,6 +224,86 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       const old = names.get(r.instanceId);
       names.set(r.instanceId, { name: r.name, revoked: false });
       return Response.json({ name: r.name, name_changed: !!old && old.name !== r.name });
+    }
+    // D101: the name statement, public: the cloud's signed answer for an active name; unknown and revoked are 404.
+    const st = /^\/api\/v1\/names\/([A-Za-z0-9_-]{1,64})\/statement$/.exec(u.pathname);
+    if (st && (init?.method ?? "GET") === "GET") {
+      const rec = lookupName(st[1]!);
+      if (!rec || rec.revoked) return Response.json({ error: "not_found" }, { status: 404 });
+      return new Response(cloud.statement({ name: st[1]!, instanceId: rec.instanceId, publicKey: rec.publicKey }), { status: 200, headers: { "content-type": "application/jose" } });
+    }
+    // D98: the invite mailbox, in memory, with the real cloud's order rules (invite reveal ack: from A; respond confirm ready: from B)
+    // and its one deliberate silence: a decline is never reported to the sender.
+    if (u.pathname === "/api/v1/invites" || u.pathname === "/api/v1/mailbox" || u.pathname === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(u.pathname)) {
+      const method = init?.method ?? "GET", h = new Headers(init?.headers), raw = String(init?.body ?? "");
+      const inst = h.get("orcie-instance-id") ?? "", iat = h.get("orcie-iat") ?? "", nonce = h.get("orcie-nonce") ?? "", sig = h.get("orcie-instance-signature") ?? "";
+      const pk = instances.get(inst);
+      const auth = pk && /^\d{1,12}$/.test(iat) && nonce.length >= 16 && !inviteNonces.has(`${inst}.${nonce}`)
+        && verify(null, inviteRequestMessage({ method, path: u.pathname, iat: Number(iat), nonce, body: new TextEncoder().encode(raw) }), createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: pk }, format: "jwk" }), Buffer.from(sig, "base64url"));
+      if (!auth) return Response.json({ error: "auth" }, { status: 401 });
+      if (Math.abs(nowS() - Number(iat)) > INVITE_REQUEST_SKEW_S) return Response.json({ error: "request_expired" }, { status: 400 });
+      inviteNonces.add(`${inst}.${nonce}`);
+      const j = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
+      const myName = names.get(inst)?.name;
+      let body: Record<string, unknown> = {}; if (raw) { try { body = JSON.parse(raw) as Record<string, unknown>; } catch { return j(400, { error: "malformed" }); } }
+      if (method === "GET" && u.pathname === "/api/v1/mailbox") {
+        const mine = frames.filter((f) => f.to === inst).slice(0, 100);
+        const ended = [...invites.values()].filter((i) => i.b === inst && i.state === "cancelled" && !i.bTold);
+        for (const i of ended) i.bTold = true;
+        return j(200, { frames: mine.map((f) => ({ id: f.seq, inviteId: f.inviteId, kind: f.kind, from: f.from, payload: f.payload })), ended: ended.map((i) => i.id) });
+      }
+      if (method === "POST" && u.pathname === "/api/v1/mailbox/received") {
+        const ids = body["ids"];
+        if (!Array.isArray(ids) || !ids.every((i) => Number.isSafeInteger(i))) return j(400, { error: "malformed" });
+        for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.to === inst && ids.includes(frames[i]!.seq)) frames.splice(i, 1);
+        return j(200, { ok: true });
+      }
+      const idm = /^\/api\/v1\/invites\/([A-Za-z0-9_-]{1,64})(\/decline)?$/.exec(u.pathname);
+      if (idm) {
+        const row = invites.get(idm[1]!);
+        if (method === "POST" && idm[2]) {
+          if (!row || row.b !== inst) return j(404, { error: "not_found" });
+          if (row.state !== "open") return j(409, { error: "invite_ended" });
+          row.state = "declined"; for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.inviteId === row.id) frames.splice(i, 1);
+          return j(200, { ok: true });
+        }
+        if (method === "DELETE" && !idm[2]) {
+          if (!row || row.a !== inst) return j(404, { error: "not_found" });
+          if (row.state === "cancelled" || row.state === "done") return j(409, { error: "invite_ended" });
+          row.state = "cancelled"; for (let i = frames.length - 1; i >= 0; i--) if (frames[i]!.inviteId === row.id) frames.splice(i, 1);
+          return j(200, { ok: true });
+        }
+        return j(404, { error: "not_found" });
+      }
+      if (method === "POST" && u.pathname === "/api/v1/invites") {
+        const { kind, inviteId, payload, to } = body;
+        const order = ["invite", "respond", "reveal", "confirm", "ack", "ready"];
+        if (typeof kind !== "string" || !order.includes(kind) || typeof inviteId !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(inviteId) || typeof payload !== "object" || payload === null || Array.isArray(payload)) return j(400, { error: "malformed" });
+        if (JSON.stringify(payload).length > 2048) return j(413, { error: "too_large" });
+        if (!myName) return j(403, { error: "no_name" });
+        if (kind === "invite") {
+          if (typeof to !== "string" || checkName(to) !== "ok") return j(404, { error: "name_unknown" });
+          if (to === myName) return j(400, { error: "self_invite" });
+          const target = lookupName(to);
+          if (!target || target.revoked) return j(404, { error: "name_unknown" });
+          if ([...invites.values()].some((i) => (i.state === "open" || i.state === "declined") && ((i.aName === myName && i.bName === to) || (i.aName === to && i.bName === myName)))) return j(409, { error: "already_open" });
+          if (invites.has(inviteId)) return j(409, { error: "invite_exists" });
+          invites.set(inviteId, { id: inviteId, a: inst, b: target.instanceId, aName: myName, bName: to, state: "open", last: "invite", bTold: false });
+          frames.push({ seq: ++frameSeq, inviteId, to: target.instanceId, kind, from: myName, payload });
+          return j(202, { status: "accepted", expires_at: nowS() + 7 * 86400 });
+        }
+        const row = invites.get(inviteId);
+        const side = row ? (row.a === inst ? "A" : row.b === inst ? "B" : undefined) : undefined;
+        if (!row || !side) return j(404, { error: "not_found" });
+        if ((["invite", "reveal", "ack"].includes(kind) ? "A" : "B") !== side) return j(403, { error: "wrong_side" });
+        if (row.state === "cancelled" || row.state === "done") return j(409, { error: "invite_ended" });
+        if (row.state === "declined" && side === "B") return j(409, { error: "invite_ended" });
+        if (order.indexOf(kind) !== order.indexOf(row.last) + 1) return j(409, { error: "out_of_order" });
+        row.last = kind;
+        if (row.state !== "declined") { frames.push({ seq: ++frameSeq, inviteId, to: side === "A" ? row.b : row.a, kind, from: side === "A" ? row.aName : row.bName, payload }); if (kind === "ready") row.state = "done"; }
+        return j(202, { status: "accepted" });
+      }
+      return j(404, { error: "not_found" });
     }
     // The relay's owner lookup: signed by the relay's key over orcie-c1-lookup\n<name>\n<iat>; unknown names are 404.
     const look = /^\/api\/v1\/names\/([a-z0-9-]{3,32})$/.exec(u.pathname);
