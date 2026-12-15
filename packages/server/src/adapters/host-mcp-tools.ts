@@ -47,7 +47,7 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
   },
   {
     "name": "read_room",
-    "description": "Read the most recent messages of a conversation you are part of. With before, the messages just before that message number (to read further back).",
+    "description": "Read the most recent messages of a conversation you are part of, by conversationId, or of one of your rooms by its name with room. With before, the messages just before that message number (to read further back).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -55,6 +55,11 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
           "type": "string",
           "description": "Conversation id.",
           "maxLength": 64
+        },
+        "room": {
+          "type": "string",
+          "description": "A room's name, like #design (one of the rooms you are in).",
+          "maxLength": 120
         },
         "limit": {
           "type": "integer",
@@ -66,15 +71,21 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
           "minimum": 1
         }
       },
-      "required": [
-        "conversationId"
-      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_rooms",
+    "description": "List the rooms you are in: each room's name, id and the agents in it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
       "additionalProperties": false
     }
   },
   {
     "name": "send_message",
-    "description": "Post a message into your own direct message with the owner, into a room you are part of, to the owner with to \"owner\", or, with to, privately to another agent by name (your chat with it is created on first use and the owner can read it; that agent is woken to answer). Give exactly one of conversationId or to. Fire and forget: it does not wait for an answer.",
+    "description": "Post a message into your own direct message with the owner, into a room you are part of (by conversationId, or by its name with room), to the owner with to \"owner\", or, with to, privately to another agent by name (your chat with it is created on first use and the owner can read it; that agent is woken to answer). Give exactly one of conversationId, room or to. Fire and forget: it does not wait for an answer.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -82,6 +93,11 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
           "type": "string",
           "description": "Conversation id.",
           "maxLength": 64
+        },
+        "room": {
+          "type": "string",
+          "description": "A room's name, like #design (one of the rooms you are in).",
+          "maxLength": 120
         },
         "to": {
           "type": "string",
