@@ -127,6 +127,38 @@ export class WrongProfileError extends Error {
     super(`wrong_profile: the browser sidecar is not running under the ${BROWSER_APPARMOR} AppArmor profile, so the browser stays off; load the profile (docs/design/agent-browser.md, D58)`);
   }
 }
+/**
+ * D121 (Windows, and on top of AppArmor everywhere): what `/proc/1/status` in the sidecar must show. Seccomp 2 is a filter
+ * (the shipped Chromium profile; 0 would be none), NoNewPrivs 1, and no effective capability at all. Anything else, or a
+ * status that can't be read, is wrong_profile.
+ */
+export function sidecarStatusOk(status: string): boolean {
+  const field = (k: string) => new RegExp(`^${k}:\\s*(\\S+)\\s*$`, "m").exec(status)?.[1];
+  return field("Seccomp") === "2" && field("NoNewPrivs") === "1" && /^0+$/.test(field("CapEff") ?? "x");
+}
+/** The parts of `docker container inspect` the sidecar check reads. */
+export interface SidecarInspect {
+  HostConfig?: { ReadonlyRootfs?: boolean; Privileged?: boolean; CapAdd?: string[] | null; SecurityOpt?: string[] | null; NetworkMode?: string };
+  Mounts?: Array<{ Type?: string; Destination?: string; Source?: string; Name?: string }> | null;
+  NetworkSettings?: { Networks?: Record<string, unknown> | null };
+}
+/**
+ * D121: the sidecar as Docker ran it: a read-only root, not privileged, no capability added, no-new-privileges and a seccomp
+ * profile that isn't `unconfined`, only its own network, and only its two mounts (the socket volume at /sock, the profile at
+ * /browser), so no Docker socket and no other host folder. Missing fields count as wrong, never as fine.
+ */
+export function sidecarInspectOk(j: SidecarInspect, net: string): boolean {
+  const h = j.HostConfig;
+  if (!h || h.ReadonlyRootfs !== true || h.Privileged !== false || (h.CapAdd ?? []).length !== 0) return false;
+  const opt = h.SecurityOpt ?? [];
+  if (!opt.includes("no-new-privileges") || !opt.some((o) => o.startsWith("seccomp=")) || opt.some((o) => /^seccomp[=:]unconfined$/.test(o))) return false;
+  const nets = Object.keys(j.NetworkSettings?.Networks ?? {});
+  if (nets.length !== 1 || nets[0] !== net || (h.NetworkMode !== undefined && h.NetworkMode !== net)) return false;
+  const mounts = j.Mounts ?? [];
+  if (mounts.length !== 2) return false;
+  const sock = mounts.find((m) => m.Destination === "/sock"), prof = mounts.find((m) => m.Destination === "/browser");
+  return sock?.Type === "volume" && (prof?.Type === "volume" || prof?.Type === "bind");
+}
 /** The sidecar was not running right after its start (it exited or crashed): not a profile problem, so not wrong_profile. */
 export class BrowserStartFailedError extends Error {
   readonly code = "browser_start_failed";
@@ -157,8 +189,12 @@ export function sudoUserScript(uid: string, gid: string): string {
     + `grep -q "^$u:" /etc/shadow || echo "$u:*:20000:0:99999:7:::" >> /etc/shadow`;
 }
 
-export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number; platform?: Platform }): ContainerRuntime {
+export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; spawn?: Spawn; envKey?: Buffer; waitReady?: { fetch?: typeof fetch; timeoutMs?: number; everyMs?: number }; onDisk?: (e: DiskEvent) => void; agentKnown?: (agentId: string) => boolean; browserRetryMs?: number; platform?: Platform;
+  /** D121: false where the engine has no AppArmor (Docker Desktop's WSL 2 engine on Windows): the sidecar runs without the
+   * orcie-browser profile and is held to the other checks alone. Default true. */
+  browserAppArmor?: boolean }): ContainerRuntime {
   const platform = opts.platform ?? hostPlatform;
+  const appArmor = opts.browserAppArmor ?? true;
   if (!isValidId(opts.workspaceId)) throw new Error("invalid workspace id");
   const envKey = opts.envKey ?? randomBytes(32);
   if (envKey.length < 32) throw new Error("env label key too short");
@@ -235,7 +271,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
   };
 
   type Inspected = {
-    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; HostConfig?: { RestartPolicy?: { Name?: string } }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    Id?: string; State?: { Running?: boolean; Restarting?: boolean; StartedAt?: string; ExitCode?: number }; Config?: { Image?: string; Labels?: Record<string, string> | null }; Image?: string;
+    HostConfig?: { RestartPolicy?: { Name?: string } } & NonNullable<SidecarInspect["HostConfig"]>; Mounts?: SidecarInspect["Mounts"];
     NetworkSettings?: { Ports?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null>; Networks?: Record<string, { IPAddress?: string } | null> };
   };
   /** The container with this agent's name: ours (labelled for this workspace), foreign (same name, not ours) or absent. */
@@ -284,13 +321,21 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
    * Reads the profile inside this run of the sidecar, addressed by its container id (never its name, which another container
    * could take between the lookup and the exec). True only for exactly BROWSER_APPARMOR_CURRENT; an error or a timeout is false.
    */
-  async function sidecarConfined(j: Inspected): Promise<boolean> {
+  async function sidecarConfined(j: Inspected, agentId: string): Promise<boolean> {
     const key = runKey(j);
     if (!key || !j.Id) return false;
     if (profileOk.has(key)) return true;
-    const r = await exec(["exec", j.Id, "cat", "/proc/1/attr/current"], undefined, 10_000);
-    // The kernel ends the value with a newline (and some with a NUL); nothing else is trimmed.
-    const ok = r.code === 0 && r.stdout.replace(/\0?\n?$/, "") === BROWSER_APPARMOR_CURRENT;
+    // D121: the hardening every sidecar must have, read from Docker's own record and from inside this run. On Windows (no
+    // AppArmor in Docker Desktop's WSL 2 engine) this is the whole check; elsewhere AppArmor is read on top.
+    if (!sidecarInspectOk(j, `${nameOf(agentId)}-browser-net`)) return false;
+    const st = await exec(["exec", j.Id, "cat", "/proc/1/status"], undefined, 10_000);
+    if (st.code !== 0 || !sidecarStatusOk(st.stdout)) return false;
+    let ok = true;
+    if (appArmor) {
+      const r = await exec(["exec", j.Id, "cat", "/proc/1/attr/current"], undefined, 10_000);
+      // The kernel ends the value with a newline (and some with a NUL); nothing else is trimmed.
+      ok = r.code === 0 && r.stdout.replace(/\0?\n?$/, "") === BROWSER_APPARMOR_CURRENT;
+    }
     if (ok) {
       forget(j.Id); // an older run of the same container is not trusted any more
       profileOk.set(key, j.Id);
@@ -354,7 +399,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     // D69: reused only at its fixed address on a pool subnet; a sidecar from before is recreated (with its network) below.
     const fixed = await sidecarAddr(net);
     const atFixed = l.kind === "ours" && fixed !== undefined && l.j.NetworkSettings?.Networks?.[net]?.IPAddress === fixed;
-    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j) && atFixed) {
+    if (l.kind === "ours" && l.j.State?.Running === true && l.j.Image === want.stdout.trim() && sameDisk && await sidecarConfined(l.j, spec.agentId) && atFixed) {
       // A sidecar from before `--restart no` keeps running, but the engine must not start it again on its own after a restart.
       if (l.j.HostConfig?.RestartPolicy?.Name !== "no") await must(["update", "--restart=no", l.j.Id ?? sc]);
       return;
@@ -383,7 +428,8 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       "run", "--detach", "--init", ...LOG_LIMIT, "--name", sc, "--label", label, "--label", `${BROWSER_LABEL}=sidecar`, "--label", `${DISK_LABEL}=${diskWant(b.disk)}`, "--network", net, "--ip", addr,
       "--env", `ORCIE_EGRESS=${EGRESS_ALIAS}:3128`,
       "--user", user, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--security-opt", `seccomp=${b.seccompProfile}`,
-      "--security-opt", `apparmor=${BROWSER_APPARMOR}`,
+      // Without AppArmor (Windows) the entrypoint is told so, and checks its own seccomp, no-new-privileges and capabilities instead.
+      ...(appArmor ? ["--security-opt", `apparmor=${BROWSER_APPARMOR}`] : ["--env", "ORCIE_BROWSER_APPARMOR=0"]),
       "--cpus", cpus, "--memory", "2048m", "--memory-swap", "2048m", "--pids-limit", String(BROWSER_PIDS_LIMIT),
       "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=512m", "--shm-size", "1g",
       "--mount", `type=volume,src=${vol},dst=/sock`, "--mount", profileMount,
@@ -406,7 +452,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
     const up = (j: Inspected) => j.State?.Running === true && j.State?.Restarting !== true;
     const started = await lookup(spec.agentId, "-browser");
     if (started.kind !== "ours" || !up(started.j)) return gone(started.kind === "ours" ? started.j : undefined);
-    if (!await sidecarConfined(started.j)) {
+    if (!await sidecarConfined(started.j, spec.agentId)) {
       const again = await lookup(spec.agentId, "-browser");
       if (again.kind !== "ours" || !up(again.j) || again.j.Id !== started.j.Id) return gone(again.kind === "ours" ? again.j : undefined);
       throw new WrongProfileError(await removeSidecar(started.j.Id ?? sc, started.j.Id));
@@ -724,7 +770,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const l = await lookup(agentId, "-browser");
       if (l.kind !== "ours" || l.j.State?.Running !== true) return undefined;
       // D58(d): no view of a sidecar that isn't under its profile.
-      if (!await sidecarConfined(l.j)) return undefined;
+      if (!await sidecarConfined(l.j, agentId)) return undefined;
       const p = (opts.spawn ?? cliSpawn)(["exec", "-i", l.j.Id!, "node", "/app/src/vncpipe.mjs"]); // by id: the container that was checked
       let ended = false;
       const ends: Array<() => void> = [];
@@ -744,7 +790,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const l = await lookup(agentId, "-browser");
       if (l.kind !== "ours") return undefined;
       // D58(d): no command reaches a sidecar that isn't under its profile.
-      if (!await sidecarConfined(l.j)) return undefined;
+      if (!await sidecarConfined(l.j, agentId)) return undefined;
       const r = await exec(["exec", "-i", l.j.Id!, "node", "/app/src/ctl.mjs"], `${JSON.stringify(command)}\n`, timeoutMs); // by id: the container that was checked
       try { const j = JSON.parse(r.stdout.trim().split("\n").at(-1) ?? ""); return typeof j === "object" && j !== null ? j as Record<string, unknown> : undefined; } catch { return undefined; }
     },

@@ -470,17 +470,35 @@ function startControl() {
 export const REQUIRED_PROFILE = "orcie-browser (enforce)";
 /** True only for exactly REQUIRED_PROFILE; the kernel ends the value with a newline (some with a NUL), nothing else is trimmed. */
 export const profileOk = (raw) => typeof raw === "string" && raw.replace(/\0?\n?$/, "") === REQUIRED_PROFILE;
+/**
+ * D121: this process's own hardening, from /proc/self/status: a seccomp filter (2), no-new-privileges (1) and no effective
+ * capability. Checked on every OS; on Windows (Docker Desktop's WSL 2 engine has no AppArmor) it is the whole first layer.
+ */
+export const statusOk = (raw) => {
+  if (typeof raw !== "string") return false;
+  const f = (k) => new RegExp(`^${k}:\\s*(\\S+)\\s*$`, "m").exec(raw)?.[1];
+  return f("Seccomp") === "2" && f("NoNewPrivs") === "1" && /^0+$/.test(f("CapEff") ?? "x");
+};
 
 async function main() {
   // D58(d), first layer (QA on #96): read this process's own label and stop before Xvfb, x11vnc or Chromium start unless it is
   // the orcie-browser profile in enforce mode. An engine that dropped --security-opt apparmor= (docker-in-docker, an engine that
   // came back without AppArmor) gets a sidecar that exits at once, so nothing here ever runs unconfined. The server's read of
   // /proc/1/attr/current after the start stays as the second layer.
-  let label = "";
-  try { label = readFileSync("/proc/self/attr/current", "utf8"); } catch { /* unreadable: refused below */ }
-  if (!profileOk(label)) {
-    console.error("refusing to start: not under the orcie-browser AppArmor profile (wrong_profile, D58)");
+  let status = "";
+  try { status = readFileSync("/proc/self/status", "utf8"); } catch { /* unreadable: refused below */ }
+  if (!statusOk(status)) {
+    console.error("refusing to start: no seccomp filter, no no-new-privileges, or a capability left (wrong_profile, D121)");
     process.exit(78);
+  }
+  // ORCIE_BROWSER_APPARMOR=0 only where the engine has no AppArmor (Windows); the server still reads the same checks from outside.
+  if (process.env.ORCIE_BROWSER_APPARMOR !== "0") {
+    let label = "";
+    try { label = readFileSync("/proc/self/attr/current", "utf8"); } catch { /* unreadable: refused below */ }
+    if (!profileOk(label)) {
+      console.error("refusing to start: not under the orcie-browser AppArmor profile (wrong_profile, D58)");
+      process.exit(78);
+    }
   }
   for (const d of [PROFILE, DOWNLOADS]) mkdirSync(d, { recursive: true, mode: 0o700 });
   supervise("xvfb", "Xvfb", [DISPLAY, "-nolisten", "tcp", "-screen", "0", "1280x800x24", "-noreset"]);

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk } from "../../browser/src/main.mjs";
 // @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
@@ -207,5 +207,19 @@ describe("D69 the egress proxy's hold", () => {
       ]);
       expect(Object.keys(JSON.parse(holdLine(SC, ["a.example"], 0))).sort()).toEqual(["cut", "from", "hold", "hosts", "t"]);
     } finally { spy.mockRestore(); }
+  });
+});
+
+// D121: the entrypoint's own first layer on every OS, and the whole of it on Windows (ORCIE_BROWSER_APPARMOR=0).
+describe("sidecar entrypoint hardening check (D121)", () => {
+  const ok = "Name:\tnode\nCapEff:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t2\n";
+  it("needs a seccomp filter, no-new-privileges and no effective capability", () => {
+    expect(statusOk(ok)).toBe(true);
+    expect(statusOk(ok.replace("Seccomp:\t2", "Seccomp:\t0"))).toBe(false);
+    expect(statusOk(ok.replace("NoNewPrivs:\t1", "NoNewPrivs:\t0"))).toBe(false);
+    expect(statusOk(ok.replace("CapEff:\t0000000000000000", "CapEff:\t0000000000000400"))).toBe(false);
+    expect(statusOk(ok.replace("Seccomp:\t2\n", ""))).toBe(false);
+    expect(statusOk("")).toBe(false);
+    expect(statusOk(undefined)).toBe(false);
   });
 });

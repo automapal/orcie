@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { createDockerRuntime, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
-import { withNets } from "./fake-nets.js";
+import { CONFINED_STATUS, withNets } from "./fake-nets.js";
 
 const spec = (agentId: string): ContainerSpec => ({ agentId, image: "orcie-agent:1", storageDir: `/srv/${agentId}`, env: { AGENT_TOKEN: "t" }, cpus: 1, memoryMb: 512, servicePort: 7000 });
 const bspec = (agentId: string) => ({ agentId, cpus: 1, image: "orcie-browser:1", storageDir: `/srv/browser/${agentId}`, seccompProfile: "/opt/x/chromium.json" });
@@ -28,6 +28,7 @@ function engine() {
     if (a[0] === "image") return out(a.at(-1) === "orcie-browser:1" ? "sha256:bbb\n" : "sha256:aaa\n");
     if (a[0] === "network") return a[1] === "inspect" ? out("true default\n") : out();
     if (a[0] === "volume") return a[1] === "inspect" ? out("default\n") : out();
+    if (a[0] === "exec" && a.at(-1) === "/proc/1/status") return out(CONFINED_STATUS); // D121: the hardening read
     if (a[0] === "exec") return out("orcie-browser (enforce)\n");
     if (a[0] === "run") {
       const name = a[a.indexOf("--name") + 1]!;
