@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { checkPrerequisites, down, engineIo, imageBuild, imagesFor, logFile, readSettings, status, up, type Deps } from "./ops.js";
 import { currentVm, GATEWAY_COMMENT, readConsent, readVmHardening } from "./vm-harden.js";
 import { COLIMA_PROFILE } from "./engine.js";
+import { sidecarStatusOk } from "../adapters/docker-runtime.js";
+
+/** D121 head 4: what doctor and Settings say about the browser's isolation on Windows. */
+export const WINDOWS_ISOLATION_NOTE = "On Windows the agent's browser runs in its own locked-down container. macOS and Linux add one more system security layer (AppArmor) that Windows doesn't have.";
 import { memberReach, memberReachLine } from "./member-reach.js";
 
 const url = (port: number) => `http://127.0.0.1:${port}`;
@@ -134,10 +138,13 @@ export async function doctor(d: Deps): Promise<number> {
         // D58: the browser runs only under the orcie-browser AppArmor profile; elsewhere agents answer without it. The probe
         // needs the browser image: without it there is nothing to say about the profile (the image row already warns).
         if (browserBuilt && d.os === "win32") {
-          // Windows audit B6: Docker Desktop's WSL 2 engine has no AppArmor, so there is no profile to probe. Until the D121
-          // replacement checks (seccomp 2, NoNewPrivs 1, CapEff 0, read-only root) are built, the runtime still asks for the
-          // AppArmor profile, so the browser can't start here: a warning, not ok (QA on 14f607a3).
-          add({ name: "Browser sandbox", level: "warn", detail: "the agent's browser isn't available on Windows yet: its Windows sandbox checks aren't built", fix: "Agents work without their browser until then." });
+          // D121 head 4: Docker Desktop's WSL 2 engine has no AppArmor, so the sidecar is held to the other checks (seccomp 2,
+          // NoNewPrivs 1, CapEff 0, read-only root; docker-runtime.ts). Doctor runs the same kind of container and reads what
+          // the kernel says about it, so a Docker that ignores those options shows here.
+          const probe = await d.run("docker", ["run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none", "--entrypoint", "cat", img.browser, "/proc/self/status"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
+          add(probe.code === 0 && sidecarStatusOk(probe.stdout)
+            ? { name: "Browser sandbox", level: "ok", detail: WINDOWS_ISOLATION_NOTE }
+            : { name: "Browser sandbox", level: "warn", detail: "Docker didn't confine a test container (seccomp, no-new-privileges, no capabilities), so the agent's browser stays off", fix: "Update Docker Desktop and check it uses the WSL 2 engine; then run `orcie doctor` again." });
         } else if (browserBuilt) {
         const probe = await d.run("docker", ["run", "--rm", "--security-opt", "apparmor=orcie-browser", "--entrypoint", "cat", img.browser, "/proc/self/attr/current"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
         const attr = probe.stdout.trim();

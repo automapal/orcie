@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { doctor, logs, recreate, restart } from "../src/cli/fleet.js";
+import { doctor, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -166,14 +166,14 @@ describe("orcie doctor", () => {
     expect(w2.out.join("\n")).not.toMatch(/Browser sandbox/);
     expect(w2.out.join("\n")).toMatch(/warn {2}Browser image: orcie-browser:0\.0\.71-bbb is missing/);
   });
-  it("on Windows doctor doesn't probe AppArmor and warns that the browser isn't available yet (QA on 14f607a3)", async () => {
+  it.each([true, false])("D121 head 4: on Windows doctor doesn't probe AppArmor; it checks a confined container and shows the isolation note (confined %s)", async (confined) => {
     settings("docker");
     const probes: string[] = [];
     const w = world({
       buildId: "0.0.71+bbb", statuses: [["idle"]],
       run: async (cmd, args) => {
         if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
-        if (cmd === "docker" && args[0] === "run") { probes.push(args.join(" ")); return { code: 0, stdout: "orcie-browser (enforce)\n", stderr: "" }; }
+        if (cmd === "docker" && args[0] === "run") { probes.push(args.join(" ")); return { code: 0, stdout: confined ? "Name:\tcat\nNoNewPrivs:\t1\nSeccomp:\t2\nCapEff:\t0000000000000000\n" : "NoNewPrivs:\t0\nSeccomp:\t0\nCapEff:\t000001ffffffffff\n", stderr: "" }; }
         if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
         return { code: 0, stdout: "1.0\n", stderr: "" };
       },
@@ -181,9 +181,17 @@ describe("orcie doctor", () => {
     w.deps = { ...w.deps, os: "win32" };
     w.deps.credentials.put("provider", "claude", "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz");
     await doctor(w.deps);
-    expect(probes).toEqual([]);
-    expect(w.out.join("\n")).toMatch(/warn {2}Browser sandbox: the agent's browser isn't available on Windows yet/);
-    expect(w.out.join("\n")).not.toMatch(/ok {4}Browser sandbox/);
+    expect(probes).toHaveLength(1);
+    expect(probes[0]).not.toContain("apparmor"); // no AppArmor on Docker Desktop's WSL 2 engine
+    expect(probes[0]).toContain("--cap-drop ALL");
+    expect(probes[0]).toContain("no-new-privileges");
+    if (confined) {
+      expect(w.out.join("\n")).toContain(`ok    Browser sandbox: ${WINDOWS_ISOLATION_NOTE}`);
+      expect(w.out.join("\n")).not.toMatch(/isn't available on Windows yet/);
+    } else {
+      expect(w.out.join("\n")).toMatch(/warn {2}Browser sandbox: Docker didn't confine a test container/);
+      expect(w.out.join("\n")).not.toMatch(/ok {4}Browser sandbox/);
+    }
   });
   it("fake mode, running, nothing stuck: all fine", async () => {
     settings();
