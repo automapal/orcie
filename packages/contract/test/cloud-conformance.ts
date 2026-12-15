@@ -239,6 +239,17 @@ export const cloudCertFlows: readonly ConformanceCheck[] = [
     const wrong = await signedPost(c, a, "/api/v1/certs", "orcie-c1-cert", { ...stamp(a.id), name: "confcertb", csr: c.makeCsr(tls.privateKey, `confcertx.${NAME_DOMAIN}`) });
     must(wrong.status === 400, `a CSR for another name answered ${wrong.status}, not 400 csr_invalid`);
   } },
+  { name: "when the name goes (Disconnect), a new order and the poll of an order in flight are both 404", async run(c) {
+    must(c.makeCsr, "this flow needs the `makeCsr` input");
+    const a = await named(c, "confcertg"), tls = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const csr = c.makeCsr(tls.privateKey, `confcertg.${NAME_DOMAIN}`);
+    const order = await signedPost(c, a, "/api/v1/certs", "orcie-c1-cert", { ...stamp(a.id), name: "confcertg", csr });
+    must(order.status === 202, `the order answered ${order.status}`);
+    const oid = ((await order.json()) as { order_id: string }).order_id;
+    must((await signedPost(c, a, "/api/v1/instances/delete", "orcie-c1-delete", stamp(a.id))).status === 200, "Disconnect is accepted");
+    must((await get(c, `/api/v1/certs/${oid}`, { headers: pollHeaders(a, oid) })).status === 404, "the in-flight order can't be read once its instance is gone");
+    must((await signedPost(c, a, "/api/v1/certs", "orcie-c1-cert", { ...stamp(a.id), name: "confcertg", csr })).status === 404, "a new order from the deleted instance is 404");
+  } },
 ];
 function pollHeaders(i: Inst, oid: string): Record<string, string> {
   const iat = String(nowS());
