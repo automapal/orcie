@@ -133,7 +133,11 @@ export async function doctor(d: Deps): Promise<number> {
         }
         // D58: the browser runs only under the orcie-browser AppArmor profile; elsewhere agents answer without it. The probe
         // needs the browser image: without it there is nothing to say about the profile (the image row already warns).
-        if (browserBuilt) {
+        if (browserBuilt && d.os === "win32") {
+          // Windows audit B6 and the D121 ruling: Docker Desktop's WSL 2 engine has no AppArmor, so there is no profile to probe.
+          // The browser runs with the container's own checks (seccomp, no new privileges, no capabilities, read-only root).
+          add({ name: "Browser sandbox", level: "ok", detail: "On Windows the agent's browser runs in its own locked-down container. macOS and Linux add one more system security layer (AppArmor) that Windows doesn't have." });
+        } else if (browserBuilt) {
         const probe = await d.run("docker", ["run", "--rm", "--security-opt", "apparmor=orcie-browser", "--entrypoint", "cat", img.browser, "/proc/self/attr/current"]).catch(() => ({ code: 1, stdout: "", stderr: "" }));
         const attr = probe.stdout.trim();
         add(probe.code === 0 && attr === "orcie-browser (enforce)"

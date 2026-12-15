@@ -142,7 +142,9 @@ const deps: Deps = {
     host: { cpus: cpus().length, memGiB: totalmem() / 1024 ** 3 },
     home: homedir(), path: process.env["PATH"] ?? "", exists: existsSync,
     ...(process.platform === "linux" ? { osRelease: (() => { try { return readFileSync("/etc/os-release", "utf8"); } catch { return ""; } })() } : {}),
+    ...(process.platform === "win32" ? { ...(process.env["ProgramFiles"] ? { programFiles: process.env["ProgramFiles"] } : {}), ...(process.env["PATHEXT"] ? { pathext: process.env["PATHEXT"] } : {}) } : {}),
   },
+  startDetached: (cmd, args) => { try { spawn(cmd, [...args], { detached: true, windowsHide: true, stdio: "ignore" }).on("error", () => undefined).unref(); } catch { /* the wait below reports it */ } },
   // Request #7, D49: the owner's ChatGPT account, by device code (any browser). The code goes only to this terminal.
   // --browser: the callback flow, in a browser on this machine (for when OpenAI has turned sign-in by code off).
   signInOpenAI: async (browser) => {

@@ -62,6 +62,8 @@ export interface Deps {
   readonly mayNotStart?: () => string | undefined;
   readonly alive: (pid: number) => boolean;
   readonly signal: (pid: number, sig: "SIGTERM" | "SIGKILL") => void;
+  /** Windows audit B6: starts a program detached and hidden without waiting (Docker Desktop). */
+  readonly startDetached?: (cmd: string, args: readonly string[]) => void;
   /** Windows audit B3: on win32 `down` never sends SIGTERM (it would end the server at once); unset counts as POSIX. */
   readonly os?: NodeJS.Platform;
   readonly sleep: (ms: number) => Promise<void>;
@@ -94,6 +96,7 @@ const NO_ENGINE_ENV: EngineEnv = { platform: "other", host: { cpus: 4, memGiB: 1
 export const engineIo = (d: Deps, yes: boolean): EngineIo => ({
   env: d.engineEnv ?? NO_ENGINE_ENV, cask: d.prebuilt === true, interactive: d.interactive === true, yes,
   run: d.run, log: d.log, confirm: d.confirm, sleep: d.sleep, now: d.now ?? Date.now,
+  ...(d.startDetached ? { start: d.startDetached } : {}),
 });
 
 export const DEFAULT_PORT = 8088;

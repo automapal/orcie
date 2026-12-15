@@ -4,7 +4,7 @@
 // keeps one yes per install. Linux needs sudo for Docker, so the commands are printed, never run. Nothing here calls sudo,
 // deletes anything, or runs a shell string: every command is an argv array through `run`.
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
 import { recommendedVmSize, type VmSize } from "@orcie/contract";
 
 export const COLIMA_PROFILE = "orcie";
@@ -34,6 +34,9 @@ export interface EngineEnv {
   readonly exists: (p: string) => boolean;
   /** Linux: the text of /etc/os-release, to print the right commands. */
   readonly osRelease?: string;
+  /** Windows (audit B6): %ProgramFiles%, where Docker Desktop installs, and %PATHEXT%. */
+  readonly programFiles?: string;
+  readonly pathext?: string;
 }
 
 export interface EngineIo {
@@ -49,6 +52,8 @@ export interface EngineIo {
   readonly confirm: (question: string, fallback: boolean) => Promise<boolean>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now: () => number;
+  /** Windows: starts a program detached and hidden, without waiting (Docker Desktop's app runs until the user quits it). */
+  readonly start?: (cmd: string, args: readonly string[]) => void;
 }
 
 export type EngineResult =
@@ -60,10 +65,24 @@ export type EngineResult =
  * (".", "bin") are skipped, so a `docker` in whatever folder setup runs from is never run.
  */
 export function findCommand(env: EngineEnv, name: string, extra: readonly string[] = []): string | undefined {
+  if (env.platform === "win32") return findWindowsCommand(env, name, extra);
   const dirs = [...env.path.split(delimiter).filter((d) => d !== "" && isAbsolute(d)), ...(env.platform === "darwin" ? BREW_BIN_DIRS : []), ...extra];
   for (const d of dirs) { const p = join(d, name); if (env.exists(p)) return p; }
   return undefined;
 }
+
+/** Windows (audit N1/B6): PATH is ;-separated, absolute means a drive (or UNC) path, and a bare name needs a PATHEXT ending. */
+function findWindowsCommand(env: EngineEnv, name: string, extra: readonly string[]): string | undefined {
+  const exts = (env.pathext ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => /^\.[A-Za-z0-9]+$/.test(e));
+  const names = win32.extname(name) ? [name] : exts.map((e) => name + e.toLowerCase());
+  const dirs = [...env.path.split(";").filter((d) => d !== "" && win32.isAbsolute(d) && /^([A-Za-z]:\\|\\\\)/.test(d)), ...extra];
+  for (const d of dirs) for (const n of names) { const p = win32.join(d, n); if (env.exists(p)) return p; }
+  return undefined;
+}
+
+/** Docker Desktop on Windows: its CLI folder and its app, under %ProgramFiles%. */
+const winDockerDirs = (env: EngineEnv) => env.programFiles ? [win32.join(env.programFiles, "Docker", "Docker", "resources", "bin")] : [];
+const winDockerApp = (env: EngineEnv) => env.programFiles ? win32.join(env.programFiles, "Docker", "Docker", "Docker Desktop.exe") : undefined;
 
 const secs = (ms: number) => `${Math.max(1, Math.round(ms / 1000))} s`;
 
@@ -83,13 +102,14 @@ const appCliDirs = (env: EngineEnv) => DOCKER_APPS.flatMap((a) => [join("/Applic
  */
 export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<EngineResult> {
   const { env } = io;
-  let docker = findCommand(env, "docker", appCliDirs(env));
+  let docker = findCommand(env, "docker", env.platform === "win32" ? winDockerDirs(env) : appCliDirs(env));
   // Not found on disk, `docker` is still tried by name (the shell may know a place this list doesn't).
   // At most PROBE_MS each: the login watchdog runs `up`, which must never hang on a Docker that doesn't answer.
   const answers = () => probe(io, docker ?? "docker");
   if (await answers()) return { ok: true, how: "running" };
 
   if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease) };
+  if (env.platform === "win32") return windowsEngine(io, docker, answers);
   if (env.platform !== "darwin") return { ok: false, fix: "Install Docker and start it, then run `orcie setup` again." };
 
   const colimaAt = findCommand(env, "colima");
@@ -218,4 +238,25 @@ export function linuxFix(osRelease = ""): string {
   if (is("fedora") || is("rhel") || is("centos")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo dnf install -y moby-engine\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;
   if (is("arch")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo pacman -S --needed docker\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;
   return `Orcie needs Docker. Install Docker Engine for your system (see docs.docker.com/engine/install), start it, and add yourself to the docker group. ${after}`;
+}
+
+/**
+ * Windows (audit B6): Docker Desktop with its WSL 2 engine. When it doesn't answer and is installed, it is started (detached,
+ * hidden) and waited for as on a Mac. Not installed: the fix says where to get it. Nothing is installed or asked.
+ */
+async function windowsEngine(io: EngineIo, docker: string | undefined, answers: () => Promise<boolean>): Promise<EngineResult> {
+  const app = winDockerApp(io.env);
+  if (!app || !io.env.exists(app) || !io.start) {
+    return { ok: false, fix: docker
+      ? "Docker isn't answering. Start Docker Desktop, wait until it says it is running, then run `orcie setup` again."
+      : "Orcie needs Docker Desktop on Windows (with the WSL 2 engine). Install it from docker.com, start it once, then run `orcie setup` again." };
+  }
+  io.log("Starting Docker Desktop…");
+  const t0 = io.now();
+  io.start(app, []);
+  while (io.now() - t0 < APP_START_MS) {
+    if (await answers()) { io.log(`Docker Desktop is running (${secs(io.now() - t0)}).`); return { ok: true, how: "docker-desktop" }; }
+    await io.sleep(2000);
+  }
+  return { ok: false, fix: "Docker Desktop didn't start within 2 minutes. Open it once yourself, then run `orcie setup` again." };
 }
