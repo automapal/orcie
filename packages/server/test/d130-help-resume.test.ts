@@ -75,14 +75,15 @@ describe("D130 the tracker", () => {
 });
 
 describe("D130 the router", () => {
-  let dir: string; let store: Store; let router: Router; let fake: FakeProvider; let closers: Array<{ close(): void }>;
+  let dir: string; let store: Store; let router: Router; let fake: FakeProvider; let closers: Array<{ close(): void }>; let mkRouter: (extra: Record<string, unknown>) => Router; let delivery: ReturnType<typeof openSqliteDelivery>;
   const clock = { now: () => new Date(Date.UTC(2026, 11, 16, 9, 0, 0)) };
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "orcie-d130-")); store = openSqliteStore(dir, clock, "w");
-    const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w"), delivery = openSqliteDelivery(dir, "w");
+    const memory = openSqliteMemory(dir, "w"), sessions = openSqliteSessions(dir, "w"), audit = openSqliteAudit(dir, "w"), turns = openSqliteTurns(dir, "w"); delivery = openSqliteDelivery(dir, "w");
     fake = new FakeProvider(); const providers = createProviderRegistry(); providers.register(fake);
     const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint));
     router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, onError: () => {} });
+    mkRouter = (extra) => createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, turns, ...extra, onError: () => {} });
     closers = [memory, sessions, audit, turns, delivery];
   });
   afterEach(() => { for (const h of closers) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -99,11 +100,28 @@ describe("D130 the router", () => {
       expect(ms.find((m) => m.text === "carrying on")?.tainted === true).toBe(tainted);
     });
   }
+  it("the agent reads the line: it is among its unseen messages, with the turn's input holding it", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    router.resumeWith(a.id, a.dmId, "The owner handed your browser back; carry on with what you were doing", true);
+    expect(delivery.unseen(a.id, a.dmId, 10).map((m) => [m.text.slice(0, 20), m.tainted])).toEqual([["The owner handed you", true]]);
+    expect(delivery.unseenTail!(a.id, a.dmId, 10).messages).toHaveLength(1);
+    await router.idle();
+    expect(fake.turns.at(-1)!.prompt).toContain("carry on with what you were doing");
+  });
+  it("a paused Orcie writes no line and wakes nobody", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const paused = mkRouter({ control: { paused: () => true } });
+    paused.resumeWith(a.id, a.dmId, "x", false);
+    await router.idle();
+    expect(fake.turns).toHaveLength(0);
+    expect(store.messages(a.dmId, {})!.some((m) => m.senderRole === "system")).toBe(false);
+  });
   it("an agent that is not in the conversation is not woken", async () => {
     const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     const b = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
     router.resumeWith(a.id, b.dmId, "x", false);
     await router.idle();
     expect(fake.turns).toHaveLength(0);
+    expect(store.messages(b.dmId, {})!.some((m) => m.senderRole === "system" && m.text === "x")).toBe(false);
   });
 });
