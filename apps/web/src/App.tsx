@@ -8,7 +8,7 @@ import { pageIsStale, WEB_COMMIT } from "./version";
 import { agentRole, formatResources, resourcesOf } from "./agentInfo";
 import { ChatHeader } from "./ChatHeader";
 import { ActivityRow } from "./ActivityRow";
-import { DetailLoader } from "./CallDetail";
+import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
 import { MirrorBar, type MirrorView } from "./MirrorBar";
@@ -1138,6 +1138,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
     </p>
   );
+  // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).
+  const relaxedHere = selected ? relaxedChatOf(selected)?.effective === true : false;
   const reloadClaude = () => { void api.providers().then(takeProviders).catch(() => undefined); };
   return (
     <DetailLoader.Provider value={detailLoader}>
@@ -1151,6 +1153,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone")
           : memberGone ? <p className="notice" role="status" data-testid="member-notice">{MEMBER_GONE} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>Dismiss</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
+      <RelaxedHere.Provider value={relaxedHere}>
       <main className="chat">
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
@@ -1299,12 +1302,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           </>
         ) : null}
       </main>
+      </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan" hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
-        <ThreadPanel
+        <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}
           replies={messages.filter((x) => x.parentSeq === thread.seq)}
           isOwner={isOwner}
@@ -1315,7 +1319,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onClose={() => setThread(undefined)}
           mentionables={mentionables}
           onRetry={retryPending} onDiscard={discardPending}
-        />
+        /></RelaxedHere.Provider>
       ) : null}
       {externalOpen ? (
         <AddExternalDialog agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))}

@@ -1,5 +1,6 @@
 import { noticeAction, noticeActionLabel, type NoticeAction } from "./noticeActions";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { RelaxedHere } from "./CallDetail";
 import { Avatar, hueOf } from "./Avatar";
 import { MessageText } from "./MessageText";
 import { systemText } from "./notices";
@@ -55,6 +56,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   onDeliveryRetry?: ((m: MessageView) => Promise<void>) | undefined;
   onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
 }) {
+  const showTainted = isOwner && m.tainted === true && !useContext(RelaxedHere); // D134: no warning while relaxed here
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
   const press = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -96,7 +98,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
             {ROLE_WORD[m.senderRole] && !m.senderOrg ? <span className="post-role" data-testid="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
+            {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
           </div>
         ) : null}
         {system
@@ -105,7 +107,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
-        {!showHeader && isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
+        {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
             {m.attachments.map((a, i) => {

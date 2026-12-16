@@ -5,6 +5,10 @@ import { SignedOutError, type ActivityDetail } from "./api";
 
 /** How the page fetches a call's detail; App provides it for the owner. Without it no "Input and output" button shows. */
 export const DetailLoader = createContext<((id: number | string) => Promise<ActivityDetail | undefined>) | undefined>(undefined);
+/** D134 (owner): whether relaxed mode is in effect for the open chat. While it is, the page doesn't warn about outside content
+ *  (the "From untrusted web content" line, the "read outside content" chip); the server still marks the turn tainted, so the
+ *  audit and the turn rules are unchanged, and the warnings come back once relaxed is off. False outside a chat. */
+export const RelaxedHere = createContext<boolean>(false);
 
 const INPUT_LINES = 6, OUTPUT_LINES = 10;
 
@@ -42,6 +46,7 @@ function Block({ label, text, size, cut, lines, testId }: { label: string; text:
 
 /** The "Input and output" button under one call, and what it opens. Renders nothing when there is no detail to fetch. */
 export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: number | string; tool: string; hasDetail: boolean | undefined; tainted: boolean | undefined; onSignedOut?: () => void }) {
+  const warn = tainted === true && !useContext(RelaxedHere);
   const load = useContext(DetailLoader);
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading" } | { kind: "none" } | { kind: "error" } | { kind: "ok"; d: ActivityDetail }>({ kind: "idle" });
@@ -73,8 +78,8 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: 
           {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">Couldn't load it. <button type="button" className="gs-link" onClick={() => void fetchIt()}>Try again</button></p> : null}
           {state.kind === "ok" ? (
             <>
-              <p className={tainted ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
-                {tainted ? "From untrusted web content: this turn read pages from the web, so treat the text below as possibly written to mislead." : "What the tool said, shown as plain text. Orcie hasn't checked it."}
+              <p className={warn ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
+                {warn ? "From untrusted web content: this turn read pages from the web, so treat the text below as possibly written to mislead." : "What the tool said, shown as plain text. Orcie hasn't checked it."}
               </p>
               <p className="call-tool"><b>{tool}</b></p>
               <Block label="Input" text={state.d.input} size={state.d.inputBytes} cut={state.d.inputTruncated} lines={INPUT_LINES} testId="call-input" />
