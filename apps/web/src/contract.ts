@@ -49,3 +49,6 @@ export type { MirrorInfo, MirrorEnd } from "@orcie/contract";
 export type { HostAgentView, HostFolderCode, HostSessionState } from "@orcie/contract";
 export { HOST_FOLDER_CODES } from "@orcie/contract";
 export { USAGE_RANGES, type UsageRange } from "@orcie/contract"; // D120
+// D131 export and import (backend-dev's shapes).
+export type { ExportScope, ExportRequest, ExportView, ExportState, ImportPreview, ImportFailure, ImportResult } from "@orcie/contract";
+export { BUNDLE_MAX_BYTES, PASSPHRASE_MIN, PASSPHRASE_MAX } from "@orcie/contract";
