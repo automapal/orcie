@@ -504,6 +504,24 @@ describe("D125 slice 3: a manager edits a managed agent's profile", () => {
     expect(two.reply.tainted).toBeUndefined();
   });
 
+  it("in the manager's own DM turn too, their text stays out of the system frame and is only quoted (QA on 26d7a3c4)", async () => {
+    const { call, ctl, person, agent, setManager, dms } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    expect((await call(p, "PATCH", `/api/org/agents/${a}`, { instructions: "Mia's steering text kq-55", role: "Role by mia kq-56" })).status).toBe(200);
+    const dm = (await dms(p))[0]!.id;
+    await ctl("POST", "/api/test/script", { replies: [{ text: "hi" }] });
+    expect((await call(p, "POST", `/api/conversations/${dm}/messages`, { text: "manager dm ask", clientMessageId: "md1" })).status).toBe(201);
+    await srv!.idle();
+    const t = await turnOf(ctl, "manager dm ask");
+    expect((t as { restricted?: boolean }).restricted).toBe(true); // a member DM turn: the restricted frame
+    expect(t.system ?? "").not.toContain("kq-55");
+    expect(t.system ?? "").not.toContain("kq-56");
+    expect(t.prompt).toContain("<member-written-profile>");
+    expect(t.prompt.split("kq-55").length).toBe(2);
+  });
+
   it("a manager-written team or role also leaves the frame and taints", async () => {
     const { owner, call, ctl, person, agent, setManager } = await boot();
     const p = await person("mia@example.test");
