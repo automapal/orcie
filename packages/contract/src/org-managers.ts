@@ -22,12 +22,19 @@ export interface ManagedAgentView {
 }
 
 /**
- * PATCH /api/agents/:id {org: {managerPerson}} needs the owner's confirm of the full list it grants (QA): without `confirmAgents`,
- * or with a list that is no longer exact, 409 `manager_confirm` with {@link ManagerConfirm}; repeat with `confirmAgents` = `agents`' ids.
+ * PATCH /api/agents/:id {org: {managerPerson}} needs the owner's confirm of the full list it grants (QA), and so does any PATCH that
+ * widens what a person manages (`org.manager`, `sharedRooms`): without `confirmAgents`, or with a list that is no longer exact,
+ * 409 `manager_confirm` with {@link ManagerConfirm}; repeat with `confirmAgents` = `agents`' ids. A change that only narrows is not asked.
  */
 export interface ManagerConfirm {
   readonly code: "manager_confirm";
+  /**
+   * What the owner confirms (`confirmAgents` = these ids): setting `managerPerson`, the person's full list; any other change that
+   * widens someone's reach (moving an agent into a managed chain, `sharedRooms` back on there), the agents gained (QA, lead).
+   */
   readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /** Each person whose reach the change widens, with the agent ids they gain. Absent when nobody gains. */
+  readonly gains?: ReadonlyArray<{ readonly personId: string; readonly agents: readonly string[] }>;
   /**
    * One chain, never two (lead): the agents in `agents` another person manages now, who loses them on save (`from`, their person
    * id). Absent when none moves.

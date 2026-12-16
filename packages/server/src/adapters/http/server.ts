@@ -1822,7 +1822,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * names an approved member is cleared (`grant.manager_cleared`, the agent then reports to the owner), and every change in a
    * manager's reach leaves `grant.manager_derived` with the ids gained and lost. A newly reached agent's DM is made at once.
    */
-  const reconcileManagers = (before: Map<string, string[]>) => {
+  const clearStaleManagers = () => {
     for (const a of store.agents()) {
       const mp = a.org.managerPerson;
       if (mp && !managerPersonOk(mp)) {
@@ -1830,6 +1830,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         audit.record({ kind: "grant.manager_cleared", agentId: a.id, detail: `${a.id}: ${mp} is no longer an approved member` }, clock.now());
       }
     }
+  };
+  const reconcileManagers = (before: Map<string, string[]>) => {
+    clearStaleManagers();
     const after = managedMap();
     for (const pid of new Set([...before.keys(), ...after.keys()])) {
       const was = before.get(pid) ?? [], now = after.get(pid) ?? [];
@@ -2103,6 +2106,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D125: any owner write can change what a manager reaches (the chart, a lay-off, the D119 flag, a host conversion, a person's
       // state or role): compare before and after, and audit it (reconcileManagers). The reach itself is read fresh on every request.
       if (hit && session && session.person.role === "owner" && method !== "GET") {
+        clearStaleManagers(); // first, so re-approving a person who lapsed never revives their old reach without a confirm
         const before = managedMap();
         res.once("finish", () => { try { reconcileManagers(before); } catch (e) { console.error("manager audit failed:", e instanceof Error ? e.message : "unknown error"); } });
       }
@@ -4136,14 +4140,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!target) return notFound(res);
             const person = people.get(org.managerPerson!);
             if (!person || !managerPersonOk(person.id) || !managerEligible(target)) return send(res, 400, { error: "a person manager is an approved member, of a worker agent that is not HR, on this Mac, external or out of shared rooms", code: "bad_manager_person" });
-            // The owner confirms the full list the person would manage, as the chart stands now (QA): this agent's subtree, plus
-            // what the person already manages. A list that changed in between gets 409 again with the new one.
-            const would = managedMap(store.agents().map((a) => a.id === target.id ? { ...a, org: { ...a.org, manager: "", managerPerson: person.id } } : a)).get(person.id) ?? [], confirmed = parsed.value.confirmAgents;
-            if (!confirmed || confirmed.length !== would.length || !would.every((x) => confirmed.includes(x))) {
-              // One chain, never two (lead): what another person manages now and would lose to this one is listed too.
-              const moves = [...managedMap()].filter(([pid]) => pid !== person.id).flatMap(([pid, ids]) => ids.filter((x) => would.includes(x)).map((x) => ({ id: x, from: pid })));
-              return send(res, 409, { error: "confirm the agents this person will manage", code: "manager_confirm", agents: would.map((x) => ({ id: x, name: store.agent(x)?.name ?? x })), ...(moves.length ? { moves } : {}) });
-            }
           }
           if (org?.manager) {
             // The manager must be another active agent, and the chain upwards must never come back to this one.
@@ -4153,6 +4149,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             while (at) {
               if (at === id || !known.has(at) || ++steps > known.size) return send(res, 400, { error: "the manager must be another agent, without a loop", code: "bad_manager" });
               at = known.get(at)!.org.manager || undefined;
+            }
+          }
+          // D125 (QA, lead): a change that widens what a person manages needs the owner's confirm of what each person gains: setting
+          // a person (their full list), moving an agent into a managed chain, or the D119 flag going off there. The list is computed
+          // from the chart as it stands now, so one that changed in between gets 409 again. A change that only narrows is audited, not asked.
+          if (org?.manager !== undefined || org?.managerPerson !== undefined || parsed.value.sharedRooms !== undefined) {
+            const cur = store.agent(id!);
+            if (!cur) return notFound(res);
+            const next = store.agents().map((a) => {
+              if (a.id !== cur.id) return a;
+              const { noSharedRooms: _drop, ...rest } = a;
+              const off = parsed.value.sharedRooms === undefined ? a.noSharedRooms === true : !parsed.value.sharedRooms;
+              return { ...rest, ...(off ? { noSharedRooms: true as const } : {}), org: { ...a.org, ...org } };
+            });
+            const now = managedMap(), then = managedMap(next);
+            const gains = [...then].map(([pid, ids]) => ({ personId: pid, agents: ids.filter((x) => !(now.get(pid) ?? []).includes(x)) })).filter((g) => g.agents.length > 0);
+            const setting = org?.managerPerson || undefined;
+            const list = setting ? then.get(setting) ?? [] : [...new Set(gains.flatMap((g) => g.agents))];
+            const confirmed = parsed.value.confirmAgents;
+            if ((setting || list.length > 0) && (!confirmed || confirmed.length !== list.length || !list.every((x) => confirmed.includes(x)))) {
+              // One chain, never two (lead): what another person manages now and loses to this change is listed too.
+              const moves = [...now].flatMap(([pid, ids]) => ids.filter((x) => list.includes(x) && !(then.get(pid) ?? []).includes(x)).map((x) => ({ id: x, from: pid })));
+              return send(res, 409, { error: "confirm the agents this change lets a person manage", code: "manager_confirm", agents: list.map((x) => ({ id: x, name: store.agent(x)?.name ?? x })), ...(gains.length ? { gains } : {}), ...(moves.length ? { moves } : {}) });
             }
           }
           const before = store.agent(id!);

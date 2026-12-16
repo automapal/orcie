@@ -68,7 +68,7 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
   if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined && o["browser"] === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "nothing to change: send profile, org, web, browser or sharedRooms" };
   if (o["sharedRooms"] !== undefined && typeof o["sharedRooms"] !== "boolean") return { ok: false, error: "sharedRooms must be true or false" };
   if (o["confirmLeave"] !== undefined && (o["confirmLeave"] !== true || o["sharedRooms"] !== false)) return { ok: false, error: "confirmLeave is only true, with sharedRooms false" };
-  // D125: confirmAgents only with org.managerPerson set to a person (the 409 manager_confirm list the owner saw).
+  // D125: confirmAgents goes with a change that can widen what a person manages (the 409 manager_confirm list the owner saw).
   const confirm = o["confirmAgents"];
   if (confirm !== undefined && (!Array.isArray(confirm) || confirm.length > 500 || !confirm.every(isValidId))) return { ok: false, error: "confirmAgents must be a list of agent ids" };
   if (o["browser"] !== undefined && typeof o["browser"] !== "boolean") return { ok: false, error: "browser must be true or false" };
@@ -91,7 +91,7 @@ export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
     if (out.manager && out.managerPerson) return { ok: false, error: "an agent reports to an agent or to a person, not both", code: "bad_manager_person" };
     org = out;
   }
-  if (confirm !== undefined && !org?.managerPerson) return { ok: false, error: "confirmAgents goes with org.managerPerson", code: "bad_manager_person" };
+  if (confirm !== undefined && org === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "confirmAgents goes with an org or sharedRooms change", code: "bad_manager_person" };
   if (o["web"] !== undefined && typeof o["web"] !== "boolean") return { ok: false, error: "web must be true or false" };
   const p = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (p && !p.ok) return p;

@@ -146,7 +146,13 @@ describe("D125 derivation: what a manager reaches", () => {
     expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${c}]`);
     // Q on Bo: Bo then reports to Q, not to Atlas (an agent reports to one agent, one person or the owner), so Bo's subtree
     // moves from P to Q. Both changes are audited.
-    expect((await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: b } })).status).toBe(200);
+    // Moving Cy back under Bo widens P's reach: the same confirm first, naming what P gains (QA on 0974c583).
+    const back = await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: b } });
+    expect(back.status).toBe(409);
+    expect(await back.json()).toMatchObject({ code: "manager_confirm", agents: [{ id: c, name: "Cy" }], gains: [{ personId: p.id, agents: [c] }] });
+    expect(await dmAgents(p)).toEqual(sorted([a, b])); // nothing changed yet
+    expect((await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: b }, confirmAgents: [c] })).status).toBe(200);
+    expect(await dmAgents(p)).toEqual(sorted([a, b, c]));
     const asked = (await (await call(owner, "PATCH", `/api/agents/${b}`, { org: { managerPerson: q.id } })).json()) as { moves?: Array<{ id: string; from: string }> };
     expect(sorted(asked.moves!.map((x) => `${x.id}<${x.from}`))).toEqual(sorted([`${b}<${p.id}`, `${c}<${p.id}`]));
     expect(sorted(await setManager(b, q.id))).toEqual(sorted([b, c]));
@@ -154,6 +160,29 @@ describe("D125 derivation: what a manager reaches", () => {
     expect(await dmAgents(p)).toEqual([a]);
     expect(Object.fromEntries((await org(q)).map((x) => [x.id, x.manager]))).toEqual({ [b]: "", [c]: b });
     expect((await audit("grant.manager_derived")).slice(-2).sort()).toEqual([`${p.id} +[] -[${b} ${c}]`, `${q.id} +[${b} ${c}] -[]`].sort());
+  });
+
+  it("moving an agent into a managed chain needs the confirm (QA); moving it out needs none", async () => {
+    const { owner, call, person, agent, setManager, dmAgents, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), d = await agent("Dee"), e = await agent("Eli", d);
+    await setManager(a, p.id);
+    const bare = await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a } });
+    expect(bare.status).toBe(409);
+    const body = (await bare.json()) as { agents: Array<{ id: string }>; gains: Array<{ personId: string; agents: string[] }>; moves?: unknown };
+    expect(sorted(body.agents.map((x) => x.id))).toEqual(sorted([d, e]));
+    expect(body.gains.map((g) => [g.personId, sorted(g.agents)])).toEqual([[p.id, sorted([d, e])]]);
+    expect(body.moves).toBeUndefined();
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a }, confirmAgents: [d] })).status).toBe(409); // not exact
+    expect(await dmAgents(p)).toEqual([a]);
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a }, confirmAgents: [e, d] })).status).toBe(200);
+    expect(await dmAgents(p)).toEqual(sorted([a, d, e]));
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[${d} ${e}] -[]`);
+    // Narrowing is not asked, and is audited.
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: "" } })).status).toBe(200);
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${d} ${e}]`);
+    // A move that reaches no managed chain is not asked either.
+    expect((await call(owner, "PATCH", `/api/agents/${e}`, { org: { manager: "" } })).status).toBe(200);
   });
 
   it("an out-of-shared-rooms agent in the subtree is skipped, but its reports still count", async () => {
@@ -165,7 +194,10 @@ describe("D125 derivation: what a manager reaches", () => {
     expect(await dmAgents(p)).toEqual(sorted([a, f]));
     expect(Object.fromEntries((await org(p)).map((x) => [x.id, x.manager]))).toEqual({ [a]: "", [f]: "" }); // Eve isn't in the list
     // Turning the flag back on adds Eve, audited.
-    expect((await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: true })).status).toBe(200);
+    const on = await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: true });
+    expect(on.status).toBe(409);
+    expect(await on.json()).toMatchObject({ code: "manager_confirm", agents: [{ id: e }], gains: [{ personId: p.id, agents: [e] }] });
+    expect((await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: true, confirmAgents: [e] })).status).toBe(200);
     expect(await dmAgents(p)).toEqual(sorted([a, e, f]));
     expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[${e}] -[]`);
   });
@@ -211,7 +243,7 @@ describe("D125 when the manager is no longer an approved member", () => {
   });
 
   it("the chart is read with the person's state: a manager set back to pending outside any owner request manages nobody", async () => {
-    const { call, owner, person, agent, setManager } = await boot();
+    const { call, owner, person, agent, setManager, org } = await boot();
     const p = await person("mia@example.test");
     const a = await agent("Atlas");
     await setManager(a, p.id);
@@ -219,6 +251,10 @@ describe("D125 when the manager is no longer an approved member", () => {
     expect((await manages())!.agents).toEqual([a]);
     openSqlitePeople(dir, "default", new Date()).setState(p.id, "pending", new Date()); // as D78's 14-day sweep does, with no owner write
     expect((await manages())?.agents ?? []).toEqual([]);
+    // The owner approving them again never brings the old reach back without a confirm: the stale managerPerson is cleared first.
+    expect((await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" })).status).toBe(200);
+    expect(await manages()).toBeUndefined();
+    expect(await org(p)).toEqual([]);
   });
 });
 

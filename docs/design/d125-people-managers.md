@@ -30,6 +30,14 @@ DMs included. So each managed agent lets the manager ask it about the owner's ch
 2. The owner's second PATCH repeats `managerPerson` with `confirmAgents` set to exactly that list. If the chart changed in
    between, the answer is 409 again with the new list, so the owner always saves what they saw.
 
+**Every widening is confirmed** (QA on 0974c583, lead 2026-12-16): not only setting `managerPerson`. Any owner change that
+adds to what a person manages answers the same 409 `manager_confirm` first, with `gains` (each person and the agent ids they
+gain) and `agents` (the ids to confirm). Today those changes are moving an agent into a managed chain (`org.manager`) and
+turning D119's flag off there (`sharedRooms: true`); a hire into the chain (slice 4) and any future un-archive follow the
+same rule. A change that only narrows is not asked, and is audited (`grant.manager_derived`). A person who lapsed (set back
+to pending with no owner action) has their `managerPerson` cleared before the owner's next write, so approving them again
+never brings their old reach back without a confirm.
+
 ## Data
 
 - `AgentOrg.managerPerson`: the id of an approved member (role `member`), or absent / `""` for none. It sits beside
