@@ -66,8 +66,13 @@ for (const w of [1280, 390]) {
       await expect(again.getByTestId("access-role-member")).toBeChecked();
       await expect(again.locator("label", { hasText: "Launch" }).getByTestId("access-room")).toBeChecked();
       await expect(again.locator("label", { hasText: "General" }).getByTestId("access-room")).not.toBeChecked();
+      // Cancel after changing the choices saves nothing (QA: a Cancel wired to save must fail this).
+      await again.getByTestId("access-role-viewer").check();
+      await again.locator("label", { hasText: "General" }).getByTestId("access-room").check();
       await again.getByTestId("invite-edit-cancel").click();
-      expect(await grants()).toMatchObject({ role: "member", rooms: [launchId] }); // Cancel changes nothing
+      await expect(page.getByTestId("invite-edit-form")).toHaveCount(0);
+      await page.waitForLoadState("networkidle");
+      expect(await grants()).toMatchObject({ role: "member", rooms: [launchId] });
     });
   });
 }
