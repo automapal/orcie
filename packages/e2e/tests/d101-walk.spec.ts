@@ -137,7 +137,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     { const r = await a.control("POST", "/api/test/script", { replies: [{ text: "Alvin answers the guest", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] }); expect(r.status, r.body).toBe(200); }
     const r = await post(B, `/api/conversations/${mirror}/messages`, { text: "Hi from the bravo owner", clientMessageId: "w105" });
     expect(r.status(), await r.text()).toBe(201);
-    const shown = ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: M[] }).messages.find((m) => m.text === "Hi from the bravo owner");
+    // D128: the 201 means the post is stored on B as pending; A has it once the host answered, a moment later.
+    const shownOnA = async () => ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: M[] }).messages.find((m) => m.text === "Hi from the bravo owner");
+    await expect.poll(async () => !!(await shownOnA()), { timeout: 30_000 }).toBe(true);
+    const shown = await shownOnA();
     expect(shown?.senderRole).toBe("member"); expect(shown?.senderOrg).toBeTruthy(); expect(shown?.tainted).toBe(true);
     let turn: Awaited<ReturnType<typeof tA>>[number] | undefined;
     await expect.poll(async () => { turn = (await tA()).find((t) => t.prompt.includes("Hi from the bravo owner")); return !!turn; }, { timeout: 30_000 }).toBe(true);
