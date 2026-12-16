@@ -24,7 +24,9 @@ function service(reply: (body: any) => { status?: number; json?: unknown; hang?:
 }
 function run(stdin: string, env: Record<string, string>): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [HOOK], { env: { PATH: process.env["PATH"] ?? "", ORCIE_HOOK_TIMEOUT_MS: "300", ...env } });
+    // The hook's own ceiling (10 s) by default: 300 ms raced spawning node and the call on a loaded machine (release run, cccf489),
+    // so an allow came back as a block. Only the "hang" case below asks for a short timeout, to test it.
+    const p = spawn(process.execPath, [HOOK], { env: { PATH: process.env["PATH"] ?? "", ORCIE_HOOK_TIMEOUT_MS: "10000", ...env } });
     let out = "", err = "";
     p.stdout.on("data", (c) => (out += c)); p.stderr.on("data", (c) => (err += c));
     p.on("close", (code) => resolve({ code, out, err }));
@@ -52,7 +54,7 @@ describe("Gemini BeforeTool hook (D103): allows only on an explicit allow", () =
     expect([denied.code, JSON.parse(denied.out).decision, denied.err.trim()]).toEqual([2, "deny", "no vault for Gemini"]);
     for (const [name, reply] of [["status", { status: 500 }], ["allow not true", { json: { allow: "yes" } }], ["empty", { json: {} }], ["hang", { hang: true }]] as const) {
       const p = await service(() => reply);
-      expect((await run(mcp("exec"), env(p))).code, name).toBe(2);
+      expect((await run(mcp("exec"), { ...env(p), ...(name === "hang" ? { ORCIE_HOOK_TIMEOUT_MS: "300" } : {}) })).code, name).toBe(2);
       await new Promise<void>((r) => srv!.close(() => r())); srv = undefined;
     }
     expect((await run("not json", env(port))).code).toBe(2);
