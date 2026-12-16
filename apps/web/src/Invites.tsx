@@ -116,6 +116,8 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
                         <button type="button" className="danger" data-testid="invite-revoke-confirm" disabled={busy} onClick={() => { setConfirming(undefined); void run(() => api.deleteInvite(i.id)); }}>Revoke</button>
                         <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
                     : <button type="button" data-testid="invite-revoke" disabled={busy} onClick={() => setConfirming(i.id)}>Revoke…</button>}
+                  {/* The picker can't show these choices (a member who may not post, or agents), so there's no Edit…: say why (lead). */}
+                  {!i.grants && confirming !== i.id ? <span className="admin-sub invite-edit-why" data-testid="invite-edit-why">Revoke and invite again to change it.</span> : null}
                 </div>
               ) : null}
             </li>

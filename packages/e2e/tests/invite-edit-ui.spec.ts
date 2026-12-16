@@ -40,6 +40,8 @@ for (const w of [1280, 390]) {
       await page.goto(`${srv.base()}/people`);
       await expect(page.getByTestId("invite-row")).toHaveCount(2);
       await expect(page.getByTestId("invite-row").filter({ hasText: `kit${w}@` }).getByTestId("invite-edit")).toHaveCount(0);
+      await expect(page.getByTestId("invite-row").filter({ hasText: `kit${w}@` }).getByTestId("invite-edit-why")).toHaveText("Revoke and invite again to change it.");
+      await expect(page.getByTestId("invite-row").filter({ hasText: `sam${w}@` }).getByTestId("invite-edit-why")).toHaveCount(0);
       const row = page.getByTestId("invite-row").filter({ hasText: `sam${w}@` });
       await row.getByTestId("invite-edit").click();
       const form = row.getByTestId("invite-edit-form");
@@ -53,6 +55,7 @@ for (const w of [1280, 390]) {
       await box("Launch").check();
       expect(await noOverflow(page)).toBe(0);
       if (w < 700) expect((await form.getByTestId("invite-edit-save").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await page.getByTestId("invites").scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath(`invite-edit-${w}.png`) });
       await form.getByTestId("invite-edit-save").click();
       await expect(row.getByTestId("invite-edit-form")).toHaveCount(0);

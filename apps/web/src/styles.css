@@ -357,6 +357,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .admin-actions, .admin-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
 .admin-actions button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .admin-actions button.danger { border-color: #c0392b; color: #c0392b; }
+.admin-actions .invite-edit-why { flex-basis: 100%; color: var(--muted); font-size: 12px; }
 /* A state line ("Nothing needs you right now", "Saved"): quiet, in a dashed box, so it never looks like the page's
    explanation (that is plain text under the title, .page-lead) or like an alert. */
 .admin-note { padding: 12px 14px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); }
