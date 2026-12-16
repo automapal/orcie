@@ -12,6 +12,8 @@ import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
 import { openFileCredentials } from "./adapters/file-credentials.js";
 import { createDockerRuntime, enginePlan, loadEnvLabelKey } from "./adapters/docker-runtime.js";
+import { createVmHostBlock } from "./adapters/host-block-vm.js";
+import { homedir, cpus, totalmem } from "node:os";
 import { createAgentContainers } from "./domain/agent-containers.js";
 import { createProviderRegistry } from "./domain/provider-registry.js";
 import { startServer, type ProviderKeys } from "./adapters/http/server.js";
@@ -89,13 +91,23 @@ if (image) {
   // held to the other checks alone. Fixed arguments, no shell; a Docker that doesn't answer counts as not Docker Desktop on a Mac
   // (then the AppArmor profile is still required, so the browser stays off rather than running with less).
   const plan = enginePlan(process.platform, process.platform === "darwin" ? await dockerOperatingSystem() : undefined);
-  hostBlockOn = plan.hostBlock;
+  // Lead ruling 2026-12-17: on a Mac the host block runs for every agent unless Orcie's own Colima VM has its gateway rule, read
+  // back from the VM at each agent start (never from a file written on an earlier boot). Docker Desktop, a shared Colima profile,
+  // OrbStack and an engine that didn't answer have no such rule, so they are blocked per agent.
+  const vmBlock = process.platform === "darwin" ? createVmHostBlock({
+    env: { platform: "darwin", host: { cpus: cpus().length, memGiB: totalmem() / 1024 ** 3 }, home: homedir(), path: env["PATH"] ?? "", exists: existsSync },
+    cask: false, interactive: false, yes: false, log: () => undefined, confirm: async () => false, sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: Date.now,
+    run: (cmd, args, o) => new Promise((done) => { execFile(cmd, [...args], { timeout: o?.timeoutMs ?? 20_000, env: process.env }, (err, stdout, stderr) => done({ code: err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0, stdout: String(stdout), stderr: String(stderr) })); }),
+  }) : undefined;
+  const ownRule = vmBlock ? await vmBlock.skip() : false;
+  const useBlock = plan.hostBlock || (process.platform === "darwin" && !ownRule);
+  hostBlockOn = useBlock;
   if (process.platform === "darwin" && plan.unknown) console.log("orcie: Docker didn't say which engine it is; every agent is blocked from this computer before it starts, and agents' browsers need the AppArmor profile");
   else if (process.platform === "darwin" && plan.hostBlock) console.log("orcie: Docker Desktop: agents' browsers run without AppArmor, and every agent is blocked from this computer before it starts");
   const runtime = createDockerRuntime({ workspaceId: dockerNamespace, envKey: loadEnvLabelKey(dataDir), waitReady: {}, onDisk: (e) => diskAudit(e), agentKnown: (id) => agentKnown(id), browserAppArmor: plan.browserAppArmor,
     // D121: on Docker Desktop, every agent is blocked from the host (its 127.0.0.1 is where Orcie listens).
     // Head 3: after the rules, the helper checks that none of Orcie's ports answers from the agent's network.
-    ...(plan.hostBlock ? { hostBlock: { image, ports: [env["ORCIE_PORT"] ?? 8088, env["ORCIE_PUBLIC_PORT"], env["ORCIE_PEER_PORT"] ?? 7792, env["ORCIE_EXTERNAL_PORT"] ?? 7790].filter((p) => p !== undefined).map(Number) } } : {}) });
+    ...(plan.hostBlock || vmBlock ? { hostBlock: { image, ports: [env["ORCIE_PORT"] ?? 8088, env["ORCIE_PUBLIC_PORT"], env["ORCIE_PEER_PORT"] ?? 7792, env["ORCIE_EXTERNAL_PORT"] ?? 7790].filter((p) => p !== undefined).map(Number), ...(vmBlock ? vmBlock : {}) } } : {}) });
   if (dockerNamespace !== workspaceId && runtime.removeLegacy) {
     const { removed, left } = await runtime.removeLegacy(workspaceId, dataDir);
     if (removed.length) console.log(`orcie: moved to this install's own container names (D48); removed old containers ${removed.join(", ")} (storage kept)`);

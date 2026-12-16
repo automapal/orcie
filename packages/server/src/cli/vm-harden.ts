@@ -93,7 +93,7 @@ export const consentQuestion = (profile: string) =>
   `Let Orcie load its browser's security profile (AppArmor) into your Colima VM "${profile}"? Without it, agents work with their browser off. It changes nothing else in that VM.`;
 
 /** Root in a Colima VM, one fixed script. */
-const sshIn = (io: EngineIo, colima: string, profile: string, script: string) =>
+export const sshIn = (io: EngineIo, colima: string, profile: string, script: string) =>
   io.run(colima, ["ssh", "-p", profile, "--", "sudo", "sh", "-c", script], { timeoutMs: 60_000 }).catch(() => ({ code: 1, stdout: "", stderr: "" }));
 
 /** The verified profile bytes, or why not: never loads a file that differs from the one shipped. */
