@@ -1,10 +1,13 @@
 // D121, Docker Desktop: every agent container is blocked from the host before its service starts, on every start, fail closed.
 import { describe, it, expect } from "vitest";
 import { Script } from "node:vm";
-import { createDockerRuntime, enginePlan, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { createDockerRuntime as createRuntimeOn, enginePlan, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
+import { LINUX } from "./linux-platform.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { withNets } from "./fake-nets.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "../../agent/src/host-block.js";
+/** Linux unless a test says otherwise (see linux-platform.ts). */
+const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent-codex:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret-0123456789" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
 const NS = "net:[4026532999]";
