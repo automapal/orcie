@@ -177,6 +177,22 @@ const testPairingPoll = (() => {
   if (!/^[0-9]{2,4}$/.test(v) || Number(v) < 50 || Number(v) > 5000) throw new Error("ORCIE_TEST_PAIRING_POLL_MS must be a whole number of milliseconds from 50 to 5000");
   return Number(v);
 })();
+// D128 slow-host e2e: ORCIE_TEST_ROOM_POST_DELAY_MS (1-120000) makes this host hold each room.post_result. Test login only.
+const testRoomPostDelay = (() => {
+  const v = env["ORCIE_TEST_ROOM_POST_DELAY_MS"];
+  if (v === undefined) return undefined;
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_ROOM_POST_DELAY_MS is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (!/^[0-9]{1,6}$/.test(v) || Number(v) < 1 || Number(v) > 120000) throw new Error("ORCIE_TEST_ROOM_POST_DELAY_MS must be a whole number of milliseconds from 1 to 120000");
+  return Number(v);
+})();
+// ORCIE_TEST_ROOM_POST_WINDOW_MS (1000-120000): how long this guest keeps its owner's post pending before it fails. Test login only.
+const testRoomPostWindow = (() => {
+  const v = env["ORCIE_TEST_ROOM_POST_WINDOW_MS"];
+  if (v === undefined) return undefined;
+  if (env["ORCIE_TEST_LOGIN"] !== "1") throw new Error("ORCIE_TEST_ROOM_POST_WINDOW_MS is a test-only setting and needs ORCIE_TEST_LOGIN=1");
+  if (!/^[0-9]{4,6}$/.test(v) || Number(v) < 1000 || Number(v) > 120000) throw new Error("ORCIE_TEST_ROOM_POST_WINDOW_MS must be a whole number of milliseconds from 1000 to 120000");
+  return Number(v);
+})();
 // ORCIE_TEST_BLOCK_FIRST_TURN=1 (G4's retry e2e): the fake provider's first turn after start-up waits for /api/test/release, so a
 // spec can kill the server again during a retry. Test login only, like the caps above.
 if (env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== undefined && (env["ORCIE_TEST_LOGIN"] !== "1" || env["ORCIE_TEST_BLOCK_FIRST_TURN"] !== "1")) {
@@ -230,6 +246,8 @@ const server = await startServer({
   ...(localCloud ? { localCloud } : {}),
   ...(cloudProfile ? { cloudProfile } : {}),
   ...(testPairingPoll !== undefined ? { pairingPollMs: testPairingPoll } : {}),
+  ...(testRoomPostWindow !== undefined ? { roomPostTimeoutMs: () => testRoomPostWindow } : {}),
+  ...(testRoomPostDelay !== undefined ? { roomPostAnswerDelayMs: testRoomPostDelay } : {}),
   ...(env["ORCIE_TEST_BLOCK_FIRST_TURN"] === "1" ? { fakeBlockFirstTurn: true } : {}),
   ...(testMaxAgents !== undefined || testPerHour !== undefined ? { hireCaps: { ...HIRE_CAPS, ...(testMaxAgents !== undefined ? { maxAgents: testMaxAgents } : {}), ...(testPerHour !== undefined ? { perHour: testPerHour } : {}) } } : {}),
   publicMode: env["ORCIE_PUBLIC_MODE"] === "1",

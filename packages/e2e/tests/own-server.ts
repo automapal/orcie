@@ -32,6 +32,8 @@ export interface OwnServer {
   /** The server's HOME (throwaway, removed at teardown): D114 host folders must be inside it. */
   home(): string;
   setup(): Promise<void>;
+  /** Stops the server process only (data kept; teardown still removes the folders). For a spec that needs its peer gone. */
+  stop(): Promise<void>;
   teardown(): Promise<void>;
   /** A service-token call (test hooks: /api/test/*). */
   control(method: string, route: string, body?: unknown): Promise<{ status: number; body: string }>;
@@ -85,6 +87,10 @@ export function ownServer(workspace: string, extraEnv: Record<string, string> = 
       }
       child.stderr?.removeAllListeners("data"); child.stderr?.resume(); // stop keeping it; keep draining so the pipe never fills
       await expect.poll(() => fs.existsSync(path.join(s.dir, "service-token"))).toBe(true);
+    },
+    async stop() {
+      const p = s.server; s.server = undefined;
+      if (p && p.exitCode === null) { const gone = new Promise((r) => p.once("exit", r)); p.kill("SIGTERM"); await gone; }
     },
     async teardown() {
       for (const c of s.contexts.splice(0)) await c.dispose().catch(() => {});
