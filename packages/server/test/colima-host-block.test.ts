@@ -46,6 +46,14 @@ describe("is Orcie's own VM's gateway rule in place right now (the only reason t
       expect([context, ssh(m).filter((r) => r.args.includes("sudo"))]).toEqual([context, []]); // no root command in someone else's VM
     }
   });
+  it("QA on edf55ef2: if finding out which VM Docker points at throws, the block runs", async () => {
+    const m = io({ context: DOCKER_CONTEXT, ssh: () => ({ code: 0, stdout: "1\n" }) });
+    const broken = { ...m.io, get env(): never { throw new Error("no environment"); } };
+    expect(await createVmHostBlock(broken as unknown as typeof m.io).skip()).toBe(false);
+    const rejects = { ...m.io, run: async () => { throw new Error("spawn failed"); } };
+    expect(await createVmHostBlock(rejects).skip()).toBe(false);
+    expect(await createVmHostBlock(rejects).extra()).toEqual([]);
+  });
   it("the answer is kept for 30 s and read again after: a VM restarted without Orcie loses its rule, and the next start is blocked", async () => {
     let rule = "1\n";
     const m = io({ context: DOCKER_CONTEXT, ssh: () => ({ code: 0, stdout: rule }) });

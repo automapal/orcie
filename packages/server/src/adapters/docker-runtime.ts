@@ -294,6 +294,10 @@ const hex6 = (h) => h.match(/.{4}/g).join(":");
   // from OUTPUT is only ever added before an old one is removed, so there is always one.
   const apply = (t, dsts, nsv) => {
     const lines = ["*filter", ":${HOST_BLOCK_CHAIN} - [0:0]"];
+    // Mac run on edf55ef2 (shared Colima): the server reaches the agent through the published port, from the VM's bridge address,
+    // and that address is dropped below. Replies of a connection that came in (ESTABLISHED, RELATED) go out first; anything the
+    // agent starts toward the host is NEW, so it is still dropped.
+    lines.push("-A ${HOST_BLOCK_CHAIN} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN");
     for (const d of nsv) for (const p of ["udp", "tcp"]) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -p " + p + " --dport 53 -j RETURN");
     for (const d of dsts) lines.push("-A ${HOST_BLOCK_CHAIN} -d " + d + " -j DROP");
     lines.push("COMMIT", "");
