@@ -27,6 +27,8 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     expect(r.x + r.width).toBeLessThanOrEqual(i.x + i.width + 0.5); // cut inside the row
     expect(r.height).toBeLessThan(20); // one line
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await item.scrollIntoViewIfNeeded(); // so a phone shot shows the row with its status
+    await expect(row).toBeInViewport();
     await page.screenshot({ path: test.info().outputPath(`report-sidebar-${width}.png`) });
     await item.click();
     await page.getByTestId("edit-profile").click();
