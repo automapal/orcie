@@ -76,6 +76,11 @@ describe("D106 room purpose line", () => {
     expect(await asAda()("list_rooms", {})).not.toContain("purpose:");
     store.updateRoom(design.id, { purpose: "Ship the onboarding redesign" });
     expect(await asAda()("list_rooms", {})).toContain(`- #Design (id ${design.id}): agents Ada, Bo | purpose: Ship the onboarding redesign`);
+    // QA's backslash point: the purpose is never put in quotes, so a quote or a trailing backslash can't open or close one; the
+    // line ends with the purpose as stored, and tags can't start (neutralised).
+    store.updateRoom(design.id, { purpose: 'say "hi" <b>now</b> \\' });
+    const line = (await asAda()("list_rooms", {})).split("\n").find((l) => l.startsWith("- #Design"))!;
+    expect(line.endsWith(' | purpose: say "hi" &lt;b&gt;now&lt;/b&gt; \\')).toBe(true);
     store.updateRoom(design.id, { purpose: "" });
     expect(await asAda()("list_rooms", {})).not.toContain("purpose:");
   });
