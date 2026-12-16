@@ -198,7 +198,8 @@ export interface AgentOrg {
   /**
    * D125 (proposed, docs/design/d125-people-managers.md): the id of an approved member (role `member`) this agent reports to, or
    * absent / "" for none. Exclusive with `manager`; owner only; never HR, a host or an external agent; otherwise 400
-   * `bad_manager_person`. That person manages this agent and every agent below it in the `manager` chain.
+   * `bad_manager_person`. That person manages this agent and every agent below it in the `manager` chain. Setting it needs the
+   * two-step confirm in org-managers.ts (`confirmAgents` on UpdateAgentBody).
    */
   readonly managerPerson?: string;
   /** Plain text, at most 1000 characters. */
@@ -212,6 +213,8 @@ export interface UpdateAgentBody {
   /** At least one of `profile`, `org`, `web` and `browser`. */
   readonly profile?: Partial<AgentProfile>;
   readonly org?: Partial<AgentOrg>;
+  /** D125 (proposed): with `org.managerPerson`, the agent ids from the 409 `manager_confirm` list the owner confirmed. */
+  readonly confirmAgents?: readonly string[];
   readonly web?: boolean;
   /** See AgentView.browser. `{browser: true}` needs `web` on (or `web: true` in the same body). */
   readonly browser?: boolean;

@@ -2,6 +2,7 @@
 
 Author: automapal-backend-dev. Status: proposed (owner request 2026-12-16, relayed by the commander). The design goes to QA
 review before any code. Shapes: `packages/contract/src/org-managers.ts` and `AgentOrg.managerPerson` in `agents.ts`.
+Revised with QA's points and the lead's ruling (2026-12-16): managers don't see agent status, so D124 stays owner-only.
 
 ## What the owner asked
 
@@ -13,7 +14,19 @@ are audited.
 
 A person P **manages** an agent A when A, or any agent above A in the `manager` chain, has `managerPerson = P`. P's managed
 agents are derived from the org chart on every request, never stored. They are added to P's D116 agent grants for as long
-as the chart says so.
+as the chart says so, and only while P is an approved member.
+
+**Left out of the derived set** (QA): HR, host agents (D114), external agents, and agents with D119's "Don't add to shared
+rooms" (`sharedRooms: false`). They stay in the chart, and the chain below them still counts: an excluded agent is skipped,
+but its reports are not.
+
+**What it costs the owner, said before saving** (QA): under D93 every agent carries the owner's full context, the owner's
+DMs included. So each managed agent lets the manager ask it about the owner's chats (see the open point below). Setting
+`managerPerson` goes in two steps, like D119's `confirmLeave`:
+1. Without `confirmAgents`, the answer is 409 `manager_confirm` with the full list of agents the person would manage,
+   names and ids, by the rule above.
+2. The owner's second PATCH repeats `managerPerson` with `confirmAgents` set to exactly that list. If the chart changed in
+   between, the answer is 409 again with the new list, so the owner always saves what they saw.
 
 ## Data
 
@@ -39,7 +52,7 @@ as the chart says so.
 | DM each managed agent | D116 member DMs, unchanged: a restricted, tainted turn, the per-member daily cap, the "the owner can read this chat" header. Derived agents simply count as granted. |
 | @ a managed agent in a room | Already D88: in any room both are in, a room grant decides. Nothing new. |
 | Add a managed agent to a room the manager is granted with `canSend` | New member route (below). Not to an archived room, not to a room shared with another Orcie (C4), and not an agent the room's listen-only mode would hide. Removing an agent stays owner-only. |
-| See the managed agents in an org chart, with status | New member read (below): name, role, team, who it reports to inside the chain, its router status, and its D124 report. |
+| See the managed agents in an org chart | New member read (below): name, role, team, and who it reports to inside the chain. No status and no D124 report: those stay owner-only (lead, 2026-12-16), unless the owner asks otherwise. |
 
 | Not allowed (unchanged owner-only routes, same 404 as any owner route) |
 |---|
@@ -72,8 +85,7 @@ before code. The design works either way: only the context switch differs.
   agents whose `managerPerson` is this person, so People can say "Manages 6 agents through Atlas, Bo".
 - `GET /api/org` (approved member): `OrgBody { agents: ManagedAgentView[] }`. These are the caller's managed agents only;
   any other member gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
-  `ManagedAgentView` holds `id, name, role, team, manager` (an id inside the list or `""`), `status`, and `report?`.
-  The report is plain text, cleaned as D124 cleans it, and shown as text.
+  `ManagedAgentView` holds `id, name, role, team, manager` (an id inside the list or `""`), and nothing else.
 - `POST /api/rooms/:id/agents` (approved member, CSRF) `{agentId}`: adds a managed agent to the room.
   - 201 on success.
   - 404 for a room the caller isn't granted, or an agent they don't manage. One answer for both, so the route can't be
@@ -86,10 +98,13 @@ before code. The design works either way: only the context switch differs.
 
 - `agent.manager_person`: `<agent id> -> <person id>` or `-> none`, on every set or clear (owner).
 - `room.agent_added_by_manager`: `<room id> <agent id> (manager <person id>)`.
-- Derived grants have no row of their own: they follow the chart. The owner's People page shows them (`manages`), and the
-  set or clear row records each change.
-- `grant.manager_cleared`: when a manager is disabled, removed, made a viewer or a co-owner, every `managerPerson` naming
-  them is cleared, one row per agent, the same as D116 grants ending. The agent then reports to the owner.
+- `grant.manager_derived`: `<person id> +[agent ids] -[agent ids]`. It is written whenever an owner action changes what a
+  manager reaches, with the ids gained and lost. The actions are: setting or clearing `managerPerson`, re-parenting an agent
+  (`manager`), the D119 flag, a lay-off, a host conversion, and disabling, removing, setting back to pending or changing the
+  role of the person. The grants themselves are never stored: the row records the change, and the chart decides access.
+- `grant.manager_cleared`: when a manager is disabled, removed, set back to pending, made a viewer or a co-owner, every
+  `managerPerson` naming them is cleared, one row per agent, the same as D116 grants ending. The agent then reports to the
+  owner.
 
 ## When things change
 
@@ -103,17 +118,20 @@ before code. The design works either way: only the context switch differs.
 ## Tests the code PR must carry
 
 1. Setting `managerPerson`:
-   - is owner only;
+   - is owner only, and needs the two-step confirm: 409 `manager_confirm` with the exact list, then a save with that list;
+     a list changed in between gets 409 again;
    - refuses each of: owner or co-owner, viewer, pending, disabled, unknown, HR, host and external agents, and both
      `manager` and `managerPerson` given at once;
    - is audited.
 2. Derivation: P on A gives P the DMs of A and of A's whole subtree, and none outside it.
    - Moving B out of A's subtree hides B's DM at once (404, off the stream).
    - Nested managers: Q on B gives Q B's subtree only, while P keeps it.
+   - HR, host, external and `sharedRooms: false` agents in the subtree are never DM-able by P; their reports still are.
+   - A disabled or pending manager reaches none, and each of those changes writes `grant.manager_derived` with the ids.
 3. A manager's DM turn is restricted and tainted: the vault and owner-only tools are refused, and the per-member cap
    counts it.
 4. `GET /api/org` lists exactly the managed agents. A non-manager member gets `{agents: []}`. No owner-only field is in
-   it: no profile instructions, sudo, provider or model, and no other member's data.
+   it: no status or report, no profile instructions, sudo, provider or model, and no other member's data.
 5. `POST /api/rooms/:id/agents`:
    - works for a managed agent and a granted `canSend` room;
    - gives the same 404 for an ungranted room and for an unmanaged agent;

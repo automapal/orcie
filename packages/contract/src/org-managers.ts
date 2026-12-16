@@ -1,7 +1,5 @@
 // D125: people as managers in the org chart. Shapes only; no route below exists until the code PR adds it to M1_ROUTES.
 // Design: docs/design/d125-people-managers.md. Author: automapal-backend-dev.
-import type { AgentReport } from "./agents.js";
-import type { AgentStatus } from "./events.js";
 
 /**
  * GET /api/org (approved member). The caller's managed agents only: those whose `managerPerson`, or an ancestor's in the
@@ -10,7 +8,10 @@ import type { AgentStatus } from "./events.js";
  */
 export interface OrgBody { readonly agents: readonly ManagedAgentView[] }
 
-/** One managed agent, as a manager sees it. Never the profile instructions, sudo, provider, model, resources or anyone else's data. */
+/**
+ * One managed agent, as a manager sees it. Never its status or D124 report (owner-only, lead 2026-12-16), profile instructions,
+ * sudo, provider, model, resources or anyone else's data. HR, host, external and `sharedRooms: false` agents are never in the list.
+ */
 export interface ManagedAgentView {
   readonly id: string;
   readonly name: string;
@@ -18,11 +19,13 @@ export interface ManagedAgentView {
   readonly team: string;
   /** The agent it reports to when that agent is in this list too; "" when it sits at the top of what the caller manages. */
   readonly manager: string;
-  /** The same status the owner's list shows. */
-  readonly status: AgentStatus;
-  /** D124's latest report (plain text, cleaned as cleanReportText does), when there is one. */
-  readonly report?: AgentReport;
 }
+
+/**
+ * PATCH /api/agents/:id {org: {managerPerson}} needs the owner's confirm of the full list it grants (QA): without `confirmAgents`,
+ * or with a list that is no longer exact, 409 `manager_confirm` with {@link ManagerConfirm}; repeat with `confirmAgents` = `agents`' ids.
+ */
+export interface ManagerConfirm { readonly code: "manager_confirm"; readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string }> }
 
 /**
  * POST /api/rooms/:id/agents (approved member, CSRF): a manager adds one of their managed agents to a room they are granted with
