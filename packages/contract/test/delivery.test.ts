@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptedEffect, nextDelivery, retriable, DELIVERY_LIMITS, type DeliveryState } from "../src/index.js";
+import { acceptedEffect, deliveryVisible, nextDelivery, retriable, DELIVERY_LIMITS, type DeliveryState } from "../src/index.js";
 
 const pending: DeliveryState = { delivery: "pending" };
 describe("D128 delivery state machine", () => {
@@ -41,5 +41,9 @@ describe("D128 delivery state machine", () => {
     expect(acceptedEffect({ delivery: "failed", failure: "not_shared" })).toBe("deliver_and_wake");
     expect(acceptedEffect({ delivery: "delivered" })).toBe("none");
     expect(acceptedEffect("deleted")).toBe("audit_only");
+  });
+  it("pending and failed lines are the owner's alone; delivered and local lines are everyone's", () => {
+    for (const d of ["pending", "failed"] as const) { expect(deliveryVisible(d, "owner")).toBe(true); expect(deliveryVisible(d, "other")).toBe(false); }
+    for (const a of ["owner", "other"] as const) { expect(deliveryVisible("delivered", a)).toBe(true); expect(deliveryVisible(undefined, a)).toBe(true); }
   });
 });

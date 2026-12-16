@@ -72,3 +72,13 @@ export function nextDelivery(s: DeliveryState, e: DeliveryEvent): DeliveryState 
 export type AcceptedEffect = "deliver_and_wake" | "audit_only" | "none";
 export const acceptedEffect = (have: DeliveryState | "deleted"): AcceptedEffect =>
   have === "deleted" ? "audit_only" : have.delivery === "delivered" ? "none" : "deliver_and_wake";
+
+/**
+ * Who may see a line by its delivery (QA on a38a27de). The line is stored before the host has it, so only the owner's own views
+ * show `pending` and `failed` lines. Members and viewers (message events and views), and every agent path (history, the memory
+ * block, `recall`, `read_room`, search, wakes), get a line only once it is `delivered`; a line with no `delivery` (every local
+ * message) is always visible. A deleted line is visible to nobody.
+ */
+export type DeliveryAudience = "owner" | "other";
+export const deliveryVisible = (d: MessageDelivery | undefined, audience: DeliveryAudience): boolean =>
+  d === undefined || d === "delivered" || audience === "owner";
