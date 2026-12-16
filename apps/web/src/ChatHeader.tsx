@@ -1,3 +1,4 @@
+import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
 import { useState, type ReactNode } from "react";
@@ -21,12 +22,14 @@ function answerLine(agents: readonly { name: string; answersYou: boolean }[]): s
   return `${a.length} agents answer you`;
 }
 
-export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, providerOff, pairNames }: {
+export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
+  /** D125: a member who manages agents may add one of them to this room (the server decides; the refusal is shown here). */
+  managerAdd?: { readonly agents: readonly { id: string; name: string }[]; readonly onAdd: (agentId: string) => Promise<void> } | undefined;
   conversation: ConversationView; agent?: HeaderAgent | undefined; working: boolean; workingNames?: readonly string[];
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
   isOwner?: boolean;
   /** A member's view of a room: who is in it (by name only) and which agents answer them. The server filters; this only shows it. */
-  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean }[] };
+  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean; id?: string | undefined }[] };
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -134,6 +137,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <span className="member-role">{a.answersYou ? "agent" : "agent, doesn't answer you"}</span>
               </li>
             ))}
+            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} /> : null}
           </ul>
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
@@ -180,5 +184,55 @@ function PurposeLine({ text }: { text: string }) {
   return (
     <button type="button" className={`chat-status room-purpose-line${open ? " open" : ""}`} data-testid="room-purpose-line" title={text}
       aria-expanded={open} aria-label={open ? `Purpose: ${text}. Show less` : `Purpose: ${text}`} onClick={() => setOpen((o) => !o)}>{text}</button>
+  );
+}
+
+/** D125: the refusal of a manager's room add, in words written here; the names are the room's own display names, as plain text. */
+export function managerAddErrorText(e: unknown, agentName: string): string {
+  if (e instanceof ApiError) {
+    if (e.code === "room_members_not_granted") {
+      const names = e.extra?.members ?? [];
+      const shown = names.slice(0, 5), rest = names.length - shown.length;
+      const who = shown.length === 0 ? "Someone in this room" : `${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
+      return `${who} can't message ${agentName} yet, so only the owner can add it here.`;
+    }
+    if (e.code === "cannot_send") return "You can only read this room, so you can't add agents to it.";
+    if (e.code === "archived") return "This room is archived.";
+    if (e.code === "room_shared") return "This room is shared with another Orcie, so only the owner can add agents to it.";
+    if (e.status === 404) return `You can't add ${agentName} here.`;
+  }
+  return "Could not add it. Try again.";
+}
+
+/** Managed agents not in the room yet: by id when the server sends the room's agent ids (QA), by name only from an older one. */
+export function notInRoom<A extends { id: string; name: string }>(managed: readonly A[], inRoom: readonly { name: string; id?: string | undefined }[]): A[] {
+  const byId = inRoom.length > 0 && inRoom.every((a) => typeof a.id === "string");
+  const ids = new Set(inRoom.map((a) => a.id)), names = new Set(inRoom.map((a) => a.name));
+  return managed.filter((a) => (byId ? !ids.has(a.id) : !names.has(a.name)));
+}
+
+function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[] }) {
+  const [busy, setBusy] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const offered = notInRoom(add.agents, inRoom);
+  if (offered.length === 0) return null;
+  const go = async (a: { id: string; name: string }) => {
+    setBusy(a.id); setError(undefined);
+    try { await add.onAdd(a.id); } catch (e) { setError(managerAddErrorText(e, a.name)); } finally { setBusy(undefined); }
+  };
+  return (
+    // One item of the room's member list (inside its popover): a heading, a row per agent, then any refusal.
+    <li className="manager-add" data-testid="manager-add">
+      <p className="member-sub">Agents you manage</p>
+      {offered.map((a) => (
+        <div key={a.id} className="manager-add-row">
+          <Avatar name={a.name} size="sm" />
+          <span className="member-name">{a.name}</span>
+          <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} disabled={busy !== undefined}
+            aria-label={`Add ${a.name} to this room`} onClick={() => void go(a)}>{busy === a.id ? "Adding…" : "Add"}</button>
+        </div>
+      ))}
+      {error ? <p className="error" role="alert" data-testid="manager-add-error">{error}</p> : null}
+    </li>
   );
 }

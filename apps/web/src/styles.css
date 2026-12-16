@@ -1688,3 +1688,11 @@ select:disabled { opacity: .55; cursor: default; }
 /* The fold arrow is the 20px caret the Passwords rows use (a text triangle rendered ~6-8px): down when open, right when folded. */
 .tree-toggle .ic { width: 20px; height: 20px; flex: none; transform: rotate(180deg); transition: transform .12s; }
 .tree-toggle[aria-expanded="false"] .ic { transform: rotate(90deg); }
+/* D125: a manager's "Agents you manage" in a room's member list, each with Add. */
+.members .member-list li.manager-add { display: block; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+.manager-add .member-sub { margin: 0 0 4px; font-size: 12px; color: var(--muted); }
+.manager-add-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.manager-add .error { margin: 6px 0 0; max-width: 260px; overflow-wrap: anywhere; }
+.manager-add .member-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.manager-add-btn { flex: none; min-height: 32px; padding: 0 12px; }
+@media (max-width: 640px) { .manager-add-btn { min-height: 44px; } }

@@ -223,7 +223,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
     ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
-    ["section-direct", "Agents", directShown, onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
+    // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
+    ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", "Agents", directShown, onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
     // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
     ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? "Agents" : "Member chats", shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
@@ -266,7 +267,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         ))}
       </div>
       <p className="sidebar-footer" data-testid="sidebar-footer">
-        <span>{footerStatus(agents, live)}</span>
+        {/* A member gets no agent list, so their line counts the agents shared with them (commander's nit on #166). */}
+        <span>{memberView ? memberFooter(shown.filter((c) => c.kind === "member-dm").length, live) : footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
         {onReload ? <button type="button" className="update-line" data-testid="update-line" title="Orcie was updated: reload this page to use the new version" onClick={onReload}>Update ready: reload</button> : null}
       </p>
@@ -362,6 +364,12 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
 }
 
 /** What an empty section says, so a new owner knows what will appear there. */
+/** A member's footer line: how many agents they can message (their own DMs), or that the page is reconnecting. */
+export function memberFooter(dms: number, live: boolean): string {
+  if (!live) return "Reconnecting…";
+  return dms === 0 ? "No agents shared with you yet" : `${dms} ${dms === 1 ? "agent" : "agents"} shared with you`;
+}
+
 const EMPTY: Readonly<Record<string, string>> = {
   "section-rooms": "No rooms yet. Rooms are group chats with several agents.",
   "section-direct": "No agents yet. Hire one to get started.",
