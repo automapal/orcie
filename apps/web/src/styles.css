@@ -1716,3 +1716,26 @@ select:disabled { opacity: .55; cursor: default; }
 .manager-add .member-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .manager-add-btn { flex: none; min-height: 32px; padding: 0 12px; }
 @media (max-width: 640px) { .manager-add-btn { min-height: 44px; } }
+/* D131: Settings → Export and import. Two cards that open in place; one column on a phone, 44 px targets. */
+.xi-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 12px 0; max-width: 720px; }
+.xi-card h3 { margin: 0 0 8px; font-size: 16px; }
+.xi-card fieldset { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.xi-card legend { font-weight: 600; margin-bottom: 4px; }
+.xi-field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px; }
+.xi-field input, .xi-field select { max-width: 420px; }
+.xi-warn { margin: 0 0 6px 24px; color: var(--warn, #9a5b00); font-size: 13px; }
+.xi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.xi-agent { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.xi-tree { max-height: 320px; overflow-y: auto; }
+.xi-sha code { overflow-wrap: anywhere; font-size: 12px; }
+.xi-list { list-style: none; padding: 0; margin: 0 0 10px; display: flex; flex-direction: column; gap: 8px; }
+.xi-raised { margin: 2px 0 0; font-size: 13px; }
+.xi-mark { background: color-mix(in srgb, var(--warn, #9a5b00) 18%, transparent); color: inherit; border-radius: 4px; padding: 0 4px; font-weight: 600; }
+.xi-card progress { width: 100%; max-width: 420px; }
+@media (max-width: 640px) {
+  .xi-card { padding: 10px; }
+  .xi-card button, .xi-card .button, .xi-card label:has(> input[type=checkbox]), .xi-card label:has(> input[type=radio]) { min-height: 44px; }
+  .xi-card label:has(> input[type=checkbox]), .xi-card label:has(> input[type=radio]) { display: inline-flex; align-items: center; gap: 8px; }
+  .xi-field input, .xi-field select { max-width: none; min-height: 44px; font-size: 16px; }
+  .xi-tree { max-height: none; }
+}

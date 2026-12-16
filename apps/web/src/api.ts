@@ -13,6 +13,8 @@ import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
+import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView, type ImportPreview, type ImportResult } from "./contract";
+import { normalizeExportView, normalizePreview, normalizeResult } from "./exportImport";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
@@ -1582,6 +1584,62 @@ export class Api {
   async restartAgent(agentId: string): Promise<void> {
     await this.call("POST", `/api/agents/${Api.id(agentId)}/restart`, {});
   }
+  // D131: export and import (owner, two-step). The passphrase goes only in the body of its one request; never in a URL, a header or an error.
+  async startExport(req: ExportRequest): Promise<ExportView> {
+    const v = normalizeExportView(await this.call<unknown>("POST", "/api/exports", req));
+    if (!v) throw new Error("bad export answer");
+    return v;
+  }
+  async exportStatus(id: string): Promise<ExportView> {
+    const v = normalizeExportView(await this.call<unknown>("GET", `/api/exports/${Api.id(id)}`));
+    if (!v) throw new Error("bad export answer");
+    return v;
+  }
+  async deleteExport(id: string): Promise<void> { await this.call("DELETE", `/api/exports/${Api.id(id)}`); }
+  /** The file, as a plain same-origin link (never a blob: or data: URL). */
+  static exportFilePath(id: string): string { return `/api/exports/${Api.id(id)}/file`; }
+  /**
+   * Uploads a bundle (the raw bytes as the body) with progress. XHR, not fetch, for upload progress. A file over the limit is
+   * refused here, before anything is sent. `xhr` is for tests.
+   */
+  uploadImport(file: Blob, onProgress: (done: number, total: number) => void, xhr: () => XMLHttpRequest = () => new XMLHttpRequest()): { done: Promise<{ id: string }>; abort: () => void } {
+    if (file.size > BUNDLE_MAX_BYTES) return { done: Promise.reject(new ApiError(413, "too_large_here")), abort: () => undefined };
+    if (this.csrf === undefined) return { done: Promise.reject(new Error("session not loaded")), abort: () => undefined };
+    const x = xhr();
+    const done = new Promise<{ id: string }>((resolve, reject) => {
+      x.open("POST", "/api/imports");
+      x.withCredentials = true;
+      x.setRequestHeader("Accept", "application/json");
+      x.setRequestHeader("X-CSRF-Token", this.csrf!);
+      x.setRequestHeader("Content-Type", "application/octet-stream");
+      x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
+      x.onerror = () => reject(new ApiError(0, "network"));
+      x.onabort = () => reject(new ApiError(0, "aborted"));
+      x.onload = () => {
+        if (x.status === 401) { this.onSignedOut(); reject(new SignedOutError()); return; }
+        let body: unknown; try { body = JSON.parse(x.responseText); } catch { body = undefined; }
+        const code = (body as { code?: unknown; error?: unknown } | undefined);
+        const c = typeof code?.code === "string" ? code.code : typeof code?.error === "string" ? code.error : undefined;
+        if (x.status < 200 || x.status >= 300) { reject(new ApiError(x.status, c && /^[a-z0-9_]{1,40}$/.test(c) ? c : undefined)); return; }
+        const id = (body as { id?: unknown } | undefined)?.id;
+        if (typeof id !== "string" || !isValidId(id)) { reject(new Error("bad upload answer")); return; }
+        resolve({ id });
+      };
+      x.send(file);
+    });
+    return { done, abort: () => x.abort() };
+  }
+  async previewImport(id: string, passphrase: string): Promise<ImportPreview> {
+    const v = normalizePreview(await this.call<unknown>("POST", `/api/imports/${Api.id(id)}/preview`, { passphrase }));
+    if (!v) throw new Error("bad preview answer");
+    return v;
+  }
+  async applyImport(id: string): Promise<ImportResult> {
+    const v = normalizeResult(await this.call<unknown>("POST", `/api/imports/${Api.id(id)}/apply`));
+    if (!v) throw new Error("bad import answer");
+    return v;
+  }
+  async cancelImport(id: string): Promise<void> { await this.call("DELETE", `/api/imports/${Api.id(id)}`); }
   /** Owner only (U4): retire the agent. `confirm` must be its exact name; with `archive`, its storage is packed first. */
   async layoffAgent(agentId: string, confirm: string, archive: boolean): Promise<{ archive?: string }> {
     if (typeof confirm !== "string" || confirm.length === 0) throw new Error("confirm the name");

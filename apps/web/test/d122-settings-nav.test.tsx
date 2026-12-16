@@ -26,11 +26,11 @@ describe("D122 Settings: addresses", () => {
 });
 
 describe("D122 Settings: the sub-nav", () => {
-  it("lists the seven sections in order, marks the shown one, and shows only its content", () => {
+  it("lists the eight sections in order, marks the shown one, and shows only its content", () => {
     render(<SettingsPage api={api()} section="system" version={{ version: "0.1.0", build: "abc1234" }} onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
     const nav = screen.getByTestId("settings-nav");
     expect([...nav.querySelectorAll("button")].map((b) => b.querySelector(".settings-nav-label")!.textContent))
-      .toEqual(["Account & sign-in", "AI providers", "Agents", "Safety", "Connections", "Usage", "System"]);
+      .toEqual(["Account & sign-in", "AI providers", "Agents", "Safety", "Connections", "Usage", "Export and import", "System"]);
     expect(screen.getByTestId("settings-nav-system")).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("settings-nav-account")).not.toHaveAttribute("aria-current");
     expect(screen.getByTestId("settings-section-system")).toBeInTheDocument();

@@ -11,6 +11,7 @@ import { SafetySection } from "./SafetySection";
 import { SharedNameSection } from "./SharedNameSection";
 import { DoctorSection } from "./Doctor";
 import { UsageSection } from "./UsageSection";
+import { ExportImportSection } from "./ExportImportSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./routes";
 
@@ -22,6 +23,7 @@ export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hin
   safety: { label: "Safety", hint: "Relaxed mode, and agents that run without a container" },
   connections: { label: "Connections", hint: "Automapal cloud, other Orcies and the shared-room name" },
   usage: { label: "Usage", hint: "Tokens and cost, by agent and by person" },
+  export: { label: "Export and import", hint: "Move agents to another Orcie, or keep a copy" },
   system: { label: "System", hint: "Health checks, the Docker VM, version and updates" },
 };
 
@@ -37,9 +39,11 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
-  section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined }) {
+  section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
+  /** D131: whether this session has two-step (export and import need it); undefined when not known. */
+  twoFactor?: boolean | undefined; onSetUpTwoFactor?: (() => void) | undefined }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -130,6 +134,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
     </>,
     usage: () => <UsageSection api={api} onSignedOut={onSignedOut} />,
+    export: () => <ExportImportSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} />,
     system: () => <>
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
