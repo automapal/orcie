@@ -267,7 +267,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         ))}
       </div>
       <p className="sidebar-footer" data-testid="sidebar-footer">
-        <span>{footerStatus(agents, live)}</span>
+        {/* A member gets no agent list, so their line counts the agents shared with them (commander's nit on #166). */}
+        <span>{memberView ? memberFooter(shown.filter((c) => c.kind === "member-dm").length, live) : footerStatus(agents, live)}</span>
         {total > 0 ? <span className="unread-total"> · <span data-testid="unread-total">{total}</span> unread</span> : <span className="unread-total" hidden><span data-testid="unread-total">0</span></span>}
         {onReload ? <button type="button" className="update-line" data-testid="update-line" title="Orcie was updated: reload this page to use the new version" onClick={onReload}>Update ready: reload</button> : null}
       </p>
@@ -363,6 +364,12 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
 }
 
 /** What an empty section says, so a new owner knows what will appear there. */
+/** A member's footer line: how many agents they can message (their own DMs), or that the page is reconnecting. */
+export function memberFooter(dms: number, live: boolean): string {
+  if (!live) return "Reconnecting…";
+  return dms === 0 ? "No agents shared with you yet" : `${dms} ${dms === 1 ? "agent" : "agents"} shared with you`;
+}
+
 const EMPTY: Readonly<Record<string, string>> = {
   "section-rooms": "No rooms yet. Rooms are group chats with several agents.",
   "section-direct": "No agents yet. Hire one to get started.",

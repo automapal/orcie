@@ -3,7 +3,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Api, ApiError } from "../src/api";
-import { ChatHeader, managerAddErrorText } from "../src/ChatHeader";
+import { ChatHeader, managerAddErrorText, notInRoom } from "../src/ChatHeader";
+import { managerAddOffered } from "../src/App";
+import { memberFooter } from "../src/Sidebar";
 
 const room = { id: "r1", kind: "room", title: "design", unread: 0, lastSeq: 1, lastMessageAt: null, memberIds: [], lastPreview: "" } as never;
 const roster = { people: [{ name: "Pat", you: true as const }, { name: "Kim" }], agents: [{ name: "Dev", answersYou: true }] };
@@ -57,5 +59,23 @@ describe("D125: a manager adds an agent to a room", () => {
     expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ agentId: "qa" });
     expect((err as ApiError).code).toBe("room_members_not_granted");
     expect((err as ApiError).extra?.members).toEqual(["Kim", "K".repeat(80)]);
+  });
+  it("a read-only member gets no Add list; neither does the owner or a member who manages nobody (QA)", () => {
+    expect(managerAddOffered(true, ["dev"], true)).toBe(true);
+    expect(managerAddOffered(true, ["dev"], undefined)).toBe(true); // not known yet: the server's cannot_send still answers
+    expect(managerAddOffered(true, ["dev"], false)).toBe(false);
+    expect(managerAddOffered(false, ["dev"], true)).toBe(false);
+    expect(managerAddOffered(true, [], true)).toBe(false);
+  });
+  it("leaves out agents already in the room by id, not by a name another agent might share (QA)", () => {
+    const managed = [{ id: "dev", name: "Dev" }, { id: "dev2", name: "Dev" }];
+    expect(notInRoom(managed, [{ name: "Dev", id: "dev" }]).map((a) => a.id)).toEqual(["dev2"]);
+    expect(notInRoom(managed, [{ name: "Dev" }]).map((a) => a.id)).toEqual([]); // an older server sends no ids: by name
+  });
+  it("a member's footer counts the agents shared with them, never 'No agents yet' (commander)", () => {
+    expect(memberFooter(2, true)).toBe("2 agents shared with you");
+    expect(memberFooter(1, true)).toBe("1 agent shared with you");
+    expect(memberFooter(0, true)).toBe("No agents shared with you yet");
+    expect(memberFooter(2, false)).toBe("Reconnecting…");
   });
 });

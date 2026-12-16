@@ -145,6 +145,11 @@ function memberNameOf(c: ConversationView): string | undefined {
   return typeof m?.name === "string" && m.name.length > 0 && m.name.length <= 60 ? m.name : undefined;
 }
 
+/** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
+export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
+  return memberRoom && managed.length > 0 && canSend !== false;
+}
+
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -634,7 +639,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const headerMembers = roomMembers && isOwner && !selected?.mirror
     ? [...roomMembers, ...sharingOf(selected).remoteMembers.map((m) => ({ name: m.name, status: "idle", role: `from ${m.org}` }))] : roomMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
-  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean }[] } | undefined;
+  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean; id?: string }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
@@ -1192,7 +1197,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
-              managerAdd={memberRoster && managed.length > 0 && canSend !== false ? { agents: managed, onAdd: async (agentId) => {
+              managerAdd={managerAddOffered(!!memberRoster, managed, canSend) ? { agents: managed, onAdd: async (agentId) => {
                 try { await api.managerAddAgent(selected.id, agentId); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
                 setConversations(await api.conversations());
               } } : undefined}
