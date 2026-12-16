@@ -4,7 +4,8 @@ import { CSRF, signInAsOwner } from "./helpers";
 // D106 purpose line (web side): the owner types a purpose in the room menu; it shows as one line under the room name.
 // Until the server stores `purpose`, the page's own room list and PATCH are answered with it added, so this checks the
 // page: what it sends, and how the line fits at desktop and phone sizes.
-const LONG = "Plan the spring launch: copy, the landing page and the press list, with a weekly check-in every Monday morning";
+// Near the 200 limit, so it is cut at 1280 as well as 390 on any font; the tap check below asserts only when it was cut.
+const LONG = "Plan the spring launch: copy, the landing page, the press list and the partner emails, with a weekly check-in every Monday morning and a short written update for the whole team every Friday afternoon";
 
 for (const [width, height] of [[1280, 800], [390, 844]] as const) {
   test(`room purpose at ${width}: set in the menu, one line under the name`, async ({ page }) => {
@@ -51,9 +52,14 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     expect(b!.height).toBeLessThan(width < 700 ? 44 : 30); // one line on desktop, two at most on a phone, then cut
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: test.info().outputPath(`room-purpose-${width}.png`) });
+    const cut = await line.evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1);
     await line.click(); // a cut purpose opens in full on a tap
     await expect(line).toHaveAttribute("aria-expanded", "true");
-    expect((await line.boundingBox())!.height).toBeGreaterThan(b!.height);
+    if (cut) {
+      const open = (await line.boundingBox())!.height;
+      expect(open).toBeGreaterThan(b!.height);
+      expect(await line.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true); // all of it shows
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: test.info().outputPath(`room-purpose-open-${width}.png`) });
     await line.click();
