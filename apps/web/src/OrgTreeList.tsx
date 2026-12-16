@@ -3,6 +3,7 @@
 // buildOrgTree, so a missing, archived or looping manager puts the agent at the top level, as D126 says).
 // D125: a person can manage agents. `withPeople` adds them as nodes, and the agents that name them as `managerPerson` hang under them.
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { Icon } from "./Icons";
 import type { OrgAgent } from "./orgTree";
 import { sidebarTree } from "./sidebarTree";
 
@@ -15,7 +16,7 @@ export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, onToggl
     <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agentId} aria-expanded={open}
       aria-label={`${open ? "Hide" : "Show"} the ${n} under ${name}`}
       title={open ? "Hide its reports" : `Show its ${under} ${under === 1 ? "report" : "reports"}`} onClick={onToggle}>
-      <span aria-hidden="true">{open ? "▾" : "▸"}</span>
+      <Icon name="caret" />
       {!open && unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
     </button>
   );

@@ -44,6 +44,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     const toggle = grants.locator(`[data-testid="org-toggle"][data-agent="${lead}"]`);
     const box = (await toggle.boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(24);
+    expect((await toggle.locator("svg").boundingBox())!.width).toBeGreaterThanOrEqual(16); // the commander: a 20px arrow, not a text triangle
     if (w < 700) expect(box.height).toBeGreaterThanOrEqual(44);
     expect(await noOverflow(page)).toBe(0);
     await grants.scrollIntoViewIfNeeded();

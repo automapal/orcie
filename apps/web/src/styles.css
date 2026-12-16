@@ -1685,3 +1685,6 @@ select:disabled { opacity: .55; cursor: default; }
 .org-tree-list .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .org-tree-list .tree-li[data-kind="person"] .tree-item { font-weight: 600; }
 @media (max-width: 640px) { .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { width: calc(36px + var(--tree-indent, 0px)); height: 44px; } }
+/* The fold arrow is the 20px caret the Passwords rows use (a text triangle rendered ~6-8px): down when open, right when folded. */
+.tree-toggle .ic { width: 20px; height: 20px; flex: none; transform: rotate(180deg); transition: transform .12s; }
+.tree-toggle[aria-expanded="false"] .ic { transform: rotate(90deg); }
