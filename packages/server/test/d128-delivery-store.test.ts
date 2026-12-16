@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
@@ -102,5 +103,20 @@ describe("D128 a stored pending post", () => {
     expect(r.peerKeysAfter(cid, r.lastOwnerSeq(cid)).length).toBeGreaterThan(0);
     expect(r.memberLineAfter(cid, r.lastOwnerSeq(cid))).toBe(true);
     expect(r.ownerPostsDesc(cid, 5).map((p) => p.seq)).toEqual([1]);
+  });
+
+  it("the owner's unread count and read position don't move past lines that came in while the post was pending (lead)", () => {
+    const { cid } = setup();
+    say(cid, "my post", { clientMessageId: "u1", delivery: "pending" }); // seq 1
+    for (const t of ["peer one", "peer two"]) store.append({ conversationId: cid, senderId: "remote", senderName: "Wes", senderRole: "member", senderOrg: "Acme", senderPeer: "pA", text: t, tainted: true } as never);
+    const before = store.conversation(cid)!;
+    expect(before.unread).toBe(2);
+    expect(store.setDelivery!(cid, 1, { delivery: "delivered" })!.seq).toBe(4);
+    const after = store.conversation(cid)!;
+    expect(after.unread).toBe(2); // both peer lines still unread
+    const readSeq = (new DatabaseSync(join(dir, "orcie.db")).prepare("SELECT read_seq FROM conversations WHERE id=?").get(cid) as { read_seq: number }).read_seq;
+    expect(readSeq).toBeLessThan(2); // the owner has not read past them
+    store.markRead(cid);
+    expect(store.conversation(cid)!.unread).toBe(0); // reading the room reads the moved post too
   });
 });
