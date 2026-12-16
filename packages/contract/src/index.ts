@@ -72,3 +72,4 @@ export * from "./system-vm.js";
 export * from "./cloud-disconnect.js";
 export * from "./member-access.js";
 export * from "./doctor.js";
+export * from "./export-bundle.js";
