@@ -49,6 +49,9 @@ message SessionFeatures {
   // D98: Orcie-to-Orcie invites by name (GET /api/peers/invites and the rest). On for the owner once the pairing record is wired;
   // off, those routes answer 501/503 and the page never calls them, so it shows no invite section, card or bell count.
   bool invites = 6;
+  // D131: Settings -> Export and import (/api/exports, /api/imports). On for an owner's session; the routes also need two-step
+  // passed. Off, the page shows no Export and import section.
+  bool exports = 7;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

@@ -8,17 +8,19 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { readBundle } from "../src/domain/bundle-format.js";
+import { ExportRace, exportAgents } from "../src/adapters/bundle-export.js";
 import { unpack } from "../src/domain/bundle-archive.js";
 import { ownerSession } from "./browser-auth.js";
 
 const PASS = "a long export passphrase 42";
 let dir = "", keyDir = "", out = "", srv: RunningServer | undefined;
-afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir, out]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = out = ""; });
+afterEach(async () => { nowMs = 0; await srv?.stop(); srv = undefined; for (const d of [dir, keyDir, out]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = out = ""; });
 
 type S = { cookie: string; csrf: string };
+let nowMs = 0; // 0: the real time; set, the server's clock (the 24 h sweep)
 async function boot() {
   dir = mkdtempSync(join(tmpdir(), "orcie-d131e-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d131k-")); out = mkdtempSync(join(tmpdir(), "orcie-d131o-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key") });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), clock: { now: () => (nowMs ? new Date(nowMs) : new Date()) } });
   // Rule 1: before two-step sign-in is set up and passed, the owner's own session has no export route (local address too).
   const plain = await ownerSession(srv.url, dir, false);
   const unenrolled = await Promise.all([["POST", "/api/exports", { scope: { kind: "agents", agentIds: ["x"] }, passphrase: PASS }], ["GET", "/api/exports/x"], ["GET", "/api/exports/x/file"], ["DELETE", "/api/exports/x"]]
@@ -118,5 +120,49 @@ describe("D131 slice 2: POST /api/exports", () => {
     expect((await call(owner, "POST", `/api/agents/${ada.id}/layoff`, { confirm: "Ada" })).status).toBeLessThan(300);
     expect((await post(owner, ok))[0]).toBe(404);
     expect((await call(owner, "GET", "/api/exports/nope")).status).toBe(404);
+  });
+
+  it("lists exports latest first; deletes a ready one 24 h on (GET, /file and DELETE 404, the file gone); the session says exports is on", { timeout: 60_000 }, async () => {
+    const { owner, call, agent, ready } = await boot();
+    const ada = await agent("Ada");
+    const session = (await (await call(owner, "GET", "/api/session")).json()) as { features?: Record<string, unknown> };
+    expect(session.features?.["exports"]).toBe(true);
+    const one = async () => { const r = await call(owner, "POST", "/api/exports", { scope: { kind: "agents", agentIds: [ada.id] }, passphrase: PASS }); expect(r.status).toBe(202); const v = (await r.json()) as { id: string }; await ready(v.id); return v.id; };
+    const a = await one(), b = await one();
+    const list = (await (await call(owner, "GET", "/api/exports")).json()) as { exports: Array<{ id: string; state: string }> };
+    expect(list.exports.map((e) => [e.id, e.state])).toEqual([[b, "ready"], [a, "ready"]]);
+    expect(readdirSync(join(dir, "exports"))).toHaveLength(2);
+    nowMs = Date.now() + 24 * 60 * 60_000 + 1000;
+    for (const [m, p] of [["GET", `/api/exports/${a}`], ["GET", `/api/exports/${a}/file`], ["DELETE", `/api/exports/${a}`]] as const) expect((await call(owner, m, p)).status).toBe(404);
+    expect(((await (await call(owner, "GET", "/api/exports")).json()) as { exports: unknown[] }).exports).toEqual([]);
+    expect(readdirSync(join(dir, "exports"))).toEqual([]);
+  });
+
+  it("an agent that swaps a listed /data file, or a folder above it, for a link while the export runs gets nothing outside its /data into the bundle (QA on c73d7283)", { timeout: 60_000 }, async () => {
+    const { owner, agent } = await boot();
+    void owner;
+    const ada = await agent("Ada");
+    const db = new DatabaseSync(join(dir, "orcie.db"), { readOnly: true });
+    const ws = String((db.prepare("SELECT workspace_id AS w FROM agents LIMIT 1").get() as { w: string }).w); db.close();
+    const data = join(dir, "agents", ada.id);
+    const secretDir = join(out, "host"); mkdirSync(secretDir, { recursive: true });
+    writeFileSync(join(secretDir, "notes.txt"), "HOST SECRET");
+    const run = async (swap: () => void) => {
+      rmSync(data, { recursive: true, force: true });
+      mkdirSync(join(data, "work"), { recursive: true }); writeFileSync(join(data, "work", "notes.txt"), "draft one!!");
+      let swapped = false;
+      const file = join(out, `x-${Math.random()}.orcie-bundle`);
+      const r = await exportAgents({ dataDir: dir, workspaceId: ws, agentIds: [ada.id], passphrase: PASS, out: file, createdAt: new Date().toISOString(),
+        onProgress: () => { if (!swapped) { swapped = true; swap(); } } }).then(() => "exported", (e: unknown) => (e instanceof ExportRace ? "race" : String(e)));
+      return [r, existsSync(file) || existsSync(`${file}.part`)];
+    };
+    // The file itself becomes a link to a host file of the same size.
+    expect(await run(() => { rmSync(join(data, "work", "notes.txt")); symlinkSync(join(secretDir, "notes.txt"), join(data, "work", "notes.txt")); })).toEqual(["race", false]);
+    // The folder above it becomes a link to a host folder holding a file of that name and size.
+    expect(await run(() => { rmSync(join(data, "work"), { recursive: true }); symlinkSync(secretDir, join(data, "work")); })).toEqual(["race", false]);
+    // Unchanged: exported. An unknown agent id: refused before anything is written.
+    expect(await run(() => undefined)).toEqual(["exported", true]);
+    await expect(exportAgents({ dataDir: dir, workspaceId: ws, agentIds: ["nobody"], passphrase: PASS, out: join(out, "n.orcie-bundle"), createdAt: "x" })).rejects.toThrow(/does not exist/);
+    expect(existsSync(join(out, "n.orcie-bundle.part"))).toBe(false);
   });
 });

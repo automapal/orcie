@@ -3,7 +3,7 @@
 // /data folder and the DM files. Writes only the bundle (to `<out>.part`, renamed when done). Vault entries, browser
 // sign-ins (slices 4 and 5), rooms, teams and the workspace (slice 6) are not in this slice.
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { closeSync, constants, createReadStream, createWriteStream, existsSync, fstatSync, lstatSync, openSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { memberPathOk, pack, type PackMember } from "../domain/bundle-archive.js";
@@ -44,6 +44,48 @@ function walk(root: string, rel = ""): { members: Array<{ rel: string; dir: bool
 /** A file read as exactly `size` bytes (its size when listed); one that shrinks meanwhile fails the export (pack checks). */
 async function* fileBytes(path: string): AsyncGenerator<Buffer> {
   for await (const c of createReadStream(path, { flags: "r" })) yield c as Buffer;
+}
+
+/** The agent changed its /data while it was copied (a file became a link, or its size changed): the export stops. */
+export class ExportRace extends Error {
+  constructor(why: string) { super(`agent data changed during export: ${why}`); this.name = "ExportRace"; }
+}
+/** macOS 11+: open(2) fails with ELOOP when any component of the path is a symbolic link (sys/fcntl.h). */
+const O_NOFOLLOW_ANY = 0x20000000;
+
+/**
+ * QA on c73d7283: opens `rel` under `root` (an agent's /data, which the running agent can change) so that no link anywhere in
+ * `rel` is followed, whatever the agent swaps between the listing and the read. Linux: one component at a time, each opened
+ * relative to the folder already open (/proc/self/fd/N names exactly that folder) with O_NOFOLLOW. macOS: O_NOFOLLOW_ANY on
+ * the real path. Elsewhere there is no safe open, and the export refuses.
+ */
+export function openUnder(root: string, rel: string): number {
+  const parts = rel.split("/");
+  const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY } = constants;
+  try {
+    if (process.platform === "linux") {
+      let dir = openSync(realpathSync(root), O_RDONLY | O_DIRECTORY);
+      try {
+        for (const p of parts.slice(0, -1)) { const next = openSync(`/proc/self/fd/${dir}/${p}`, O_RDONLY | O_DIRECTORY | O_NOFOLLOW); closeSync(dir); dir = next; }
+        return openSync(`/proc/self/fd/${dir}/${parts[parts.length - 1]!}`, O_RDONLY | O_NOFOLLOW);
+      } finally { closeSync(dir); }
+    }
+    if (process.platform === "darwin") return openSync(join(realpathSync(root), rel), O_RDONLY | O_NOFOLLOW | O_NOFOLLOW_ANY);
+  } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "ELOOP" || code === "ENOTDIR" || code === "ENOENT" || code === "EMLINK") throw new ExportRace(`${code} on a listed file`);
+    throw e;
+  }
+  throw new ExportRace("no link-safe open on this platform");
+}
+
+/** A file of an agent's /data: opened link-safe, still a regular file of the listed size, read from that descriptor only. */
+async function* dataBytes(root: string, rel: string, size: number): AsyncGenerator<Buffer> {
+  const fd = openUnder(root, rel);
+  let st;
+  try { st = fstatSync(fd); } catch (e) { closeSync(fd); throw e; }
+  if (!st.isFile() || st.size !== size) { closeSync(fd); throw new ExportRace("a listed file is no longer that file"); }
+  for await (const c of createReadStream("", { fd, autoClose: true })) yield c as Buffer;
 }
 
 export interface ExportInput {
@@ -103,7 +145,7 @@ export async function exportAgents(i: ExportInput): Promise<{ bytes: number; sha
     counts.skippedLinks += w.skipped;
     for (const m of w.members) {
       if (m.dir) { members.push({ path: `agents/${id}/${m.rel}`, type: "dir" }); continue; }
-      members.push({ path: `agents/${id}/${m.rel}`, type: "file", size: m.size, exec: m.exec, data: fileBytes(join(root, m.rel)) });
+      members.push({ path: `agents/${id}/${m.rel}`, type: "file", size: m.size, exec: m.exec, data: dataBytes(root, m.rel, m.size) });
       counts.dataFiles++; counts.dataBytes += m.size;
     }
   }
@@ -114,15 +156,18 @@ export async function exportAgents(i: ExportInput): Promise<{ bytes: number; sha
   async function* counted(): AsyncGenerator<Buffer> { for await (const b of pack(members)) { done += b.length; i.onProgress?.(Math.min(done, total), total); yield b; } }
   const part = `${i.out}.part`;
   const w = createWriteStream(part, { flags: "wx", mode: 0o600 });
+  let werr: unknown;
+  w.on("error", (e) => { werr ??= e; }); // a write error ends the export below, never as an uncaught event
   const hash = createHash("sha256");
   let bytes = 0;
   try {
     await writeBundle(i.passphrase, newHeader({ createdAt: i.createdAt, scope: "agents", includes: { browser: false, vault: false } }), counted(), async (b) => {
+      if (werr) throw werr;
       hash.update(b); bytes += b.length;
       if (!w.write(b)) await new Promise<void>((r) => w.once("drain", () => r()));
     });
     await new Promise<void>((resolve, reject) => w.end((e?: Error | null) => (e ? reject(e) : resolve())));
     renameSync(part, i.out);
-  } catch (e) { w.destroy(); rmSync(part, { force: true }); throw e; }
+  } catch (e) { await new Promise<void>((r) => { if (w.closed) return r(); w.once("close", () => r()); w.destroy(); }); rmSync(part, { force: true }); throw e; }
   return { bytes, sha256: hash.digest("hex"), counts };
 }
