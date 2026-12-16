@@ -37,7 +37,7 @@ describe("D124 report_status", () => {
   it("the agent's report shows on its view with the server's time; the text is cleaned: lines joined, control and bidi marks removed, cut to 200", async () => {
     const s = await login();
     expect(await report(s)).toBeUndefined();
-    expect((await turn(s, "echo", [say("Building\nthe  PR‮\u0007 now")], "r1"))[0]).toMatchObject({ ok: true });
+    expect((await turn(s, "echo", [say("Building\nthe  PR\u202E\u0007 now")], "r1"))[0]).toMatchObject({ ok: true });
     const r = await report(s);
     expect(r.text).toBe("Building the PR now");
     expect(Date.parse(r.at)).not.toBeNaN();
@@ -52,7 +52,7 @@ describe("D124 report_status", () => {
     const s = await login();
     await turn(s, "echo", [say("first")], "a");
     await ctl("POST", "/api/test/clock", { advanceMs: 61_000 });
-    for (const t of ["", " \u0000\n ", "‮‏"]) {
+    for (const t of ["", " \u0000\n ", "\u202E\u200F"]) {
       const r = (await turn(s, "echo", [say(t)], `e${t.length}`))[0]!;
       expect(r.ok, JSON.stringify(t)).toBe(false);
       expect(r.out).toContain("empty_report");
