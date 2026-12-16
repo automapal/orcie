@@ -1,4 +1,4 @@
-// D125: people as managers in the org chart. GET /api/org is in M1_ROUTES (slice 1); the other routes below come with their slices.
+// D125: people as managers in the org chart. GET /api/org (slice 1) and POST /api/rooms/:id/agents (slice 2) are in M1_ROUTES; the other routes below come with their slices.
 // Design: docs/design/d125-people-managers.md. Author: automapal-backend-dev.
 
 /**

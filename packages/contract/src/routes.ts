@@ -126,6 +126,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PATCH", pattern: "/api/agents/:id", access: "owner" },
   { method: "POST", pattern: "/api/rooms", access: "owner" },
   { method: "POST", pattern: "/api/rooms/:id/members", access: "owner" },
+  /** D125: a manager adds a managed agent to a room they are granted with "can send" (org-managers.ts ManagerAddAgentBody). */
+  { method: "POST", pattern: "/api/rooms/:id/agents", access: "member" },
   { method: "DELETE", pattern: "/api/rooms/:id/members/:agentId", access: "owner" },
   { method: "PATCH", pattern: "/api/rooms/:id", access: "owner" },
   /** Trust (owner's request #87): PUT trusts the room, DELETE takes it back. Owner only, CSRF, body {}; a mirror or a DM is a 404. Answers { trusted }. */

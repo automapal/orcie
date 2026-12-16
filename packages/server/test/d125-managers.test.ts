@@ -13,9 +13,9 @@ let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
 
 type S = { cookie: string; csrf: string };
-async function boot() {
+async function boot(peer = false) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d125-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d125k-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key") });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), ...(peer ? { instanceName: "Alpha", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } } : {}) });
   const owner = await ownerSession(srv.url, dir, false);
   const call = (s: S, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
@@ -278,7 +278,7 @@ describe("D125 a manager's DM turn", () => {
 });
 
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
@@ -295,5 +295,87 @@ describe("D125 the member walk, run as a manager", () => {
       if (got !== '404 {"error":"not_found"}') bad.push(`${key}: ${got}`);
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe("D125 slice 2: a manager adds a managed agent to a room", () => {
+  const room = async (call: (s: S, m: string, p: string, b?: unknown) => Promise<Response>, owner: S, title: string) => ((await (await call(owner, "POST", "/api/rooms", { title, agentIds: [] })).json()) as { id: string }).id;
+  const grant = async (call: (s: S, m: string, p: string, b?: unknown) => Promise<Response>, owner: S, pid: string, rooms: string[], canSend = true) =>
+    expect((await call(owner, "PUT", `/api/people/${pid}/access`, { role: "member", canSend, rooms })).status).toBe(200);
+
+  it("adds it to a granted room with can-send, audited, with a room line; again is a no-op", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a);
+    await setManager(a, p.id);
+    const r = await room(call, owner, "Plans");
+    await grant(call, owner, p.id, [r]);
+    const res = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: b });
+    expect(res.status).toBe(201);
+    const view = (await res.json()) as { id: string; memberIds: string[]; unread: number };
+    expect(view.id).toBe(r);
+    expect(view.memberIds).toEqual([b]);
+    expect(await audit("room.agent_added_by_manager")).toEqual([`${r} ${b} (manager ${p.id})`]);
+    const lines = ((await (await call(owner, "GET", `/api/conversations/${r}/messages`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    expect(lines.some((m) => m.senderRole === "system" && m.text === "Bo joined the room.")).toBe(true);
+    expect((await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: b })).status).toBe(201);
+    expect(await audit("room.agent_added_by_manager")).toHaveLength(1);
+    // Removing stays owner-only.
+    expect((await call(p, "DELETE", `/api/rooms/${r}/members/${b}`)).status).toBe(404);
+  });
+
+  it("one 404 for a room not granted and for an agent not managed; 403 without can-send; 409 archived; 400 for any other body", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test"), other = await person("oli@example.test");
+    const a = await agent("Atlas"), d = await agent("Dee");
+    await setManager(a, p.id);
+    const granted = await room(call, owner, "Granted"), notGranted = await room(call, owner, "Other");
+    await grant(call, owner, p.id, [granted]);
+    const answer = async (who: S, rid: string, agentId: string) => { const x = await call(who, "POST", `/api/rooms/${rid}/agents`, { agentId }); return `${x.status} ${await x.text()}`; };
+    const nf = '404 {"error":"not_found"}';
+    expect(await answer(p, notGranted, a)).toBe(nf); // the room isn't theirs
+    expect(await answer(p, granted, d)).toBe(nf); // the agent isn't theirs
+    expect(await answer(p, granted, "x_nobody")).toBe(nf);
+    expect(await answer(p, "x_noroom", a)).toBe(nf);
+    expect(await answer(p, `dm-${a}`, a)).toBe(nf); // a DM is never a room
+    expect(await answer(other, granted, a)).toBe(nf); // a member who manages nobody
+    expect(await answer(owner, granted, a)).toBe(nf); // the owner uses POST /api/rooms/:id/members
+    expect((await call(p, "POST", `/api/rooms/${granted}/agents`, { agentId: a, extra: 1 })).status).toBe(400);
+    await grant(call, owner, p.id, [granted], false);
+    expect(await answer(p, granted, a)).toContain('403 {"error":"you can read this room but not post in it","code":"cannot_send"}');
+    await grant(call, owner, p.id, [granted], true);
+    expect((await call(owner, "PATCH", `/api/rooms/${granted}`, { archived: true })).status).toBe(200);
+    expect((await answer(p, granted, a)).startsWith("409 ")).toBe(true);
+    expect(await answer(p, granted, a)).toContain('"code":"archived"');
+    expect(await audit("room.agent_added_by_manager")).toEqual([]);
+  });
+
+  it("409 room_shared for a room of ours shared with another Orcie", async () => {
+    const { owner, call, person, agent, setManager } = await boot(true);
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const r = await room(call, owner, "Shared");
+    await grant(call, owner, p.id, [r]);
+    const bDir = mkdtempSync(join(tmpdir(), "orcie-d125b-"));
+    const beta = await startServer({ port: 0, dataDir: bDir, testLogin: true, instanceName: "Beta", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+    try {
+      const bo = await ownerSession(beta.url, bDir, true);
+      const bcall = (m: string, path: string, body?: unknown) => fetch(`${beta.url}${path}`, { method: m, headers: { "content-type": "application/json", cookie: bo.cookie, "x-csrf-token": bo.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      const peersOf = async (f: (m: string, p: string) => Promise<Response>) => ((await (await f("GET", "/api/peers")).json()) as { peers: Array<{ id: string; connected: boolean; state: string; fingerprint: string }> }).peers;
+      const acall = (m: string, path: string, body?: unknown) => call(owner, m, path, body);
+      const until = async (f: () => Promise<boolean>) => { const end = Date.now() + 8000; while (Date.now() < end) { if (await f()) return; await new Promise((x) => setTimeout(x, 25)); } throw new Error("timed out"); };
+      const code = (await (await acall("POST", "/api/peers/codes", {})).json()) as { code: string };
+      expect((await bcall("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
+      await until(async () => (await peersOf(acall)).length === 1 && (await peersOf(acall))[0]!.connected);
+      const pa = (await peersOf(acall))[0]!, pb = (await peersOf(bcall))[0]!;
+      await acall("POST", `/api/peers/${pa.id}/confirm`, { fingerprint: pa.fingerprint });
+      await bcall("POST", `/api/peers/${pb.id}/confirm`, { fingerprint: pb.fingerprint });
+      await until(async () => (await peersOf(acall))[0]!.state === "active" && (await peersOf(bcall))[0]!.state === "active");
+      expect((await acall("POST", `/api/conversations/${r}/peers`, { peerId: pa.id })).status).toBe(200);
+      const x = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a });
+      expect(x.status).toBe(409);
+      expect(((await x.json()) as { code: string }).code).toBe("room_shared");
+    } finally { await beta.stop(); rmSync(bDir, { recursive: true, force: true }); }
   });
 });

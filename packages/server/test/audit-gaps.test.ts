@@ -78,7 +78,7 @@ describe("vault.refused", () => {
 
 describe("members on routes that aren't theirs", () => {
   // The routes an approved member may call (server.ts, L2.3 and GAPS 149); everything else in the table must look like nothing.
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents"]);
   const OPEN = new Set(["public", "health", "session"]);
 
   it("every other route in the table answers exactly like an unknown route: 404 {error: not_found}", async () => {
