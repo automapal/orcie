@@ -53,6 +53,11 @@ describe("vault.refused", () => {
     expect((await call({ cookie: "orcie_sid=forged", csrf: "x" }, "DELETE", `/api/vault/${vid}`)).status).toBe(401);
     const pending = await member("newcomer@example.test", false);
     expect((await call(pending, "POST", "/api/vault", { service: "x", account: "a", secret: SECRET })).status).toBe(403);
+    // QA on d93ff86f: a disabled person is not recorded as a member either, whatever their request gets back.
+    const gone = await member("gone@example.test");
+    expect((await call(owner, "PATCH", `/api/people/${gone.id}`, { state: "disabled" })).status).toBe(200);
+    const goneStatus = (await call(gone, "POST", "/api/vault", { service: "x", account: "a", secret: SECRET })).status;
+    expect(goneStatus).toBe(401); // server.ts sessionOf: a disabled person has no session at all, so the hook never sees one
     // A read is not a write: nothing recorded for it.
     expect((await call(m, "GET", "/api/vault")).status).toBe(404);
     const rows = (await refusedRows()).reverse(); // oldest first
@@ -64,6 +69,7 @@ describe("vault.refused", () => {
       `POST /api/vault: 404 not_found (member ${m.id})`,
       `DELETE /api/vault/:id ${vid}: 404 not_found (member ${m.id})`,
     ]);
+    expect(rows.some((r) => r.includes(gone.id))).toBe(false);
     for (const r of rows) { expect(r).not.toContain(SECRET); expect(r).not.toContain("mail"); }
     // The entry is untouched by all of that.
     expect((await call(owner, "GET", "/api/vault")).status).toBe(200);
