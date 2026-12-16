@@ -553,7 +553,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
           const max = (q("SELECT MAX(seq) AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, cid) as { n: number }).n;
           if (max > seq) {
             at = max + 1;
-            q("UPDATE messages SET seq=? WHERE workspace_id=? AND conversation_id=? AND seq=?").run(at, workspaceId, cid, seq);
+            q("UPDATE messages SET seq=?, sent_seq=COALESCE(sent_seq, seq) WHERE workspace_id=? AND conversation_id=? AND seq=?").run(at, workspaceId, cid, seq);
             q("UPDATE files SET message_seq=? WHERE workspace_id=? AND conversation_id=? AND message_seq=?").run(at, workspaceId, cid, seq);
           }
         }

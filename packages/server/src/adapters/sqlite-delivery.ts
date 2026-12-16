@@ -36,8 +36,8 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   const cols = () => new Set((q("PRAGMA table_info(messages)").all() as Array<{ name: string }>).map((c) => c.name));
   const LOCAL_OWNER = "sender_role='owner' AND (sender_org IS NULL OR sender_org='')";
   const review: ReviewSource = {
-    lastOwnerSeq: (c) => (q(`SELECT MAX(seq) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
-    ownerPostsDesc: (c, limit) => q(`SELECT seq, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY seq DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
+    lastOwnerSeq: (c) => (q(`SELECT MAX(COALESCE(sent_seq, seq)) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
+    ownerPostsDesc: (c, limit) => q(`SELECT COALESCE(sent_seq, seq) AS seq, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY COALESCE(sent_seq, seq) DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
     memberLineAfter(c, seq, among, webOnly) {
       if (among && among.length === 0) return false;
       // A trusted room: its members' lines count as reviewed; an agent line counts unless its taint was only this room's members' lines.
@@ -158,7 +158,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     unhandledMember(a, c) {
       const t = (q("SELECT MAX(seq) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role='member'").get(workspaceId, c) as { s: number | null }).s;
       if (t === null || t === undefined) return false;
-      const o = (q("SELECT MIN(seq) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role='owner' AND tainted=0 AND seq>?").get(workspaceId, c, t) as { s: number | null }).s;
+      const o = (q("SELECT MIN(COALESCE(sent_seq, seq)) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role='owner' AND tainted=0 AND COALESCE(sent_seq, seq)>?").get(workspaceId, c, t) as { s: number | null }).s;
       return o === null || o === undefined || this.position(a, c) < o;
     },
     messagesAfter(c, after, limit) {

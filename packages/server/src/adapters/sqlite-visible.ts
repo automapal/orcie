@@ -9,6 +9,8 @@ export function ensureVisibleMessages(db: DatabaseSync): void {
   if (cols.length === 0) return;
   if (!cols.some((c) => c.name === "delivery")) db.exec("ALTER TABLE messages ADD COLUMN delivery TEXT");
   if (!cols.some((c) => c.name === "delivery_failure")) db.exec("ALTER TABLE messages ADD COLUMN delivery_failure TEXT");
+  // The number a delivered post was sent at: the review rules (what the owner has seen) go by this, not by the later number it took.
+  if (!cols.some((c) => c.name === "sent_seq")) db.exec("ALTER TABLE messages ADD COLUMN sent_seq INTEGER");
   db.exec("DROP VIEW IF EXISTS messages_visible");
   db.exec("CREATE VIEW messages_visible AS SELECT * FROM messages WHERE delivery IS NULL OR delivery = 'delivered'");
 }

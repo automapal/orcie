@@ -49,7 +49,8 @@ The post is stored here **at once** and shown as pending; delivery then happens 
 - **Stream.** No new event type: each change of state is a `message` event for the same line (owner only while pending or failed;
   members get it when it is delivered). **On delivery the line takes the next `seq`** (it joins the room when the host stored it),
   so an agent whose read position is already past its old number still gets it as unseen; clients match their pending copy by
-  `clientMessageId`, not by `seq`. A reload reads the state from the message view.
+  `clientMessageId`, not by `seq`. The review rules (what the owner has seen, which decide a turn's taint) go by the number the post
+  was **sent** at (`sent_seq`), so lines that arrived while it was pending stay unreviewed after it is delivered (QA on `bf78f083`). A reload reads the state from the message view.
 - **Still refused at once, nothing stored:** not the owner (403), no such mirror (404), the mirror already ended (409
   `mirror_ended`), a thread parent or attachment (400 `mirror_text_only`), over the pending cap.
 

@@ -90,4 +90,17 @@ describe("D128 a stored pending post", () => {
     expect(mem.recall(ada.id, "zebra", 10).messages.map((m) => m.text)).toEqual(["ordinary zebra"]);
     expect(store.setDelivery!(cid, 1, { delivery: "failed", failure: "not_shared" })).toBeUndefined(); // not a mirror post
   });
+
+  it("taint stays: a peer line that came in while the post was pending is still unreviewed after the post is delivered (QA on bf78f083)", () => {
+    const { cid } = setup();
+    say(cid, "my post", { clientMessageId: "t1", delivery: "pending" }); // seq 1: the owner said this before seeing what follows
+    store.append({ conversationId: cid, senderId: "remote", senderName: "Wes", senderRole: "member", senderOrg: "Acme", senderPeer: "pA", text: "peer line", tainted: true } as never); // seq 2
+    store.append({ conversationId: cid, senderId: "m1", senderName: "Mia", senderRole: "member", text: "member line" } as never); // seq 3
+    expect(store.setDelivery!(cid, 1, { delivery: "delivered" })!.seq).toBe(4);
+    const r = del.review!;
+    expect(r.lastOwnerSeq(cid)).toBe(1); // not 4: the lines in between were not reviewed by the owner
+    expect(r.peerKeysAfter(cid, r.lastOwnerSeq(cid)).length).toBeGreaterThan(0);
+    expect(r.memberLineAfter(cid, r.lastOwnerSeq(cid))).toBe(true);
+    expect(r.ownerPostsDesc(cid, 5).map((p) => p.seq)).toEqual([1]);
+  });
 });
