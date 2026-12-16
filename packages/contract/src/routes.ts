@@ -104,6 +104,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/org", access: "viewer" },
   /** D125: a manager edits a managed agent's profile (org-managers.ts ManagerProfilePatch); 404 for any other agent. */
   { method: "PATCH", pattern: "/api/org/agents/:id", access: "member" },
+  /** D125: a manager hires into their own chain (org-managers.ts ManagerHireBody); counts against the owner's hire limits. */
+  { method: "POST", pattern: "/api/org/agents", access: "member" },
   { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer" },
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member" },

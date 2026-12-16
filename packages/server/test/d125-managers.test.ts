@@ -13,9 +13,9 @@ let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
 
 type S = { cookie: string; csrf: string };
-async function boot(peer = false) {
+async function boot(peer = false, hireCaps?: { maxAgents: number; perHour: number; perTurn: number }) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d125-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d125k-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), ...(peer ? { instanceName: "Alpha", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } } : {}) });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key"), ...(hireCaps ? { hireCaps } : {}), ...(peer ? { instanceName: "Alpha", peerTimers: false, peer: { host: "127.0.0.1", port: 0 } } : {}) });
   const owner = await ownerSession(srv.url, dir, false);
   const call = (s: S, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
@@ -52,7 +52,8 @@ async function boot(peer = false) {
   const dmAgents = async (s: S) => (await dms(s)).map((c) => c.agentId).sort();
   const org = async (s: S) => ((await (await call(s, "GET", "/api/org")).json()) as { agents: Array<Record<string, string>> }).agents;
   const audit = async (kind: string) => (((await (await call(owner, "GET", `/api/audit?kind=${kind}`)).json()) as { entries: Array<{ detail: string }> }).entries).map((e) => e.detail).reverse();
-  return { owner, call, ctl, person, agent, setManager, dms, dmAgents, org, audit };
+  const named = (name: string, id: string) => { byName.set(name, id); };
+  return { owner, call, ctl, person, agent, setManager, dms, dmAgents, org, audit, named };
 }
 const sorted = (xs: string[]) => [...xs].sort();
 
@@ -278,7 +279,7 @@ describe("D125 a manager's DM turn", () => {
 });
 
 describe("D125 the member walk, run as a manager", () => {
-  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id"]);
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages", "POST /api/rooms/:id/agents", "PATCH /api/org/agents/:id", "POST /api/org/agents"]);
   const OPEN = new Set(["public", "health", "session"]);
   it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
     const { person, agent, setManager, call } = await boot();
@@ -534,5 +535,91 @@ describe("D125 slice 3: a manager edits a managed agent's profile", () => {
     expect(t.turn.system ?? "").not.toContain("q2");
     expect(t.turn.prompt).toContain("Team by mia q2");
     expect(t.reply.tainted).toBe(true);
+  });
+});
+
+describe("D125 slice 4: a manager hires into their own chain", () => {
+  type AgentV = { id: string; name: string; providerId: string; model: string; web: boolean; browser: boolean; sudo?: boolean; role: string; org: { manager: string; managerPerson?: string; team: string }; profile: { role: string; instructions: string }; profileBy?: Record<string, string> };
+  const agentsOf = async (call: (s: S, m: string, p: string, b?: unknown) => Promise<Response>, owner: S) => ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: AgentV[] }).agents;
+
+  it("reportsTo me or a managed agent: the owner's defaults, web, browser and sudo off, a DM for the manager, member text, audited", async () => {
+    const { owner, call, person, agent, setManager, dmAgents, org, audit, named } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const r1 = await call(p, "POST", "/api/org/agents", { name: "Nova", reportsTo: "me", role: "Researcher", instructions: "Find papers." });
+    expect(r1.status).toBe(201);
+    const v1 = (await r1.json()) as { id: string };
+    expect(v1).toEqual({ id: v1.id, name: "Nova", role: "Researcher", team: "", manager: "" });
+    const r2 = await call(p, "POST", "/api/org/agents", { name: "Orbit", reportsTo: a, team: "Ops" });
+    expect(r2.status).toBe(201);
+    const v2 = (await r2.json()) as { id: string; manager: string };
+    expect(v2.manager).toBe(a);
+    const all = await agentsOf(call, owner);
+    const hr = all.find((x) => x.role === "hr")!, nova = all.find((x) => x.id === v1.id)!, orbit = all.find((x) => x.id === v2.id)!;
+    for (const x of [nova, orbit]) {
+      expect([x.providerId, x.model]).toEqual([hr.providerId, hr.model]); // the owner's default (HR's)
+      expect([x.web, x.browser, x.sudo ?? false, x.role]).toEqual([false, false, false, "worker"]);
+    }
+    expect(nova.org).toMatchObject({ manager: "", managerPerson: p.id });
+    expect(orbit.org).toMatchObject({ manager: a, team: "Ops" });
+    expect(orbit.org.managerPerson).toBeUndefined();
+    expect(nova.profileBy).toEqual({ role: p.id, instructions: p.id }); // member text from the start
+    expect(orbit.profileBy).toEqual({ team: p.id });
+    named("Nova", v1.id); named("Orbit", v2.id);
+    expect(await dmAgents(p)).toEqual([a, v1.id, v2.id].sort());
+    expect((await org(p)).map((x) => x.id).sort()).toEqual([a, v1.id, v2.id].sort());
+    expect(await audit("agent.hired_by_manager")).toEqual([`${v1.id} -> ${p.id} (manager ${p.id}); fields: role, instructions`, `${v2.id} -> ${a} (manager ${p.id}); fields: team`]);
+    // The owner can still lay it off, as any agent.
+    expect((await call(owner, "POST", `/api/agents/${v2.id}/layoff`, { confirm: "Orbit" })).status).toBeLessThan(300);
+  });
+
+  it("one 404 outside the caller's chain; a closed body; name taken", async () => {
+    const { owner, call, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test"), other = await person("oli@example.test");
+    const a = await agent("Atlas"), d = await agent("Dee");
+    await setManager(a, p.id);
+    const nf = '404 {"error":"not_found"}';
+    const answer = async (who: S, body: unknown) => { const x = await call(who, "POST", "/api/org/agents", body); return `${x.status} ${await x.text()}`; };
+    expect(await answer(p, { name: "Nova", reportsTo: d })).toBe(nf);
+    expect(await answer(p, { name: "Nova", reportsTo: "x_nobody" })).toBe(nf);
+    expect(await answer(other, { name: "Nova", reportsTo: "me" })).toBe(nf); // manages nobody
+    expect(await answer(owner, { name: "Nova", reportsTo: "me" })).toBe(nf); // the owner hires through POST /api/agents
+    for (const extra of [{ providerId: "fake" }, { model: "m" }, { web: true }, { browser: true }, { sudo: true }, { resources: { cpus: 2, memoryMb: 2048 } }, { agents: [a] }, { responsibilities: "r" }]) {
+      expect((await call(p, "POST", "/api/org/agents", { name: "Nova", reportsTo: "me", ...extra })).status, JSON.stringify(extra)).toBe(400);
+    }
+    expect((await call(p, "POST", "/api/org/agents", { reportsTo: "me" })).status).toBe(400);
+    expect((await call(p, "POST", "/api/org/agents", { name: "Nova", reportsTo: "me", instructions: "x".repeat(4001) })).status).toBe(400);
+    expect((await call(p, "POST", "/api/org/agents", { name: "Nova", reportsTo: "me", team: "t".repeat(61) })).status).toBe(400);
+    const taken = await call(p, "POST", "/api/org/agents", { name: "atlas", reportsTo: "me" });
+    expect([taken.status, ((await taken.json()) as { code: string }).code]).toEqual([409, "name_taken"]);
+    expect(((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.map((x) => x.name)).not.toContain("Nova"); // nothing was hired
+  });
+
+  const hireUntilRefused = async (call: (s: S, m: string, p: string, b?: unknown) => Promise<Response>, p: S) => {
+    for (let i = 1; i <= 10; i++) { const x = await call(p, "POST", "/api/org/agents", { name: `N${i}`, reportsTo: "me" }); if (x.status !== 201) return [x.status, ((await x.json()) as { code: string }).code, i] as const; }
+    return [201, "", 11] as const;
+  };
+  it("counts against the owner's hire limit per hour, one budget with the owner's own hires", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 6, perTurn: 3 });
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const made = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: unknown[] }).agents.length; // all made this hour
+    const [status, code, at] = await hireUntilRefused(call, p);
+    expect([status, code]).toEqual([429, "hire_rate"]);
+    expect(at).toBe(6 - made + 1); // the manager's hires filled what the hour had left
+    expect((await audit("hire.refused")).at(-1)).toContain(`(manager ${p.id})`);
+    expect((await call(owner, "POST", "/api/agents", { name: "Own", providerId: "fake" })).status).toBe(429); // the owner's hire too
+  });
+  it("counts against the owner's total agent limit", async () => {
+    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 6, perHour: 50, perTurn: 3 });
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const made = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: unknown[] }).agents.length;
+    const [status, code, at] = await hireUntilRefused(call, p);
+    expect([status, code]).toEqual([409, "agent_limit"]);
+    expect(at).toBe(6 - made + 1);
   });
 });
