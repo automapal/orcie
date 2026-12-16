@@ -3,10 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
+import { BROWSER_APPARMOR_CURRENT, BROWSER_LABEL, containerName, createDockerRuntime as createRuntimeOn, sidecarSubnet, ENV_LABEL, envLabel, loadEnvLabelKey, LOG_LIMIT, WORKSPACE_LABEL, sidecarInspectOk, sidecarStatusOk, type Exec, type SidecarInspect } from "../src/adapters/docker-runtime.js";
+import { LINUX } from "./linux-platform.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { CONFINED_STATUS, withNets } from "./fake-nets.js";
 import type { ContainerSpec } from "../src/ports.js";
+/** Linux unless a test says otherwise (see linux-platform.ts). */
+const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret", CLAUDE_CODE_OAUTH_TOKEN: "oauth-secret" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
 const inspectJson = (running: boolean, imageId = "sha256:aaa", labels: Record<string, string> = { [WORKSPACE_LABEL]: "default" }) => JSON.stringify({ Id: "cid-1", State: { Running: running, StartedAt: "2026-12-05T10:00:00Z" }, Image: imageId, Config: { Image: "orcie-agent:1", Labels: labels }, NetworkSettings: { Ports: { "7000/tcp": [{ HostIp: "127.0.0.1", HostPort: "49152" }] } } });

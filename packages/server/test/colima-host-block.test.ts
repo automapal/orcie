@@ -2,11 +2,13 @@
 // its gateway rule right now, read back from the VM at the agent's start. Addresses of the Mac are looked up in the VM at each start.
 import { describe, expect, it } from "vitest";
 import { ADDRESS_SCRIPT, RULE_CHECK_SCRIPT, createVmHostBlock, parseHostAddresses } from "../src/adapters/host-block-vm.js";
-import { COLIMA_HOST_ADDRESSES, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, createDockerRuntime, hostExtra, type Exec } from "../src/adapters/docker-runtime.js";
-import { hostPlatform } from "../src/adapters/platform.js";
+import { COLIMA_HOST_ADDRESSES, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, createDockerRuntime as createRuntimeOn, hostExtra, type Exec } from "../src/adapters/docker-runtime.js";
+import { LINUX, MAC } from "./linux-platform.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { DOCKER_CONTEXT } from "../src/cli/engine.js";
 import { GATEWAY_COMMENT } from "../src/cli/vm-harden.js";
+/** Linux unless a test says otherwise (see linux-platform.ts). */
+const createDockerRuntime = (o: Parameters<typeof createRuntimeOn>[0]) => createRuntimeOn({ platform: LINUX, ...o });
 
 type Ran = { cmd: string; args: string[] };
 /** A Mac with colima installed; `context` is what `docker context show` says, `ssh` answers the scripts run in the VM. */
@@ -140,26 +142,26 @@ describe("the runtime decides at each agent start", () => {
   });
   it("lead 2026-12-17: on a Mac even Orcie's own VM's agent is never restarted by Docker (restart no, label 2, still no helper); off a Mac it keeps unless-stopped", async () => {
     const mac = docker();
-    await createDockerRuntime({ workspaceId: "default", exec: withNets(mac.exec), platform: { ...hostPlatform, os: "darwin" }, ...hb({ skip: async () => true }) }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(mac.exec), platform: MAC, ...hb({ skip: async () => true }) }).ensure(spec);
     expect(mac.helpers()).toHaveLength(0);
     const run = mac.agentRun();
     expect(run[run.indexOf("--restart") + 1]).toBe("no");
     expect(run).toEqual(expect.arrayContaining(["--label", `${HOST_BLOCK_LABEL}=2`]));
     expect(run).not.toContain("ORCIE_HOST_BLOCK=1");
     const linux = docker();
-    await createDockerRuntime({ workspaceId: "default", exec: withNets(linux.exec), platform: { ...hostPlatform, os: "linux" }, ...hb({ skip: async () => true }) }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(linux.exec), platform: LINUX, ...hb({ skip: async () => true }) }).ensure(spec);
     const l = linux.agentRun();
     expect(l[l.indexOf("--restart") + 1]).toBe("unless-stopped");
     expect(l).toEqual(expect.arrayContaining(["--label", `${HOST_BLOCK_LABEL}=0`]));
   });
   it("an agent made before this change (label 0, restart unless-stopped) is made again on a Mac, so its restart policy changes too", async () => {
-    const d = docker(); await createDockerRuntime({ workspaceId: "default", exec: withNets(d.exec), platform: { ...hostPlatform, os: "darwin" }, ...hb({ skip: async () => true }) }).ensure(spec);
+    const d = docker(); await createDockerRuntime({ workspaceId: "default", exec: withNets(d.exec), platform: MAC, ...hb({ skip: async () => true }) }).ensure(spec);
     const second = docker(); // a container that is running with label 0
     const exec: Exec = async (a, ...r) => {
       if (a[0] === "container" && a[1] === "inspect" && !String(a.at(-1)).endsWith("-browser")) return { code: 0, stdout: JSON.stringify({ Id: "cid-1", State: { Running: true, StartedAt: "2026-12-15T10:00:00Z" }, Image: "sha256:aaa", Config: { Image: spec.image, Labels: { [WORKSPACE_LABEL]: "default", [HOST_BLOCK_LABEL]: "0" } }, NetworkSettings: { Ports: {} } }), stderr: "" };
       return second.exec(a, ...r);
     };
-    await createDockerRuntime({ workspaceId: "default", exec: withNets(exec), platform: { ...hostPlatform, os: "darwin" }, ...hb({ skip: async () => true }) }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(exec), platform: MAC, ...hb({ skip: async () => true }) }).ensure(spec);
     expect(second.calls.some((c) => c[0] === "rm" || (c[0] === "container" && c[1] === "rm"))).toBe(true);
     expect(second.calls.some((c) => c[0] === "run" && !c.includes("--rm"))).toBe(true);
   });
