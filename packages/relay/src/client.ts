@@ -12,6 +12,7 @@ import type { Duplex } from "node:stream";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
 import { signWith, tunnelMessage } from "./proof.js";
 import { hashedAsset } from "./cap.js";
+import { hostCount, originForm } from "./host.js";
 import { PRE_SESSION_BODY, PRE_SESSION_UPGRADE, PRE_SESSION_WAIT_MS, type InstanceLimits } from "./instance-limits.js";
 
 export interface TunnelClientOptions {
@@ -141,7 +142,9 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const visitorIps = new WeakMap<object, string | undefined>();
   const rightName = (req: IncomingMessage) => {
     const sni = (req.socket as unknown as { servername?: string | false }).servername;
-    return typeof sni === "string" && sni.toLowerCase() === o.publicHost.toLowerCase() && String(req.headers.host ?? "").toLowerCase() === o.publicHost.toLowerCase();
+    // One Host, equal to this instance's name and to the hello's; an origin-form target only (no absolute-form, no `//host`).
+    return typeof sni === "string" && sni.toLowerCase() === o.publicHost.toLowerCase() && hostCount(req.rawHeaders) === 1 && originForm(req.url)
+      && String(req.headers.host ?? "").toLowerCase() === o.publicHost.toLowerCase();
   };
   const served = (req: IncomingMessage, res: ServerResponse) => {
     if (!rightName(req)) { res.writeHead(421, { connection: "close" }).end("misdirected request"); return; } // the hello's name and the Host must be this instance's

@@ -163,6 +163,26 @@ describe("C1 relay: routing by Host", () => {
     });
     expect(r).toMatch(/^HTTP\/1.1 400/);
   });
+  const rawExchange = (head: string) => new Promise<string>((res) => {
+    const s = connect(c.port, "127.0.0.1", () => s.write(head));
+    let b = ""; s.on("data", (d) => { b += d; }); s.on("close", () => res(b)); s.on("error", () => res(b)); setTimeout(() => { s.destroy(); }, 1500);
+  });
+  it("scenario 18: an absolute-form or `//host` target is refused at the relay and never reaches the instance, GET and upgrade", async () => {
+    await up("ann");
+    c.seen.length = 0;
+    for (const head of [
+      `GET http://ann.${DOMAIN}/x HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nconnection: close\r\n\r\n`,
+      `GET http://bob.${DOMAIN}/x HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nconnection: close\r\n\r\n`,
+      `GET //evil.example/x HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nconnection: close\r\n\r\n`,
+      `GET http://ann.${DOMAIN}/ws HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nconnection: Upgrade\r\nupgrade: echo\r\n\r\n`,
+      `GET /ws HTTP/1.1\r\nhost: ann.${DOMAIN}\r\nhost: bob.${DOMAIN}\r\nconnection: Upgrade\r\nupgrade: echo\r\n\r\n`,
+    ]) {
+      const r = await rawExchange(head);
+      expect(r, head).toMatch(/^HTTP\/1.1 400/);
+      expect(r, head).toContain("bad_host");
+    }
+    expect(c.seen).toHaveLength(0);
+  });
   it("name_unknown 404, instance_offline 502, cloud_unreachable 503 (never routed from a stale answer)", async () => {
     expect((await get(`bob.${DOMAIN}`)).status).toBe(404);
     claim("ann");

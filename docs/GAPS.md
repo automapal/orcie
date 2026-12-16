@@ -94,7 +94,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 15 taint ends only after a newer owner message is handled | done | `routing.test.ts` (QA probe, batch cases, nothing else clears it), e2e `retry.spec.ts` taint | - |
 | 16 owner routes need 2FA-passed owner session; others refused and audited | done | e2e `twofa.spec.ts`, `security.spec.ts`; `twofa.test.ts` | - |
 | 17 five wrong 2FA codes lock, survives restart | done | e2e `twofa.spec.ts` scenario 17 | - |
-| 18 public host: bad Host/Origin, duplicate Host, absolute URI refused | partial (local-only paths) | e2e `security.spec.ts` (scenario 18) | orcie-backend-dev (L2.5) |
+| 18 public host: bad Host/Origin, duplicate Host, absolute URI refused | done on every public path: the server's public listener (`public-mode.test.ts`; Origin on writes and upgrades), the relay's entry (`relay.test.ts` scenario 18: bad Host, two Hosts, absolute-form and `//host` targets, GET and upgrade, none reach the instance) and the instance's end of the passthrough (`instance-tls.test.ts`: two Hosts, absolute-form and `//host` get 421; fixed: the tunnel client let a duplicate Host and an absolute target through to the listener). Local paths: e2e `security.spec.ts` | `relay.test.ts`, `instance-tls.test.ts`, `public-mode.test.ts` | automapal-backend-dev-2 |
 | 19 member rate limits 20/min, 200/h survive restart | done | `members-limits.test.ts` (limits, restart, unit for the hourly window) | orcie-backend-dev |
 | 20 agent can't answer, approve or read another's request | done | e2e `requests.spec.ts` S20 | - |
 | 21 approval not redeemable twice, after 24 h, or for other text | done | e2e `requests.spec.ts` S21; `requests.test.ts` | - |
