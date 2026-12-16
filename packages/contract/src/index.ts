@@ -61,6 +61,7 @@ export * from "./room-frames.js";
 export * from "./cloud-connect.js";
 export * from "./room-views.js";
 export * from "./browser.js";
+export * from "./desktop.js";
 export * from "./providers.js";
 export * from "./names.js";
 export * from "./usage.js";
