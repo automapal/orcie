@@ -285,6 +285,19 @@ describe("D105: room.post, the guest owner's own post", () => {
     await r.handlers["room.post"](post("pA", "r1"));
     expect(posts).toHaveLength(21);
   });
+  it("D128: a resend of a post id already stored is answered accepted again and never counts against the 20 a minute; a new id still does", async () => {
+    const stored = new Set<string>();
+    posts = []; answers = []; stores = true;
+    const r = boot({ answer: (peerId, x) => { answers.push({ peerId, ...x }); }, hooks: { seen: (x) => stored.has(x.postId), post: (p) => { posts.push(p); stored.add(p.postId); return true; } } });
+    share("r1", "pA");
+    for (let i = 0; i < 40; i++) await r.handlers["room.post"](post("pA", "r1", "same", "pSame")); // 1 new + 39 resends
+    expect(answers).toHaveLength(40);
+    expect(answers.every((x) => x.result === "accepted")).toBe(true);
+    for (let i = 0; i < 19; i++) await r.handlers["room.post"](post("pA", "r1", "x", `n${i}`)); // 19 more new ids: 20 in all, none refused
+    expect(refusals()).toEqual([]);
+    await r.handlers["room.post"](post("pA", "r1", "x", "n20")); // the 21st new id
+    expect(answers.at(-1)!.result).toBe("room_post_rate");
+  });
   it("the guest owner's name, if sent, reaches the hook (the host cleans it again); a bad one makes the frame bad", async () => {
     const r = bootP(); share("r1", "pA");
     await r.handlers["room.post"]({ peerId: "pA", frame: frame("room.post", { roomId: "r1", postId: "n1", text: "hi", name: "Dana Lee" }) });

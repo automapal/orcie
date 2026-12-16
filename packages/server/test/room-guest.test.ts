@@ -295,80 +295,111 @@ describe("C4 guest: step 33, one more org in the room", () => {
   });
 });
 
-describe("D105: the guest owner posts in a mirror (lead: the host answers before anything is stored here)", () => {
-  // The host as a stand-in: each room.post sent is answered at once with `hostSays` (or not at all with "silent").
+describe("D128: the guest owner posts in a mirror (stored at once, delivered when the host stores it)", () => {
+  // The host as a stand-in: `hostSays` answers each room.post at once; "silent" never answers. `lines` is the stored state of the
+  // owner's posts (a missing line is a deleted one); the fake time is real time, with a short window and short resends.
   let hostSays: string = "accepted";
-  const answering = () => {
+  let lines = new Map<number, { delivery: "pending" | "delivered" | "failed"; failure?: string }>();
+  let seqN = 0;
+  const posts = () => sent.filter((x) => x.type === "room.post");
+  const mk = (over: Record<string, unknown> = {}) => {
     let g!: ReturnType<typeof guest>;
-    const base = createRoomGuest({
+    g = createRoomGuest({
       ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`,
       notify: (r) => { notified.push(r); }, show: (r) => { shown.push(r); }, turn: (r) => { turns.push(r); }, notice: (c, text) => { notices.push({ c, text }); },
-      selfOrg: () => "Home Org", notifyOrgAdded: (r) => { orgNotes.push(r); }, postTimeoutMs: 50,
+      selfOrg: () => "Home Org", notifyOrgAdded: (r) => { orgNotes.push(r); }, postTimeoutMs: 60, resendAfterMs: [15, 30],
+      delivery: { get: (_c, seq) => (lines.get(seq) as never) ?? "deleted", set: (_c, seq, st) => { lines.set(seq, st as never); } },
       send: (peerId, type, body) => {
         if (!reachable) return false;
         sent.push({ peerId, type, body });
         if (type === "room.post" && hostSays !== "silent") queueMicrotask(() => g.hooks.postResult({ peerId, roomId: String(body["roomId"]), postId: String(body["postId"]), result: hostSays as "accepted" }));
         return true;
       },
+      ...over,
     });
-    g = base; return g;
+    return g;
   };
-  beforeEach(() => { hostSays = "accepted"; });
-  it("accepted: the host was sent room.post, then the line is stored, then the added agents wake; the answer goes back after the last host message", async () => {
-    const g = answering();
-    await g.hooks.invited(invite());
-    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true });
-    await g.hooks.msg(msg([], "pH", "room1", "earlier"));
-    await g.hooks.msg(msg([], "pH", "room1", "later"));
-    expect(n).toBe(2);
-    sent = []; turns = [];
-    const order: string[] = [];
-    const r = await g.post("conv_1", "hi from home", () => { order.push(`stored after ${sent.length} sent, ${turns.length} woken`); });
-    expect(r).toEqual({ ok: true });
-    expect(order).toEqual(["stored after 1 sent, 0 woken"]);
-    expect(sent).toEqual([{ peerId: "pH", type: "room.post", body: { roomId: "room1", postId: expect.stringMatching(/^[A-Za-z0-9_-]{1,100}$/), text: "hi from home" } }]);
-    expect(turns).toEqual([expect.objectContaining({ conversationId: "conv_1", agentIds: ["me1"], text: "hi from home", roomSeq: n })]);
+  const store = (text = "x") => () => { const n = ++seqN; lines.set(n, { delivery: "pending" }); void text; return n; };
+  const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  beforeEach(() => { hostSays = "accepted"; lines = new Map(); seqN = 0; });
+  it("post returns at once with the line stored pending; the host's accepted delivers it and then wakes the added agents (once)", async () => {
+    const g = mk(); await g.hooks.invited(invite());
+    g.addAgent("conv_1", "me1"); await g.hooks.msg(msg([], "pH", "room1", "earlier")); sent = []; turns = [];
+    hostSays = "silent";
+    expect(g.post("conv_1", "hi from home", store())).toEqual({ ok: true });
+    expect(lines.get(1)).toEqual({ delivery: "pending" });
+    expect(turns).toEqual([]); // nobody woken before the host stored it
+    const postId = String(posts()[0]!.body["postId"]);
+    g.hooks.postResult({ peerId: "pH", roomId: "room1", postId, result: "accepted" });
+    expect(lines.get(1)).toEqual({ delivery: "delivered" });
+    expect(turns).toEqual([expect.objectContaining({ conversationId: "conv_1", agentIds: ["me1"], text: "hi from home" })]);
+    g.hooks.postResult({ peerId: "pH", roomId: "room1", postId, result: "accepted" }); // a repeat answer changes and wakes nothing
+    expect(turns).toHaveLength(1);
     g.turnStarted("conv_1", "me1");
     expect(g.agentPosted("conv_1", "me1", "my answer")).toBe(true);
-    expect(sent.at(-1)).toEqual({ peerId: "pH", type: "room.reply", body: { roomId: "room1", agentId: "me1", text: "my answer", inReplyTo: n } });
   });
-  it("refused by the host, no answer in time, host unreachable, ended or unknown mirror: nothing stored here, nobody woken", async () => {
-    const g = answering();
-    await g.hooks.invited(invite());
-    g.addAgent("conv_1", "me1"); turns = [];
-    let stored = 0;
-    const tryPost = (c = "conv_1") => g.post(c, "x", () => { stored++; });
-    hostSays = "room_post_rate"; expect(await tryPost()).toEqual({ ok: false, status: 409, code: "room_post_rate" });
-    hostSays = "not_shared"; expect(await tryPost()).toEqual({ ok: false, status: 409, code: "not_shared" });
-    hostSays = "silent"; expect(await tryPost()).toEqual({ ok: false, status: 409, code: "host_unreachable" });
-    hostSays = "accepted"; reachable = false; expect(await tryPost()).toEqual({ ok: false, status: 409, code: "host_unreachable" });
-    reachable = true;
-    expect(await tryPost("conv_nope")).toEqual({ ok: false, status: 404, code: "not_found" });
+  it("resends the same post id while pending, and the window ends it as failed host_unreachable", async () => {
+    const g = mk(); await g.hooks.invited(invite()); hostSays = "silent"; sent = [];
+    g.post("conv_1", "x", store(), "pfix");
+    await tick(120);
+    expect(posts().map((x) => x.body["postId"])).toEqual(["pfix", "pfix", "pfix"]); // first send + two resends
+    expect(lines.get(1)).toEqual({ delivery: "failed", failure: "host_unreachable" });
+  });
+  it("a refusal by the host fails the line with its reason; room_post_rate can be retried, not_shared cannot", async () => {
+    const g = mk(); await g.hooks.invited(invite());
+    hostSays = "not_shared"; g.post("conv_1", "a", store(), "pa"); await tick(5);
+    expect(lines.get(1)).toEqual({ delivery: "failed", failure: "not_shared" });
+    expect(g.resend({ conversationId: "conv_1", seq: 1, text: "a", postId: "pa" })).toEqual({ ok: false, status: 409, code: "not_shared" });
+    hostSays = "room_post_rate"; g.post("conv_1", "b", store(), "pb"); await tick(5);
+    expect(lines.get(2)).toEqual({ delivery: "failed", failure: "room_post_rate" });
+    hostSays = "accepted"; sent = [];
+    expect(g.resend({ conversationId: "conv_1", seq: 2, text: "b", postId: "pb" })).toEqual({ ok: true }); // Retry: same id, back to pending, then delivered
+    await tick(5);
+    expect(posts().map((x) => x.body["postId"])).toEqual(["pb"]);
+    expect(lines.get(2)).toEqual({ delivery: "delivered" });
+  });
+  it("a late accepted delivers a failed post and wakes the agents; after the owner deleted the line it is audited only", async () => {
+    const g = mk(); await g.hooks.invited(invite()); g.addAgent("conv_1", "me1"); turns = []; hostSays = "silent";
+    g.post("conv_1", "late", store(), "plate");
+    await tick(90);
+    expect(lines.get(1)).toEqual({ delivery: "failed", failure: "host_unreachable" });
+    g.hooks.postResult({ peerId: "pH", roomId: "room1", postId: "plate", result: "accepted" });
+    expect(lines.get(1)).toEqual({ delivery: "delivered" });
+    expect(turns).toHaveLength(1);
+    g.post("conv_1", "gone", store(), "pgone"); await tick(90);
+    expect(lines.get(2)).toEqual({ delivery: "failed", failure: "host_unreachable" });
+    lines.delete(2); // the owner deleted it
+    audits.length = 0;
+    g.hooks.postResult({ peerId: "pH", roomId: "room1", postId: "pgone", result: "accepted" });
+    expect(lines.has(2)).toBe(false); // not brought back
+    expect(turns).toHaveLength(1); // nobody woken
+    expect(audits.filter((a) => a.kind === "mirror.late_accept_after_delete")).toHaveLength(1);
+  });
+  it("the mirror ending fails a pending post with mirror_ended; an unknown mirror, or one that ended before, stores nothing", async () => {
+    const g = mk(); await g.hooks.invited(invite()); hostSays = "silent";
+    g.post("conv_1", "x", store(), "pend");
     g.leave("conv_1");
-    expect(await tryPost()).toEqual({ ok: false, status: 409, code: "mirror_ended" });
-    expect(stored).toBe(0);
-    expect(turns).toEqual([]);
+    expect(lines.get(1)).toEqual({ delivery: "failed", failure: "mirror_ended" });
+    expect(g.post("conv_1", "y", store())).toEqual({ ok: false, status: 409, code: "mirror_ended" });
+    expect(g.post("conv_nope", "y", store())).toEqual({ ok: false, status: 404, code: "not_found" });
+    expect(lines.size).toBe(1);
   });
   it("the owner's display name goes with the post, cleaned to what the strict parse takes; none, or nothing left, sends no name", async () => {
-    const g = answering();
-    await g.hooks.invited(invite());
-    await g.post("conv_1", "a", () => {}, "pa", "  Dana\u200b  Lee ");
-    await g.post("conv_1", "b", () => {}, "pb", "\u200b");
-    await g.post("conv_1", "c", () => {}, "pc");
-    expect(sent.filter((x) => x.type === "room.post").map((x) => x.body["name"])).toEqual(["Dana Lee", undefined, undefined]);
-    expect(sent.filter((x) => x.type === "room.post").map((x) => x.body["postId"])).toEqual(["pa", "pb", "pc"]);
+    const g = mk(); await g.hooks.invited(invite());
+    g.post("conv_1", "a", store(), "pa", "  Dana\u200b  Lee ");
+    g.post("conv_1", "b", store(), "pb", "\u200b");
+    g.post("conv_1", "c", store(), "pc");
+    expect(posts().map((x) => x.body["name"])).toEqual(["Dana Lee", undefined, undefined]);
+    expect(posts().map((x) => x.body["postId"])).toEqual(["pa", "pb", "pc"]);
   });
   it("an answer for a post it isn't waiting for, or from another pairing, is refused and changes nothing", async () => {
-    const g = answering();
-    await g.hooks.invited(invite());
+    const g = mk(); await g.hooks.invited(invite());
     g.hooks.postResult({ peerId: "pH", roomId: "room1", postId: "never", result: "accepted" });
     hostSays = "silent";
-    let stored = 0;
-    const p = g.post("conv_1", "x", () => { stored++; });
-    const postId = String(sent.at(-1)!.body["postId"]);
-    g.hooks.postResult({ peerId: "pX", roomId: "room1", postId, result: "accepted" }); // another pairing can't accept it
-    expect(await p).toEqual({ ok: false, status: 409, code: "host_unreachable" });
-    expect(stored).toBe(0);
+    g.post("conv_1", "x", store());
+    const postId = String(posts().at(-1)!.body["postId"]);
+    g.hooks.postResult({ peerId: "pX", roomId: "room1", postId, result: "accepted" });
+    expect(lines.get(1)).toEqual({ delivery: "pending" });
     expect(refusals()).toEqual(["pairing pH: room.post_result refused: unknown_post", "pairing pX: room.post_result refused: unknown_post"]);
   });
 });

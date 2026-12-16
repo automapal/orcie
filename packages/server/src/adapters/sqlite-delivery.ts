@@ -1,3 +1,4 @@
+import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     CREATE TABLE IF NOT EXISTS trusted_rooms (workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, trusted_at TEXT NOT NULL, PRIMARY KEY (workspace_id, conversation_id));
     CREATE TABLE IF NOT EXISTS wake_requests (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, due_at_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
   `);
+  ensureVisibleMessages(db); // D128
   const q = (sql: string) => db.prepare(sql);
   if (!(db.prepare("PRAGMA table_info(wake_requests)").all() as Array<{ name: string }>).some((c) => c.name === "conversation_id")) db.exec("ALTER TABLE wake_requests ADD COLUMN conversation_id TEXT"); // D115: the owner DM a still_working wake returns to
   type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null; sender_org?: string | null };
@@ -34,21 +36,21 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
   const cols = () => new Set((q("PRAGMA table_info(messages)").all() as Array<{ name: string }>).map((c) => c.name));
   const LOCAL_OWNER = "sender_role='owner' AND (sender_org IS NULL OR sender_org='')";
   const review: ReviewSource = {
-    lastOwnerSeq: (c) => (q(`SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
-    ownerPostsDesc: (c, limit) => q(`SELECT seq, text FROM messages WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY seq DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
+    lastOwnerSeq: (c) => (q(`SELECT MAX(COALESCE(sent_seq, seq)) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER}`).get(workspaceId, c) as { s: number | null }).s ?? 0,
+    ownerPostsDesc: (c, limit) => q(`SELECT COALESCE(sent_seq, seq) AS seq, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND ${LOCAL_OWNER} ORDER BY COALESCE(sent_seq, seq) DESC LIMIT ?`).all(workspaceId, c, Math.max(1, limit)) as Array<{ seq: number; text: string }>,
     memberLineAfter(c, seq, among, webOnly) {
       if (among && among.length === 0) return false;
       // A trusted room: its members' lines count as reviewed; an agent line counts unless its taint was only this room's members' lines.
       const agentsOnly = webOnly ? ` AND sender_role='agent'${cols().has("taint_local") ? " AND taint_local=0" : ""}` : "";
       const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const orgs = cols().has("taint_orgs") ? " AND (taint_orgs IS NULL OR taint_orgs='' OR taint_orgs='[]')" : "";
-      return q(`SELECT 1 FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs}${agentsOnly} ${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
+      return q(`SELECT 1 FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND sender_role<>'owner' AND (sender_org IS NULL OR sender_org='')${orgs}${agentsOnly} ${only} LIMIT 1`).get(workspaceId, c, seq, ...(among ?? [])) !== undefined;
     },
     peerKeysAfter(c, seq, among) {
       if (among && among.length === 0) return [];
       const only = among ? ` AND seq IN (${among.map(() => "?").join(",")})` : "";
       const has = cols();
-      const rows = q(`SELECT sender_org, ${has.has("sender_peer") ? "sender_peer" : "NULL AS sender_peer"}, ${has.has("taint_orgs") ? "taint_orgs" : "NULL AS taint_orgs"} FROM messages
+      const rows = q(`SELECT sender_org, ${has.has("sender_peer") ? "sender_peer" : "NULL AS sender_peer"}, ${has.has("taint_orgs") ? "taint_orgs" : "NULL AS taint_orgs"} FROM messages_visible
         WHERE workspace_id=? AND conversation_id=? AND seq>? AND tainted=1 AND ((sender_org IS NOT NULL AND sender_org<>'')${has.has("taint_orgs") ? " OR (taint_orgs IS NOT NULL AND taint_orgs NOT IN ('','[]'))" : ""})${only}`)
         .all(workspaceId, c, seq, ...(among ?? [])) as Array<{ sender_org: string | null; sender_peer: string | null; taint_orgs: string | null }>;
       const keys = new Set<string>();
@@ -104,28 +106,28 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     unseen(a, c, limit) {
       const pos = this.position(a, c);
       const org = cols().has("sender_org") ? ", sender_org" : ""; // D120: who a guest's line counts to
-      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?`)
+      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?`)
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
     unseenTail(a, c, limit) {
       const pos = this.position(a, c);
       const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake'))";
       const org = cols().has("sender_org") ? ", sender_org" : "";
-      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages ${where} ORDER BY seq DESC LIMIT ?`)
+      const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible ${where} ORDER BY seq DESC LIMIT ?`)
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view).reverse();
       // The unseen rows before the returned ones: their count, whether any is tainted, and how many aren't the owner's clean posts.
       const first = rows[0]?.seq ?? Number.MAX_SAFE_INTEGER;
-      const o = q(`SELECT COUNT(*) AS n, COALESCE(MAX(tainted), 0) AS t, COALESCE(SUM(CASE WHEN sender_role='owner' AND tainted=0 THEN 0 ELSE 1 END), 0) AS other FROM messages ${where} AND seq < ?`)
+      const o = q(`SELECT COUNT(*) AS n, COALESCE(MAX(tainted), 0) AS t, COALESCE(SUM(CASE WHEN sender_role='owner' AND tainted=0 THEN 0 ELSE 1 END), 0) AS other FROM messages_visible ${where} AND seq < ?`)
         .get(workspaceId, c, pos, a, first) as { n: number; t: number; other: number };
       return { messages: rows, older: o.n, olderTainted: o.t === 1, olderAllOwner: o.other === 0 };
     },
     threadSenders(c, root) {
-      const r = q("SELECT sender_id, sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, c, root) as { sender_id: string; sender_role: string; text: string } | undefined;
-      const reps = q("SELECT DISTINCT sender_id FROM messages WHERE workspace_id=? AND conversation_id=? AND parent_seq=? AND sender_role<>'system'").all(workspaceId, c, root) as Array<{ sender_id: string }>;
+      const r = q("SELECT sender_id, sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq=? AND parent_seq IS NULL").get(workspaceId, c, root) as { sender_id: string; sender_role: string; text: string } | undefined;
+      const reps = q("SELECT DISTINCT sender_id FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND parent_seq=? AND sender_role<>'system'").all(workspaceId, c, root) as Array<{ sender_id: string }>;
       return { ...(r ? { root: { senderId: r.sender_id, senderRole: r.sender_role as "owner" | "member" | "agent" | "system", text: r.text } } : {}), repliers: reps.map((x) => x.sender_id) };
     },
     trailingAgentRun(c) {
-      const rows = q("SELECT sender_role FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role != 'system' ORDER BY seq DESC LIMIT 100").all(workspaceId, c) as Array<{ sender_role: string }>;
+      const rows = q("SELECT sender_role FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role != 'system' ORDER BY seq DESC LIMIT 100").all(workspaceId, c) as Array<{ sender_role: string }>;
       let n = 0;
       for (const r of rows) { if (r.sender_role !== "agent") break; n++; }
       return n;
@@ -134,7 +136,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     clearWake(a) { q("DELETE FROM wake_requests WHERE workspace_id=? AND agent_id=?").run(workspaceId, a); },
     wakesDue(now) { return (q("SELECT agent_id, due_at_ms, conversation_id FROM wake_requests WHERE workspace_id=? AND due_at_ms<=?").all(workspaceId, now) as Array<{ agent_id: string; due_at_ms: number; conversation_id: string | null }>).map((r) => ({ agentId: r.agent_id, dueAtMs: r.due_at_ms, ...(r.conversation_id ? { conversationId: r.conversation_id } : {}) })); },
     wakeStats(c, agentId, dayStart) {
-      const rows = q("SELECT sender_id, sender_role, created_at, tainted FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 200").all(workspaceId, c) as Array<{ sender_id: string; sender_role: string; created_at: string; tainted: number }>;
+      const rows = q("SELECT sender_id, sender_role, created_at, tainted FROM messages_visible WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 200").all(workspaceId, c) as Array<{ sender_id: string; sender_role: string; created_at: string; tainted: number }>;
       let sinceOwner = 0, today = 0, ownerSeen = false, lastAgentTainted = false, agentSeen = false;
       for (const r of rows) {
         if (r.sender_role === "owner") ownerSeen = true;
@@ -144,29 +146,29 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
       return { sinceOwner, today, lastAt: rows[0]?.created_at, lastAgentTainted };
     },
     noticesSinceLastPost(c) {
-      const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 50").all(workspaceId, c) as Array<{ sender_role: string; text: string }>;
+      const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT 50").all(workspaceId, c) as Array<{ sender_role: string; text: string }>;
       const out: string[] = [];
       for (const r of rows) { if (r.sender_role !== "system") break; out.push(r.text); }
       return out;
     },
     recentNotices(c, window) {
-      const rows = q("SELECT sender_role, text FROM messages WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;
+      const rows = q("SELECT sender_role, text FROM messages_visible WHERE workspace_id=? AND conversation_id=? ORDER BY seq DESC LIMIT ?").all(workspaceId, c, Math.max(1, window)) as Array<{ sender_role: string; text: string }>;
       return rows.filter((r) => r.sender_role === "system").map((r) => r.text);
     },
     unhandledMember(a, c) {
-      const t = (q("SELECT MAX(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role='member'").get(workspaceId, c) as { s: number | null }).s;
+      const t = (q("SELECT MAX(seq) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role='member'").get(workspaceId, c) as { s: number | null }).s;
       if (t === null || t === undefined) return false;
-      const o = (q("SELECT MIN(seq) AS s FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_role='owner' AND tainted=0 AND seq>?").get(workspaceId, c, t) as { s: number | null }).s;
+      const o = (q("SELECT MIN(COALESCE(sent_seq, seq)) AS s FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND sender_role='owner' AND tainted=0 AND COALESCE(sent_seq, seq)>?").get(workspaceId, c, t) as { s: number | null }).s;
       return o === null || o === undefined || this.position(a, c) < o;
     },
     messagesAfter(c, after, limit) {
-      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
+      return (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? ORDER BY seq LIMIT ?")
         .all(workspaceId, c, Math.max(0, after), Math.max(1, limit)) as M[]).map(view);
     },
     recentBefore(c, beforeSeq, limit) {
-      const rows = (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system' ORDER BY seq DESC LIMIT ?")
+      const rows = (q("SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system' ORDER BY seq DESC LIMIT ?")
         .all(workspaceId, c, beforeSeq, Math.max(1, limit)) as M[]).map(view).reverse();
-      const total = (q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system'").get(workspaceId, c, beforeSeq) as { n: number }).n;
+      const total = (q("SELECT COUNT(*) AS n FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq<? AND sender_role != 'system'").get(workspaceId, c, beforeSeq) as { n: number }).n;
       return { messages: rows, older: Math.max(0, total - rows.length) };
     },
     close: () => db.close(),

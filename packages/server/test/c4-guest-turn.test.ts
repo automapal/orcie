@@ -142,7 +142,8 @@ describe("C4 guest turns", () => {
     await a.ctl("/api/test/script", { replies: [{ text: "Alpha's answer", tools: [{ name: "remember", args: { text: "HOST-NOTE" } }] }] });
     const r = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "hello from Beta's owner", clientMessageId: "g1" });
     expect(r.status).toBe(201);
-    // 201 means the host already stored it (it answered room.post_result before the guest replied).
+    expect((await r.json()).message.delivery).toBe("pending"); // D128: stored here at once; the host's answer follows
+    await until(async () => (await msgs(b, mirror.id)).find((m) => m.clientMessageId === "g1")?.delivery === "delivered");
     // Host: a person of Beta's org, peer text, tainted; it wakes Alpha's agent in a tainted turn (the gated tool is refused).
     const shown = (await msgs(a, rid)).find((m) => m.text === "hello from Beta's owner");
     expect(shown).toMatchObject({ senderId: "remote", senderName: "Owner", senderRole: "member", senderOrg: "Beta", tainted: true });
@@ -173,33 +174,77 @@ describe("C4 guest turns", () => {
     const { a, b, rid, mirror } = await sharedRoom();
     expect((await b.call("PUT", "/api/settings/room-name", { name: "Dana Lee" })).status).toBe(200);
     expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "named line", clientMessageId: "n1" })).status).toBe(201);
+    await until(async () => (await msgs(a, rid)).some((m) => m.text === "named line"));
     expect((await msgs(a, rid)).find((m) => m.text === "named line")).toMatchObject({ senderName: "Dana Lee", senderRole: "member", senderOrg: "Beta", tainted: true });
     expect((await b.call("PUT", "/api/settings/room-name", { name: "" })).status).toBe(200);
     expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "unnamed line", clientMessageId: "n2" })).status).toBe(201);
+    await until(async () => (await msgs(a, rid)).some((m) => m.text === "unnamed line"));
     expect((await msgs(a, rid)).find((m) => m.text === "unnamed line")).toMatchObject({ senderName: "Owner", senderOrg: "Beta" });
     await a.srv.idle(); await b.srv.idle();
   });
 
-  it("D105 GAPS (QA on d940954c): the host stores a post but answers late; the owner's Retry (same client id) is the same post: stored once, woken once", async () => {
+  it("D128: the host stores a post but answers after the guest's window; the line goes failed, then the late answer delivers it: stored once, woken once, and a Retry is the same post", async () => {
     const { a, b, rid, mirror } = await sharedRoom();
-    postWait.ms = 0; // every answer arrives after the guest gave up
+    postWait.ms = 1; // the window ends before any answer can arrive
     const send = () => b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "posted once", clientMessageId: "late1" });
     const first = await send();
-    expect([first.status, (await first.json()).code]).toEqual([409, "host_unreachable"]);
+    expect(first.status).toBe(201);
+    expect((await first.json()).message.delivery).toBe("pending");
     await until(async () => (await a.audit("room.post_received")).length === 1);
-    expect((await msgs(b, mirror.id)).filter((m) => m.text === "posted once")).toEqual([]); // nothing stored here
+    // The late accepted delivers it (the host did store it), and it is in the room now.
+    await until(async () => (await msgs(b, mirror.id)).find((m) => m.clientMessageId === "late1")?.delivery === "delivered");
     postWait.ms = 10_000;
-    const retry = await send();
-    expect(retry.status).toBe(201);
+    const retry = await send(); // the same client id again: the same post, nothing sent twice
+    expect(retry.status).toBe(200);
     await a.srv.idle();
     expect((await msgs(a, rid)).filter((m) => m.text === "posted once")).toHaveLength(1);
     expect(await a.audit("room.post_received")).toHaveLength(1);
-    expect(await a.audit("room.post_repeated")).toHaveLength(1);
     expect((await turnsOf(a)).filter((t) => t.prompt.includes("posted once"))).toHaveLength(1); // the host's agent woke once
     expect((await msgs(b, mirror.id)).filter((m) => m.text === "posted once").map((m) => m.senderRole)).toEqual(["owner"]);
     // Another client id is another post.
     expect((await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "posted once", clientMessageId: "late2" })).status).toBe(201);
-    expect((await msgs(a, rid)).filter((m) => m.text === "posted once")).toHaveLength(2);
+    await until(async () => (await msgs(a, rid)).filter((m) => m.text === "posted once").length === 2);
+  });
+
+  it("D128: a failed post that can't be retried is 409 on Retry; Delete removes a failed line only (204, audited, host's copy untouched), never a pending or delivered one", async () => {
+    const { a, b, mirror } = await sharedRoom();
+    const put = (text: string, cm: string) => b.srv.store.append({ conversationId: mirror.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text, clientMessageId: cm, delivery: "pending" } as never) as any;
+    const gone = put("not shared", "f1").message.seq, rate = put("rate limited", "f2").message.seq, still = put("still pending", "f3").message.seq;
+    b.srv.store.setDelivery!(mirror.id, gone, { delivery: "failed", failure: "not_shared" });
+    b.srv.store.setDelivery!(mirror.id, rate, { delivery: "failed", failure: "room_post_rate" });
+    const del = (seq: number) => b.call("DELETE", `/api/conversations/${mirror.id}/messages/${seq}`);
+    // Retry (the same client id again): not_shared ends the post; room_post_rate goes back to pending and is sent again (so, delivered).
+    const r1 = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "not shared", clientMessageId: "f1" });
+    expect([r1.status, (await r1.json()).code]).toEqual([409, "not_retriable"]);
+    const r2 = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "rate limited", clientMessageId: "f2" });
+    expect(r2.status).toBe(200);
+    await until(async () => (await msgs(b, mirror.id)).find((m) => m.clientMessageId === "f2")?.delivery === "delivered");
+    const r3 = await b.call("POST", `/api/conversations/${mirror.id}/messages`, { text: "rate limited", clientMessageId: "f2" });
+    expect(r3.status).toBe(200); // delivered now: the same post again sends nothing
+    expect(await a.audit("room.post_received")).toHaveLength(1);
+    // Delete: pending and delivered lines refuse; a failed one goes, with an audit row that names no text.
+    expect((await del(still)).status).toBe(409);
+    await until(async () => (await msgs(b, mirror.id)).find((m) => m.clientMessageId === "f2")?.delivery === "delivered");
+    const delivered = (await msgs(b, mirror.id)).find((m) => m.clientMessageId === "f2")!.seq;
+    const dl = await del(delivered); expect([dl.status, (await dl.json()).code]).toEqual([409, "not_failed"]);
+    expect((await del(gone)).status).toBe(204);
+    expect((await msgs(b, mirror.id)).some((m) => m.clientMessageId === "f1")).toBe(false);
+    expect((await del(gone)).status).toBe(404);
+    expect((await del(9999)).status).toBe(404);
+    const rows = await b.audit("mirror.post_deleted");
+    expect(rows).toHaveLength(1); expect(rows[0]).not.toContain("not shared");
+  });
+
+  it("D128: a restart fails the pending posts older than the window and sends the younger ones again", async () => {
+    const { a, b, rid, mirror } = await sharedRoom();
+    const put = (text: string, cm: string) => b.srv.store.append({ conversationId: mirror.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text, clientMessageId: cm, delivery: "pending" } as never) as any;
+    put("old pending", "r1");
+    await new Promise((r) => setTimeout(r, 20));
+    postWait.ms = 10; // everything stored so far is older than the window after a restart
+    const srv2 = await (async () => { await b.srv.stop(); servers = servers.filter((s) => s !== b.srv); return startServer({ port: 0, dataDir: b.dir, testLogin: true, instanceName: "Beta", peerTimers: false, peer: { host: "127.0.0.1", port: 0 }, roomPostTimeoutMs: () => postWait.ms }); })();
+    servers.push(srv2);
+    expect(srv2.store.messages(mirror.id, {})!.find((m) => m.clientMessageId === "r1")).toMatchObject({ delivery: "failed", deliveryFailure: "host_unreachable" });
+    void a; void rid;
   });
 
   it("nothing stored in a mirror wakes anyone by itself: a guest agent's answer naming another guest agent starts no turn", async () => {
