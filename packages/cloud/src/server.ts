@@ -36,6 +36,10 @@ export interface CloudServerOptions {
   readonly nameDomain?: string;
   /** Requests per client address per minute on the browser pages (/signin, its confirmation, /approve, Google's callback): each costs a Google round trip. */
   readonly pagesPerMinute?: number;
+  /** Signed mailbox and invite calls per instance per minute (default 60), the per-address ceiling for them (1200) and public name statements per address (600). */
+  readonly instancePerMinute?: number;
+  readonly signedPerAddressPerMinute?: number;
+  readonly statementsPerMinute?: number;
   /** Where the cloud writes an operational line (the /link lockout); default stderr. */
   readonly log?: (line: string) => void;
   /** Lookups signed by the relay (checked first) use their own bucket, so strangers can't spend it and the relay's own checks aren't throttled by them. */
@@ -81,6 +85,11 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   const limitRelay = limiter(o.relayPerMinute ?? 600, nowMs);
   const limitUpload = limiter(o.uploadsPerMinute ?? 10, nowMs);
   const limitPages = limiter(o.pagesPerMinute ?? 20, nowMs);
+  // The signed mailbox calls are limited per instance (after the signature); the per-address limit for them is only a ceiling for
+  // junk, high enough for many Orcies behind one address (each polls 12 times a minute). The name statement is public and cheap.
+  const limitInstance = limiter(o.instancePerMinute ?? 60, nowMs);
+  const limitSignedAddr = limiter(o.signedPerAddressPerMinute ?? 1200, nowMs);
+  const limitStatements = limiter(o.statementsPerMinute ?? 600, nowMs);
   let bytesOut = 0;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
@@ -118,7 +127,9 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       const lk = /^\/api\/v1\/names\/([a-z0-9-]{1,64})$/.exec(path);
       const relayCheck = o.names && lk && m === "GET" ? o.names.relayCheck(lk[1]!, req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"]) : "none";
       const fromRelay = relayCheck === "ok";
-      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : limit)(clientAddress(req));
+      const signedPath = path === "/api/v1/invites" || path === "/api/v1/mailbox" || path === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(path);
+      const statementPath = m === "GET" && /^\/api\/v1\/names\/[A-Za-z0-9_-]{1,64}\/statement$/.test(path);
+      const wait = fromRelay ? limitRelay("relay") : (path === "/api/v1/keys/lists" && m === "PUT" ? limitUpload : PAGES.has(path) ? limitPages : signedPath ? limitSignedAddr : statementPath ? limitStatements : limit)(clientAddress(req));
       if (wait > 0) return json(res, 429, { error: "rate_limited" }, { "retry-after": String(wait) });
       const nowS = Math.floor(nowMs() / 1000);
 
@@ -190,8 +201,9 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (m !== "GET" && m !== "POST" && m !== "DELETE") return json(res, 405, { error: "method" });
         const raw = m === "GET" || m === "DELETE" ? Buffer.alloc(0) : await readBody(req, 4096);
         if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
-        const r = inv.handle({ method: m, path, raw, headers: req.headers });
-        return json(res, r.status, r.body);
+        const r = inv.handle({ method: m, path, raw, headers: req.headers }, limitInstance);
+        const ra = r.status === 429 && typeof (r.body as { retry_after?: unknown }).retry_after === "number" ? { "retry-after": String((r.body as { retry_after: number }).retry_after) } : undefined;
+        return json(res, r.status, r.body, ra);
       }
       const nm = o.names;
       const certs = o.certs;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync, sign, verify, randomBytes, createPublicKey } from "node:crypto";
 import { createPairingStore, fingerprint, ID_PATTERN } from "../src/adapters/pairing-store.js";
 import { PairingError, type FrameKind, type NameKey } from "../src/domain/pairing.js";
@@ -39,7 +39,7 @@ function node(name: string, c: Cloud, record = memRecord(), conflict = false) {
     },
     decline: async (id: string) => { c.declines.push(id); },
     cancel: async (id: string) => { c.cancels.push(id); const i = c.inv.get(id); if (i) (c.ended.get(i.b) ?? c.ended.set(i.b, []).get(i.b)!).push(id); },
-    poll: async () => { const ended = c.ended.get(name) ?? []; c.ended.set(name, []); return { frames: [...c.box(name)], ended }; },
+    poll: async () => { c.polls++; if (c.pollDown) throw new PairingError("cloud_unreachable"); const ended = c.ended.get(name) ?? []; c.ended.set(name, []); return { frames: [...c.box(name)], ended }; },
     received: async (ids: number[]) => { c.boxes.set(name, c.box(name).filter((f) => !ids.includes(f.id))); },
   } as unknown as InviteClient;
   const audits: string[] = [], pinned: { name: string; key: Uint8Array }[] = [];
@@ -55,13 +55,32 @@ function node(name: string, c: Cloud, record = memRecord(), conflict = false) {
 }
 (Cloud.prototype as unknown as { block?: string }).block = undefined;
 declare module "./pairing-store.test.js" {}
-interface Cloud { block?: ConstructorParameters<typeof PairingError>[0]; busy: number }
+interface Cloud { block?: ConstructorParameters<typeof PairingError>[0]; busy: number; polls: number; pollDown: boolean }
 (Cloud.prototype as unknown as { busy: number }).busy = 0;
+(Cloud.prototype as unknown as { polls: number }).polls = 0;
+(Cloud.prototype as unknown as { pollDown: boolean }).pollDown = false;
 
 const pump = async (...n: ReturnType<typeof node>[]) => { for (let i = 0; i < 4; i++) for (const x of n) await x.store.tick(); };
 const only = (n: ReturnType<typeof node>) => n.store.list()[0]!;
 
 describe("D98 PairingStore (two adapters over one mailbox)", () => {
+  it("the poll timer backs off while the cloud fails (429 or down) and goes back to every tick after one good poll", async () => {
+    vi.useFakeTimers();
+    try {
+      const c = new Cloud(), a = node("alpha", c);
+      c.pollDown = true;
+      a.store.run(5000);
+      for (let i = 0; i < 60; i++) await vi.advanceTimersByTimeAsync(5000); // five minutes
+      expect(c.polls).toBeLessThanOrEqual(1 + 300 / 60 + 3); // about once a minute at the end, not 60 polls
+      expect(c.polls).toBeGreaterThan(2);
+      c.pollDown = false;
+      for (let i = 0; i < 12; i++) await vi.advanceTimersByTimeAsync(5000); // the longest wait, then one good poll
+      const before = c.polls;
+      for (let i = 0; i < 4; i++) await vi.advanceTimersByTimeAsync(5000);
+      expect(c.polls - before).toBe(4); // every tick again
+      a.store.stop();
+    } finally { vi.useRealTimers(); }
+  });
   it("a busy cloud (429) at start reads cloud_unreachable, never name_unknown or rate_limited, and sends nothing", async () => {
     const c = new Cloud(), a = node("alpha", c); node("beta", c);
     c.busy = 1;
