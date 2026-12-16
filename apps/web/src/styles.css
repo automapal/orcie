@@ -1660,6 +1660,15 @@ select:disabled { opacity: .55; cursor: default; }
 .room-purpose-line.open { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .room-purpose-line:not(.open) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; } }
 
+/* Owner request (2026-12-16): the Agents section as the org tree. A toggle per manager, the row indented by depth. */
+.sidebar .tree-li { display: flex; align-items: center; gap: 0; }
+.sidebar .tree-li > .row { flex: 1; min-width: 0; }
+.sidebar .tree-toggle, .sidebar .tree-spacer { flex: none; width: 20px; height: 28px; }
+.sidebar .tree-toggle { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--side-title); cursor: pointer; font-size: 12px; }
+.sidebar .tree-toggle:hover { background: var(--side-hover); }
+.sidebar .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sidebar .tree-unread { position: absolute; top: 5px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+@media (max-width: 640px) { .sidebar .tree-toggle, .sidebar .tree-spacer { width: 36px; height: 44px; font-size: 14px; } }
 /* report_status: an agent's one-line status, under its name in the sidebar and at the top of its Profile (plain text). */
 .sidebar .row .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .sidebar .row .row-main .title { flex: none; }
