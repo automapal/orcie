@@ -636,6 +636,17 @@ describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active h
     expect(((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.map((y) => y.name)).not.toContain("Nova");
   });
 
+  it("6 hires fired at once: exactly 5 succeed (QA on c4ab06ff)", async () => {
+    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const rs = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => call(p, "POST", "/api/org/agents", { name: `P${i}`, reportsTo: "me" })));
+    expect(rs.map((r) => r.status).sort()).toEqual([201, 201, 201, 201, 201, 409]);
+    const hired = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.filter((x) => /^P\d$/.test(x.name));
+    expect(hired).toHaveLength(5);
+  });
+
   it("at most 5 active hires per manager; a lay-off frees a place; another manager's hires don't count", async () => {
     const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
     const p = await person("mia@example.test"), q = await person("quinn@example.test");
