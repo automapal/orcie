@@ -154,6 +154,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
+  // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
+  const [managed, setManaged] = useState<readonly { id: string; name: string }[]>([]);
+  useEffect(() => {
+    if (isOwner) return;
+    let live = true;
+    Promise.resolve().then(() => api.managedAgents()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
+    return () => { live = false; };
+  }, [api, isOwner]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
   const orgPeopleWanted = location.kind === "org" && isOwner;
@@ -1184,6 +1192,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
+              managerAdd={memberRoster && managed.length > 0 && canSend !== false ? { agents: managed, onAdd: async (agentId) => {
+                try { await api.managerAddAgent(selected.id, agentId); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+                setConversations(await api.conversations());
+              } } : undefined}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? (() => { const p = providerList.find((x) => x.id === (openAgent.providerId ?? "claude") && !x.signedIn); return p ? PROVIDERS[p.id]?.name ?? p.label : undefined; })() : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}

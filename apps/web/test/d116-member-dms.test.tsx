@@ -87,6 +87,12 @@ describe("D116: member DMs in the sidebar", () => {
   it("a member sees their DMs under Agents", () => {
     render(<Sidebar conversations={[conv("r1", "room", "Team"), conv("dm-a1-m-x", "member-dm", "Alvin")]} selectedId={undefined} onSelect={() => undefined} memberView />);
     expect(within(screen.getByTestId("section-member-direct")).getByText("Alvin")).toBeInTheDocument();
+    // One "Agents" heading: the owner's (always empty for a member) goes once they have DMs of their own.
+    expect(screen.queryByTestId("section-direct")).toBeNull();
+  });
+  it("a member with no DMs still sees the empty Agents line", () => {
+    render(<Sidebar conversations={[conv("r1", "room", "Team")]} selectedId={undefined} onSelect={() => undefined} memberView />);
+    expect(screen.getByTestId("section-direct")).toHaveTextContent("No agents shared with you yet.");
   });
   it("the owners see them under Member chats, named by member when the server sends it", () => {
     render(<Sidebar conversations={[conv("dm-a1-m-x", "member-dm", "Alvin", { member: { name: "Ann" } })]} selectedId={undefined} onSelect={() => undefined} />);
