@@ -5,13 +5,20 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRelay, rawKey, TrafficCap, type Lookup, type Relay } from "@orcie/relay";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqliteCloud } from "../src/adapters/sqlite-cloud.js";
 import { newInProcessCloudKeep, type InProcessCloudKeep } from "../src/adapters/test-cloud.js";
 import { openSqliteAudit } from "../src/adapters/sqlite-audit.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
+
+// Passes straight through; only remembers the options the server opened its tunnel with (the late-callback test below).
+const tunnelOpts = vi.hoisted(() => ({ last: undefined as { onState?: (s: { kind: string }) => void } | undefined }));
+vi.mock("@orcie/relay", async (orig) => {
+  const m = await orig<typeof import("@orcie/relay")>();
+  return { ...m, openTunnel: ((o: Parameters<typeof m.openTunnel>[0]) => { tunnelOpts.last = o as never; return m.openTunnel(o); }) as typeof m.openTunnel };
+});
 
 const DOMAIN = "user.orcie.automapal.com";
 let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false, unknownTimes = 0;
@@ -413,6 +420,16 @@ describe("Connect with a name (the name is typed once)", () => {
     await until(() => relay!.tunnels().join() === "bea", 10_000);
     expect(audit().filter((l) => l.startsWith("cloud.name_claimed"))).toEqual(["cloud.name_claimed bea", "cloud.name_claimed ann"]);
     expect(audit()).toContain("cloud.name_active ann -> bea");
+  });
+
+  it("a tunnel state change that arrives after stop() is ignored: nothing is written to the closed audit database", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const late = tunnelOpts.last!.onState!;
+    await srv!.stop(); srv = undefined;
+    expect(() => late({ kind: "ready" })).not.toThrow();
   });
 
   it("D99 repair: a name another instance holds now is refused on start, not kept active; the tunnel stays down and nothing is claimed", async () => {
