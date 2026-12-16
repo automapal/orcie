@@ -32,11 +32,13 @@ export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
 // a vault get (D37) could not hold. The server refuses them for this provider as well. D102: in relaxed mode the owner lifts that.
 export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
 /**
- * D102 relaxed mode (owner's #102 and the row's (c)): the vault tools, and with web and browser on the browser tools (the same
- * named list as Claude's, never a prefix) and request_browser_help. The server still decides every call (/decide).
+ * D129: with web and browser on, the browser tools (the same named list as Claude's, never a prefix) and request_browser_help,
+ * in any mode: the guard after vault_get is the sidecar's (hold.mjs, egress.mjs), not this runtime's. D102 relaxed mode
+ * (owner's #102 and the row's (c)) adds the vault tools. The server still decides every call (/decide).
  */
 export const codexToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => CODEX_ALLOWED_TOOLS.includes(tool)
-  || (relaxed && (VAULT_TOOL_NAMES.includes(tool) || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))));
+  || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))
+  || (relaxed && VAULT_TOOL_NAMES.includes(tool));
 /** The models a ChatGPT login offers (measured on the owner's account). Both are code-mode only; reviewed in D65 (openai-rules.ts). */
 export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
 
@@ -74,8 +76,8 @@ export function codexArgs(input: RunInput, opts: { reaper?: string | undefined; 
     ...c('model_provider="orcie"'),
     ...c(`model_providers.orcie={name="orcie",base_url=${tomlString(`${input.modelAccess.root}/openai/v1`)},wire_api="responses",env_key="ORCIE_MODEL_KEY"}`),
     ...c(`mcp_servers.orcie={command=${tomlString(NODE_BIN)},args=[${tomlString(opts.mcpPath ?? MCP_SERVER_PATH)}],env={${env}}}`),
-    // D102 (c): the browser, as Claude's (the pipe to the sidecar's socket), only in relaxed mode with web and browser on.
-    ...(input.relaxed === true && input.web === true && input.browser === true ? c(`mcp_servers.browser={command=${tomlString(NODE_BIN)},args=[${tomlString(BROWSER_PIPE_PATH)}]}`) : []),
+    // D129: the browser, as Claude's (the pipe to the sidecar's socket), with web and browser on, in any mode.
+    ...(input.web === true && input.browser === true ? c(`mcp_servers.browser={command=${tomlString(NODE_BIN)},args=[${tomlString(BROWSER_PIPE_PATH)}]}`) : []),
     ...(input.system !== undefined ? c(`developer_instructions=${tomlString(input.system)}`) : []),
     "-m", input.model,
     // D63: the turn's images, given to the model as image input (view_image stays off).
