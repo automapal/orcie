@@ -1,7 +1,9 @@
 # D131: export and import from the UI (design)
 
 Author: automapal-backend-dev. Status: design for QA review, no code yet (owner decision 2026-12-16, relayed by the
-commander). Shapes: `packages/contract/src/export-bundle.ts`. The vault part is on the hook list (the commander's Mac run per
+commander). Built on the lead's D131 row (`df0b1c67`, QA-approved with three musts, met below: taint and `profile_by` kept on import,
+§ Import checks 4; the `/data` restore's path, link and size checks, § Import checks 2; scrypt plus AES-256-GCM, § The file).
+Shapes: `packages/contract/src/export-bundle.ts`. The vault part is on the hook list (the commander's Mac run per
 slice that touches it).
 
 ## What the owner asked for
