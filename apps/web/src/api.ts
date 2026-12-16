@@ -13,8 +13,8 @@ import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
-import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView, type ImportPreview, type ImportResult } from "./contract";
-import { normalizeExportView, normalizePreview, normalizeResult } from "./exportImport";
+import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView, type ImportPreview } from "./contract";
+import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone } from "./exportImport";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
@@ -1597,6 +1597,8 @@ export class Api {
     if (!v) throw new Error("bad export answer");
     return v;
   }
+  /** The exports kept now, latest first (so a reload shows the latest one again). */
+  async listExports(): Promise<ExportView[]> { return normalizeExportList(await this.call<unknown>("GET", "/api/exports")); }
   async deleteExport(id: string): Promise<void> { await this.call("DELETE", `/api/exports/${Api.id(id)}`); }
   /** The file, as a plain same-origin link (never a blob: or data: URL). */
   static exportFilePath(id: string): string { return `/api/exports/${Api.id(id)}/file`; }
@@ -1636,7 +1638,7 @@ export class Api {
     if (!v) throw new Error("bad preview answer");
     return v;
   }
-  async applyImport(id: string): Promise<ImportResult> {
+  async applyImport(id: string): Promise<ImportDone> {
     const v = normalizeResult(await this.call<unknown>("POST", `/api/imports/${Api.id(id)}/apply`));
     if (!v) throw new Error("bad import answer");
     return v;

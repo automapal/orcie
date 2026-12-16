@@ -17,6 +17,7 @@ async function mockRoutes(page: Page, seen: { exports: unknown[]; previews: unkn
   const ready = { id: "ex1", state: "ready", scope: "agents", agents: 1, bytes: 5_300_000, sha256: "3f".repeat(32), createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString() };
   let polls = 0;
   await page.route("**/api/exports", async (r: Route) => {
+    if (r.request().method() === "GET") return r.fulfill({ contentType: "application/json", body: JSON.stringify({ exports: [] }) });
     seen.exports.push(r.request().postDataJSON());
     await r.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ ...ready, state: "running", progress: { done: 1, total: 3 } }) });
   });

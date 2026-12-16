@@ -29,6 +29,9 @@ export const EXPORT_TEXT = {
     internal: "Something went wrong, so there is no file. Try again.",
   } as Record<NonNullable<ExportView["failure"]>, string>,
   expired: "That file was deleted after 24 hours. Export again for a new one.",
+  // Backend-dev on c73d7283: what a slice not built yet refuses with (400).
+  includeNotYet: "Browser sign-ins and vault passwords can't be exported on this Orcie yet. Untick them and try again.",
+  scopeNotYet: "Exporting a team or everything isn't available on this Orcie yet. Pick agents instead.",
 } as const;
 
 export const IMPORT_TEXT: Readonly<Record<ImportFailure | "rerun_preview" | "too_large_here" | "generic", string>> = {
@@ -86,6 +89,11 @@ const plain = (v: unknown, max: number): string => (typeof v === "string" ? [...
 const date = (v: unknown): string | undefined => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
 const SHA = /^[0-9a-f]{64}$/;
 
+/** GET /api/exports (backend-dev 4a0d357a): the exports kept now, latest first; anything malformed is left out. */
+export function normalizeExportList(v: unknown): ExportView[] {
+  const list = (v as { exports?: unknown } | null | undefined)?.exports;
+  return Array.isArray(list) ? list.slice(0, 50).map(normalizeExportView).filter((x): x is ExportView => x !== undefined) : [];
+}
 export function normalizeExportView(v: unknown): ExportView | undefined {
   const o = v as Partial<ExportView> | null | undefined;
   if (!o || typeof o !== "object" || typeof o.id !== "string" || !isValidId(o.id)) return undefined;
@@ -128,11 +136,16 @@ export function normalizePreview(v: unknown): ImportPreview | undefined {
   };
 }
 
-export function normalizeResult(v: unknown): ImportResult | undefined {
+/** The import result, each agent with its DM when the server sent one (`dmId`, backend-dev 9d01c8ad). */
+export type ImportDone = Omit<ImportResult, "agents"> & { agents: Array<{ sourceId: string; id: string; name: string; dmId?: string }> };
+export function normalizeResult(v: unknown): ImportDone | undefined {
   const o = v as Partial<ImportResult> | null | undefined;
   if (!o || typeof o !== "object" || !Array.isArray(o.agents)) return undefined;
   return {
-    agents: o.agents.filter((a) => a && typeof a.id === "string" && isValidId(a.id)).map((a) => ({ sourceId: typeof a.sourceId === "string" ? a.sourceId : "", id: a.id, name: plain(a.name, NAME_MAX) || "(no name)" })),
+    agents: o.agents.filter((a) => a && typeof a.id === "string" && isValidId(a.id)).map((a) => {
+      const dmId = (a as { dmId?: unknown }).dmId; // backend-dev 9d01c8ad: the agent's DM here
+      return { sourceId: typeof a.sourceId === "string" ? a.sourceId : "", id: a.id, name: plain(a.name, NAME_MAX) || "(no name)", ...(typeof dmId === "string" && isValidId(dmId) ? { dmId } : {}) };
+    }),
     rooms: count(o.rooms), messages: count(o.messages), vaultEntries: count(o.vaultEntries), schedulesPaused: count(o.schedulesPaused),
   };
 }

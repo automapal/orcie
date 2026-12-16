@@ -22,6 +22,7 @@ function mockApi(over: Partial<Record<string, unknown>> = {}) {
     agents: vi.fn(async () => AGENTS),
     startExport: vi.fn(async () => ready),
     exportStatus: vi.fn(async () => ready),
+    listExports: vi.fn(async () => []),
     deleteExport: vi.fn(async () => undefined),
     uploadImport: vi.fn(() => ({ done: Promise.resolve({ id: "im1" }), abort: vi.fn() })),
     previewImport: vi.fn(async () => preview),
@@ -299,5 +300,44 @@ describe("D131 behind features.exports", () => {
     settings(true, "export");
     expect(labels().slice(-2)).toEqual(["Export and import", "System"]);
     expect(screen.getByTestId("export-section")).toBeInTheDocument();
+  });
+});
+
+// Backend-dev's additions (4a0d357a, 9d01c8ad): the list route, the not-yet codes, and dmId on the result.
+describe("D131 with the real routes' additions", () => {
+  it("after a reload the latest running or ready export shows again, from GET /api/exports", async () => {
+    const api = mockApi({ listExports: vi.fn(async () => [{ ...ready, id: "old", state: "failed", failure: "internal" }, { ...ready, id: "ex9" }]) });
+    show(api);
+    expect(await screen.findByTestId("export-ready")).toBeInTheDocument();
+    expect(screen.getByTestId("export-download").getAttribute("href")).toBe("/api/exports/ex9/file");
+  });
+  it("nothing kept: the card stays closed", async () => {
+    const api = mockApi();
+    show(api);
+    await waitFor(() => expect(api.listExports).toHaveBeenCalled());
+    expect(screen.getByTestId("export-open")).toBeInTheDocument();
+  });
+  it.each([["include_not_supported_yet", EXPORT_TEXT.includeNotYet], ["scope_not_supported_yet", EXPORT_TEXT.scopeNotYet]])("%s is said in words", async (code, words) => {
+    const api = mockApi({ startExport: vi.fn(async () => { throw new ApiError(400, code); }) });
+    show(api);
+    fireEvent.click(screen.getByTestId("export-open"));
+    fireEvent.click(screen.getByTestId("export-scope-workspace"));
+    type("export-pass", PASS); type("export-pass-again", PASS);
+    fireEvent.click(screen.getByTestId("export-start"));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+  it("done links each agent to the dmId the server sent, without reading the agents again", async () => {
+    const api = mockApi({ applyImport: vi.fn(async () => ({ agents: [{ sourceId: "a", id: "new1", name: "Ada", dmId: "dm-new1" }], rooms: 0, messages: 1, vaultEntries: 0, schedulesPaused: 0 })) });
+    show(api);
+    await waitFor(() => expect(api.agents).toHaveBeenCalledTimes(1)); // the section's own load
+    fireEvent.click(screen.getByTestId("import-open"));
+    fireEvent.change(screen.getByTestId("import-file"), { target: { files: [new File(["x"], "a.orcie")] } });
+    await screen.findByTestId("import-pass");
+    type("import-pass", PASS);
+    fireEvent.click(screen.getByTestId("import-open-preview"));
+    fireEvent.click(await screen.findByTestId("import-apply"));
+    const done = await screen.findByTestId("import-done");
+    expect(done.querySelector("a")?.getAttribute("href")).toBe("/c/dm-new1");
+    expect(api.agents).toHaveBeenCalledTimes(1);
   });
 });

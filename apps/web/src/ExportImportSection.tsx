@@ -5,10 +5,10 @@
 // rendered as plain text. Design: docs/design/d131-web.md (approved 464328c2). Author: automapal-frontend-dev.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
-import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView, type ImportPreview, type ImportResult } from "./contract";
+import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView, type ImportPreview } from "./contract";
 import {
   EXPORT_AGENTS_MAX, EXPORT_POLL_MS, EXPORT_TEXT, PASSPHRASE_IDLE_MS, WARNING_TEXT, buildScope, bytesText, exportFailureText,
-  importErrorText, IMPORT_TEXT, passLength, passOk, raisedText, teamOf, type ScopePick,
+  importErrorText, IMPORT_TEXT, passLength, type ImportDone, passOk, raisedText, teamOf, type ScopePick,
 } from "./exportImport";
 import { OrgTreeList, orgOptions, withPeople } from "./OrgTreeList";
 import { sidebarTree } from "./sidebarTree";
@@ -89,9 +89,13 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
 
   // Reopened: show the latest export of this page session again.
   useEffect(() => {
-    if (!lastExport) return;
     let live = true;
-    api.exportStatus(lastExport.id).then((v) => { if (live) setView(v); }, (e) => { if (live && !fail(e)) lastExport = undefined; });
+    if (lastExport) api.exportStatus(lastExport.id).then((v) => { if (live) setView(v); }, (e) => { if (live && !fail(e)) lastExport = undefined; });
+    // After a reload: the server's latest export that is still running or ready.
+    else api.listExports().then((l) => {
+      const v = l.find((x) => x.state === "running" || x.state === "ready");
+      if (live && v) { lastExport = { id: v.id, agentIds: [] }; setView(v); setOpen(true); }
+    }, (e) => { if (live) fail(e); });
     return () => { live = false; };
   }, [api, fail]);
   // While running: ask every 2 s.
@@ -122,7 +126,12 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     try {
       const v = await api.startExport({ scope, ...(browser ? { browser: true } : {}), ...(vault ? { vault: true } : {}), passphrase });
       lastExport = { id: v.id, agentIds: ids }; setSent(ids); setView(v);
-    } catch (e) { if (!fail(e)) setError(e instanceof ApiError && e.status === 403 ? "You are not allowed to do that." : EXPORT_TEXT.failure.internal); }
+    } catch (e) {
+      if (fail(e)) return;
+      const code = e instanceof ApiError ? e.code : undefined;
+      setError(code === "include_not_supported_yet" ? EXPORT_TEXT.includeNotYet : code === "scope_not_supported_yet" ? EXPORT_TEXT.scopeNotYet
+        : e instanceof ApiError && e.status === 403 ? "You are not allowed to do that." : EXPORT_TEXT.failure.internal);
+    }
     finally { setBusy(false); }
   }
   async function remove() {
@@ -236,7 +245,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
   );
 }
 
-type ImportStep = { at: "pick" } | { at: "upload"; done: number; total: number } | { at: "pass"; id: string } | { at: "preview"; id: string; p: ImportPreview } | { at: "done"; r: ImportResult };
+type ImportStep = { at: "pick" } | { at: "upload"; done: number; total: number } | { at: "pass"; id: string } | { at: "preview"; id: string; p: ImportPreview } | { at: "done"; r: ImportDone };
 
 function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) {
   const [open, setOpen] = useState(false);
@@ -280,7 +289,8 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     try {
       const r = await api.applyImport(id);
       setStep({ at: "done", r });
-      api.agents().then((a) => setDms(new Map(a.map((x) => [x.id, x.dmId])))).catch(() => undefined);
+      // The server names each DM (dmId); an older answer without it: read the agents once.
+      if (r.agents.some((a) => !a.dmId)) api.agents().then((a) => setDms(new Map(a.map((x) => [x.id, x.dmId])))).catch(() => undefined);
     } catch (e) {
       // The server holds the preview's key for this session only: another session, a restart, or a changed folder is 403.
       if (e instanceof ApiError && e.status === 403) { setStep({ at: "pass", id }); setError(IMPORT_TEXT.rerun_preview); }
@@ -320,7 +330,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
       ) : (
         <div data-testid="import-done" role="status">
           <p className="admin-ok">Imported {step.r.agents.length} {step.r.agents.length === 1 ? "agent" : "agents"}{step.r.messages ? ` and ${step.r.messages} messages` : ""}.</p>
-          <ul>{step.r.agents.map((a) => <li key={a.id}>{dms.get(a.id) ? <a href={dmHref(dms.get(a.id)!)}>{a.name}</a> : a.name}</li>)}</ul>
+          <ul>{step.r.agents.map((a) => { const dm = a.dmId ?? dms.get(a.id); return <li key={a.id}>{dm ? <a href={dmHref(dm)}>{a.name}</a> : a.name}</li>; })}</ul>
           <p className="admin-sub">They are all paused: resume each from its profile when you're ready.{step.r.schedulesPaused ? ` ${step.r.schedulesPaused} schedules are paused too.` : ""}</p>
         </div>
       )}
