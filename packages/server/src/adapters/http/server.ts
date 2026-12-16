@@ -2177,7 +2177,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
-            || (method === "PATCH" && pat === "/api/org/agents/:id"));
+            || (method === "PATCH" && pat === "/api/org/agents/:id") || (method === "POST" && pat === "/api/org/agents"));
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
@@ -2799,6 +2799,47 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
           return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
+        }
+        // D125 slice 4 (owner decision): a manager hires into their own chain. `reportsTo` is "me" (managerPerson = the caller) or an
+        // agent they manage (manager = it); any other id is 404. The hire gets the owner's defaults (HR's provider and model, the
+        // default resources), with web, browser and sudo off, no grants and no passwords. It counts against HIRE_CAPS and is
+        // audited. The profile text it is given is member text (profileBy), as with PATCH /api/org/agents/:id.
+        case "POST /api/org/agents": {
+          const me = session!.person;
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown>;
+          const FIELDS = ["name", "reportsTo", "role", "description", "skills", "startingMemory", "instructions", "team"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => !FIELDS.includes(k)) || typeof b["name"] !== "string" || typeof b["reportsTo"] !== "string") return send(res, 400, { error: `send {name, reportsTo, and any of role, description, skills, startingMemory, instructions, team}`, code: "bad_hire" });
+          const ids = managedBy(me.id);
+          // Only an approved member reaches this route (the member gate); one who manages nobody has no chain to hire into.
+          const reportsTo = b["reportsTo"] as string;
+          if (!ids.length || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
+          if (reportsTo === "me" && !managerPersonOk(me.id)) return notFound(res);
+          const { name, reportsTo: _r, team, ...prof } = b;
+          const hr = store.agents().find((a) => a.role === "hr");
+          if (!hr || hr.providerId === HOST_PROVIDER || hr.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
+          const parsed = parseCreateAgent({ name, providerId: hr.providerId, ...(Object.keys(prof).length ? { profile: prof } : {}) }, hireableProviderIds(), hostSize);
+          if (!parsed.ok) return send(res, 400, refusal(parsed));
+          const teamParsed = team === undefined ? undefined : parseUpdateAgent({ org: { team } });
+          if (teamParsed && !teamParsed.ok) return send(res, 400, refusal(teamParsed));
+          const offered = await providers.models(hr.providerId);
+          const model = checkModelFor(hr.providerId, hr.model, listsWith(hr.providerId, offered)) ? (offered.find((m) => modelSupported(hr.providerId, m)) ?? hr.model) : hr.model;
+          if (checkModelFor(hr.providerId, model, listsWith(hr.providerId, offered))) return send(res, 409, { error: "the owner's default model can't be used for new agents", code: "no_default_provider" });
+          if (!(await providerSignedIn(hr.providerId))) return send(res, 409, { ...providerNotSignedIn(hr.providerId) });
+          if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+          const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+          if (capped) { audit.record({ kind: "hire.refused", detail: `${capped.reason} (manager ${me.id})` }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
+          const created = store.createAgent({ name: parsed.value.name, providerId: hr.providerId, model, web: false, browser: false });
+          const org = { ...(reportsTo === "me" ? { managerPerson: me.id, manager: "" } : { manager: reportsTo, managerPerson: "" }), ...(teamParsed?.ok && teamParsed.value.org?.team !== undefined ? { team: teamParsed.value.org.team } : {}) };
+          const placed = store.updateProfile(created.id, parsed.value.profile ?? {}, undefined, org, undefined, me.id)!;
+          audit.record({ kind: "agent.hired_by_manager", agentId: created.id, detail: `${created.id} -> ${reportsTo === "me" ? me.id : reportsTo} (manager ${me.id})${Object.keys(prof).length || team !== undefined ? `; fields: ${[...Object.keys(prof), ...(team !== undefined ? ["team"] : [])].join(", ")}` : ""}` }, clock.now());
+          if (grantableAgent(created.id)) store.ensureMemberDm(created.id, me.id);
+          if (opts.containers) {
+            const pr = opts.containers.ensure(created.id).then(() => undefined, (e: unknown) => { console.error("agent container failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => pending.delete(pr));
+            pending.add(pr);
+          }
+          return send(res, 201, managedView(placed, managedBy(me.id)));
         }
         // D125 slice 3 (owner decision): a manager edits the profile of an agent they manage. Closed body of the six fields; 404 for any
         // other agent. What they write is member text: stored with its writer (profileBy), quoted as data and tainting every turn of the
