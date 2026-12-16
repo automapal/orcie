@@ -57,7 +57,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
-import { applyEvent, clearLive, initialState, resyncDone, type StreamState } from "./stream-state";
+import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
 
@@ -104,10 +104,8 @@ function reducer(s: StreamState, a: Action): StreamState {
       return b ? { ...s, browsers: { ...(s.browsers ?? {}), [a.agentId]: b } } : s;
     }
     case "load": {
-      // Merge fetched messages into what the stream already delivered, unique by seq.
-      const have = new Map((s.messages[a.id] ?? []).map((m) => [m.seq, m]));
-      for (const m of a.messages) have.set(m.seq, { ...(have.get(m.seq) ?? {}), ...m });
-      return { ...s, messages: { ...s.messages, [a.id]: [...have.values()].sort((x, y) => x.seq - y.seq) } };
+      // Merge fetched messages into what the stream already delivered, unique by seq (D128: and by a delivered post's clientMessageId).
+      return { ...s, messages: { ...s.messages, [a.id]: mergeMessages(s.messages[a.id] ?? [], a.messages) } };
     }
     default: return s;
   }

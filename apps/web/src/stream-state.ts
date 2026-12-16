@@ -76,8 +76,26 @@ export function initialState(): StreamState {
 }
 
 function insertMessage(list: readonly MessageView[], m: MessageView): readonly MessageView[] {
+  if (m.delivery !== undefined) return mergeMessages(list, [m]); // D128: a delivery change replaces the line
   if (list.some((x) => x.seq === m.seq)) return list; // delivered twice: harmless
   return [...list, m].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * Merge `incoming` into `list`, unique by seq (a fetched copy updates the stored one). D128: the owner's post to a shared room
+ * is stored pending and takes a new seq when the host accepts it, so a line carrying `delivery` also replaces a stored line with
+ * the same clientMessageId. Only lines that both carry `delivery` match: those are the owner's own posts, so a member's line
+ * can't take one over by reusing its clientMessageId.
+ */
+export function mergeMessages(list: readonly MessageView[], incoming: readonly MessageView[]): readonly MessageView[] {
+  const have = new Map(list.map((m) => [m.seq, m]));
+  for (const m of incoming) {
+    if (m.delivery !== undefined && m.clientMessageId) {
+      for (const [seq, x] of have) if (seq !== m.seq && x.delivery !== undefined && x.clientMessageId === m.clientMessageId) have.delete(seq);
+    }
+    have.set(m.seq, { ...(have.get(m.seq) ?? {}), ...m });
+  }
+  return [...have.values()].sort((x, y) => x.seq - y.seq);
 }
 
 /** A reply changes its parent's count and latest-reply time, and never lowers a count. */
