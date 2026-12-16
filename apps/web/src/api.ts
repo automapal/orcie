@@ -1018,6 +1018,12 @@ export class Api {
     return { message: normalizeMessage(r.message), ...(r.thread ? { thread: normalizeThread(r.thread) } : {}) };
   }
 
+  /** D128: the owner deletes their own failed post to a shared room from this Orcie's copy (the host's copy stays). */
+  async deleteMessage(conversationId: string, seq: number): Promise<void> {
+    if (!isValidSeq(seq)) throw new Error("invalid message number");
+    await this.call<unknown>("DELETE", `/api/conversations/${Api.id(conversationId)}/messages/${seq}`);
+  }
+
   /** Providers the server has registered, and whether each has a working login. */
   async providers(): Promise<readonly ProviderInfo[]> {
     const body = await this.call<{ providers?: unknown }>("GET", "/api/providers");

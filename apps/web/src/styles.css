@@ -222,6 +222,13 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .post-outgoing-state { flex-wrap: wrap; }
 .post-outgoing-state .pending-reason { flex: 1 1 12em; min-width: 0; }
 .post-outgoing-state button { white-space: nowrap; flex-shrink: 0; }
+/* D128: the owner's stored post to a shared room while the host hasn't stored it (a clock, or "Not sent" with Retry and Delete). */
+.post-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.post-delivery .ic { width: 14px; height: 14px; flex-shrink: 0; }
+.post-delivery.post-unsent .pending-reason { color: #c0392b; flex: 1 1 12em; min-width: 0; }
+.post-delivery button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
+.post-delivery .error { flex-basis: 100%; }
+@media (max-width: 640px) { .post-delivery button { min-height: 44px; padding: 0 14px; } }
 .read-only-note { margin: 0; padding: 12px 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--muted) 10%, var(--bg)); color: var(--muted); font-size: 14px; }
 .read-only-note .link { margin-left: 8px; }
 .member-dm-note { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 14px; }

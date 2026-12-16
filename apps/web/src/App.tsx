@@ -57,6 +57,7 @@ import { resend, sendMessage } from "./send";
 import { Sidebar } from "./Sidebar";
 import { ThreadPanel } from "./ThreadPanel";
 import { TypingIndicator, liveTyping } from "./TypingIndicator";
+import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
@@ -88,7 +89,7 @@ export interface AppProps {
   signinOutcome?: SigninOutcomeCode | undefined;
 }
 
-type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "resync-done" } | { type: "reset" }
+type Action = { type: "clear-live" } | { type: "read"; id: string } | { type: "event"; ev: StreamEvent } | { type: "load"; id: string; messages: readonly MessageView[] } | { type: "remove"; id: string; seq: number } | { type: "resync-done" } | { type: "reset" }
   | { type: "browser-seed"; agentId: string; state: BrowserView };
 
 function reducer(s: StreamState, a: Action): StreamState {
@@ -103,12 +104,23 @@ function reducer(s: StreamState, a: Action): StreamState {
       const b = s.browsers?.[a.agentId] ? undefined : normalizeBrowserState(a.state);
       return b ? { ...s, browsers: { ...(s.browsers ?? {}), [a.agentId]: b } } : s;
     }
+    // D128: the owner deleted their failed post to a shared room (a refetch merges, so it would never drop the line).
+    case "remove": return { ...s, messages: { ...s.messages, [a.id]: (s.messages[a.id] ?? []).filter((m) => m.seq !== a.seq) } };
     case "load": {
       // Merge fetched messages into what the stream already delivered, unique by seq (D128: and by a delivered post's clientMessageId).
       return { ...s, messages: { ...s.messages, [a.id]: mergeMessages(s.messages[a.id] ?? [], a.messages) } };
     }
     default: return s;
   }
+}
+
+/** D128: why a Retry or Delete of a stored post was refused, in words. */
+export function deliveryErrorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return "That didn't work. Try again.";
+  if (e.code === "not_failed") return "It isn't failed any more, so there's nothing to delete.";
+  if (e.code === "not_retriable" || e.code === "too_many_pending" || e.code === "mirror_ended") return unsentReason(e.code);
+  if (e.status === 429) return "Wait a few seconds, then retry.";
+  return "That didn't work. Try again.";
 }
 
 const HIRE_PROMPT = "Please hire an agent named ";
@@ -897,6 +909,26 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   /** After a refused post: ask the server again whether this member may post, so the page follows the owner's change. */
   function recheckSession() { api.session().then((s) => { onSessionRef.current?.(s); }).catch(() => undefined); }
   function retryPending(clientId: string) { void resend(api, outbox.current, clientId).then((why) => { if (why === "cannot_send") { refusedToPost.current = true; recheckSession(); } bump((n) => n + 1); }); }
+  // D128: Retry repeats the POST with the same clientMessageId (the same post on the host); Delete removes this Orcie's copy of a
+  // failed post. Each refetches the conversation afterwards, so a page fetched before the change can't leave the line stale.
+  async function retryDelivery(m: MessageView) {
+    if (!m.clientMessageId) return;
+    try {
+      const r = await api.postMessage(m.conversationId, { text: m.text, clientMessageId: m.clientMessageId });
+      dispatch({ type: "load", id: m.conversationId, messages: [r.message] });
+    } catch (e) {
+      if (e instanceof SignedOutError) { goSignedOut(); return; }
+      throw new Error(deliveryErrorText(e));
+    } finally { void loadMessages(m.conversationId); }
+  }
+  async function deleteDelivery(m: MessageView) {
+    try { await api.deleteMessage(m.conversationId, m.seq); dispatch({ type: "remove", id: m.conversationId, seq: m.seq }); }
+    catch (e) {
+      if (e instanceof SignedOutError) { goSignedOut(); return; }
+      if (e instanceof ApiError && e.status === 404) { dispatch({ type: "remove", id: m.conversationId, seq: m.seq }); return; } // already gone
+      throw new Error(deliveryErrorText(e));
+    } finally { void loadMessages(m.conversationId); }
+  }
   function discardPending(clientId: string) { outbox.current.discard(clientId); bump((n) => n + 1); }
   async function send(text: string, parentSeq?: number, attachmentIds?: readonly string[]) {
     if (!selectedId) return;
@@ -1239,6 +1271,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}
+              onDeliveryRetry={isOwner ? retryDelivery : undefined} onDeliveryDelete={isOwner ? deleteDelivery : undefined}
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings"); return; }
