@@ -48,6 +48,14 @@ describe("D131 slice 2: POST /api/exports", () => {
     mkdirSync(join(data, "work"), { recursive: true });
     writeFileSync(join(data, "work", "my notes.txt"), "draft one");
     symlinkSync("/etc", join(data, "etc-link"));
+    // QA on c2278c3d: a request and a reminder Ada made in a room stay behind; the ones in her DM travel.
+    { const db = new DatabaseSync(join(dir, "orcie.db")); try {
+      const ws = String((db.prepare("SELECT workspace_id AS w FROM agents LIMIT 1").get() as { w: string }).w), now = new Date().toISOString();
+      const req = db.prepare("INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)");
+      req.run(ws, 901, ada.id, ada.dmId, "decision", "open", "normal", "In the DM", now); req.run(ws, 902, ada.id, "room-elsewhere", "decision", "open", "normal", "In a room", now);
+      const rem = db.prepare("INSERT INTO reminders (workspace_id, id, agent_id, note, due_at, created_at, conversation_id) VALUES (?,?,?,?,?,?,?)");
+      rem.run(ws, "r-dm", ada.id, "dm", now, now, ada.dmId); rem.run(ws, "r-room", ada.id, "room", now, now, "room-elsewhere"); rem.run(ws, "r-none", ada.id, "none", now, now, null);
+    } finally { db.close(); } }
     const before = tableJson(dir), beforeData = treeHash(data);
     const r = await call(owner, "POST", "/api/exports", { scope: { kind: "agents", agentIds: [ada.id, bo.id] }, passphrase: PASS });
     expect(r.status).toBe(202);
@@ -84,7 +92,9 @@ describe("D131 slice 2: POST /api/exports", () => {
     expect(rows("messages").every((m) => m["conversation_id"] !== cy.dmId)).toBe(true);
     expect(readFileSync(join(out, "agents", ada.id, "work", "my notes.txt"), "utf8")).toBe("draft one");
     expect(existsSync(join(out, "agents", ada.id, "etc-link"))).toBe(false);
-    expect(JSON.parse(readFileSync(join(out, "rows", "manifest-counts.json"), "utf8"))).toMatchObject({ agents: 2, skippedLinks: 1, dataFiles: 1 });
+    expect(rows("requests").map((r) => r["title"])).toEqual(["In the DM"]);
+    expect(rows("reminders").map((r) => r["id"]).sort()).toEqual(["r-dm", "r-none"]);
+    expect(JSON.parse(readFileSync(join(out, "rows", "manifest-counts.json"), "utf8"))).toMatchObject({ agents: 2, skippedLinks: 1, dataFiles: 1, leftBehind: 2 });
     expect(await readBundle("not the passphrase at all", once(file)).then(async (x) => { for await (const _ of x.plain) void _; return "ok"; }).catch((e: { code?: string }) => e.code)).toBe("wrong_passphrase_or_damaged");
     // Delete removes the file; it's gone from the list and the download.
     expect((await call(owner, "DELETE", `/api/exports/${v0.id}`)).status).toBe(200);

@@ -14,7 +14,7 @@ export const AGENT_TABLES = ["agents", "agent_notes", "agent_autonomy", "agent_b
 /** Tables carried for each agent's owner DM, by conversation id. */
 export const DM_TABLES = ["conversations", "messages", "files"] as const;
 
-export interface ExportCounts { agents: number; rows: Record<string, number>; files: number; dataFiles: number; dataBytes: number; skippedLinks: number }
+export interface ExportCounts { agents: number; rows: Record<string, number>; files: number; dataFiles: number; dataBytes: number; skippedLinks: number; leftBehind: number }
 
 /** One row as JSON: numbers, strings and nulls as they are; a blob as {"$b64": ...}. The workspace id is dropped. */
 function rowJson(r: Record<string, unknown>): string {
@@ -70,7 +70,9 @@ export function openUnder(root: string, rel: string): number {
         return openSync(`/proc/self/fd/${dir}/${parts[parts.length - 1]!}`, O_RDONLY | O_NOFOLLOW);
       } finally { closeSync(dir); }
     }
-    if (process.platform === "darwin") return openSync(join(realpathSync(root), rel), O_RDONLY | O_NOFOLLOW | O_NOFOLLOW_ANY);
+    // O_NOFOLLOW_ANY alone: macOS refuses it together with O_NOFOLLOW (EINVAL, commander's Mac run on 4a0d357a); it covers the last
+    // component too.
+    if (process.platform === "darwin") return openSync(join(realpathSync(root), rel), O_RDONLY | O_NOFOLLOW_ANY);
   } catch (e) {
     const code = (e as { code?: string }).code;
     if (code === "ELOOP" || code === "ENOTDIR" || code === "ENOENT" || code === "EMLINK") throw new ExportRace(`${code} on a listed file`);
@@ -103,7 +105,7 @@ export interface ExportInput {
 export async function exportAgents(i: ExportInput): Promise<{ bytes: number; sha256: string; counts: ExportCounts }> {
   const db = new DatabaseSync(join(i.dataDir, "orcie.db"), { readOnly: true });
   const rows: Record<string, string[]> = {};
-  const counts: ExportCounts = { agents: 0, rows: {}, files: 0, dataFiles: 0, dataBytes: 0, skippedLinks: 0 };
+  const counts: ExportCounts = { agents: 0, rows: {}, files: 0, dataFiles: 0, dataBytes: 0, skippedLinks: 0, leftBehind: 0 };
   let dmIds: string[] = [];
   let fileIds: string[] = [];
   try {
@@ -115,7 +117,11 @@ export async function exportAgents(i: ExportInput): Promise<{ bytes: number; sha
       if (!has(t)) continue;
       const col = t === "agents" ? "id" : "agent_id";
       const got = db.prepare(`SELECT * FROM ${t} WHERE workspace_id = ? AND ${col} IN (${marks(ids.length)})`).all(i.workspaceId, ...ids) as Array<Record<string, unknown>>;
-      rows[t] = got.map(rowJson);
+      // QA on c2278c3d: a reminder or request booked in a room (or a co-owner's DM) stays behind with that conversation, which
+      // this scope doesn't carry; only the agent's own DM's rows (and reminders with no conversation) travel. Counted.
+      const kept = t === "reminders" || t === "requests" ? got.filter((r) => r["conversation_id"] == null || dmIds.includes(String(r["conversation_id"]))) : got;
+      counts.leftBehind += got.length - kept.length;
+      rows[t] = kept.map(rowJson);
       if (t === "agents") { counts.agents = got.length; dmIds = got.map((r) => String(r["dm_id"])); }
     }
     if (counts.agents !== ids.length) throw new Error("an agent to export does not exist");
