@@ -7,6 +7,7 @@ import type {
   PeopleRefusalError, PersonPatchState, PersonViewRole, PersonViewState, SigninOutcomeSignin,
 } from "../gen/rules.js";
 import type { Wire } from "./wire.js";
+import type { PersonManages } from "./org-managers.js";
 
 export type PersonState = PersonViewState;
 export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeenAt"> & {
@@ -19,6 +20,8 @@ export type PersonView = Omit<Wire<PersonViewJson>, "state" | "role" | "lastSeen
   /** Owner-only list: for a non-owner, whether they may post, and the room and agent ids they were granted. Absent for the owner. */
   readonly canSend?: boolean;
   readonly grants?: { readonly rooms: readonly string[]; readonly agents: readonly string[] };
+  /** D125 (proposed): owner's list only, for a person who manages agents; absent otherwise. */
+  readonly manages?: PersonManages;
 };
 export interface PeopleListBody { readonly people: readonly PersonView[] }
 export type PersonPatch = Omit<Wire<PersonPatchJson>, "state"> & { readonly state: PersonPatchState };
