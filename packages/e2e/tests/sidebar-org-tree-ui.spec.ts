@@ -41,7 +41,9 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
       expect(deepRow.x).toBeGreaterThan(leadRow.x); // indented
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const toggle = li(`Tree Lead ${tag}`).getByTestId("org-toggle");
-      if (width < 700) expect((await toggle.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const box = (await toggle.boundingBox())!;
+      if (width < 700) expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(24); // the commander's nit: not just a 6px arrow
       await li(`Tree Lead ${tag}`).scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath(`org-tree-open-${width}.png`) });
       await toggle.click();

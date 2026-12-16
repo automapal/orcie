@@ -4,7 +4,7 @@ import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
 import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
@@ -51,7 +51,8 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
   // report_status: the agent's own one-line status, under its name (plain text; the whole of it and when, in the title).
   const report = c.kind === "owner-dm" ? agentReport(agent) : undefined;
   return (
-    <li className={tree ? "tree-li" : undefined} data-depth={tree ? tree.depth : undefined} style={tree && tree.depth > 0 ? { paddingLeft: `${Math.min(tree.depth, 6) * 14}px` } : undefined}>
+    <li className={tree ? "tree-li" : undefined} data-depth={tree ? tree.depth : undefined}
+      style={tree && tree.depth > 0 ? ({ "--tree-indent": `${Math.min(tree.depth, 6) * 14}px` } as CSSProperties) : undefined}>
       {tree?.toggle ? (
         <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agent?.id} aria-expanded={tree.toggle.open}
           aria-label={`${tree.toggle.open ? "Hide" : "Show"} the ${tree.toggle.under} ${tree.toggle.under === 1 ? "agent" : "agents"} under ${c.title}`}
@@ -59,7 +60,7 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
           <span aria-hidden="true">{tree.toggle.open ? "▾" : "▸"}</span>
           {!tree.toggle.open && tree.toggle.unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
         </button>
-      ) : tree?.spacer ? <span className="tree-spacer" aria-hidden="true" /> : null}
+      ) : tree && (tree.spacer || tree.depth > 0) ? <span className="tree-spacer" aria-hidden="true" /> : null}
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
         data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined} data-off={agent?.host?.off ? "true" : undefined}
@@ -208,11 +209,14 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   const anyManager = tree.some((t) => t.under > 0);
   const convOf = new Map(directAll.map((c) => [byDm.get(c.id)?.id ?? "", c]));
   const unreadOf = (id: string) => convOf.get(id)?.unread ?? 0;
+  const selectedRow = tree.find((t) => convOf.get(t.agent.id)?.id === selectedId);
+  const onPath = new Set(selectedRow ? [selectedRow.agent.id, ...selectedRow.above] : []);
   const treeOf = new Map<string, NonNullable<RowProps["tree"]>>();
   const directShown: ConversationView[] = [];
   for (const t of tree) {
     const c = convOf.get(t.agent.id);
-    if (!c || t.above.some((id) => collapsed[orgCollapseKey(id)])) continue;
+    // QA: a fold never hides a search match, nor the open conversation or the managers above it.
+    if (!c || (!q && !onPath.has(t.agent.id) && t.above.some((id) => collapsed[orgCollapseKey(id)]))) continue;
     const key = orgCollapseKey(t.agent.id);
     const unreadUnder = tree.filter((u) => u.above.includes(t.agent.id)).reduce((n, u) => n + unreadOf(u.agent.id), 0);
     treeOf.set(c.id, { depth: t.depth, spacer: anyManager, toggle: t.under > 0

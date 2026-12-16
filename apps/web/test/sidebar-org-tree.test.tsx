@@ -29,7 +29,7 @@ describe("sidebarTree", () => {
 describe("Sidebar: Agents as the org tree", () => {
   beforeEach(() => window.localStorage.clear());
   const agents = [ag("hr", "HR"), ag("lead", "Lead"), ag("dev", "Dev", "lead"), ag("qa", "QA", "dev"), ag("solo", "Solo")];
-  const draw = (unread: Record<string, number> = {}) => render(<Sidebar agentsLoaded agents={agents as never} hrDmId="dm_hr" selectedId={undefined} onSelect={() => undefined} onSignOut={() => undefined}
+  const draw = (unread: Record<string, number> = {}, selectedId?: string) => render(<Sidebar agentsLoaded agents={agents as never} hrDmId="dm_hr" selectedId={selectedId} onSelect={() => undefined} onSignOut={() => undefined}
     conversations={agents.map((a) => conv(a, unread[a.id] ?? 0))} />);
   const names = () => within(screen.getByTestId("section-direct")).getAllByTestId("conversation-item").map((b) => b.querySelector(".title")!.textContent);
 
@@ -67,5 +67,27 @@ describe("Sidebar: Agents as the org tree", () => {
     fireEvent.click(screen.getAllByTestId("org-toggle")[0]!);
     fireEvent.change(screen.getByTestId("sidebar-search"), { target: { value: "qa" } });
     expect(names()).toEqual(["QA"]);
+  });
+
+  it("while searching, a fold hides no match (QA's nit)", () => {
+    draw();
+    fireEvent.click(screen.getAllByTestId("org-toggle")[0]!);
+    fireEvent.change(screen.getByTestId("sidebar-search"), { target: { value: "d" } });
+    expect(names()).toEqual(["Lead", "Dev"]); // Dev sits under the folded Lead
+  });
+
+  it("the open conversation and the managers above it show through a fold; the rest stays folded", () => {
+    window.localStorage.setItem("orcie.sidebar.collapsed", JSON.stringify({ "org:lead": true, "org:dev": true }));
+    draw({}, "dm_qa");
+    expect(names()).toEqual(["HR", "Lead", "Dev", "QA", "Solo"]);
+    expect(screen.getAllByTestId("org-toggle").map((t) => t.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+  });
+
+  it("the toggle takes the row's left edge, indent included", () => {
+    draw();
+    const li = within(screen.getByTestId("section-direct")).getByText("Dev", { selector: ".title" }).closest("li")!;
+    expect(li.style.getPropertyValue("--tree-indent")).toBe("14px");
+    expect(li.style.paddingLeft).toBe("");
+    expect(li.firstElementChild).toHaveAttribute("data-testid", "org-toggle");
   });
 });
