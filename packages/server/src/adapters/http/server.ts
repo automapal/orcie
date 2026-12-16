@@ -1896,6 +1896,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
+  /** A room's readers who aren't owners, with the names members see: never the email; "Member", "Member 2", ... when unusable. */
+  const roomReaders = (cid: string): Array<{ p: Person; name: string }> => {
+    let generic = 0;
+    return people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => {
+      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
+      return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
+    });
+  };
   /** After an agent joins a room (the owner's add or a manager's, D125): the trust rule, the room line and D111's name clash hint. */
   const agentJoinedRoom = (roomId: string, agentId: string) => {
     // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
@@ -1919,11 +1927,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       .map((a) => ({ name: a.name, answersYou: answers, id: a.id }));
     // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
     // block for agents may use the email's local part; other members may not).
-    let generic = 0;
-    const named = people.list().filter((p) => p.role !== "owner" && canSee(p, c.id)).map((p) => {
-      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
-      return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
-    });
+    const named = roomReaders(c.id);
     const folk = [...people.list().filter((p) => p.role === "owner").map((p) => ({ name: ownerName(p) })), ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
     return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
@@ -4488,11 +4492,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
           if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
           if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return send(res, 409, { error: "the room is shared with another Orcie", code: "room_shared" });
-          // QA on 13ac9ff7: under D93 the agent carries the owner's context, so everyone who reads the room would reach it. Only a
-          // room whose every other reader may already DM that agent (granted or managed); a viewer never may. No names are given.
-          if (!room.memberIds.includes(agentId) && people.list().some((x) => x.role !== "owner" && x.id !== me.id && canSee(x, room.id) && !memberDmGranted(x, agentId))) {
-            return send(res, 409, { error: "someone in this room can't talk to this agent; ask an owner to add it", code: "room_audience" });
-          }
+          // D125 (08cee766, QA on 13ac9ff7): under D93 the agent carries the owner's context, so everyone who reads the room would
+          // reach it. Only a room whose every human reader may already DM that agent: owners, the agent's managers, a D116 grant. A
+          // viewer never may. The refusal names who would gain it, by the names the manager already sees in the room.
+          const gainers = room.memberIds.includes(agentId) ? [] : roomReaders(room.id).filter((x) => x.p.id !== me.id && !memberDmGranted(x.p, agentId));
+          if (gainers.length) return send(res, 403, { error: "some people in this room can't already talk to this agent; ask an owner to add it", code: "room_members_not_granted", members: gainers.map((x) => x.name) });
           if (!room.memberIds.includes(agentId)) {
             if (store.addRoomMember(room.id, agentId) !== "ok") return notFound(res);
             audit.record({ kind: "room.agent_added_by_manager", agentId, detail: `${room.id} ${agentId} (manager ${me.id})` }, clock.now());

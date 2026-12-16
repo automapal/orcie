@@ -350,7 +350,7 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect(await audit("room.agent_added_by_manager")).toEqual([]);
   });
 
-  it("409 room_audience while anyone else reading the room can't DM that agent (QA: owner context); fine once they can", async () => {
+  it("403 room_members_not_granted, naming everyone who would gain the agent; fine once each can already DM it", async () => {
     const { owner, call, person, agent, setManager, audit } = await boot();
     const p = await person("mia@example.test"), kim = await person("kim@example.test"), vic = await person("vic@example.test", "viewer");
     const a = await agent("Atlas");
@@ -358,14 +358,42 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     const r = await room(call, owner, "Team");
     await grant(call, owner, p.id, [r]);
     await grant(call, owner, kim.id, [r]);
-    const add = async () => { const x = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a }); return [x.status, ((await x.json()) as { code?: string }).code]; };
-    expect(await add()).toEqual([409, "room_audience"]); // Kim reads the room but can't DM Atlas
+    const names = ((await (await call(p, "GET", `/api/conversations/${r}`)).json()) as { people: Array<{ name: string; you?: true }> }).people;
+    const kimName = names.find((x) => !x.you && x.name !== names[0]!.name)!.name; // the name Mia sees for Kim (the owner is first)
+    const add = async (): Promise<[number, { code?: string; members?: string[] }]> => { const x = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a }); return [x.status, (await x.json()) as { code?: string; members?: string[] }]; };
+    let [st, body] = await add();
+    expect(st).toBe(403); // Kim reads the room but can't DM Atlas
+    expect(body).toMatchObject({ code: "room_members_not_granted", members: [kimName] });
+    expect(JSON.stringify(body)).not.toContain("example.test"); // never an email
     expect((await call(owner, "PUT", `/api/people/${kim.id}/access`, { role: "member", canSend: true, rooms: [r], agents: [a] })).status).toBe(200);
     expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [r] })).status).toBe(200);
-    expect(await add()).toEqual([409, "room_audience"]); // a viewer never may
+    [st, body] = await add();
+    expect(st).toBe(403); // a viewer never may, even with an agent grant on record
+    expect(body.members).toHaveLength(1);
+    expect(body.members![0]).not.toBe(kimName);
     expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
     expect(await audit("room.agent_added_by_manager")).toEqual([]);
-    expect(await add()).toEqual([201, undefined]);
+    expect((await add())[0]).toBe(201);
+  });
+
+  it("with two managers in a room, each add is refused until the other can DM that agent (one chain: an agent has one manager)", async () => {
+    const { owner, call, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test"), q = await person("quinn@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a);
+    await setManager(a, p.id);
+    const r = await room(call, owner, "Pair");
+    await grant(call, owner, p.id, [r]);
+    await grant(call, owner, q.id, [r]);
+    expect((await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: b })).status).toBe(403);
+    // Quinn now manages Bo (Bo moves from Mia to Quinn); Quinn adds it with Mia in the room: Mia can't DM Bo any more, so 403 names her.
+    await setManager(b, q.id);
+    const x = await call(q, "POST", `/api/rooms/${r}/agents`, { agentId: b });
+    expect(x.status).toBe(403);
+    // Mia gets a D116 grant to Bo: now every reader can DM it.
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: true, rooms: [r], agents: [b] })).status).toBe(200);
+    expect((await call(q, "POST", `/api/rooms/${r}/agents`, { agentId: b })).status).toBe(201);
+    // And Mia, Atlas's manager, adds Atlas while Quinn is there: Quinn can't DM Atlas, so it's refused.
+    expect((await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a })).status).toBe(403);
   });
 
   it("clears the room's trust (#87): the agent would otherwise take member text untainted", async () => {
