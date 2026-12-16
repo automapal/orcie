@@ -53,6 +53,7 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: test.info().outputPath(`room-purpose-${width}.png`) });
     const cut = await line.evaluate((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1);
+    if (width < 700) expect(cut, "199 characters always wrap past two lines at 390").toBe(true); // so the open check never goes vacuous
     await line.click(); // a cut purpose opens in full on a tap
     await expect(line).toHaveAttribute("aria-expanded", "true");
     if (cut) {
