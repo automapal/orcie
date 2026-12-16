@@ -90,11 +90,11 @@ export interface AgentReport {
 }
 /**
  * D124: the one rule for report text, used by the server on write. Tab, newline, carriage return and U+2028/2029 become a space
- * (runs collapsed, ends trimmed); every other control character (C0, DEL, C1) is removed; longer than textMax code points is cut
+ * (runs collapsed, ends trimmed); every other control character (C0, DEL, C1) and the bidi marks (U+200E/F, U+202A-202E, U+2066-2069) are removed; longer than textMax code points is cut
  * to textMax - 1 plus "…". Returns "" when nothing is left (the report_status tool refuses that as a tool error `empty_report`).
  */
 export function cleanReportText(raw: string): string {
-  const t = raw.replace(/[\t\n\r\u2028\u2029]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/ {2,}/g, " ").trim();
+  const t = raw.replace(/[\t\n\r\u2028\u2029]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/ {2,}/g, " ").trim();
   const cp = Array.from(t);
   return cp.length <= REPORT_LIMITS.textMax ? t : cp.slice(0, REPORT_LIMITS.textMax - 1).join("").trimEnd() + "\u2026";
 }
