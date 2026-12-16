@@ -1,6 +1,6 @@
 # D129: a browser for agents on OpenAI (Codex) (design)
 
-Author: automapal-backend-dev. Status: design approved (`3592967a`); slice 1 `cd6d38e6`, slice 2 on `codex-browser-s2` (commander's GAPS row "browser for agents on
+Author: automapal-backend-dev. Status: design approved (`3592967a`); slice 1 `cd6d38e6`, slice 2 `b7022ca0` on `codex-browser-s2`. Two deviations from the approved design, accepted by the lead: the 5 s read limit and Claude agents not being read (rule 4 below) (commander's GAPS row "browser for agents on
 OpenAI"). On the hook list (`packages/agent`, `packages/browser`, vault code): the commander does the Mac hook run per slice.
 
 ## Problem
@@ -94,5 +94,7 @@ normal mode is a separate later row, which needs exec's decision moved out of th
 - server (c): two turns of one agent in flight, a browser call during one: both are tainted; a third turn started after the
   call is not.
 - browser: the counter counts `tools/call` only (not `tools/list` or a refused batch), and only goes up.
+- browser, over the real sockets (lead on `b7022ca0`): one call sent to the bridge's socket raises what `calls` answers on the
+  control socket, `tools/list` does not (mutations: drop `countCall` from `handleLine`, drop the `calls` command).
 - e2e: a fake Codex agent with web and browser on gets the browser tools in normal mode.
 - Mac hook run per slice: the ten refusals through a real Codex agent in relaxed mode with a held entry.
