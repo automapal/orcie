@@ -230,11 +230,11 @@ describe("App agent details", () => {
     { id: "dm-bob", kind: "owner-dm", title: "Bob", unread: 0, lastSeq: 0, lastMessageAt: null },
     { id: "dm-hr", kind: "owner-dm", title: "HR", unread: 0, lastSeq: 0, lastMessageAt: null },
   ];
-  it("pins the HR direct message at the top of the sidebar", async () => {
+  it("sorts the HR direct message by name with the other agents (D126: no HR pin)", async () => {
     window.history.pushState({}, "", "/");
-    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [bob, hr]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [hr, bob]) })} EventSourceImpl={FakeES as never} pollMs={0} />);
     await screen.findByTestId("conversation-list");
-    await waitFor(() => expect(screen.getAllByTestId("conversation-item")[0]).toHaveAttribute("data-id", "dm-hr"));
+    await waitFor(() => expect(screen.getAllByTestId("conversation-item").map((e) => e.getAttribute("data-id")).filter((id) => id === "dm-hr" || id === "dm-bob")).toEqual(["dm-bob", "dm-hr"]));
   });
   it("shows the agent's cpu and memory in its direct message", async () => {
     window.history.pushState({}, "", "/c/dm-bob");

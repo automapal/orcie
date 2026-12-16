@@ -7,16 +7,16 @@ import { sidebarTree } from "../src/sidebarTree";
 type A = { id: string; name: string; dmId: string; status: string; kind?: string; org?: { manager?: string } };
 const ag = (id: string, name: string, manager = "", extra: Partial<A> = {}): A => ({ id, name, dmId: `dm_${id}`, status: "idle", org: { manager }, ...extra });
 const conv = (a: A, unread = 0) => ({ id: a.dmId, kind: "owner-dm", title: a.name, unread, lastSeq: 1, lastMessageAt: null, memberIds: [a.id], lastPreview: "" }) as never;
-const order = (agents: A[], first?: string) => sidebarTree(agents, first).map((r) => `${"  ".repeat(r.depth)}${r.agent.name}`);
+const order = (agents: A[]) => sidebarTree(agents).map((r) => `${"  ".repeat(r.depth)}${r.agent.name}`);
 
 describe("sidebarTree", () => {
-  it("owner's reports first, each agent's reports under it, by name within a level, HR leading the top", () => {
+  it("owner's reports first, each agent's reports under it, by name within a level, HR sorted like the others (D126)", () => {
     const list = [ag("w", "Writer", "e"), ag("hr", "HR"), ag("e", "Editor"), ag("a", "Analyst"), ag("c", "copy", "e"), ag("x", "Ext", "", { kind: "external" })];
-    expect(order(list, "hr")).toEqual(["HR", "Analyst", "Editor", "  copy", "  Writer", "Ext"]);
-    expect(sidebarTree(list, "hr").find((r) => r.agent.id === "e")!.under).toBe(2);
+    expect(order(list)).toEqual(["Analyst", "Editor", "  copy", "  Writer", "Ext", "HR"]);
+    expect(sidebarTree(list).find((r) => r.agent.id === "e")!.under).toBe(2);
   });
   it("HR and external agents sit where their manager puts them", () => {
-    expect(order([ag("hr", "HR", "boss"), ag("boss", "Boss"), ag("x", "Ext", "boss", { kind: "external" })], "hr")).toEqual(["Boss", "  Ext", "  HR"]);
+    expect(order([ag("hr", "HR", "boss"), ag("boss", "Boss"), ag("x", "Ext", "boss", { kind: "external" })])).toEqual(["Boss", "  Ext", "  HR"]);
   });
   it("a missing manager or a loop falls back to the top level; nothing is lost or repeated", () => {
     const list = [ag("a", "A", "b"), ag("b", "B", "a"), ag("c", "C", "gone"), ag("d", "D", "d"), ag("e", "E", "a")];

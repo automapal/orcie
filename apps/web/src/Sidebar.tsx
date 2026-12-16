@@ -204,7 +204,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   // Owner request (2026-12-16): Agents follows the org chart, with a collapse toggle per manager kept in this browser.
   const directAll = pinFirst(shown.filter((c) => c.kind === "owner-dm" && !isFormer(c)), hrDmId);
   const treeAgents = directAll.flatMap((c) => { const a = byDm.get(c.id); return a ? [a] : []; });
-  const tree = sidebarTree(treeAgents, hrDmId ? byDm.get(hrDmId)?.id : undefined);
+  const tree = sidebarTree(treeAgents);
   const anyManager = tree.some((t) => t.under > 0);
   const convOf = new Map(directAll.map((c) => [byDm.get(c.id)?.id ?? "", c]));
   const unreadOf = (id: string) => convOf.get(id)?.unread ?? 0;
