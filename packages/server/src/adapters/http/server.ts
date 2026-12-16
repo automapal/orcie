@@ -342,7 +342,7 @@ const MIME: Record<string, string> = {
 const BODY_LIMIT = 64 * 1024;
 const REPLAY_WINDOW = 1000;
 // `browser` shows what the agent really has: false while the browser is held (browser-flag.ts), whatever is stored.
-const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org });
+const agentViewOf = (a: AgentRow, browserOn: boolean, status: AgentView["status"], lastReplyAt: string | undefined, workingIn: readonly string[] = []): AgentView => ({ id: a.id, name: a.name, kind: a.providerId === EXTERNAL_PROVIDER ? "external" : a.providerId === HOST_PROVIDER ? "host" : "container", providerId: a.providerId, model: a.model, status, workingIn, ...(lastReplyAt ? { lastReplyAt } : {}), role: a.role, resources: { cpus: a.cpus, memoryMb: a.memoryMb }, dmId: a.dmId, profile: a.profile, web: a.web, browser: a.browser && browserOn, ...(a.sudo ? { sudo: true } : {}), ...(a.noSharedRooms ? { sharedRooms: false as const } : {}), org: a.org, ...(a.profileBy ? { profileBy: a.profileBy } : {}) });
 /** Packs a folder into a .tar.gz with tar (argument list, no shell) and checks it lists back. */
 function packArchive(dir: string, out: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -1534,7 +1534,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -1827,6 +1827,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return out;
   };
   const managedBy = (personId: string): string[] => managedMap().get(personId) ?? [];
+  /** D125: one managed agent as its manager sees it (ManagedAgentView): nothing owner-only. `ids` is the caller's managed set. */
+  const managedView = (a: AgentRow, ids: readonly string[]) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" });
   /** D116 + D125: the agents a member may DM, granted by the owner or derived from the chart. Read fresh on every call. */
   const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter(grantableAgent), ...(p.state === "approved" ? managedBy(p.id) : [])])];
   const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && grantableAgent(agentId) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && managedBy(p.id).includes(agentId)));
@@ -2174,7 +2176,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
-            || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents")));
+            || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents"))
+            || (method === "PATCH" && pat === "/api/org/agents/:id"));
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
@@ -2795,7 +2798,27 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
-          return send(res, 200, { agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" })) });
+          return send(res, 200, { agents: agents.map((a) => managedView(a, ids)) });
+        }
+        // D125 slice 3 (owner decision): a manager edits the profile of an agent they manage. Closed body of the six fields; 404 for any
+        // other agent. What they write is member text: stored with its writer (profileBy), quoted as data and tainting every turn of the
+        // agent until an owner saves the field (conversation-router). Audited with the field names only.
+        case "PATCH /api/org/agents/:id": {
+          const me = session!.person;
+          const ids = managedBy(me.id);
+          if (!ids.includes(id!)) { req.resume(); return notFound(res); }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown>;
+          const FIELDS = ["role", "description", "skills", "startingMemory", "instructions", "team"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).length === 0 || Object.keys(b).some((k) => !FIELDS.includes(k))) return send(res, 400, { error: `send any of ${FIELDS.join(", ")}`, code: "bad_profile" });
+          const { team, ...prof } = b;
+          const parsed = parseUpdateAgent({ ...(Object.keys(prof).length ? { profile: prof } : {}), ...(team !== undefined ? { org: { team } } : {}) });
+          if (!parsed.ok) return send(res, 400, refusal(parsed));
+          const updated = store.updateProfile(id!, parsed.value.profile ?? {}, undefined, parsed.value.org?.team !== undefined ? { team: parsed.value.org.team } : undefined, undefined, me.id);
+          if (!updated) return notFound(res);
+          audit.record({ kind: "agent.profile_by_manager", agentId: id!, detail: `${id}: ${Object.keys(b).join(", ")} (manager ${me.id})` }, clock.now());
+          return send(res, 200, managedView(updated, ids));
         }
         case "GET /api/people/requests": {
           sweepAccessRequests();

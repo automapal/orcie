@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
+import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -74,6 +74,8 @@ export interface AgentRow {
   readonly diskGb?: number;
   /** Plain text as entered (spec 02.3); framed and neutralised only when it goes into a prompt. */
   readonly profile: AgentProfile;
+  /** D125: the profile fields (and org team) last written by a member manager, with their person id. Absent when all are the owner's. */
+  readonly profileBy?: ProfileBy;
   /** Web search and page reading allowed (agent-browser B1). */
   readonly web: boolean;
   /** Its own browser in a sidecar (agent-browser B2); only with `web`. */
@@ -95,7 +97,8 @@ export interface Store {
   /** Derives a unique id from the name and creates the owner DM. */
   createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
-  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean): AgentRow | undefined;
+  /** D125: `by` is a member manager's person id; every profile field (and org.team) given is then theirs. Without it, the owner's. */
+  updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean, by?: string): AgentRow | undefined;
   /** D71: the owner's sudo switch; undefined for an unknown or laid-off agent. */
   setSudo(agentId: string, on: boolean): AgentRow | undefined;
   /** D119: false turns "Don't add to shared rooms" on; undefined for an unknown or laid-off agent. */
