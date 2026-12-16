@@ -58,7 +58,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     return inOwnerDm || !coOwners ? [dm, ...rooms.map((r) => r.room_id)] : rooms.map((r) => r.room_id);
   };
   // Top-level and thread messages alike. System notices are never journaled (spec 03.2). D93: tainted messages are journaled too; the router taints a turn that pulls one in from a conversation where it isn't reviewed.
-  const SELECT = `SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at FROM messages m
+  const SELECT = `SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at FROM messages_visible m
     JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id`;
   const inList = (ids: string[]) => ids.map(() => "?").join(",");
 
@@ -103,7 +103,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const notes = this.notes(agentId, turn).split("\n").map((l) => ({ l, n: hits(l) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limit).map((x) => x.l);
       // The whole history, matched and ranked in SQL: most keywords first, then newest. Ties on time fall back to the newest row.
       const rows = q(`SELECT * FROM (
-        SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, orcie_hits(m.text, ?) AS hits FROM messages m
+        SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, orcie_hits(m.text, ?) AS hits FROM messages_visible m
         JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id
         WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}))
         WHERE hits > 0 ORDER BY hits DESC, created_at DESC, conversation_id, seq DESC LIMIT ?`).all(JSON.stringify(words), workspaceId, ...ids, Math.max(0, Math.floor(limit))) as Row[];
@@ -122,7 +122,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const ids = conversationIds(agentId, exceptConversationId).filter((c) => c !== exceptConversationId);
       if (ids.length === 0) return [];
       // `mine`: the agent's own messages, for the ranking (the legacy memory.ts boosted them).
-      return (q(`SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, (m.sender_id = ? AND m.sender_role = 'agent') AS mine FROM messages m
+      return (q(`SELECT m.conversation_id, c.title, m.seq, m.sender_name, m.text, m.created_at, (m.sender_id = ? AND m.sender_role = 'agent') AS mine FROM messages_visible m
         JOIN conversations c ON c.workspace_id=m.workspace_id AND c.id=m.conversation_id
         WHERE m.workspace_id=? AND m.sender_role != 'system' AND m.conversation_id IN (${inList(ids)}) ORDER BY m.created_at DESC LIMIT ?`).all(agentId, workspaceId, ...ids, limit) as Row[]).map(msg);
     },

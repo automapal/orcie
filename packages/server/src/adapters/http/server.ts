@@ -20,7 +20,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { USAGE_RANGES, type UsageRange } from "@orcie/contract";
-import { AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { DELIVERY_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -211,6 +211,8 @@ export interface ServerOptions {
   readonly serverKeyPath?: string;
   /** Tests only: how long the owner's post in a mirror waits for the host's answer (D105; default 10 s), read at each post. */
   readonly roomPostTimeoutMs?: () => number;
+  /** Tests only (D128): when the same room.post is sent again while pending, in ms after the first send. */
+  readonly roomPostResendMs?: readonly number[];
   readonly serverKey?: string;
   /** The repository folder, which the key file must stay out of. */
   readonly repoDir?: string;
@@ -692,9 +694,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
-  const mirrorPostsSent = new Set<string>(); // D105: mirror + client id of the owner's posts already sent as room.post (recent 1000)
+  const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
+  /** D128: the id of one room.post, derived from the owner's client message id (so a Retry and every resend are the same post). */
+  const mirrorPostId = (conversationId: string, clientMessageId: string) => `p${createHash("sha256").update(`${conversationId}\u0000${clientMessageId}`).digest("base64url").slice(0, 32)}`;
   const roomGuest = createRoomGuest({
-    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}),
+    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
+    // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
+    delivery: { get: (cid, seq) => { const m = store.messageBySeq?.(cid, seq); return m ? (m.delivery ? { delivery: m.delivery, ...(m.deliveryFailure ? { failure: m.deliveryFailure } : {}) } : { delivery: "delivered" as const }) : "deleted"; }, set: (cid, seq, st) => { store.setDelivery?.(cid, seq, st); } },
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
     // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
     createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
@@ -717,6 +723,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C4 guest turns: the host named these of our agents; each runs the mirror's turn (no tools, tainted, guestHook below).
     turn: (r) => router.wakeIn(r.conversationId, r.agentIds),
   });
+  // D128: the owner's pending posts survive a restart. Older than the window they are failed (a Retry is the same post, so it is
+  // safe either way); younger ones go on with the rest of their window.
+  for (const p of store.pendingPosts?.() ?? []) {
+    const age = clock.now().getTime() - Date.parse(p.createdAt);
+    const windowMs = opts.roomPostTimeoutMs ? opts.roomPostTimeoutMs() : DELIVERY_LIMITS.windowMs;
+    if (!(age < windowMs)) { store.setDelivery?.(p.conversationId, p.seq, { delivery: "failed", failure: "host_unreachable" }); continue; }
+    roomGuest.resend({ conversationId: p.conversationId, seq: p.seq, text: p.text, postId: mirrorPostId(p.conversationId, p.clientMessageId), since: Date.parse(p.createdAt) });
+  }
   // D119: "Don't add to shared rooms". A room of ours is shared while another Orcie has an open share or a member in it; a
   // mirror is a room shared with us. The checks are here; the web only hides the agent from the pickers.
   const roomIsShared = (cid: string) => mirrors.byConversation(cid) !== undefined || netRooms.sharedWith(cid, clock.now()).length > 0 || netRooms.members(cid).length > 0;
@@ -3374,7 +3388,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           });
           if (!msgs) return notFound(res);
           if (session!.person.role === "owner") store.markRead(id!); // read state is the owner's; a member's read never moves it
-          return send(res, 200, { messages: msgs.map((m) => messageForViewer(reqViewer(), m)) });
+          return send(res, 200, { messages: msgs.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(reqViewer(), m)) });
+        }
+        case "DELETE /api/conversations/:id/messages/:seq": {
+          // D128: the owner removes their own failed post in a shared room, from this Orcie's copy only (the host keeps its copy). Owner
+          // only (the route's access); a line that is not a failed mirror post is 409 not_failed, anything else 404.
+          const seq = Number(hit.params["seq"]);
+          if (!mirrors.byConversation(id!) || !isValidSeq(seq)) return notFound(res);
+          const m = store.messageBySeq?.(id!, seq);
+          if (!m || m.senderRole !== "owner" || m.delivery === undefined) return notFound(res);
+          if (m.delivery !== "failed") return send(res, 409, { error: "not_failed", code: "not_failed" });
+          if (!store.deleteFailedPost?.(id!, seq)) return send(res, 409, { error: "not_failed", code: "not_failed" });
+          audit.record({ kind: "mirror.post_deleted", detail: `mirror ${id}: the owner deleted a failed post here; the host keeps its copy` }, clock.now());
+          res.writeHead(204); return void res.end();
         }
         case "POST /api/conversations/:id/messages": {
           const me = session!.person, isOwner = me.role === "owner";
@@ -3387,26 +3413,37 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
             // Text only: a thread parent or an attachment here would name things the host doesn't have.
             if (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds) return send(res, 400, { error: "a post in a shared room is text only", code: "mirror_text_only" });
-            const line = { conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner" as const, text: parsed.value.text, clientMessageId: parsed.value.clientMessageId };
-            // A retry of a post already sent (same client id) is answered from the store and never sent to the host twice.
-            const dupKey = `${id}\u0000${parsed.value.clientMessageId}`;
-            if (mirrorPostsSent.has(dupKey)) {
-              const again = store.append(line);
-              if (again.status === "created" || again.status === "existing") return send(res, again.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), again.message) });
-              return notFound(res);
+            // D128: the post is stored at once as `pending` and answered 201; the host's answer, the resends and the window are handled
+            // in the background (room-guest.ts). The post id is the owner's client message id, hashed into the id alphabet, so a Retry
+            // (the same client id again) and every resend are the same post on the host.
+            const postId = mirrorPostId(id!, parsed.value.clientMessageId);
+            const line = { conversationId: id!, senderId: "owner", senderName: "Owner", senderRole: "owner" as const, text: parsed.value.text, clientMessageId: parsed.value.clientMessageId, delivery: "pending" as const };
+            const same = store.messageByClientId?.(id!, "owner", parsed.value.clientMessageId);
+            if (same) {
+              // The same post again: pending or delivered is answered as it is; a failed one that can be retried goes back to pending and
+              // is sent again (at most one Retry every few seconds); one that cannot is 409.
+              if (same.delivery === "failed") {
+                const last = lastRetry.get(`${id}\u0000${same.seq}`) ?? 0;
+                if (clock.now().getTime() - last < DELIVERY_LIMITS.retryEveryMs) return send(res, 429, { error: "retry_too_soon", code: "retry_too_soon" });
+                if (!retriable(same.deliveryFailure ?? "host_unreachable")) return send(res, 409, { error: "not_retriable", code: "not_retriable" });
+                lastRetry.set(`${id}\u0000${same.seq}`, clock.now().getTime());
+                const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() });
+                if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
+              }
+              return send(res, 200, { message: messageForViewer(reqViewer(), store.messageByClientId!(id!, "owner", parsed.value.clientMessageId)!) });
             }
+            if ((store.pendingCount?.(id!) ?? 0) >= DELIVERY_LIMITS.pendingMax) return send(res, 429, { error: "too_many_pending", code: "too_many_pending" });
             let stored: ReturnType<typeof store.append> | undefined;
-            // The post id is the owner's client message id, hashed into the id alphabet: a retry after a late answer is the same post on the host.
-            const postId = `p${createHash("sha256").update(`${id}\u0000${parsed.value.clientMessageId}`).digest("base64url").slice(0, 32)}`;
             // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
             // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
-            const g = await roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); }, postId, control.roomName());
-            if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
-            mirrorPostsSent.add(dupKey);
-            if (mirrorPostsSent.size > 1000) mirrorPostsSent.delete(mirrorPostsSent.values().next().value!);
+            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); return stored.status === "created" ? stored.message.seq : undefined; }, postId, control.roomName());
+            if (!g.ok) {
+              // A refused post (no mirror, mirror ended) leaves nothing stored: the line was written only after those checks passed.
+              return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
+            }
             const r = stored!;
-            if (r.status !== "created" && r.status !== "existing") return notFound(res);
-            return send(res, r.status === "created" ? 201 : 200, { message: messageForViewer(reqViewer(), r.message) });
+            if (r.status !== "created") return notFound(res);
+            return send(res, 201, { message: messageForViewer(reqViewer(), r.message) });
           }
           // L2.3: a member posts only where granted (else the same 404 as an unknown id), and only with every condition met. Checked before the body is read.
           if (!isOwner) {
@@ -3469,7 +3506,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!isValidSeq(seq)) return notFound(res);
           const t = store.thread(id!, seq);
           const v = reqViewer();
-          return t ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.map((m) => messageForViewer(v, m)) }) : notFound(res);
+          return t && deliveryVisible(t.parent.delivery, session!.person.role === "owner" ? "owner" : "other") ? send(res, 200, { parent: messageForViewer(v, t.parent), replies: t.replies.filter((m) => deliveryVisible(m.delivery, session!.person.role === "owner" ? "owner" : "other")).map((m) => messageForViewer(v, m)) }) : notFound(res);
         }
         case "GET /api/providers": {
           // Only the id, whether it can run a turn, and how it is signed in; never why a login failed, never the credential.
@@ -5069,7 +5106,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const res = store.append({ ...base, ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) });
         if (res.status === "no-parent") store.append(base);
       } finally { appendingFromPeer = undefined; }
-    }, post: (r) => {
+    }, seen: (r) => store.messageByClientId?.(r.roomId, "remote", `room.post:${r.peerId}:${r.postId}`) !== undefined, post: (r) => {
       // D105: the guest owner's own post shows here as a person of that org (the org and pairing from the pairing record, never the
       // frame), stored tainted as peer text. It is never echoed back to that pairing, and it goes on to any other pairing waking nobody
       // there. Here it wakes this room's agents as a member's post does (D88), so every turn it starts is tainted.
