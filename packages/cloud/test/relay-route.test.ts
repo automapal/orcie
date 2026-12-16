@@ -4,7 +4,7 @@
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders, type Server } from "node:http";
-import { connect } from "node:net";
+import { connect, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -29,30 +29,25 @@ afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
 const listen = (s: Server, host: string) => new Promise<number>((r) => s.listen(0, host, () => r((s.address() as { port: number }).port)));
 
 /**
- * Is it this relay that answers on `host:port`? Asks for a Host that is nobody's: the relay's own refusal (400, x-orcie-relay-error
- * bad_host) is the only answer that proves it, and it costs no name lookup and nothing from any limit.
+ * The relay's port, held on the two loopback addresses themselves (a visitor comes from 127.0.0.1 or ::1), never on the wildcard [::].
+ * On macOS another process may listen on 127.0.0.1:<port> alone, and for connections to 127.0.0.1 that more specific listener wins over
+ * a wildcard one: Lima's forwarding of a container's published port (limactl) did exactly that in the middle of a test and answered
+ * the relay's requests with its own 404 (release 0.1.91, d919c45: "HTTP/1.1 404 Not Found", text/plain, "not found", not the relay).
+ * With both exact addresses bound by us, a later bind of either by anyone else fails with EADDRINUSE. The port is picked by the OS on
+ * 127.0.0.1 and then taken on ::1; if ::1 has it already, both are closed and another port is tried.
  */
-export const answersAsRelay = (host: string, port: number) => new Promise<boolean>((done) => {
-  const req = request({ host, port, path: "/", method: "GET", localAddress: host, headers: { host: "probe.invalid" }, setHost: false, timeout: 2000 }, (res) => {
-    res.resume(); done(res.statusCode === 400 && res.headers["x-orcie-relay-error"] === "bad_host");
-  });
-  req.on("error", () => done(false)); req.on("timeout", () => { req.destroy(); done(false); });
-  req.end();
-});
-/**
- * The relay listens on [::] (a visitor comes from 127.0.0.1 or ::1) on a port the OS picked. On macOS another process that listens
- * on 127.0.0.1:<that port> alone (Lima's and Docker's forwarded ports are exactly that) wins for connections to 127.0.0.1, so the
- * test would talk to a stranger and see its 404s (release 0.1.91's two failures, under Colima runs). So the port is used only
- * when both addresses answer as the relay; otherwise the server is closed and a new port is tried.
- */
-export async function listenRelay(server: Server, probe: (host: string, port: number) => Promise<boolean> = answersAsRelay, tries = 8): Promise<number> {
+export async function listenRelay(server: Server, tries = 8): Promise<{ port: number; stop: () => void }> {
   for (let i = 0; i < tries; i++) {
-    const port = await listen(server, "::");
-    if ((await Promise.all(["127.0.0.1", "::1"].map((h) => probe(h, port)))).every(Boolean)) return port;
+    const port = await listen(server, "127.0.0.1");
+    // The second listener hands its connections to the same server, which cannot listen twice.
+    const v6 = createNetServer((sock) => { server.emit("connection", sock); });
+    const ok = await new Promise<boolean>((r) => { v6.once("error", () => r(false)); v6.listen(port, "::1", () => r(true)); });
+    if (ok) return { port, stop: () => { v6.close(); } };
     await new Promise<void>((r) => server.close(() => r()));
   }
-  throw new Error(`no port answered as the relay on 127.0.0.1 and ::1 after ${tries} tries`);
+  throw new Error(`no port was free on both 127.0.0.1 and ::1 after ${tries} tries`);
 }
+
 
 async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDown?: boolean } = {}) {
   const c = makeCloud();
@@ -79,8 +74,9 @@ async function boot(o: { pagesPerMinute?: number; globalBytes?: number; cloudDow
   const cap = new TrafficCap({ file: join(capDir, "cap.json"), readIface: () => undefined, cfg: { globalBytes: o.globalBytes ?? 900e6, perNameBytes: 300e6, unauthNameBytes: 50e6, unauthPerMinute: 30, unauthResponseBytes: 256 * 1024 } });
   const relay: Relay = createRelay({ tunnelHost: `relay.${HOST}`, lookups, cap, domain: HOST, log: () => undefined, api: { host: HOST, port: cloudPort } });
   // Dual stack, so a visitor can come from 127.0.0.1 or from ::1.
-  const port = await listenRelay(relay.server);
-  closers.push(() => { relay.close(); relay.server.closeAllConnections(); rmSync(capDir, { recursive: true, force: true }); });
+  const bound = await listenRelay(relay.server);
+  const port = bound.port;
+  closers.push(() => { bound.stop(); relay.close(); relay.server.closeAllConnections(); rmSync(capDir, { recursive: true, force: true }); });
   const inst = generateKeyPairSync("ed25519");
   const s = registry.start(rawX(inst.publicKey), "test");
   if (!s.ok) throw new Error("start");
@@ -273,28 +269,23 @@ describe("D74: the cloud's own host through the relay", () => {
   });
 });
 
-describe("the test relay's port is checked before a test uses it", () => {
-  it("a port where 127.0.0.1 or ::1 doesn't answer as the relay is given up and another is tried; none after the tries is an error", async () => {
-    const mk = () => createServer((_, res) => res.end("x"));
-    const s = mk(); closers.push(() => { s.close(); s.closeAllConnections(); });
-    const seen: string[] = [];
-    let n = 0;
-    const port = await listenRelay(s, async (h, p) => { seen.push(`${h}:${p}`); return ++n > 2; }); // the first port: both addresses fail; the second: both answer
-    expect(seen).toHaveLength(4);
-    expect(new Set(seen.map((x) => x.split(":").at(-1))).size).toBeGreaterThanOrEqual(1);
-    expect(seen.at(-1)).toContain(String(port));
-    const t = mk(); closers.push(() => { t.close(); t.closeAllConnections(); });
-    await expect(listenRelay(t, async () => false, 3)).rejects.toThrow("after 3 tries");
-    const u = mk(); closers.push(() => { u.close(); u.closeAllConnections(); });
-    await expect(listenRelay(u, async (h) => h === "127.0.0.1", 2)).rejects.toThrow("after 2 tries"); // one address answering isn't enough
-  });
-  it("the real probe tells the relay from another server on the same port", async () => {
-    const other = createServer((_, res) => res.writeHead(404).end("not found"));
-    closers.push(() => { other.close(); other.closeAllConnections(); });
-    const p = await listen(other, "127.0.0.1");
-    expect(await answersAsRelay("127.0.0.1", p)).toBe(false);
+describe("the test relay's port is held on both loopback addresses", () => {
+  it("nobody else can bind the relay's port on 127.0.0.1 or ::1 while the test runs (the macOS shadowing that gave release 0.1.91 a stranger's 404)", async () => {
     const t = await boot();
-    expect(await answersAsRelay("127.0.0.1", t.port)).toBe(true);
-    expect(await answersAsRelay("::1", t.port)).toBe(true);
+    // Bound to the exact loopback address, never the wildcard (where Linux would also refuse a rival, but macOS lets a specific one win).
+    expect((t.relay.server.address() as { address: string }).address).toBe("127.0.0.1");
+    for (const host of ["127.0.0.1", "::1"]) {
+      const other = createServer((_, res) => res.writeHead(404).end("not found"));
+      const err = await new Promise<NodeJS.ErrnoException | undefined>((r) => { other.once("error", (e) => r(e)); other.listen(t.port, host, () => r(undefined)); });
+      other.close();
+      expect([host, err?.code]).toEqual([host, "EADDRINUSE"]);
+    }
+    // and the relay itself answers on both
+    expect((await visit(t, HOST, "/")).status).toBe(200);
+    expect((await visit(t, HOST, "/", { from: "::1" })).status).toBe(200);
+  });
+  it("when no port is free on both addresses within the tries, it is an error, not a half-bound relay", async () => {
+    const t = createServer(); closers.push(() => { t.close(); t.closeAllConnections(); });
+    await expect(listenRelay(t, 0)).rejects.toThrow("after 0 tries");
   });
 });
