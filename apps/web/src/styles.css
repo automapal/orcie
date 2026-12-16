@@ -349,6 +349,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .admin-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
 .admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
 .admin-row + .admin-row { border-top: 1px solid var(--line); }
+/* A picker opened in a row (Edit… on an invite) takes its own full-width line under the email, as on a phone (commander). */
+.admin-row > .access-picker { flex: 1 1 100%; }
 .admin-main { display: flex; flex-direction: column; min-width: 0; }
 .admin-main.editing { flex: 1 1 100%; }
 .admin-name { font-weight: 600; overflow-wrap: anywhere; }

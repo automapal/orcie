@@ -53,6 +53,12 @@ for (const w of [1280, 390]) {
       await form.getByTestId("access-role-member").check();
       await box("General").uncheck();
       await box("Launch").check();
+      // The email and expiry stay at the top of the open row, and the picker sits below them at the row's full width.
+      const who = (await row.getByTestId("invite-email-text").boundingBox())!, pick = (await form.boundingBox())!, line = (await row.boundingBox())!;
+      expect(who.y + who.height).toBeLessThanOrEqual(pick.y);
+      expect(who.y - line.y).toBeLessThan(24);
+      expect(Math.abs(pick.x - who.x)).toBeLessThan(4);
+      expect(pick.width).toBeGreaterThan(line.width - 40);
       expect(await noOverflow(page)).toBe(0);
       if (w < 700) expect((await form.getByTestId("invite-edit-save").boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await page.getByTestId("invites").scrollIntoViewIfNeeded();
