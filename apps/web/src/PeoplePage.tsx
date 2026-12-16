@@ -86,6 +86,14 @@ function refusalText(e: unknown): string {
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */
+/** D125: what a person manages, named from the agent list (an agent it can't name is counted, never shown by id). */
+export function managesLine(ids: readonly string[], agents: readonly { id: string; name: string }[] | undefined): string {
+  const names = ids.flatMap((id) => { const a = agents?.find((x) => x.id === id); return a ? [a.name] : []; });
+  const shown = names.slice(0, 5), rest = ids.length - shown.length;
+  const list = shown.length > 0 ? `: ${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}` : "";
+  return `Manages ${ids.length === 1 ? "1 agent" : `${ids.length} agents`}${list}. They can message ${ids.length === 1 ? "it" : "them"}. Change it with Reports to on the Org chart.`;
+}
+
 export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined }) {
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
@@ -133,6 +141,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
                   <span className="admin-name">{p.displayName}{p.role === "owner" ? <span className="admin-tag" data-testid="person-owner-tag">{p.id === "owner" ? "Owner" : "Co-owner"}</span> : null}</span>
                   <span className="admin-sub">{p.email || "Local sign-in only"} · {p.state === "pending" && p.deniedUntil ? <span data-testid="person-denied">Denied, can ask again {until(p.deniedUntil)}</span> : STATE_WORD[p.state]}{p.lastSeenAt ? ` · seen ${ago(p.lastSeenAt)}` : ""}</span>
                   {p.role !== "owner" && p.state === "approved" ? <span className="admin-sub" data-testid="person-scope">{scopeLine(p, rooms ?? [])}</span> : null}
+                  {p.role !== "owner" && p.manages && p.manages.agents.length > 0 ? <span className="admin-sub" data-testid="person-manages">{managesLine(p.manages.agents, agents)}</span> : null}
                   {saved === p.id ? <span className="admin-sub" role="status" data-testid="person-saved">Saved</span> : null}
                   {editing === p.id ? <EditAccess p={p} api={api} rooms={rooms ?? []} agents={agents} onCancel={() => setEditing(undefined)}
                       onError={(e) => { if (e instanceof SignedOutError) onSignedOut(); else setError(refusalText(e)); }}
