@@ -385,7 +385,17 @@ export function normalizeAgent(a: AgentView): AgentView {
     overLimit: ["tokens", "actions"].includes((a as { overLimit?: unknown }).overLimit as string) ? (a as { overLimit: "tokens" | "actions" }).overLimit : undefined,
     providerSwitch: providerSwitchOf((a as { providerSwitch?: unknown }).providerSwitch),
     host: hostOf((a as { host?: unknown }).host),
+    profileBy: profileByOf((a as { profileBy?: unknown }).profileBy), // D125 slice 3
   } as AgentView;
+}
+
+const PROFILE_BY_FIELDS = ["role", "description", "skills", "startingMemory", "instructions", "team"] as const;
+/** D125: which profile fields a manager wrote, field to person id; only known fields with valid ids, undefined when none. */
+export function profileByOf(v: unknown): Partial<Record<(typeof PROFILE_BY_FIELDS)[number], string>> | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const out: Partial<Record<(typeof PROFILE_BY_FIELDS)[number], string>> = {};
+  for (const f of PROFILE_BY_FIELDS) { const id = (v as Record<string, unknown>)[f]; if (typeof id === "string" && isValidId(id)) out[f] = id; }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Per-agent limits (spec 06.2) as the page may trust them; undefined when the answer is unusable. */
