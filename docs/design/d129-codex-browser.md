@@ -1,6 +1,6 @@
 # D129: a browser for agents on OpenAI (Codex) (design)
 
-Author: automapal-backend-dev. Status: design for QA review, no code yet (commander's GAPS row "browser for agents on
+Author: automapal-backend-dev. Status: design approved (`3592967a`); slice 1 `cd6d38e6`, slice 2 `b7022ca0` on `codex-browser-s2`. Two deviations from the approved design, accepted by the lead: the 5 s read limit and Claude agents not being read (rule 4 below) (commander's GAPS row "browser for agents on
 OpenAI"). On the hook list (`packages/agent`, `packages/browser`, vault code): the commander does the Mac hook run per slice.
 
 ## Problem
@@ -32,12 +32,14 @@ answers, because the decision is made after the runtime, on the only path to Chr
    event (`isWebTool`, mapped from Codex's `mcp_tool_call`); that path stays for live activity. New:
    - The bridge keeps one **monotonic counter per sidecar** (so per agent) of `tools/call` messages; it is never reset. The
      server reads it over the existing control socket.
+   - Read for turns with a browser on a runner that isn't Claude Code (today Codex; Claude Code's own hook reports its browser
+     calls, and a read per platform call would slow every Claude turn).
    - At each turn's start the server stores the counter as that turn's baseline. A read above the baseline taints the turn.
    - **(a) Read before every gated call, not only at the end:** the server's tool gate reads the counter before it decides any
      gated platform tool of the turn (posting to another room or DM, `send_message`, `share_file`, `remember`, the other tools
      a tainted turn may not use), and again at turn end before the reply is posted. So a page read mid-turn taints the tools
      that follow it.
-   - **(b) Fail closed:** a read that fails, times out (500 ms) or answers anything but a number taints the turn, and so does a
+   - **(b) Fail closed:** a read that fails, times out (5 s, `BROWSER_CALLS_MS`: each read is a `docker exec`, which 500 ms would often miss and so taint for nothing) or answers anything but a number taints the turn, and so does a
      counter lower than the baseline (a restarted sidecar).
    - **(c) Parallel turns:** one sidecar serves all of an agent's turns, so a call is never credited to one turn. Every in-flight
      turn compares the shared counter with its own baseline, so a call made during any of them taints all of them. Calls made
@@ -92,5 +94,7 @@ normal mode is a separate later row, which needs exec's decision moved out of th
 - server (c): two turns of one agent in flight, a browser call during one: both are tainted; a third turn started after the
   call is not.
 - browser: the counter counts `tools/call` only (not `tools/list` or a refused batch), and only goes up.
+- browser, over the real sockets (lead on `b7022ca0`): one call sent to the bridge's socket raises what `calls` answers on the
+  control socket, `tools/list` does not (mutations: drop `countCall` from `handleLine`, drop the `calls` command).
 - e2e: a fake Codex agent with web and browser on gets the browser tools in normal mode.
 - Mac hook run per slice: the ten refusals through a real Codex agent in relaxed mode with a held entry.

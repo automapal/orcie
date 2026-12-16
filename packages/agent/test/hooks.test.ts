@@ -160,10 +160,10 @@ describe("D39 hook endpoints on the agent service", () => {
     expect(await (await hookCall(url, "/decide", h.hook().token, { tool: "mcp__orcie__exec" })).json()).toMatchObject({ allow: false });
     h.release(); await (await t).text();
   });
-  it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch, web or browser tools", async () => {
+  it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch or web tools; browser tools only with web and browser on (D129)", async () => {
     const h = holdingRunner();
     const url = await start(h.runner, createCodexRunner({ codexHome: "/nowhere" }).decide); // the rule comes from the Codex runner itself
-    const t = turn(url, { prompt: "x", model: "gpt-6-luna", web: true, browser: true });
+    const t = turn(url, { prompt: "x", model: "gpt-6-luna", web: true, browser: false });
     await h.ready;
     const tok = h.hook().token;
     const decide = async (tool: string) => ((await (await hookCall(url, "/decide", tok, { tool, input: {} })).json()) as { allow: boolean }).allow;
@@ -172,7 +172,7 @@ describe("D39 hook endpoints on the agent service", () => {
       "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__orcie__exec2", "mcp__other__exec", "update_plan", "request_user_input"]) expect(await decide(no), no).toBe(false);
     h.release(); await (await t).text();
   });
-  it("D102: a Codex agent in relaxed mode also gets the vault tools and, with web and browser on, the named browser tools; never the denied ones or Bash (mutation: drop relaxed from the /turn body or the rule)", async () => {
+  it("D129/D102: a Codex agent with web and browser on gets the named browser tools in any mode, the vault tools only in relaxed mode; never the denied ones or Bash (mutation: drop relaxed from the /turn body or the vault rule; keep relaxed on the browser rule)", async () => {
     const run = async (body: Record<string, unknown>, tools: string[]) => {
       const h = holdingRunner();
       const url = await start(h.runner, createCodexRunner({ codexHome: "/nowhere" }).decide);
@@ -185,7 +185,8 @@ describe("D39 hook endpoints on the agent service", () => {
       return out;
     };
     const tools = ["mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "Bash", "WebFetch"];
-    expect(await run({ web: true, browser: true }, tools)).toEqual([false, false, false, false, false, false, false, false]);
+    expect(await run({ web: true, browser: true }, tools)).toEqual([false, false, true, true, false, false, false, false]);
+    expect(await run({ web: false, browser: true }, tools)).toEqual([false, false, false, false, false, false, false, false]);
     expect(await run({ web: true, browser: true, relaxed: true }, tools)).toEqual([true, true, true, true, false, false, false, false]);
     expect(await run({ web: false, browser: true, relaxed: true }, tools)).toEqual([true, true, false, false, false, false, false, false]);
   });

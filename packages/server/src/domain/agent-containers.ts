@@ -1,6 +1,6 @@
 /** The image label naming the build an image came from (setup and `up` set it; see cli/ops.ts). */
 export const IMAGE_BUILD_LABEL = "com.automapal.orcie.version";
-import { RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
+import { BROWSER_PROVIDERS, RELAXED_BROWSER_PROVIDERS } from "./relaxed.js";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -121,7 +121,8 @@ export function createAgentContainers(opts: {
   let sudoFor: (agentId: string) => boolean = () => false;
   let relaxedOn: () => boolean = () => false;
   // Claude always; in D102 relaxed mode also the providers whose runner can drive the browser.
-  const providerBrowser = (providerId: string) => providerId === "claude" || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
+  // D129: Codex (openai) has its browser in any mode, the guard after vault_get being the sidecar's; the others only relaxed (D102).
+  const providerBrowser = (providerId: string) => BROWSER_PROVIDERS.includes(providerId) || (relaxedOn() && RELAXED_BROWSER_PROVIDERS.includes(providerId));
   let browserOffFor: ((agentId: string, off: BrowserOff | undefined) => void) | undefined;
   let providerFor: (agentId: string) => string | undefined = () => undefined;
   const imageFor = (providerId: string): string => {

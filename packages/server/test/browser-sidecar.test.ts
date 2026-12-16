@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk, browserCalls, countCall, startMcpBridge, startControl } from "../../browser/src/main.mjs";
 // @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
@@ -139,6 +139,49 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
   });
   it("the sidecar's list is the server's list", () => {
     expect([...SAFE_AFTER_GET].sort()).toEqual([...BROWSER_SAFE_AFTER_GET].sort());
+  });
+});
+
+// D129 rule 4: the bridge's tools/call counter, read by the server against each turn's baseline.
+describe("D129 the bridge's browser call counter", () => {
+  it("counts every tools/call line (allowed or refused), never tools/list, a batch or an unparsed line; it only goes up", () => {
+    const start = browserCalls.n;
+    const call = (name: string) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } });
+    countCall(call("browser_snapshot")); countCall(call("browser_evaluate")); countCall(call("not_a_tool"));
+    expect(browserCalls.n).toBe(start + 3);
+    for (const l of [JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), `[${call("browser_snapshot")}]`, "not json", "null", JSON.stringify({ method: "initialize" })]) countCall(l);
+    expect(browserCalls.n).toBe(start + 3);
+  });
+  it("over the real sockets: a browser call sent to the bridge raises what `calls` answers on the control socket; tools/list does not (lead on b7022ca0; mutation: drop countCall from handleLine)", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { connect } = await import("node:net");
+    const d = mkdtempSync(join(tmpdir(), "orcie-d129-sock-"));
+    // A stand-in for the MCP server: reads its stdin and answers nothing (the call below is answered by the bridge itself).
+    const cli = join(d, "fake-mcp.mjs"); writeFileSync(cli, "process.stdin.resume();\n");
+    const mcpSock = join(d, "mcp.sock"), ctlSock = join(d, "ctl.sock");
+    const bridge = startMcpBridge(mcpSock, cli), ctl = startControl(ctlSock);
+    const listening = (srv: { listening: boolean; once: (e: string, f: () => void) => void }) => (srv.listening ? Promise.resolve() : new Promise<void>((r) => srv.once("listening", r)));
+    await listening(bridge); await listening(ctl);
+    const calls = () => new Promise<number>((resolve, reject) => {
+      const c = connect(ctlSock, () => c.write(`${JSON.stringify({ cmd: "calls" })}\n`));
+      let out = ""; c.on("data", (x) => { out += x; }); c.on("end", () => resolve((JSON.parse(out) as { calls: number }).calls)); c.on("error", reject);
+    });
+    try {
+      const before = await calls();
+      const agent = connect(mcpSock);
+      await new Promise<void>((r) => agent.once("connect", () => r()));
+      const reply = new Promise<string>((r) => agent.once("data", (x) => r(String(x))));
+      agent.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`);
+      agent.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "browser_snapshot", arguments: {} } })}\n`);
+      // The sidecar starts held with no hosts told (refuse all), so the bridge answers this call itself; it is counted either way.
+      expect(JSON.parse(await reply)).toMatchObject({ id: 2, error: { code: -32600 } });
+      expect(await calls()).toBe(before + 1);
+      agent.destroy();
+    } finally {
+      await new Promise((r) => bridge.close(r)); await new Promise((r) => ctl.close(r));
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });
 

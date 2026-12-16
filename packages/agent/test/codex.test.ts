@@ -29,10 +29,11 @@ describe("codexArgs (row P: everything fixed on the command line, nothing from t
     expect(a.join(" ")).not.toContain("turnkey"); // the model key is in the env, never argv
     expect(a.slice(-3)).toEqual(["-m", "gpt-6-luna", "-"]);
   });
-  it("D102: the browser MCP server only in relaxed mode with web and browser on", () => {
+  it("D129: the browser MCP server with web and browser on, in any mode; never with either off (mutation: keep the relaxed condition)", () => {
     const browser = (i: Partial<RunInput>) => cfg(codexArgs({ ...base, ...i })).filter((x) => x.startsWith("mcp_servers.browser="));
-    expect(browser({ web: true, browser: true, relaxed: true })).toEqual([`mcp_servers.browser={command=${JSON.stringify(process.execPath)},args=["/app/dist/browser-pipe.js"]}`]);
-    for (const i of [{ web: true, browser: true }, { web: false, browser: true, relaxed: true }, { web: true, browser: false, relaxed: true }]) expect(browser(i), JSON.stringify(i)).toEqual([]);
+    const entry = [`mcp_servers.browser={command=${JSON.stringify(process.execPath)},args=["/app/dist/browser-pipe.js"]}`];
+    for (const i of [{ web: true, browser: true }, { web: true, browser: true, relaxed: true }]) expect(browser(i), JSON.stringify(i)).toEqual(entry);
+    for (const i of [{}, { web: false, browser: true }, { web: true, browser: false }, { web: false, browser: true, relaxed: true }, { web: true, browser: false, relaxed: true }]) expect(browser(i), JSON.stringify(i)).toEqual([]);
   });
   it("resumes a session, and passes the profile as developer instructions, TOML-escaped", () => {
     const a = codexArgs({ ...base, sessionId: "01a243a6-2402-7d51-9178-452ab9d65e96", system: 'line1\nsays "hi" \\ \u007f' });

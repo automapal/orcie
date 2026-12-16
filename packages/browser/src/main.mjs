@@ -320,14 +320,26 @@ export function bridgeLine(line, hosts) {
   return v.allow ? { forward: true } : { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: v.reason } } };
 }
 
+/**
+ * D129 rule 4: every tools/call line the bridge is sent (allowed or refused) adds one; never reset while the sidecar runs. The
+ * server reads it (`calls`) against each turn's baseline, so a browser call taints the turn whatever the runtime reports.
+ * A batch or unparsed line closes the connection (bridgeLine) and runs nothing, so it is not counted.
+ */
+export const browserCalls = { n: 0 };
+export function countCall(line) {
+  let j; try { j = JSON.parse(line); } catch { return; }
+  if (j !== null && typeof j === "object" && !Array.isArray(j) && j.method === "tools/call") browserCalls.n++;
+}
+
 // ---- the MCP server, one process per connection on the shared socket ----
-function startMcpBridge() {
+/** `sockPath` and `cli` are for tests only (a temp socket, a stand-in MCP server); the sidecar uses the defaults. */
+export function startMcpBridge(sockPath = MCP_SOCK, cli = MCP_CLI) {
   let open = 0;
-  rmSync(MCP_SOCK, { force: true });
+  rmSync(sockPath, { force: true });
   const srv = netServer((sock) => {
     if (open >= MAX_MCP) { sock.destroy(); return; }
     open++;
-    const child = spawn(process.execPath, [MCP_CLI, "--cdp-endpoint", `http://127.0.0.1:${PROXY}`, "--output-dir", DOWNLOADS], {
+    const child = spawn(process.execPath, [cli, "--cdp-endpoint", `http://127.0.0.1:${PROXY}`, "--output-dir", DOWNLOADS], {
       stdio: ["pipe", "pipe", "ignore"], env: { PATH: process.env.PATH, HOME: "/tmp", DISPLAY },
     });
     let inBuf = "", outBuf = "";
@@ -335,6 +347,7 @@ function startMcpBridge() {
     let chain = Promise.resolve();
     const scriptCalls = new Map(); // JSON-RPC id -> tool name, for the guard's look after a page script
     const handleLine = async (line) => {
+      countCall(line);
       const v = bridgeLine(line, hold.hosts);
       if (v.close) { sock.destroy(); return; }
       if (v.reply) { sock.write(`${JSON.stringify(v.reply)}\n`); return; }
@@ -373,7 +386,8 @@ function startMcpBridge() {
     const once = () => { if (closed) return; closed = true; open--; done(); };
     sock.on("close", once); sock.on("error", once); child.on("exit", once); child.on("error", once);
   });
-  srv.listen(MCP_SOCK, () => chmodSync(MCP_SOCK, 0o600));
+  srv.listen(sockPath, () => chmodSync(sockPath, 0o600));
+  return srv;
 }
 
 // ---- control socket, used by `ctl.mjs` (the server runs it with docker exec; no port) ----
@@ -398,6 +412,7 @@ async function command(c) {
     case "take": startIfIdle(); Object.assign(control, { holder: "human", since: Date.now(), pending: false }); return view();
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
     case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; await cacheHold.on(); return { held: true }; }
+    case "calls": return { calls: browserCalls.n }; // D129: read by the server before gated tools and at turn end
     case "unhold": hold.hosts = null; await cacheHold.off(); return { held: false };
     case "cancel": Object.assign(control, { pending: false, reason: null }); settle(); return view();
     case "type": {
@@ -450,8 +465,9 @@ async function fill(c) {
   return typeof v === "object" && v !== null ? (v.ok ? { filled: true, password: v.password === true, account: v.account === true } : { error: String(v.error ?? "failed") }) : { error: "failed" };
 }
 
-function startControl() {
-  rmSync(CTL_SOCK, { force: true });
+/** `ctlPath` is for tests only; the sidecar uses the default. */
+export function startControl(ctlPath = CTL_SOCK) {
+  rmSync(ctlPath, { force: true });
   const srv = netServer((sock) => {
     let buf = "";
     sock.on("data", async (d) => {
@@ -463,7 +479,8 @@ function startControl() {
     });
     sock.on("error", () => {});
   });
-  srv.listen(CTL_SOCK, () => chmodSync(CTL_SOCK, 0o600));
+  srv.listen(ctlPath, () => chmodSync(ctlPath, 0o600));
+  return srv;
 }
 
 /** D58(d): the only value the sidecar's own AppArmor label may have before anything starts. */

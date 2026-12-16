@@ -43,11 +43,12 @@ describe("AgentContainers per provider (P1)", () => {
     await expect(c.ensure("gro")).rejects.toThrow(/no agent image for provider grok/);
     expect(runtime.specs.size).toBe(0);
   });
-  it("the browser sidecar is a Claude agent's only", async () => {
-    const { c, runtime } = setup({ ada: "claude", cody: "openai" }, ["claude", "openai"]);
+  it("D129: the browser sidecar is a Claude or Codex agent's outside relaxed mode, not a Gemini one's (mutation: Claude-only providerBrowser, or gemini in BROWSER_PROVIDERS)", async () => {
+    const { c, runtime } = setup({ ada: "claude", cody: "openai", gem: "gemini" }, ["claude", "openai", "gemini"]);
     await c.ensure("ada"); await c.ensure("cody");
     expect(runtime.specs.get("ada")!.browser).toBeDefined();
-    expect(runtime.specs.get("cody")!.browser).toBeUndefined();
+    expect(runtime.specs.get("cody")!.browser).toBeDefined();
+    expect(c.hasBrowser!("gem")).toBe(false);
   });
 });
 

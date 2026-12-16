@@ -130,25 +130,28 @@ describe("D100 provider switch over HTTP", () => {
     expect(audit).toEqual([]);
   });
 
-  it("on OpenAI the agent is told it has no browser (never handed the browser note), and nothing starts a sidecar for it", async () => {
+  it("D129: on OpenAI the agent keeps its browser outside relaxed mode (sidecar kept at the switch, browser note, browser on the turn, not relaxed) (mutation: Claude-only providerBrowser)", async () => {
     const { claude, openai, runtime, call, ada, say, sw } = await boot({ browser: true });
     const removed: string[] = [];
-    (runtime as unknown as { removeBrowser: (id: string) => Promise<void> }).removeBrowser = async (id) => { removed.push(id); };
+    const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
+    r.removeBrowser = async (id) => { removed.push(id); };
+    r.startBrowser = async () => {}; // the sidecar "starts" and takes the (empty) hold, so the turn gets the browser tools
+    r.browserControl = async () => ({ held: false });
     await say("hello");
     await srv!.idle();
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
     removed.length = 0;
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
-    expect(removed).toContain(ada.id); // the sidecar from Claude goes at the switch, not at its idle time
+    expect(removed).not.toContain(ada.id); // the sidecar and its logins stay across the switch
     await say("can you browse?");
     await srv!.idle();
     const sys = openai.turns.at(-1)!.system ?? "";
-    expect(sys).not.toContain("You have your own web browser");
-    expect(sys).toContain("You have no web browser while you run on OpenAI");
-    expect(openai.turns.at(-1)!.browser).not.toBe(true);
-    expect(await code(await call("POST", `/api/agents/${ada.id}/browser/restart`, {}))).toEqual([409, "browser_off"]);
-    // Back on Claude, the browser note returns.
+    expect(sys).toContain("You have your own web browser");
+    expect(sys).not.toContain("You have no web browser");
+    expect(openai.turns.at(-1)!.browser).toBe(true);
+    expect(openai.turns.at(-1)!.relaxed).not.toBe(true); // the vault tools stay off (vault-tools refuses them for this provider)
+    expect(runtime.specs.get(ada.id)?.browser).toBeDefined(); // its container is made with the browser socket
     expect((await sw({ providerId: "claude", model: "opus" })).status).toBe(202);
     await srv!.idle();
     await say("and now?");
@@ -156,31 +159,27 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
   });
 
-  it("D102 (c): in relaxed mode a Codex agent gets its browser (sidecar, tools, note, a relaxed turn); turned off, the sidecar goes at once (mutation: Claude-only providerBrowser)", async () => {
+  it("D129 + D102: relaxed mode turned on and off changes only `relaxed` on a Codex agent's turns; its browser stays (mutation: openai only in RELAXED_BROWSER_PROVIDERS)", async () => {
     const { openai, runtime, call, ada, say, sw } = await boot({ browser: true, twofa: true });
     const removed: string[] = [];
     const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
     r.removeBrowser = async (id) => { removed.push(id); };
-    r.startBrowser = async () => {}; // the sidecar "starts" and takes the (empty) hold, so the turn gets the browser tools
+    r.startBrowser = async () => {};
     r.browserControl = async () => ({ held: false });
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
     await say("browse?"); await srv!.idle();
-    expect(openai.turns.at(-1)!.browser).not.toBe(true);
+    expect(openai.turns.at(-1)).toMatchObject({ browser: true });
     expect(openai.turns.at(-1)!.relaxed).not.toBe(true);
-    expect(runtime.specs.get(ada.id)?.browser).toBeUndefined();
     expect((await call("PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
     await say("browse now?"); await srv!.idle();
     expect(openai.turns.at(-1)).toMatchObject({ browser: true, relaxed: true });
-    expect(openai.turns.at(-1)!.system).toContain("You have your own web browser");
-    expect(runtime.specs.get(ada.id)?.browser).toBeDefined(); // its container is made with the browser socket
     removed.length = 0;
     expect((await call("PUT", "/api/safety/relaxed", { on: false })).status).toBe(200);
-    expect(removed).toContain(ada.id);
+    expect(removed).not.toContain(ada.id);
     await say("and now?"); await srv!.idle();
-    expect(openai.turns.at(-1)!.browser).not.toBe(true);
+    expect(openai.turns.at(-1)!.browser).toBe(true);
     expect(openai.turns.at(-1)!.relaxed).not.toBe(true);
-    expect(await code(await call("POST", `/api/agents/${ada.id}/browser/restart`, {}))).toEqual([409, "browser_off"]);
   });
 
   it("waits for a running turn; a message sent during the switch runs once, on the new provider", async () => {
