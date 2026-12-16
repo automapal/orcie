@@ -166,11 +166,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return () => { live = false; };
   }, [api, isOwner]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
+  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
-  const orgPeopleWanted = location.kind === "org" && isOwner;
+  const orgPeopleWanted = (location.kind === "org" || panel === "profile") && isOwner; // D125: the profile panel names the manager who wrote a field
   useEffect(() => { if (orgPeopleWanted) void loadOrgPeople(); }, [orgPeopleWanted]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, bump] = useState(0);
-  const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
   const [planHidden, setPlanHidden] = useState(false);
   useEffect(() => { if (panel !== "hire") setPlanHidden(false); }, [panel]);
@@ -1133,6 +1133,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
+          profileBy={isOwner ? profileAgent.profileBy : undefined} personName={(id) => orgPeople.find((p) => p.id === id)?.name}
           report={isOwner ? agentReport(profileAgent) : undefined}
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}
           rooms={isOwner ? conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title })) : undefined}
