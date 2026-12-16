@@ -105,9 +105,16 @@ export class Invites {
     return row.a_inst === inst ? "A" : row.b_inst === inst ? "B" : undefined;
   }
 
-  handle(r: InviteRequest): Reply {
+  /**
+   * `charge` is the per-instance rate limit: it runs only after the signature checked out (so unsigned requests naming an
+   * instance cannot use up its budget) and returns the seconds to wait, 0 to go on. Its 429 carries `retry_after`, the daily
+   * cap's does not.
+   */
+  handle(r: InviteRequest, charge?: (inst: string) => number): Reply {
     const a = this.auth(r);
     if ("status" in a) return a;
+    const wait = charge?.(a.inst) ?? 0;
+    if (wait > 0) return { status: 429, body: { error: "rate_limited", retry_after: wait } };
     this.sweep();
     if (r.method === "POST" && r.path === "/api/v1/invites") return this.frame(a, r.raw);
     if (r.method === "GET" && r.path === "/api/v1/mailbox") return this.read(a);

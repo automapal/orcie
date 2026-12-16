@@ -231,4 +231,37 @@ describe("D98 cloud invites", () => {
     expect((await get.json() as { frames: Array<{ kind: string }> }).frames[0]!.kind).toBe("invite");
     expect((await fetch(`${base}/api/v1/mailbox`)).status).toBe(401);
   });
+  it("signed calls are limited per instance, not per address: many Orcies behind one address, and a forger spends nobody's budget", async () => {
+    const w = world(); const a = w.party("alpha"), b = w.party("beta"), c = w.party("gamma");
+    const { server } = createCloudServer({ store: w.c.store, registry: w.registry, names: w.names, invites: w.invites, nowMs: () => w.now() * 1000, ratePerMinute: 5, instancePerMinute: 4 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    closers.push(() => { server.close(); server.closeAllConnections(); });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const poll = (p: Party) => fetch(`${base}/api/v1/mailbox`, { headers: w.headersFor(p, "GET", "/api/v1/mailbox", Buffer.alloc(0)) });
+    // Unsigned requests naming alpha, from the same address, use up nobody's instance budget.
+    for (let i = 0; i < 10; i++) expect((await fetch(`${base}/api/v1/mailbox`, { headers: { "orcie-instance-id": a.id } })).status).toBe(401);
+    // Three Orcies behind this address make 12 signed calls, more than the per-address 5 a minute that used to apply.
+    for (const p of [a, b, c]) for (let i = 0; i < 4; i++) expect((await poll(p)).status).toBe(200);
+    // The fifth call of one instance is its own 429, with retry-after (so the instance reads it as busy, not as the daily cap).
+    const over = await poll(a);
+    expect(over.status).toBe(429);
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await over.json()).toMatchObject({ error: "rate_limited" });
+    // A minute on, alpha is served again.
+    w.advance(61);
+    expect((await poll(a)).status).toBe(200);
+  });
+
+  it("the public name statement has its own per-address limit, above the general one", async () => {
+    const w = world(); w.party("alpha");
+    const { server } = createCloudServer({ store: w.c.store, registry: w.registry, names: w.names, invites: w.invites, nowMs: () => w.now() * 1000, ratePerMinute: 5 });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    closers.push(() => { server.close(); server.closeAllConnections(); });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    for (let i = 0; i < 20; i++) expect((await fetch(`${base}/api/v1/names/alpha/statement`)).status).not.toBe(429);
+    // Other public routes stay on the general limit.
+    const codes: number[] = [];
+    for (let i = 0; i < 8; i++) codes.push((await fetch(`${base}/api/v1/name-check?name=zzz`)).status);
+    expect(codes).toContain(429);
+  });
 });

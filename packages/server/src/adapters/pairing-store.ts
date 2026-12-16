@@ -38,6 +38,8 @@ export function createPairingStore(o: PairingStoreOptions): PairingStore & { tic
   const first = new Map<string, string>(); // when each row was first seen, for the record's createdAt
   let timer: ReturnType<typeof setInterval> | undefined;
   let ticking = false;
+  let failed = false; // the last tick ended in a failed poll (the cloud busy, down or not linked)
+  let failures = 0, skip = 0; // the timer's back-off: after n failures in a row it skips 2^n - 1 ticks, at most 11 (about a minute)
 
   const sync = (): void => {
     for (const v of core.list()) {
@@ -83,7 +85,7 @@ export function createPairingStore(o: PairingStoreOptions): PairingStore & { tic
     /** One poll: hand each frame to the machine in order, then tell the cloud which ones were taken. */
     async tick() {
       if (ticking) return;
-      ticking = true;
+      ticking = true; failed = false;
       try {
         const box = await o.client.poll();
         const done: number[] = [];
@@ -96,9 +98,17 @@ export function createPairingStore(o: PairingStoreOptions): PairingStore & { tic
         }
         core.ended(box.ended);
         await o.client.received(done);
-      } catch { /* cloud unreachable or not linked: try again next tick */ } finally { ticking = false; }
+      } catch { failed = true; /* cloud unreachable or not linked: try again later */ } finally { ticking = false; }
     },
-    run(ms) { if (!timer) { timer = setInterval(() => { void this.tick(); }, ms); timer.unref?.(); } },
+    /** The timer backs off after a failed poll (a 429 from the cloud included) so a busy cloud is not hit every 5 s; one good poll resets it. */
+    run(ms) {
+      if (timer) return;
+      timer = setInterval(() => {
+        if (skip > 0) { skip--; return; }
+        void this.tick().then(() => { if (failed) { failures++; skip = Math.min(2 ** failures - 1, 11); } else { failures = 0; skip = 0; } });
+      }, ms);
+      timer.unref?.();
+    },
     stop() { if (timer) { clearInterval(timer); timer = undefined; } },
 
     async sweepOnStart() {
