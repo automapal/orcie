@@ -29,6 +29,13 @@ describe("D128 delivery on the page", () => {
     const have = [msg(3, { clientMessageId: "c1", delivery: "pending" })];
     expect(mergeMessages(have, [msg(4), msg(5, { clientMessageId: "c1", delivery: "delivered" })]).map((m) => m.seq)).toEqual([4, 5]);
   });
+  it("a page fetched before delivery that lands after it doesn't bring the pending line back", () => {
+    let s = applyEvent(initialState(), ev(1, msg(3, { clientMessageId: "c1", delivery: "pending" })));
+    s = applyEvent(s, ev(2, msg(5, { clientMessageId: "c1", delivery: "delivered" })));
+    const stale = [msg(3, { clientMessageId: "c1", delivery: "pending" }), msg(4)];
+    expect(mergeMessages(s.messages["r"]!, stale).map((m) => `${m.seq}:${m.delivery ?? "-"}`)).toEqual(["4:-", "5:delivered"]);
+    expect(mergeMessages([msg(5, { clientMessageId: "c1", delivery: "delivered" })], [msg(3, { clientMessageId: "c1", delivery: "pending" })]).map((m) => m.seq)).toEqual([5]);
+  });
   it("a line without delivery never takes over one by reusing its clientMessageId", () => {
     let s = applyEvent(initialState(), ev(1, msg(3, { clientMessageId: "c1", delivery: "pending" })));
     s = applyEvent(s, ev(2, msg(4, { senderId: "m1", senderRole: "member", clientMessageId: "c1" })));
