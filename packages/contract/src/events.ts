@@ -1,3 +1,4 @@
+import type { MessageDelivery, DeliveryFailure } from "./delivery.js";
 import type { ThreadSummary } from "./conversations.js";
 import type { RequestView } from "./requests.js";
 import type { BrowserState } from "./browser.js";
@@ -45,6 +46,12 @@ export interface MessageView {
    * response or from this event. Included for the sender and the owner only.
    */
   readonly clientMessageId?: string;
+  /**
+   * D128, owner views only: delivery of this Orcie's owner's own post in a shared room (a mirror). Absent on every other message.
+   * `deliveryFailure` is set with `failed`. See delivery.ts.
+   */
+  readonly delivery?: MessageDelivery;
+  readonly deliveryFailure?: DeliveryFailure;
   /** Set on system messages (`senderRole: "system"`) that are platform notices. */
   readonly noticeCode?: NoticeCode;
   /**
