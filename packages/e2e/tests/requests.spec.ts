@@ -69,13 +69,17 @@ async function run(r: APIRequestContext, agent: Agent, calls: Call[]) {
   await settle(r);
   const before = (await turns()).length;
   expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: calls }] })).status).toBe(200);
-  const post = await r.post(`/api/conversations/${agent.dmId}/messages`, { data: { text: `go ${uniq()}`, clientMessageId: `rq-${uniq()}` }, headers: { [CSRF]: csrf } });
-  expect(post.ok(), "owner message").toBe(true);
-  let found: Turn | undefined;
-  await expect.poll(async () => {
-    found = (await turns()).slice(before).find((t) => t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
-    return found !== undefined;
-  }, { timeout: 15_000 }).toBe(true);
+  // Follows the turn's own end, not a fixed 15 s (release flake on ffdc540, a Mac at load ~30): the router sends typing off for
+  // this agent in this DM in the turn's finally, after every tool result is in. The test's own timeout is the only limit.
+  const s = openStream(await cookieOf(r)); await s.ready;
+  try {
+    const post = await r.post(`/api/conversations/${agent.dmId}/messages`, { data: { text: `go ${uniq()}`, clientMessageId: `rq-${uniq()}` }, headers: { [CSRF]: csrf } });
+    expect(post.ok(), "owner message").toBe(true);
+    const ended = () => s.events.some((e) => e.type === "typing" && e["on"] === false && e["agentId"] === agent.id && e["conversationId"] === agent.dmId);
+    await expect.poll(ended, { timeout: test.info().timeout, message: "the turn ended (typing off)" }).toBe(true);
+  } finally { s.close(); }
+  const found = (await turns()).slice(before).find((t) => t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
+  expect(found, "the ended turn ran every scripted call").toBeDefined();
   return found!.toolResults!;
 }
 const call = async (r: APIRequestContext, agent: Agent, name: string, args: Record<string, unknown>) => (await run(r, agent, [{ name, args }]))[0]!;
