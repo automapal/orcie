@@ -72,4 +72,13 @@ mt="$(cd "$work/maps/package" && npm pack --silent --pack-destination "$work" 2>
 out="$(scripts/npm-publish.sh "$work/$mt" 2>&1)" || fail "source maps: exit $?"
 grep -q "source maps" <<<"$out" || fail "source maps said: $out"
 curl -fs "${reg}orcie-map-test" >/dev/null 2>&1 && fail "published a tarball with source maps"
+# A large package whose map is listed first (tar -tz | grep -q would lose to SIGPIPE here): still skipped.
+mkdir -p "$work/big/package"; printf '{"name":"orcie-big-test","version":"1.0.0"}' > "$work/big/package/package.json"
+echo '{}' > "$work/big/package/a.js.map"
+node -e 'const fs=require("fs");for(let i=0;i<20000;i++)fs.writeFileSync(process.argv[1]+"/f"+i+".js","x".repeat(50)+i)' "$work/big/package"
+bt="$work/big.tgz"; tar -czf "$bt" -C "$work/big" --sort=name package/a.js.map package/package.json $(cd "$work/big" && ls package | grep '^f' | sed 's#^#package/#') 2>/dev/null || tar -czf "$bt" -C "$work/big" package
+tar -tzf "$bt" | head -1 | grep -q "a.js.map" || tar -tzf "$bt" | grep -c . >/dev/null
+out="$(scripts/npm-publish.sh "$bt" 2>&1)" || fail "big package: exit $?"
+grep -q "source maps" <<<"$out" || fail "a large package with a map was not skipped: $out"
+curl -fs "${reg}orcie-big-test" >/dev/null 2>&1 && fail "published a large tarball with source maps"
 echo "npm publish test passed"

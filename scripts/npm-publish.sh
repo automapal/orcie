@@ -16,7 +16,10 @@ token="$(tr -d '\r\n ' < "$file")"
 [ -n "$token" ] || { echo "npm publish skipped: the token file is empty."; exit 0; }
 reg="${ORCIE_NPM_REGISTRY:-https://registry.npmjs.org/}"; reg="${reg%/}/"
 # Source maps would publish the sources: refused unless the owner answered the strip question (ORCIE_NPM_ALLOW_MAPS=1).
-if [ "${ORCIE_NPM_ALLOW_MAPS:-0}" != 1 ] && tar -tzf "$tgz" | grep -q '\.map$'; then echo "npm publish skipped: the tarball contains source maps (*.map); strip them or set ORCIE_NPM_ALLOW_MAPS=1." >&2; exit 0; fi
+# The list is read whole first: `tar | grep -q` under pipefail takes tar's SIGPIPE when grep stops at the first match, and the
+# guard would then read as "no maps" on a large package.
+files="$(tar -tzf "$tgz")"
+if [ "${ORCIE_NPM_ALLOW_MAPS:-0}" != 1 ] && grep '\.map$' <<<"$files" >/dev/null; then echo "npm publish skipped: the tarball contains source maps (*.map); strip them or set ORCIE_NPM_ALLOW_MAPS=1." >&2; exit 0; fi
 meta="$(tar -xOzf "$tgz" package/package.json)"
 name="$(node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(p.name)' <<<"$meta")"
 ver="$(node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(p.version)' <<<"$meta")"
