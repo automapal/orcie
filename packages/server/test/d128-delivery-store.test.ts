@@ -119,4 +119,13 @@ describe("D128 a stored pending post", () => {
     store.markRead(cid);
     expect(store.conversation(cid)!.unread).toBe(0); // reading the room reads the moved post too
   });
+
+  it("a member line that came in while the post was pending is still unhandled after it is delivered (QA on 67b54b26)", () => {
+    const { ada, cid } = setup();
+    say(cid, "my post", { clientMessageId: "h1", delivery: "pending" }); // seq 1, sent before the member line
+    store.append({ conversationId: cid, senderId: "m1", senderName: "Mia", senderRole: "member", text: "member line" } as never); // seq 2
+    expect(store.setDelivery!(cid, 1, { delivery: "delivered" })!.seq).toBe(3);
+    del.advance(ada.id, cid, 3); // the agent has read everything, the moved post included
+    expect(del.unhandledMember(ada.id, cid)).toBe(true); // the owner's post does not count as an answer to a line it never saw
+  });
 });
