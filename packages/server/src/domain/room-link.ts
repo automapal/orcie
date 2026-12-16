@@ -22,6 +22,8 @@ export interface GuestHooks {
 }
 
 export interface RoomLinkDeps {
+  /** Tests only (ORCIE_TEST_ROOM_POST_DELAY_MS): hold each room.post_result this long before it is sent. */
+  answerDelayMs?: number;
   peers: Pick<PeerLink, "register" | "sendFrame">;
   store: NetRoomStore;
   /** The pairing as this instance's own record has it. */
@@ -58,7 +60,10 @@ export const roomText = (raw: string): string => raw.replace(/[\u0000-\u0008\u00
 
 export function createRoomLink(d: RoomLinkDeps): RoomLink {
   const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host,
-    answer: (peerId, r) => { d.peers.sendFrame(peerId, "room.post_result", { roomId: r.roomId, postId: r.postId, result: r.result }); } });
+    answer: (peerId, r) => {
+      const send = () => { d.peers.sendFrame(peerId, "room.post_result", { roomId: r.roomId, postId: r.postId, result: r.result }); };
+      if (d.answerDelayMs) setTimeout(send, d.answerDelayMs).unref(); else send();
+    } });
   const refuse = (ctx: PeerFrameContext, type: string, reason: string) => d.audit("room.refused", `pairing ${ctx.peerId}: ${type} refused: ${reason}`);
   const take = <T extends RoomFrame["t"]>(ctx: PeerFrameContext, type: T): { frame: Extract<RoomFrame, { t: T }>; org: string } | undefined => {
     const p = d.peer(ctx.peerId);

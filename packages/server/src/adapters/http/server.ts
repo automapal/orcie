@@ -282,6 +282,8 @@ export interface ServerOptions {
   readonly pairing?: PairingStore;
   /** Tests only (ORCIE_TEST_PAIRING_POLL_MS, test login): how often the mailbox is polled, in ms. Default 5000. */
   readonly pairingPollMs?: number;
+  /** Tests only (ORCIE_TEST_ROOM_POST_DELAY_MS, test login): the host holds each room.post_result this long. */
+  readonly roomPostAnswerDelayMs?: number;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -5148,6 +5150,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
   const guestTap = { isMirror: roomGuest.isMirror, ...roomGuest.hooks };
   roomLink = createRoomLink({
+    ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),

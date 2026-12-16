@@ -45,3 +45,28 @@ it.each(POLL)("ORCIE_TEST_PAIRING_POLL_MS stops start-up $why", async ({ env }) 
   expect(r.code).not.toBe(null);
   expect(r.err).toContain("ORCIE_TEST_PAIRING_POLL_MS");
 }, 20_000);
+
+// D128: ORCIE_TEST_ROOM_POST_DELAY_MS (slow host for the walk) is test login only and 1-120000 ms.
+const DELAY: Array<{ why: string; env: Record<string, string> }> = [
+  { why: "without test login", env: { ORCIE_TEST_ROOM_POST_DELAY_MS: "12000" } },
+  { why: "at 0", env: { ORCIE_TEST_ROOM_POST_DELAY_MS: "0", ORCIE_TEST_LOGIN: "1" } },
+  { why: "above 120000", env: { ORCIE_TEST_ROOM_POST_DELAY_MS: "120001", ORCIE_TEST_LOGIN: "1" } },
+  { why: "when not a whole number", env: { ORCIE_TEST_ROOM_POST_DELAY_MS: "1e3", ORCIE_TEST_LOGIN: "1" } },
+];
+it.each(DELAY)("ORCIE_TEST_ROOM_POST_DELAY_MS stops start-up $why", async ({ env }) => {
+  const r = await start(env);
+  expect(r.code).not.toBe(0);
+  expect(r.code).not.toBe(null);
+  expect(r.err).toContain("ORCIE_TEST_ROOM_POST_DELAY_MS");
+}, 20_000);
+
+it.each<{ why: string; env: Record<string, string> }>([
+  { why: "without test login", env: { ORCIE_TEST_ROOM_POST_WINDOW_MS: "15000" } },
+  { why: "below 1000", env: { ORCIE_TEST_ROOM_POST_WINDOW_MS: "999", ORCIE_TEST_LOGIN: "1" } },
+  { why: "above 120000", env: { ORCIE_TEST_ROOM_POST_WINDOW_MS: "120001", ORCIE_TEST_LOGIN: "1" } },
+])("ORCIE_TEST_ROOM_POST_WINDOW_MS stops start-up $why", async ({ env }) => {
+  const r = await start(env);
+  expect(r.code).not.toBe(0);
+  expect(r.code).not.toBe(null);
+  expect(r.err).toContain("ORCIE_TEST_ROOM_POST_WINDOW_MS");
+}, 20_000);

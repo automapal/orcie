@@ -247,3 +247,78 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     expect((((await (await B.request.get("/api/settings/room-name")).json()) as { name: string | null }).name)).toBeNull();
   });
 });
+
+// D128 slow-host walk (commander): host A holds every room.post_result for 12 s (ORCIE_TEST_ROOM_POST_DELAY_MS), so B's owner sees the
+// post pending past 10 s and then delivered once; a Retry with the same clientMessageId stores it once; with the host stopped the
+// post fails ("Not sent.") and Delete removes it. B's pending window is cut to 15 s (ORCIE_TEST_ROOM_POST_WINDOW_MS) for the last part.
+test.describe("D128 walk: a slow host", () => {
+  test.describe.configure({ mode: "serial" });
+  type M = { seq: number; text: string; senderRole: string; clientMessageId?: string; delivery?: string; deliveryFailure?: string };
+  let lc: LocalCloud, a: OwnServer, b: OwnServer, A: Owner, B: Owner, roomId = "", mirror = "";
+  const listB = async () => ((await (await B.request.get(`/api/conversations/${mirror}/messages`)).json()) as { messages: M[] }).messages;
+  const listA = async () => ((await (await A.request.get(`/api/conversations/${roomId}/messages`)).json()) as { messages: M[] }).messages;
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    lc = await startLocalCloud();
+    a = ownServer("d128-w-a", { ...lc.env(), ...POLL, ORCIE_TEST_ROOM_POST_DELAY_MS: "12000" });
+    b = ownServer("d128-w-b", { ...lc.env(), ...POLL, ORCIE_TEST_ROOM_POST_WINDOW_MS: "15000" });
+    await a.setup(); await b.setup();
+    A = await a.owner(); B = await b.owner();
+    await lc.link(a, "d128-alpha", {}, A); await lc.link(b, "d128-bravo", {}, B);
+    expect((await post(A, "/api/peers/invites", { name: "d128-bravo" })).status()).toBe(201);
+    await expect.poll(async () => (await invites(B)).find((i) => i.direction === "in")?.state, { timeout: 20_000 }).toBe("code");
+    expect((await post(B, `/api/peers/invites/${(await invites(B)).find((i) => i.direction === "in")!.id}/accept`)).status()).toBeLessThan(300);
+    await expect.poll(async () => (await peers(A)).map((p) => p.state).join(), { timeout: 30_000 }).toMatch(/active/);
+    await expect.poll(async () => (await peers(B)).map((p) => p.state).join(), { timeout: 30_000 }).toMatch(/active/);
+    const mk = async (o: Owner, name: string) => { const r = await post(o, "/api/agents", { name, providerId: "fake" }); expect(r.status(), await r.text()).toBe(201); return ((await r.json()) as { id: string }).id; };
+    const agentA = await mk(A, "Alma"), agentB = await mk(B, "Berta");
+    const room = await post(A, "/api/rooms", { title: "D128 walk", agentIds: [agentA] });
+    expect(room.status(), await room.text()).toBe(201);
+    roomId = ((await room.json()) as { id: string }).id;
+    await expect.poll(async () => ((await (await A.request.get("/api/peers")).json()) as { peers: { connected?: boolean }[] }).peers[0]?.connected, { timeout: 40_000 }).toBe(true);
+    expect((await post(A, `/api/conversations/${roomId}/peers`, { peerId: (await peers(A))[0]!.id })).status()).toBeLessThan(300);
+    await expect.poll(async () => {
+      const cs = ((await (await B.request.get("/api/conversations")).json()) as { conversations: { id: string; title?: string }[] }).conversations;
+      mirror = cs.find((c) => c.title === "D128 walk")?.id ?? ""; return mirror;
+    }, { timeout: 30_000 }).not.toBe("");
+    expect((await post(B, `/api/conversations/${mirror}/mirror/agents`, { agentId: agentB })).status()).toBeLessThan(300);
+    await expect.poll(async () => {
+      const cs = ((await (await A.request.get("/api/conversations")).json()) as { conversations: { id: string; remoteMembers?: { name: string }[] }[] }).conversations;
+      return cs.find((c) => c.id === roomId)?.remoteMembers?.map((m) => m.name).join(",") ?? "";
+    }, { timeout: 30_000 }).toContain("Berta");
+  });
+  test.afterAll(async () => { await a?.teardown(); await b?.teardown(); await lc?.stop(); });
+
+  test("a post stays pending past 10 s, is delivered once; Retry with the same clientMessageId stores it once", async () => {
+    test.setTimeout(120_000);
+    const t0 = Date.now();
+    const r = await post(B, `/api/conversations/${mirror}/messages`, { text: "slow hello", clientMessageId: "slow-1" });
+    expect(r.status(), await r.text()).toBe(201);
+    await expect.poll(async () => (await listB()).find((m) => m.clientMessageId === "slow-1")?.delivery).toBe("pending");
+    await new Promise((res) => setTimeout(res, 10_500 - (Date.now() - t0)));
+    expect((await listB()).find((m) => m.clientMessageId === "slow-1")?.delivery, "still pending after 10 s").toBe("pending");
+    // The host holds only its answer: it already has the post, B has not heard so.
+    expect((await listA()).filter((m) => m.text === "slow hello"), "host has it once while B is pending").toHaveLength(1);
+    await expect.poll(async () => (await listB()).find((m) => m.clientMessageId === "slow-1")?.delivery, { timeout: 40_000 }).toBe("delivered");
+    expect((await listB()).filter((m) => m.text === "slow hello")).toHaveLength(1);
+    await expect.poll(async () => (await listA()).filter((m) => m.text === "slow hello").length, { timeout: 20_000 }).toBe(1);
+    // A second send with the same id (what Retry sends) is not a second line, on either side.
+    await post(B, `/api/conversations/${mirror}/messages`, { text: "slow hello", clientMessageId: "slow-1" });
+    await new Promise((res) => setTimeout(res, 1500));
+    expect((await listB()).filter((m) => m.text === "slow hello")).toHaveLength(1);
+    expect((await listA()).filter((m) => m.text === "slow hello")).toHaveLength(1);
+  });
+
+  test("with the host stopped the post fails as Not sent, and Delete removes it", async () => {
+    test.setTimeout(120_000);
+    await a.stop();
+    const r = await post(B, `/api/conversations/${mirror}/messages`, { text: "nobody home", clientMessageId: "gone-1" });
+    expect(r.status(), await r.text()).toBe(201);
+    await expect.poll(async () => (await listB()).find((m) => m.clientMessageId === "gone-1")?.delivery, { timeout: 60_000 }).toBe("failed");
+    const failed = (await listB()).find((m) => m.clientMessageId === "gone-1")!;
+    expect(failed.deliveryFailure).toBeTruthy();
+    const del = await B.request.delete(`/api/conversations/${mirror}/messages/${failed.seq}`, { headers: { "x-csrf-token": B.csrf } });
+    expect(del.status(), await del.text()).toBeLessThan(300);
+    expect((await listB()).some((m) => m.clientMessageId === "gone-1")).toBe(false);
+  });
+});

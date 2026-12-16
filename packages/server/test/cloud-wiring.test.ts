@@ -61,7 +61,6 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   sessionMaxMs: "defaults to 30 days (spec 04)",
   relay: "cloudWiring resolves an install's relay to RELAY_URL",
   serverKeyPath: "defaults to the platform's config folder",
-  roomPostTimeoutMs: "tests only: D105, a guest owner's post waits 10 s for the host's answer",
   roomPostResendMs: "tests only: D128, when the same room.post is sent again while pending",
   clientAddressHeader: "only read with a fixed ORCIE_PUBLIC_HOST; defaults to CF-Connecting-IP",
   googleIdp: "test injection; production uses Google",
