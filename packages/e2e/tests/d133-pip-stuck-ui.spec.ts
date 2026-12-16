@@ -88,6 +88,9 @@ test.describe("D133: the floating browser view never gets stuck", () => {
       expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y), "it moved").toBeGreaterThan(20);
       await inWindow(page, "browser-head");
       await inWindow(page, "browser-release");
+      // Clickable, not just inside the window: a trial click checks it is visible, enabled and not covered (commander on d6eafb9f).
+      await expect(page.getByTestId("browser-release")).toBeVisible();
+      await page.getByTestId("browser-release").click({ trial: true, timeout: 2000 });
       expect(head.height).toBeGreaterThan(0);
       await page.screenshot({ path: test.info().outputPath(`d133-pip-owner-${width}.png`) });
 
