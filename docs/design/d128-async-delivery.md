@@ -29,8 +29,11 @@ The post is stored here **at once** and shown as pending; delivery then happens 
   pending, so a brief outage heals by itself. The host counts only new post ids against its 20 a minute (a resend of a stored id
   is answered `accepted` again and wakes nobody), so resends cost nothing and a lost answer is recovered.
 - **Delivered.** On `accepted` the line becomes `delivered`, and only then are the owner's own agents in the mirror woken, as in
-  D105 (the host stored it first). An `accepted` that arrives after the window still delivers the post (the host did store it) and
-  wakes then.
+  D105 (the host stored it first). A late `accepted` (after the window, so the post is `failed`) sets it to `delivered` and wakes the owner's
+  agents, the same as a normal accept (lead's ruling). **If the owner already deleted the failed post**, a late `accepted` is only
+  audited (`mirror.late_accept_after_delete`, post id only): no agent wakes, and the post does not come back. **The host keeps its
+  copy** of a deleted post: Delete removes this Orcie's line only, and the owner's delete dialog says so. `acceptedEffect` in the
+  contract is the one rule for all three cases (pending or failed, already delivered, deleted).
 - **Failed.** After 120 s with no answer: `failed`, `host_unreachable`. A host refusal: `room_post_rate` or `not_shared`; the
   mirror ending: `mirror_ended`. Only `host_unreachable` and `room_post_rate` are retriable; `not_shared` and `mirror_ended` end
   the post (Delete is all that is left).
@@ -61,7 +64,8 @@ posts a minute per peer on the host, text only, owner only, the wake rule (guest
 2. Server: the POST answers 201 `pending` before the host answers (a host that answers after 10 s: delivered, agents woken once);
    a lost answer is recovered by a resend (host stores once, `room.post_repeated` audited); 120 s with no answer: `failed`
    `host_unreachable`, then Retry (same `clientMessageId`) delivers and stores once on the host; `not_shared` and `mirror_ended`
-   are not retriable (409); a late `accepted` after `failed` delivers; the 21st pending post is 429; a restart resumes pending and
+   are not retriable (409); a late `accepted` after `failed` delivers and wakes the agents once; a late `accepted` after the owner
+   deleted the failed post is audited only (no wake, the line stays gone, the host's copy stays); the 21st pending post is 429; a restart resumes pending and
    fails old ones.
 3. Privacy: a member's and a viewer's message view and stream never carry `delivery` or `deliveryFailure`; the `delivery` event
    is on the owner stream only.
@@ -73,8 +77,3 @@ posts a minute per peer on the host, text only, owner only, the wake rule (guest
 Server (guest sender, store columns, route, event): backend. Web (clock, "Not sent" reasons, Retry, Delete, the `delivery`
 event): frontend-dev. The change touches `room-guest.ts`, `room-receiver.ts`, the store and the route table, none on the hook
 list. Gate: the commander's two-Orcie walk with a host made slow (post shows pending, then delivered) and 1280/390.
-
-## Open question for the lead
-
-Wake the guest's agents on a very late `accepted` (after the 120 s window)? Proposed: yes, since the host stored the post and woke
-its own agents; the alternative is to deliver without waking after the window.

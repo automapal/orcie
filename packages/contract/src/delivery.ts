@@ -61,3 +61,14 @@ export function nextDelivery(s: DeliveryState, e: DeliveryEvent): DeliveryState 
   if (e.kind === "retry") return s.failure !== undefined && retriable(s.failure) ? { delivery: "pending" } : s;
   return s;
 }
+
+/**
+ * What an `accepted` answer does when it arrives, given what this Orcie has for the post (lead's ruling 2026-12-16):
+ * - pending, or failed (late): the post becomes delivered and the owner's agents in the mirror wake, as for a normal accept;
+ * - already delivered (a repeat answer): nothing;
+ * - deleted by the owner: audited only (`mirror.late_accept_after_delete`); no agent wakes and the post does not come back. The
+ *   host keeps its copy: Delete removes this Orcie's line only.
+ */
+export type AcceptedEffect = "deliver_and_wake" | "audit_only" | "none";
+export const acceptedEffect = (have: DeliveryState | "deleted"): AcceptedEffect =>
+  have === "deleted" ? "audit_only" : have.delivery === "delivered" ? "none" : "deliver_and_wake";

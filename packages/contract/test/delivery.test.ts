@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextDelivery, retriable, DELIVERY_LIMITS, type DeliveryState } from "../src/index.js";
+import { acceptedEffect, nextDelivery, retriable, DELIVERY_LIMITS, type DeliveryState } from "../src/index.js";
 
 const pending: DeliveryState = { delivery: "pending" };
 describe("D128 delivery state machine", () => {
@@ -34,5 +34,12 @@ describe("D128 delivery state machine", () => {
   });
   it("resends fit inside the window", () => {
     expect(Math.max(...DELIVERY_LIMITS.resendAfterMs)).toBeLessThan(DELIVERY_LIMITS.windowMs);
+  });
+  it("a late accepted: wakes for pending and failed posts, nothing for a delivered one, audit only for a deleted one", () => {
+    expect(acceptedEffect({ delivery: "pending" })).toBe("deliver_and_wake");
+    expect(acceptedEffect({ delivery: "failed", failure: "host_unreachable" })).toBe("deliver_and_wake");
+    expect(acceptedEffect({ delivery: "failed", failure: "not_shared" })).toBe("deliver_and_wake");
+    expect(acceptedEffect({ delivery: "delivered" })).toBe("none");
+    expect(acceptedEffect("deleted")).toBe("audit_only");
   });
 });
