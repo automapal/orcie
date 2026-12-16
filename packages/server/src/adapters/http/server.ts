@@ -11,10 +11,12 @@ import { openPeerRelay } from "../peer-relay-open.js";
 import { keepAlive } from "./keep-alive.js";
 import { isHashedAsset, pickEncoding, precompressed, staticCacheControl } from "./static-files.js";
 import { createHash, createPrivateKey, randomBytes, sign as edSign, timingSafeEqual, verify as edVerify, createPublicKey, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
-import type { DoctorBody, VaultEntryView } from "@orcie/contract";
+import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
+import { exportAgents } from "../bundle-export.js";
+import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
@@ -500,6 +502,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   const cookieAttrsOf = (req: IncomingMessage) => (isPub(req) ? publicCookieAttrs : localCookieAttrs);
   const workspaceId = opts.workspaceId ?? "default";
+  // D131 slice 2: exports in flight or ready, in memory; their files under <data>/exports, all removed at start-up (a file whose
+  // record was lost with a restart could no longer be listed or deleted from the page).
+  const exportsDir = join(opts.dataDir, "exports");
+  rmSync(exportsDir, { recursive: true, force: true });
+  mkdirSync(exportsDir, { recursive: true, mode: 0o700 });
+  const exportsById = new Map<string, { view: ExportView; file: string }>();
+  // Design rule 1: owner only, and a session that passed two-step, on the local address too (the bundle carries the agents' data).
+  const exportNeeds2fa = (res: ServerResponse) => {
+    audit.record({ kind: "export.refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
+    return send(res, 403, { error: "export and import need two-step sign-in set up and passed", code: "2fa_setup_required" });
+  };
+  const sweepExports = () => {
+    const now = clock.now().getTime();
+    for (const [k, e] of exportsById) if (e.view.expiresAt && Date.parse(e.view.expiresAt) <= now) { rmSync(e.file, { force: true }); exportsById.delete(k); }
+  };
   const defaultFake = opts.providers ? undefined : new FakeProvider();
   const providers = opts.providers ?? (() => { const r = createProviderRegistry(); r.register(defaultFake!);
     if (opts.testLogin) for (const p of opts.testProviders ?? []) r.register(p);
@@ -4811,6 +4828,66 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // Served to whoever can read the file's conversation (the owner; members see nothing before L2.3), the same 404 for
         // a file that is missing or not theirs. Never rendered as the app: its own CSP is a sandbox with nothing allowed, the
         // type is the detected one with nosniff, and only INLINE_IMAGE_TYPES are inline; everything else downloads.
+        // D131 slice 2: export of a set of agents. One at a time; the file is kept 24 h under the data folder, then deleted.
+        case "POST /api/exports": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          sweepExports();
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const parsed = parseExportRequest(body.value);
+          if (!parsed.ok) return send(res, 400, { error: parsed.code });
+          const ids = parsed.value.agentIds;
+          const live = new Set(store.agents().map((a) => a.id));
+          if (ids.some((a) => !live.has(a))) return notFound(res); // unknown or laid off: the same 404
+          if ([...exportsById.values()].some((e) => e.view.state === "running")) return send(res, 409, { error: "export_running" });
+          const id = randomBytes(16).toString("base64url");
+          const createdAt = clock.now().toISOString();
+          const view: ExportView = { id, state: "running", scope: "agents", agents: ids.length, createdAt, progress: { done: 0, total: 0 } };
+          const file = join(exportsDir, `${id}.orcie-bundle`);
+          exportsById.set(id, { view, file });
+          const passphrase = parsed.value.passphrase;
+          void exportAgents({ dataDir: opts.dataDir, workspaceId, agentIds: ids, passphrase, out: file, createdAt,
+            onProgress: (done, total) => { view.progress = { done, total }; } })
+            .then((r) => {
+              Object.assign(view, { state: "ready", bytes: r.bytes, sha256: r.sha256, expiresAt: new Date(clock.now().getTime() + EXPORT_KEEP_MS).toISOString() });
+              delete view.progress;
+              audit.record({ kind: "export.created", detail: `agents ${ids.length}; browser no; vault no; sha256 ${r.sha256}` }, clock.now());
+            })
+            .catch((e: unknown) => {
+              view.state = "failed"; delete view.progress;
+              view.failure = (e as { code?: string })?.code === "ENOSPC" ? "disk_full" : "internal";
+              audit.record({ kind: "export.failed", detail: view.failure }, clock.now());
+            });
+          return send(res, 202, view);
+        }
+        case "GET /api/exports/:id": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          sweepExports();
+          const e = exportsById.get(id!);
+          return e ? send(res, 200, e.view) : notFound(res);
+        }
+        case "GET /api/exports/:id/file": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          sweepExports();
+          const e = exportsById.get(id!);
+          if (!e || e.view.state !== "ready" || !existsSync(e.file)) return notFound(res);
+          audit.record({ kind: "export.downloaded", detail: e.view.sha256 ?? "" }, clock.now());
+          res.setHeader("Cache-Control", "private, no-store");
+          res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": e.view.bytes ?? statSync(e.file).size,
+            "Content-Disposition": contentDisposition("attachment", `orcie-export-${e.view.createdAt.slice(0, 10)}.orcie-bundle`) });
+          const st = createReadStream(e.file);
+          st.on("error", () => res.destroy());
+          st.pipe(res);
+          return;
+        }
+        case "DELETE /api/exports/:id": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const e = exportsById.get(id!);
+          if (!e) return notFound(res);
+          if (e.view.state === "running") return send(res, 409, { error: "export_running" });
+          rmSync(e.file, { force: true }); exportsById.delete(id!);
+          return send(res, 200, { ok: true });
+        }
         case "GET /api/files/:id": {
           const f = store.file(id!);
           const v = reqViewer();
