@@ -77,6 +77,24 @@ describe.skipIf(!hasOpenssl)("the instance ends the visitor's TLS with its own c
     expect(seen.length).toBe(before);
   });
 
+  it("scenario 18 at the instance's own end: two Host headers, an absolute-form target and `//host` get 421 and send nothing to the listener", async () => {
+    const before = seen.length;
+    for (const head of [
+      `GET /p HTTP/1.1\r\nhost: ${HOST}\r\nhost: ${HOST}\r\nconnection: close\r\n\r\n`,
+      `GET /p HTTP/1.1\r\nhost: ${HOST}\r\nhost: evil.example\r\nconnection: close\r\n\r\n`,
+      `GET http://${HOST}/p HTTP/1.1\r\nhost: ${HOST}\r\nconnection: close\r\n\r\n`,
+      `GET //evil.example/p HTTP/1.1\r\nhost: ${HOST}\r\nconnection: close\r\n\r\n`,
+    ]) {
+      const out = await new Promise<string>((resolve) => {
+        const sock = tlsConnect({ host: "127.0.0.1", port: relayPort, servername: HOST, ca, checkServerIdentity: () => undefined }, () => sock.write(head));
+        let b = ""; sock.on("data", (d) => { b += d; }); sock.on("close", () => resolve(b)); sock.on("error", () => resolve(b));
+        setTimeout(() => sock.destroy(), 1500);
+      });
+      expect(out, head).toMatch(/^HTTP\/1.1 421/);
+    }
+    expect(seen.length).toBe(before);
+  });
+
   it("a visitor-set orcie-client-ip is dropped: the address comes only from the frame", async () => {
     await new Promise<void>((resolve, reject) => {
       const q = httpsRequest({ host: "127.0.0.1", port: relayPort, path: "/", servername: HOST, headers: { host: HOST, "orcie-client-ip": "6.6.6.6" }, ca, agent: false, checkServerIdentity: () => undefined }, (x) => { x.resume(); x.on("end", () => resolve()); });

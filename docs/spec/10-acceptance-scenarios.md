@@ -47,7 +47,7 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 
 ## v1.1 decisions
 34. When an owner message ends taint, the agent continues in a fresh session in that conversation; the earlier member text is not in its context except as tagged, neutralized recent history.
-35. A turn in a conversation that anyone but the owner can read gets no memory block from owner-only conversations, and recall is limited to that conversation.
+35. A turn in a conversation that anyone but the owner can read gets no memory block from owner-only conversations, and recall is limited to that conversation. **Superseded by D93 (owner decision, 2026-12-07/08):** an agent's full context, owner DMs included, goes to every conversation and `recall` searches all of them; member and peer text still taints the turn.
 36. A member sees only rooms explicitly granted; an agent grant alone shows nothing; a room the agent joins later stays hidden until granted.
 37. A room reply that was not asked for, with no tool work, and is at most five words from the configured list (default list: ok, okay, thanks, thank you, got it, noted, will do, sounds good, agreed) is dropped; a longer or asked reply is posted.
 38. A turn interrupted by a restart is retried at most twice, and the agent is told it is a retry.
