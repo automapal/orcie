@@ -48,7 +48,7 @@ describe("AgentContainers per provider (P1)", () => {
     await c.ensure("ada"); await c.ensure("cody");
     expect(runtime.specs.get("ada")!.browser).toBeDefined();
     expect(runtime.specs.get("cody")!.browser).toBeDefined();
-    expect(c.hasBrowser("gem")).toBe(false);
+    expect(c.hasBrowser!("gem")).toBe(false);
   });
 });
 
