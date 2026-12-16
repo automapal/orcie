@@ -92,7 +92,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // Retired agents keep their rows and history but take part in nothing (spec 02.4).
   if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
   // Profiles (spec 02.3): plain text, "" when unset.
-  for (const c of ["profile_role", "profile_description", "profile_instructions", "profile_skills", "profile_memory", "org_team", "org_manager", "org_responsibilities", "org_manager_person"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  for (const c of ["profile_role", "profile_description", "profile_instructions", "profile_skills", "profile_memory", "org_team", "org_manager", "org_responsibilities", "org_manager_person", "profile_by"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
   // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
@@ -214,10 +214,19 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     for (const l of listeners) l(id0.id, json);
   };
 
+  /** D125: the stored writer map, keeping only the six manager fields with an id each (a hand-edited value never widens it). */
+  const PROFILE_BY_FIELDS = ["role", "description", "skills", "startingMemory", "instructions", "team"] as const;
+  const profileByOf = (raw: unknown): Record<string, string> => {
+    let o: unknown; try { o = JSON.parse(String(raw || "{}")); } catch { o = {}; }
+    const out: Record<string, string> = {};
+    if (o && typeof o === "object") for (const k of PROFILE_BY_FIELDS) { const v = (o as Record<string, unknown>)[k]; if (typeof v === "string" && v) out[k] = v; }
+    return out;
+  };
   const agentRow = (r: any): AgentRow => ({ id: r.id, name: r.name, providerId: r.provider_id, model: r.model, dmId: r.dm_id, role: r.role === "hr" ? "hr" : "worker", cpus: Number(r.cpus), memoryMb: Number(r.memory_mb), ...(r.disk_gb != null ? { diskGb: Number(r.disk_gb) } : {}),
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? ""), skills: String(r.profile_skills ?? ""), startingMemory: String(r.profile_memory ?? "") }, web: Number(r.web_on ?? 0) === 1,
     browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1, sudo: Number(r.sudo_on ?? 0) === 1,
     ...(Number(r.shared_rooms_off ?? 0) === 1 ? { noSharedRooms: true } : {}),
+    ...(() => { const by = profileByOf(r.profile_by); return Object.keys(by).length ? { profileBy: by } : {}; })(),
     org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? ""), ...(r.org_manager_person ? { managerPerson: String(r.org_manager_person) } : {}) } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
@@ -271,8 +280,16 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       q("UPDATE agents SET org_manager='' WHERE workspace_id=? AND org_manager=?").run(workspaceId, agentId);
       return true;
     },
-    updateProfile(agentId, p, web, org, browser) {
+    updateProfile(agentId, p, web, org, browser, by) {
       const cols: Array<[string, string | number]> = [];
+      // D125: who wrote each field given: a manager's id, or nobody recorded (the owner's), so the owner saving a field takes it back.
+      const written = [...PROFILE_BY_FIELDS.filter((k) => k !== "team" && (p as Record<string, unknown>)[k] !== undefined), ...(org?.team !== undefined ? ["team"] : [])];
+      if (written.length) {
+        const row = q("SELECT profile_by FROM agents WHERE workspace_id=? AND id=?").get(workspaceId, agentId) as { profile_by?: string } | undefined;
+        const map = profileByOf(row?.profile_by);
+        for (const k of written) { if (by) map[k] = by; else delete map[k]; }
+        cols.push(["profile_by", JSON.stringify(map)]);
+      }
       if (p.role !== undefined) cols.push(["profile_role", p.role]);
       if (p.description !== undefined) cols.push(["profile_description", p.description]);
       if (p.instructions !== undefined) cols.push(["profile_instructions", p.instructions]);
