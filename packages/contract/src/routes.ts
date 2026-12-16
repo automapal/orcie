@@ -229,6 +229,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/files", access: "owner" },
   // D131 slice 2: export (owner only; owner access means two-step passed when enrolled).
   { method: "POST", pattern: "/api/exports", access: "owner" },
+  { method: "GET", pattern: "/api/exports", access: "owner" },
   { method: "GET", pattern: "/api/exports/:id", access: "owner" },
   { method: "GET", pattern: "/api/exports/:id/file", access: "owner" },
   { method: "DELETE", pattern: "/api/exports/:id", access: "owner" },

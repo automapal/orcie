@@ -15,7 +15,7 @@ import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, realp
 import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
 import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
-import { exportAgents } from "../bundle-export.js";
+import { ExportRace, exportAgents } from "../bundle-export.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
@@ -3351,7 +3351,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
@@ -4855,10 +4855,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             })
             .catch((e: unknown) => {
               view.state = "failed"; delete view.progress;
-              view.failure = (e as { code?: string })?.code === "ENOSPC" ? "disk_full" : "internal";
+              view.failure = e instanceof ExportRace ? "agent_running_export" : (e as { code?: string })?.code === "ENOSPC" ? "disk_full" : "internal";
               audit.record({ kind: "export.failed", detail: view.failure }, clock.now());
             });
           return send(res, 202, view);
+        }
+        case "GET /api/exports": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          sweepExports();
+          return send(res, 200, { exports: [...exportsById.values()].map((e) => e.view).reverse() }); // latest first (insertion order)
         }
         case "GET /api/exports/:id": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);

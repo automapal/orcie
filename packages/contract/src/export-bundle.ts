@@ -41,6 +41,9 @@ export interface BundleHeader {
   includes: { browser: boolean; vault: boolean };
 }
 
+/** GET /api/exports: the exports kept now (running, ready or failed), latest first. */
+export interface ExportList { exports: ExportView[] }
+
 export type ExportState = "running" | "ready" | "failed" | "expired";
 export interface ExportView {
   id: string;
