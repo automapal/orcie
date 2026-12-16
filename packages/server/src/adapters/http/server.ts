@@ -2761,7 +2761,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
         case "GET /api/org": {
           const me = session!.person;
-          const ids = me.role === "member" && me.state === "approved" ? managedBy(me.id) : [];
+          const ids = managedBy(me.id); // empty for anyone but an approved member (managerPersonOk)
           const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
           return send(res, 200, { agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" })) });
         }

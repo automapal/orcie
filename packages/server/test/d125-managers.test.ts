@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { M1_ROUTES } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { ownerSession } from "./browser-auth.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
 
 let dir = "", keyDir = "", srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
@@ -72,7 +73,8 @@ describe("D125 setting a person manager", () => {
     const stale = await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: list.map((x) => x.id) });
     expect(stale.status).toBe(409);
     expect(sorted(((await stale.json()) as { agents: Array<{ id: string }> }).agents.map((x) => x.id))).toEqual(sorted([a, b, d]));
-    // A superset is not exact either.
+    // Nor is a list of the same length with another id in it, or a superset.
+    expect((await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [a, b, "x_other"] })).status).toBe(409);
     expect((await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [a, b, d, "x_other"] })).status).toBe(409);
     const ok = await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [d, b, a] });
     expect(ok.status).toBe(200);
@@ -206,6 +208,17 @@ describe("D125 when the manager is no longer an approved member", () => {
     expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
     expect(await audit("grant.manager_cleared")).toEqual([`${a}: ${p.id} is no longer an approved member`]);
     expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${a} ${b}]`);
+  });
+
+  it("the chart is read with the person's state: a manager set back to pending outside any owner request manages nobody", async () => {
+    const { call, owner, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const manages = async () => ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; manages?: { agents: string[] } }> }).people.find((x) => x.id === p.id)!.manages;
+    expect((await manages())!.agents).toEqual([a]);
+    openSqlitePeople(dir, "default", new Date()).setState(p.id, "pending", new Date()); // as D78's 14-day sweep does, with no owner write
+    expect((await manages())?.agents ?? []).toEqual([]);
   });
 });
 
