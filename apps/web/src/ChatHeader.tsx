@@ -29,7 +29,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   /** Only the owner sees why a browser is off (it describes the host's set-up, and only the owner can act on it); members see the Browser tag. */
   isOwner?: boolean;
   /** A member's view of a room: who is in it (by name only) and which agents answer them. The server filters; this only shows it. */
-  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean }[] };
+  roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean; id?: string | undefined }[] };
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
   members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
   /** Owner only: opens a room member's profile editor. */
@@ -137,7 +137,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <span className="member-role">{a.answersYou ? "agent" : "agent, doesn't answer you"}</span>
               </li>
             ))}
-            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents.map((a) => a.name)} /> : null}
+            {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} /> : null}
           </ul>
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
@@ -204,10 +204,17 @@ export function managerAddErrorText(e: unknown, agentName: string): string {
   return "Could not add it. Try again.";
 }
 
-function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly string[] }) {
+/** Managed agents not in the room yet: by id when the server sends the room's agent ids (QA), by name only from an older one. */
+export function notInRoom<A extends { id: string; name: string }>(managed: readonly A[], inRoom: readonly { name: string; id?: string | undefined }[]): A[] {
+  const byId = inRoom.length > 0 && inRoom.every((a) => typeof a.id === "string");
+  const ids = new Set(inRoom.map((a) => a.id)), names = new Set(inRoom.map((a) => a.name));
+  return managed.filter((a) => (byId ? !ids.has(a.id) : !names.has(a.name)));
+}
+
+function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[] }) {
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
-  const offered = add.agents.filter((a) => !inRoom.includes(a.name));
+  const offered = notInRoom(add.agents, inRoom);
   if (offered.length === 0) return null;
   const go = async (a: { id: string; name: string }) => {
     setBusy(a.id); setError(undefined);
