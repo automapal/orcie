@@ -96,6 +96,8 @@ sidecar stop (the home folder stays, running processes do not).
 0. Taint: the first screenshot of a turn, with nothing else before it, taints the turn (tested for every tool).
 0b. Egress: an app that ignores the proxy and dials a public address, the metadata address and the host directly gets no
     connection (Linux CI).
+0c. Providers: switching on with a model without image input is refused `no_image_input`; changing the model of a running
+    desktop's agent to one without switches it off, with the reason shown.
 1. Contract: point, key and limit checks (`packages/contract/test/desktop.test.ts`).
 2. Agent: every tool refused after `vault_get` and `vault_get` refused after a tool, in the hook, the CLI allow-list and the
    bridge each alone (mutation: remove one layer and one test must fail); a tainted turn after the first call.
