@@ -21,13 +21,19 @@ async function fakeBrowser(page: Page, agentId: string, shot: Buffer) {
   await page.route(`**/api/agents/${agentId}/browser/live`, (route) => route.abort());
   await page.route(`**/api/agents/${agentId}/browser/screenshot*`, (route) => route.fulfill({ contentType: "image/png", body: shot }));
 }
+// Retried for a few seconds: the view is placed again when its size changes (the picture loading, taking control), and that
+// lands a frame after the change, so a box read at once can still be the old place (e2e full run on e14cbd8: top -62 at 390).
+// A view that never gets back inside the window still fails.
 const inWindow = async (page: Page, testId: string) => {
-  const b = (await page.getByTestId(testId).boundingBox())!;
-  const vp = page.viewportSize()!;
-  expect(b.y, `${testId} top`).toBeGreaterThanOrEqual(0);
-  expect(b.x, `${testId} left`).toBeGreaterThanOrEqual(0);
-  expect(b.y + b.height, `${testId} bottom`).toBeLessThanOrEqual(vp.height);
-  expect(b.x + b.width, `${testId} right`).toBeLessThanOrEqual(vp.width);
+  let b = { x: 0, y: 0, width: 0, height: 0 };
+  await expect(async () => {
+    b = (await page.getByTestId(testId).boundingBox())!;
+    const vp = page.viewportSize()!;
+    expect(b.y, `${testId} top`).toBeGreaterThanOrEqual(0);
+    expect(b.x, `${testId} left`).toBeGreaterThanOrEqual(0);
+    expect(b.y + b.height, `${testId} bottom`).toBeLessThanOrEqual(vp.height);
+    expect(b.x + b.width, `${testId} right`).toBeLessThanOrEqual(vp.width);
+  }).toPass({ timeout: 5_000 });
   return b;
 };
 
