@@ -1377,7 +1377,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes, conversationId) => router.stillWorking(agentId, minutes, conversationId),
     createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
       blocked: (a) => { const b = router.blocked(a); return control.paused() ? "everything is paused" : b === "paused" ? "you are paused" : b === "tokens" ? "your daily token limit is reached" : b === "actions" ? "your daily action limit is reached" : undefined; },
-      noteOwner: (a, text) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", text }); } }));
+      noteOwner: (a, text) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", text }); } }),
+    // D124 report_status: one stored report per agent, replaced by the next, at most one a minute; an agent event tells open pages.
+    (ctx, text) => {
+      const now = clock.now(), last = control.report(ctx.agentId);
+      if (last && now.getTime() - Date.parse(last.at) < 60_000) throw new Error("a status report at most once a minute");
+      control.setReport(ctx.agentId, { text, at: now.toISOString() });
+      publishAgent(ctx.agentId);
+      return "saved";
+    });
   // An agent as the API shows it: its live status from the router and the time of its last reply.
   /** D58(d), D62: the agent's browser as the page shows it (contract AgentBrowserStatus). */
   const browserStatusOf = (a: AgentRow): AgentBrowserStatus | undefined => {
@@ -1434,7 +1442,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
     const sw = providerSwitches.get(a.id);
-    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
+    const report = control.report(a.id);
+    return { ...view, resources, ...(report ? { report } : {}), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };
@@ -3862,6 +3871,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           await syncExternal().catch(() => undefined);
           return send(res, 201, { agent: agentView(created), token, endpoint: externalUrlOf() });
         }
+        case "DELETE /api/agents/:id/report": {
+          // D124: the owner clears the agent's report. 204 whether or not one was set; only an unknown agent is 404. Audited with
+          // the cleared report's time, never its text (agent output stays out of the audit log).
+          if (id === undefined || (!store.agents().some((x) => x.id === id) && !store.retiredAgents().some((x) => x.id === id))) return notFound(res);
+          const cleared = control.clearReport(id);
+          if (cleared) { audit.record({ kind: "agent.report_cleared", agentId: id, detail: `report from ${cleared.at}` }, clock.now()); publishAgent(id); }
+          return send(res, 204);
+        }
         case "POST /api/agents/:id/token":
         case "DELETE /api/agents/:id/token": {
           const body = key.startsWith("POST") ? await readJson(req) : { ok: true as const, value: {} };
@@ -4291,6 +4308,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             if (!store.retire(a.id)) return notFound(res);
             endAgentGrants({ agentId: a.id });
+            control.clearReport(a.id); // D124: a retired agent's status would be stale (not audited, like setting one)
             if (a.providerId === EXTERNAL_PROVIDER) { external.revoke(a.id); await syncExternal().catch(() => undefined); } // its token stops at once
             else if (opts.containers) { try { await opts.containers.retire(a.id); } catch { /* the container is gone or will not start: it has no token now */ } }
             // Its vault grants go with it (vault.proto): an agent hired later under the same name has a new id and starts with none.
