@@ -48,6 +48,7 @@ export * from "./routes.js";
 export * from "./harness.js";
 export * from "./conversations.js";
 export * from "./agents.js";
+export * from "./org-managers.js";
 export * from "./reminders.js";
 export * from "./requests.js";
 export * from "./search.js";
