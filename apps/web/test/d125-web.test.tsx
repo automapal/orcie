@@ -43,7 +43,8 @@ describe("D125 org chart", () => {
     open([ag("dev"), ag("hr", {}, { role: "hr" })]);
     const labels = [...(screen.getByTestId("org-manager") as HTMLSelectElement).querySelectorAll("optgroup")].map((g) => g.label);
     expect(labels).toEqual(["People", "Agents"]);
-    for (const a of [ag("h", {}, { role: "hr" }), ag("x", {}, { kind: "external" }), ag("m", {}, { host: {} }), ag("k", {}, { sharedRooms: false })]) expect(personManageable(a)).toBe(false);
+    for (const a of [ag("h", {}, { role: "hr" }), ag("x", {}, { kind: "external" }), ag("m", {}, { host: {} }), ag("n", {}, { kind: "host" }), ag("k", {}, { sharedRooms: false })]) expect(personManageable(a)).toBe(false);
+    expect(personManageable(ag("c", {}, { kind: "container" }))).toBe(true);
     expect(personManageable(ag("w"))).toBe(true);
   });
   it("saves a person as managerPerson, shows what they gain, and resends with the confirmed ids", async () => {
@@ -99,6 +100,9 @@ describe("D125 People", () => {
   it("says what a person manages, by name, at most five", () => {
     const agents = ["a", "b", "c", "d", "e", "f"].map((id) => ({ id, name: id.toUpperCase() }));
     expect(managesLine(["a"], agents)).toBe("Manages 1 agent: A. They can message it. Change it with Reports to on the Org chart.");
+    // An agent it can't name is counted, never shown by its id (QA).
+    expect(managesLine(["a", "a_secret_id"], agents)).toBe("Manages 2 agents: A and 1 more. They can message them. Change it with Reports to on the Org chart.");
+    expect(managesLine(["a_secret_id"], agents)).toBe("Manages 1 agent. They can message it. Change it with Reports to on the Org chart.");
     expect(managesLine(["a", "b", "c", "d", "e", "f", "zz"], agents)).toBe("Manages 7 agents: A, B, C, D, E and 2 more. They can message them. Change it with Reports to on the Org chart.");
   });
 });

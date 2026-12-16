@@ -26,7 +26,8 @@ export interface OrgPerson { readonly id: string; readonly name: string }
 type SaveOrg = (agentId: string, org: Partial<AgentOrg>, confirmAgents?: readonly string[]) => Promise<void>;
 const PERSON = "person:";
 /** D125: who may report to a person: a worker agent that isn't HR, on this Mac, external, or kept out of shared rooms. */
-export const personManageable = (a: OrgChartAgent) => a.role !== "hr" && a.kind !== "external" && a.host === undefined && a.sharedRooms !== false;
+// Only a container agent: kind is the server's word for "external" or "host" (QA: a stray host field alone must not decide it).
+export const personManageable = (a: OrgChartAgent) => a.role !== "hr" && (a.kind === undefined || a.kind === "container") && a.host === undefined && a.sharedRooms !== false;
 
 const chars = (s: string) => [...s].length;
 const str = (v: unknown) => (typeof v === "string" ? v : "");
