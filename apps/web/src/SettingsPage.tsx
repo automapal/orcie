@@ -11,6 +11,7 @@ import { SafetySection } from "./SafetySection";
 import { SharedNameSection } from "./SharedNameSection";
 import { DoctorSection } from "./Doctor";
 import { UsageSection } from "./UsageSection";
+import { ExportImportSection } from "./ExportImportSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./routes";
 
@@ -22,6 +23,7 @@ export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hin
   safety: { label: "Safety", hint: "Relaxed mode, and agents that run without a container" },
   connections: { label: "Connections", hint: "Automapal cloud, other Orcies and the shared-room name" },
   usage: { label: "Usage", hint: "Tokens and cost, by agent and by person" },
+  export: { label: "Export and import", hint: "Move agents to another Orcie, or keep a copy" },
   system: { label: "System", hint: "Health checks, the Docker VM, version and updates" },
 };
 
@@ -37,9 +39,13 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
-  section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined }) {
+  section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
+  /** D131: whether this session has two-step (export and import need it); undefined when not known. */
+  twoFactor?: boolean | undefined; onSetUpTwoFactor?: (() => void) | undefined;
+  /** D131: the server serves export and import (`features.exports`); off, the section isn't listed or shown. */
+  exports?: boolean }) {
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -97,7 +103,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   // The Claude card opening (banner, Home step, back from two-step set-up) shows AI providers; a Google link return shows Account.
   // An older /settings?open=claude address: move to the AI providers section, so the card stays in view once it has opened.
   useEffect(() => { if (claudeOpen && section === undefined) onSection?.("providers"); }, [claudeOpen, section, onSection]);
-  const shown: SettingsSection = section ?? (claudeOpen ? "providers" : "account");
+  const listed = SETTINGS_SECTIONS.filter((id) => id !== "export" || exports);
+  const shown: SettingsSection = section !== undefined && listed.includes(section) ? section : claudeOpen ? "providers" : "account";
   const listOnPhone = section === undefined && !claudeOpen;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
@@ -130,6 +137,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
     </>,
     usage: () => <UsageSection api={api} onSignedOut={onSignedOut} />,
+    export: () => <ExportImportSection api={api} onSignedOut={onSignedOut} twoFactor={twoFactor} onSetUpTwoFactor={onSetUpTwoFactor} />,
     system: () => <>
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
@@ -145,12 +153,12 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label="Settings">
       <h1>{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? "Back to Settings" : "Back to conversations"}>‹</button> : null}
         <span className="settings-title">Settings</span>
-        {section !== undefined ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
+        {section !== undefined && listed.includes(section) ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections" data-testid="settings-nav">
           <ul>
-            {SETTINGS_SECTIONS.map((id) => (
+            {listed.map((id) => (
               <li key={id}>
                 <button type="button" className="settings-nav-item" data-testid={`settings-nav-${id}`} aria-current={shown === id ? "page" : undefined} onClick={() => onSection?.(id)}>
                   <span className="settings-nav-label">{SECTION_TEXT[id].label}</span>
