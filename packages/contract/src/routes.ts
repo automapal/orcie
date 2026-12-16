@@ -232,5 +232,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "GET", pattern: "/api/exports/:id", access: "owner" },
   { method: "GET", pattern: "/api/exports/:id/file", access: "owner" },
   { method: "DELETE", pattern: "/api/exports/:id", access: "owner" },
+  { method: "POST", pattern: "/api/imports", access: "owner" },
+  { method: "POST", pattern: "/api/imports/:id/preview", access: "owner" },
+  { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
+  { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];

@@ -16,12 +16,13 @@ import { extname, join, resolve, sep } from "node:path";
 import { stat, statfs } from "node:fs/promises";
 import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
 import { exportAgents } from "../bundle-export.js";
+import { createImports } from "../bundle-imports.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
-import { USAGE_RANGES, type UsageRange } from "@orcie/contract";
+import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
 import { DELIVERY_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
@@ -512,6 +513,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const exportNeeds2fa = (res: ServerResponse) => {
     audit.record({ kind: "export.refused", detail: "two-step sign-in not set up or not passed" }, clock.now());
     return send(res, 403, { error: "export and import need two-step sign-in set up and passed", code: "2fa_setup_required" });
+  };
+  // D131 slice 3: uploaded bundles, their previews and the kept key, in memory; <data>/imports wiped at start.
+  const imports = createImports({ dataDir: opts.dataDir, workspaceId, now: () => clock.now().getTime() });
+  const importHost = async () => {
+    const signed = new Set<string>();
+    for (const p of hireableProviderIds()) if (await providerSignedIn(p)) signed.add(p);
+    return { providerSignedIn: (p: string) => signed.has(p), host: hostSize };
   };
   const sweepExports = () => {
     const now = clock.now().getTime();
@@ -4859,6 +4867,45 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               audit.record({ kind: "export.failed", detail: view.failure }, clock.now());
             });
           return send(res, 202, view);
+        }
+        // D131 slice 3: import. The bundle is the raw body; the preview decrypts and checks it all; apply writes it.
+        case "POST /api/imports": {
+          if (!secondStepPassed(session!)) { req.resume(); return exportNeeds2fa(res); }
+          const declared = Number(req.headers["content-length"]);
+          if (Number.isFinite(declared) && declared > BUNDLE_MAX_BYTES) return refuseUpload(req, res, 413, { error: "the bundle is too large", code: "too_large" });
+          const got = await imports.receive(req);
+          if (!got.ok) return got.code === "too_large" ? refuseUpload(req, res, 413, { error: "the bundle is too large", code: "too_large" }) : send(res, got.status, { error: got.code, code: got.code });
+          return send(res, 201, got.value);
+        }
+        case "POST /api/imports/:id/preview": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "passphrase" || typeof b["passphrase"] !== "string") return send(res, 400, { error: "bad_body", code: "bad_body" });
+          const r = await imports.preview(id!, b["passphrase"], session!.key, await importHost());
+          if (!r.ok) {
+            if (r.code !== "not_found") audit.record({ kind: "import.refused", detail: r.code }, clock.now());
+            return r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          }
+          const v = r.value;
+          audit.record({ kind: "import.previewed", detail: `agents ${v.agents.length}; messages ${v.agents.reduce((n, a) => n + a.messages, 0)}; schedules ${v.schedules}` }, clock.now());
+          return send(res, 200, v);
+        }
+        case "POST /api/imports/:id/apply": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const r = imports.apply(id!, session!.key, await importHost());
+          if (!r.ok) {
+            if (r.code !== "not_found") audit.record({ kind: "import.refused", detail: r.code }, clock.now());
+            return r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          }
+          const { idMap, ...result } = r.value;
+          audit.record({ kind: "import.applied", detail: `agents ${result.agents.length}; messages ${result.messages}; paused ${result.schedulesPaused}; ids ${idMap.map(([a, b]) => (a === b ? a : `${a}>${b}`)).join(",")}` }, clock.now());
+          return send(res, 200, result);
+        }
+        case "DELETE /api/imports/:id": {
+          if (!secondStepPassed(session!)) return exportNeeds2fa(res);
+          const r = imports.delete(id!);
+          return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
         case "GET /api/exports/:id": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);

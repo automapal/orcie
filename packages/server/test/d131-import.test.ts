@@ -1,6 +1,6 @@
 // D131 slice 3: import of an agents bundle into an Orcie that already has an agent with the same id and name (design § Tests
 // "Import"). The bundle comes from a real export of a second server. Author: automapal-backend-dev.
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { exportAgents } from "../src/adapters/bundle-export.js";
 import { applyImport, ImportRefused, planImport } from "../src/adapters/bundle-import.js";
+import { createImports, IMPORT_KEEP_MS } from "../src/adapters/bundle-imports.js";
+import { Readable } from "node:stream";
+import type { IncomingMessage } from "node:http";
 import { readBundle } from "../src/domain/bundle-format.js";
 import { unpack } from "../src/domain/bundle-archive.js";
 import { ownerSession } from "./browser-auth.js";
@@ -19,12 +22,12 @@ afterEach(async () => { for (const s of servers.splice(0)) await s.stop(); for (
 const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
 
 type S = { cookie: string; csrf: string };
-async function orcie() {
+async function orcie(enroll = false) {
   const dir = tmp("orcie-d131i-"), keyDir = tmp("orcie-d131ik-");
   const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key") });
   servers.push(srv);
-  const owner = await ownerSession(srv.url, dir, false);
-  const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const owner = await ownerSession(srv.url, dir, enroll);
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf }, ...(body !== undefined ? { body: Buffer.isBuffer(body) ? body : JSON.stringify(body) } : {}) });
   const agent = async (name: string) => { const r = await call("POST", "/api/agents", { name, providerId: "fake" }); expect(r.status).toBe(201); return (await r.json()) as { id: string; dmId: string }; };
   const sql = (q: string, ...a: Array<string | number | null>) => { const db = new DatabaseSync(join(dir, "orcie.db")); try { return db.prepare(q).all(...a) as Array<Record<string, unknown>>; } finally { db.close(); } };
   return { dir, srv, owner: owner as S, call, agent, sql };
@@ -33,8 +36,8 @@ const WS = (o: { sql: (q: string) => Array<Record<string, unknown>> }) => String
 async function* once(b: Buffer) { yield b; }
 
 /** A source Orcie with Ada (a DM message, a file, a reminder, a queued task, autonomy on, a /data file) and Bo (sudo on), exported and unpacked. */
-async function bundle() {
-  const s = await orcie();
+async function bundle(enroll = false) {
+  const s = await orcie(enroll);
   const ada = await s.agent("Ada"), bo = await s.agent("Bo");
   expect((await s.call("POST", `/api/conversations/${ada.dmId}/messages`, { text: "remember the launch date", clientMessageId: "m1" })).status).toBeLessThan(300);
   await s.srv.idle();
@@ -57,7 +60,7 @@ async function bundle() {
   const out = tmp("orcie-d131iu-");
   const b = await readBundle(PASS, once(readFileSync(file)));
   await unpack(b.plain, out, { maxTotal: 1 << 30 });
-  return { ada, bo, out };
+  return { ada, bo, out, file };
 }
 
 describe("D131 slice 3: import", () => {
@@ -146,4 +149,68 @@ describe("D131 slice 3: import", () => {
     applyImport(t.dir, ws, plan(), new Date());
     expect(count()).not.toBe(before);
   });
+
+  it("the routes: owner with two-step only; upload, preview, apply; five wrong passphrases then too_many_attempts; audit without names or the passphrase", { timeout: 90_000 }, async () => {
+    const src = await bundle();
+    const plain = await orcie(); // two-step not set up: no import route
+    const up0 = await plain.call("POST", "/api/imports", readFileSync(src.file));
+    expect([up0.status, ((await up0.json()) as { code?: string }).code]).toEqual([403, "2fa_setup_required"]);
+    const t = await orcie(true);
+    const upload = async () => { const r = await t.call("POST", "/api/imports", readFileSync(src.file)); expect(r.status).toBe(201); return ((await r.json()) as { id: string }).id; };
+    const id = await upload();
+    const pv = (i: string, passphrase: string) => t.call("POST", `/api/imports/${i}/preview`, { passphrase });
+    expect((await t.call("POST", `/api/imports/${id}/apply`)).status).toBe(409); // not previewed
+    const p = await pv(id, PASS);
+    expect(p.status).toBe(200);
+    const preview = (await p.json()) as { id: string; agents: Array<{ name: string }>; schedules: number };
+    expect(preview).toMatchObject({ id, schedules: 3 });
+    const a = await t.call("POST", `/api/imports/${id}/apply`);
+    expect(a.status).toBe(200);
+    const result = (await a.json()) as { agents: Array<{ id: string; name: string }>; messages: number };
+    expect(result.agents.map((x) => x.name).sort()).toEqual(["Ada", "Bo"]);
+    const list = ((await (await t.call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; paused?: true }> }).agents;
+    for (const x of result.agents) expect(list.find((l) => l.id === x.id)?.paused).toBe(true);
+    expect((await t.call("POST", `/api/imports/${id}/apply`)).status).toBe(404); // gone once applied
+    expect(readdirOrEmpty(join(t.dir, "imports"))).toEqual([]);
+    // Wrong passphrases: the same code as a damaged file, five per upload in ten minutes, then too_many_attempts.
+    const id2 = await upload();
+    for (let i = 0; i < 5; i++) expect(((await (await pv(id2, `not the passphrase ${i}`)).json()) as { code: string }).code).toBe("wrong_passphrase_or_damaged");
+    const sixth = await pv(id2, PASS);
+    expect([sixth.status, ((await sixth.json()) as { code: string }).code]).toEqual([429, "too_many_attempts"]);
+    expect((await t.call("DELETE", `/api/imports/${id2}`)).status).toBe(200);
+    expect(readdirOrEmpty(join(t.dir, "imports"))).toEqual([]);
+    const audit = ((await (await t.call("GET", "/api/audit")).json()) as { entries: Array<{ kind: string; detail: string }> }).entries.filter((e) => e.kind.startsWith("import."));
+    expect(audit.map((e) => e.kind).sort()).toEqual(["import.applied", "import.previewed", ...Array(7).fill("import.refused")] /* apply before preview, five wrong, the sixth */.sort());
+    const text = JSON.stringify(audit);
+    for (const no of ["Ada", "Bo", "launch date", PASS]) expect(text).not.toContain(no);
+    expect(audit.find((e) => e.kind === "import.applied")!.detail).toMatch(/^agents 2; messages \d+; paused 3; ids /);
+  });
+
+  it("apply needs the session that previewed, a folder unchanged since, and dies with the hour (mutations: skip the session check, the folder check)", { timeout: 60_000 }, async () => {
+    const src = await bundle();
+    const t = await orcie();
+    let now = Date.now();
+    const im = createImports({ dataDir: t.dir, workspaceId: WS(t), now: () => now });
+    const host = { providerSignedIn: () => true, host: { cpus: 8, memoryMb: 16384 } };
+    const up = async () => { const r = await im.receive(Readable.from([readFileSync(src.file)]) as unknown as IncomingMessage); if (!r.ok) throw new Error(r.code); return r.value.id; };
+    const id = await up();
+    expect((await im.preview(id, PASS, "session-a", host)).ok).toBe(true);
+    expect(im.apply(id, "session-b", host)).toMatchObject({ ok: false, status: 403, code: "other_session" });
+    // The decrypted folder changed after the preview: refused, and the upload is dropped.
+    const x = join(t.dir, "imports", id, "x", "rows", "agents.jsonl");
+    writeFileSync(x, readFileSync(x, "utf8").replace('"sudo_on":0', '"sudo_on":1'));
+    expect(im.apply(id, "session-a", host)).toMatchObject({ ok: false, status: 409, code: "changed" });
+    expect(im.apply(id, "session-a", host)).toMatchObject({ ok: false, code: "not_found" });
+    // An hour after the upload it is gone, previewed or not.
+    const id2 = await up();
+    expect((await im.preview(id2, PASS, "session-a", host)).ok).toBe(true);
+    now += IMPORT_KEEP_MS;
+    expect(im.apply(id2, "session-a", host)).toMatchObject({ ok: false, code: "not_found" });
+    expect(existsSync(join(t.dir, "imports", id2))).toBe(false);
+    // Too large: refused while streaming, nothing kept.
+    const big = await im.receive(Readable.from([Buffer.alloc(2048)]) as unknown as IncomingMessage, 1024);
+    expect(big).toMatchObject({ ok: false, status: 413, code: "too_large" });
+    expect(readdirOrEmpty(join(t.dir, "imports"))).toEqual([]);
+  });
 });
+const readdirOrEmpty = (p: string) => (existsSync(p) ? readdirSync(p) : []);
