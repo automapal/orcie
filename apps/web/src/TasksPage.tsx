@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { TASK_LIMITS, type TaskState, type TaskView } from "./contract";
 import { when, type PlanAgent } from "./RemindersPage";
+import { orgOptions } from "./OrgTreeList";
 
 const at = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -68,7 +69,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
         <label>Agent
           <select data-testid="tasks-agent" value={agentId ?? ""} onChange={(e) => setAgentId(e.target.value || undefined)}>
             <option value="">All agents</option>
-            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
         <label>Show
@@ -88,7 +89,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
           <label className="vault-field">Agent
             <select data-testid="task-add-agent" value={newAgent} onChange={(e) => setNewAgent(e.target.value)} autoFocus>
               <option value="">Choose an agent</option>
-              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
             </select>
           </label>
           <label className="vault-field">Title

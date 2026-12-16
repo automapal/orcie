@@ -7,6 +7,7 @@ import { SignedOutError, type Api } from "./api";
 import type { ActivityEntry } from "./contract";
 import { ago } from "./relativeTime";
 import { CallDetail } from "./CallDetail";
+import { orgOptions } from "./OrgTreeList";
 
 const PAGE = 100;
 
@@ -52,7 +53,7 @@ export function duration(startedAt: string, endedAt: string | undefined): string
 
 export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpenConversation, onSignedOut }: {
   api: Api;
-  agents: readonly { id: string; name: string }[];
+  agents: readonly { id: string; name: string; org?: { manager?: unknown } | undefined }[];
   conversationTitle: (id: string) => string | undefined;
   isWorking: (agentId: string, conversationId: string) => boolean;
   onOpenConversation: (id: string) => void;
@@ -85,7 +86,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       <label className="plans-pick">Agent{" "}
         <select data-testid="activity-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
           <option value="">All agents</option>
-          {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
         </select>
       </label>
       {error ? <p className="error" role="alert" data-testid="activity-error">{error}</p> : null}

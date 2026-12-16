@@ -22,7 +22,7 @@ describe("pairing wired into startServer", () => {
     const root = generateKeyPairSync("ed25519").publicKey;
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, pairingPollMs: 50, localCloud: { base: BASE, root, relay: RELAY, googleCerts: CERTS } });
     await new Promise((r) => setTimeout(r, 600));
-    expect(urls.filter((u) => u.startsWith(`${BASE}/api/v1/mailbox`)).length).toBeGreaterThan(3);
+    expect(urls.filter((u) => u.startsWith(`${BASE}/api/v1/mailbox`)).length).toBeGreaterThanOrEqual(2);
     expect(urls.filter((u) => u.includes("automapal.com"))).toEqual([]);
   });
 

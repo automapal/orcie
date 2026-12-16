@@ -34,7 +34,7 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
       <fieldset className="pick-agents">
         <legend>Agents in this room</legend>
         {agents.length === 0 ? <p className="hint">No agents yet. Hire one first, or create the room now and add agents later.</p> : null}
-        <AgentPicker agents={agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: (a as { profile?: { role?: string } }).profile?.role }))}
+        <AgentPicker agents={agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: (a as { profile?: { role?: string } }).profile?.role, org: (a as { org?: { manager?: unknown } }).org }))}
           checked={(id) => chosen.includes(id)} onToggle={toggle} testId="room-pick-agent" idPrefix="room-create" />
       </fieldset>
       {SEQUENTIAL_ROOMS ? <label>Replies
