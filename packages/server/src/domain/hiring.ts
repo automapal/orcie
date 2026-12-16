@@ -10,6 +10,8 @@ import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
 /** Spec 02.3: a cap on total agents and on hires per hour. Both are configurable defaults (00.4.9). */
 export const HIRE_CAPS = { maxAgents: 40, perHour: 10, perTurn: 3 } as const;
+/** D125 (lead): the most active agents one member manager may have hired; a lay-off frees a place. Inside the owner's HIRE_CAPS. */
+export const MANAGER_HIRE_CAP = 5;
 export type HireCaps = { maxAgents: number; perHour: number; perTurn?: number };
 
 /** Why a hire must be refused now, or undefined. Shared by HR's tool and the web route. */

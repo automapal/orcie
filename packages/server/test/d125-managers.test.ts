@@ -623,3 +623,46 @@ describe("D125 slice 4: a manager hires into their own chain", () => {
     expect(at).toBe(6 - made + 1);
   });
 });
+
+describe("D125 hire limits (lead on a40637dc): read-only members, and 5 active hires per manager", () => {
+  it("a read-only member can't hire: 403 cannot_send", async () => {
+    const { owner, call, person, agent, setManager } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "member", canSend: false, rooms: [] })).status).toBe(200);
+    const x = await call(p, "POST", "/api/org/agents", { name: "Nova", reportsTo: "me" });
+    expect([x.status, ((await x.json()) as { code: string }).code]).toEqual([403, "cannot_send"]);
+    expect(((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.map((y) => y.name)).not.toContain("Nova");
+  });
+
+  it("6 hires fired at once: exactly 5 succeed (QA on c4ab06ff)", async () => {
+    const { owner, call, person, agent, setManager } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const rs = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => call(p, "POST", "/api/org/agents", { name: `P${i}`, reportsTo: "me" })));
+    expect(rs.map((r) => r.status).sort()).toEqual([201, 201, 201, 201, 201, 409]);
+    const hired = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ name: string }> }).agents.filter((x) => /^P\d$/.test(x.name));
+    expect(hired).toHaveLength(5);
+  });
+
+  it("at most 5 active hires per manager; a lay-off frees a place; another manager's hires don't count", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot(false, { maxAgents: 50, perHour: 50, perTurn: 3 });
+    const p = await person("mia@example.test"), q = await person("quinn@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo");
+    await setManager(a, p.id); await setManager(b, q.id);
+    const hire = (who: S, name: string) => call(who, "POST", "/api/org/agents", { name, reportsTo: "me" });
+    const ids: string[] = [];
+    for (let i = 1; i <= 5; i++) { const x = await hire(p, `M${i}`); expect(x.status).toBe(201); ids.push(((await x.json()) as { id: string }).id); }
+    const sixth = await hire(p, "M6");
+    expect([sixth.status, ((await sixth.json()) as { code: string }).code]).toEqual([409, "manager_hire_limit"]);
+    expect((await audit("hire.refused")).at(-1)).toBe(`manager limit 5 (manager ${p.id})`);
+    expect((await hire(q, "Q1")).status).toBe(201); // Quinn's own budget
+    // The owner's own hires don't count against Mia, and agents she manages but didn't hire don't either (Atlas).
+    expect((await call(owner, "POST", "/api/agents", { name: "Own", providerId: "fake" })).status).toBe(201);
+    expect((await call(owner, "POST", `/api/agents/${ids[0]}/layoff`, { confirm: "M1" })).status).toBeLessThan(300);
+    expect((await hire(p, "M6")).status).toBe(201);
+    expect((await hire(p, "M7")).status).toBe(409);
+  });
+});

@@ -76,6 +76,8 @@ export interface AgentRow {
   readonly profile: AgentProfile;
   /** D125: the profile fields (and org team) last written by a member manager, with their person id. Absent when all are the owner's. */
   readonly profileBy?: ProfileBy;
+  /** D125: the member manager who hired it (POST /api/org/agents); absent for the owner's and HR's hires. */
+  readonly hiredBy?: string;
   /** Web search and page reading allowed (agent-browser B1). */
   readonly web: boolean;
   /** Its own browser in a sidecar (agent-browser B2); only with `web`. */
@@ -95,7 +97,7 @@ export interface Store {
   agent(id: string): AgentRow | undefined;
   agentForDm(conversationId: string): AgentRow | undefined;
   /** Derives a unique id from the name and creates the owner DM. */
-  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean }): AgentRow;
+  createAgent(input: { name: string; providerId: string; model: string; role?: "hr" | "worker"; cpus?: number; memoryMb?: number; profile?: Partial<AgentProfile>; web?: boolean; browser?: boolean; hiredBy?: string }): AgentRow;
   /** Sets the given profile fields, web and browser; the others stay. Undefined for an unknown or retired agent. */
   /** D125: `by` is a member manager's person id; every profile field (and org.team) given is then theirs. Without it, the owner's. */
   updateProfile(agentId: string, profile: Partial<AgentProfile>, web?: boolean, org?: Partial<AgentOrg>, browser?: boolean, by?: string): AgentRow | undefined;

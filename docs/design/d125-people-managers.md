@@ -75,7 +75,10 @@ never brings their old reach back without a confirm.
 As built (slice 4): the owner's defaults for a manager's hire are the HR agent's provider and model (as HR's own hires
 default to), with the default resources; without a usable one the answer is 409 `no_default_provider`. Errors: 404 for a
 `reportsTo` outside the caller's chain (and for a caller who manages nobody), 400 for any other body field, 409
-`name_taken`, and the owner's 409 `agent_limit` / 429 `hire_rate` (one budget with the owner's own hires).
+`name_taken`, and the owner's 409 `agent_limit` / 429 `hire_rate` (one budget with the owner's own hires). Lead on
+a40637dc: a read-only member (no "can send") gets 403 `cannot_send`, and one manager may have at most 5 active agents they
+hired (409 `manager_hire_limit`, audited as `hire.refused`); a lay-off frees a place, and agents they manage but didn't
+hire don't count.
 
 ## Manager-written profile text is member text (QA, lead-ruled)
 
