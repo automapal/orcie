@@ -47,4 +47,29 @@ grep -q "$secret" <<<"$out" && fail "the token was printed on failure"
 : > "$work/token"; chmod 600 "$work/token"
 out="$(scripts/npm-publish.sh "$tgz" 2>&1)" || fail "empty token file: exit $?"
 grep -q "empty" <<<"$out" || fail "empty token file said: $out"
+
+# Stub npm on PATH (no registry): a failed publish that echoes the token must show ***; a view with the wrong sha512 must exit 1
+# as a mismatch; a view that stays empty is "not visible yet", apart from a mismatch.
+mkdir -p "$work/stub"; printf '%s\n' "$secret" > "$work/token"; chmod 600 "$work/token"
+cat > "$work/stub/npm" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  publish) if [ "\${STUB_PUBLISH:-ok}" = fail ]; then echo "E401 bad token $secret for the registry"; exit 1; fi; exit 0 ;;
+  view) [ "\${STUB_VIEW:-}" = empty ] || echo "\${STUB_VIEW:-sha512-WRONG}" ;;
+esac
+STUB
+chmod +x "$work/stub/npm"
+out="$(PATH="$work/stub:$PATH" STUB_PUBLISH=fail scripts/npm-publish.sh "$tgz" 2>&1)" && fail "a failed stub publish passed"
+grep -q '\*\*\*' <<<"$out" || fail "the failed publish did not hide the token: $out"
+grep -q "$secret" <<<"$out" && fail "the token leaked in the failed publish output"
+out="$(PATH="$work/stub:$PATH" scripts/npm-publish.sh "$tgz" 2>&1)" && fail "a wrong integrity passed"
+grep -q "MISMATCH" <<<"$out" || fail "a wrong integrity said: $out"
+out="$(PATH="$work/stub:$PATH" STUB_VIEW=empty ORCIE_NPM_VIEW_WAIT=3 scripts/npm-publish.sh "$tgz" 2>&1)" && fail "an invisible package passed"
+grep -q "not visible on the registry yet" <<<"$out" || fail "an invisible package said: $out"
+# Source maps in the tarball: skipped unless allowed.
+mkdir -p "$work/maps/package"; printf '{"name":"orcie-map-test","version":"1.0.0"}' > "$work/maps/package/package.json"; echo '{}' > "$work/maps/package/a.js.map"
+mt="$(cd "$work/maps/package" && npm pack --silent --pack-destination "$work" 2>/dev/null | tail -1)"
+out="$(scripts/npm-publish.sh "$work/$mt" 2>&1)" || fail "source maps: exit $?"
+grep -q "source maps" <<<"$out" || fail "source maps said: $out"
+curl -fs "${reg}orcie-map-test" >/dev/null 2>&1 && fail "published a tarball with source maps"
 echo "npm publish test passed"

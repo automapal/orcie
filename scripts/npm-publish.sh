@@ -15,6 +15,8 @@ if [ "$mode" != 600 ]; then echo "npm publish skipped: the token file is mode $m
 token="$(tr -d '\r\n ' < "$file")"
 [ -n "$token" ] || { echo "npm publish skipped: the token file is empty."; exit 0; }
 reg="${ORCIE_NPM_REGISTRY:-https://registry.npmjs.org/}"; reg="${reg%/}/"
+# Source maps would publish the sources: refused unless the owner answered the strip question (ORCIE_NPM_ALLOW_MAPS=1).
+if [ "${ORCIE_NPM_ALLOW_MAPS:-0}" != 1 ] && tar -tzf "$tgz" | grep -q '\.map$'; then echo "npm publish skipped: the tarball contains source maps (*.map); strip them or set ORCIE_NPM_ALLOW_MAPS=1." >&2; exit 0; fi
 meta="$(tar -xOzf "$tgz" package/package.json)"
 name="$(node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(p.name)' <<<"$meta")"
 ver="$(node -e 'const p=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write(p.version)' <<<"$meta")"
@@ -27,6 +29,15 @@ if ! out="$(npm publish "$tgz" --access public --registry "$reg" 2>&1)"; then
   echo "npm publish FAILED for $name@$ver: $(printf '%s' "${out//$token/***}" | tail -3 | tr '\n' ' ')" >&2; exit 1
 fi
 want="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
-got="$(npm view "$name@$ver" dist.integrity --registry "$reg" 2>/dev/null || true)"
-if [ "$got" != "$want" ]; then echo "npm publish: $name@$ver was published but the registry's integrity ($got) does not match the local tarball ($want)." >&2; exit 1; fi
+# The registry can lag a few seconds behind a publish: read it back for up to ORCIE_NPM_VIEW_WAIT seconds (default 30) and say
+# "not visible yet" apart from a real mismatch.
+wait_s="${ORCIE_NPM_VIEW_WAIT:-30}"; got=""; waited=0
+while :; do
+  got="$(npm view "$name@$ver" dist.integrity --registry "$reg" 2>/dev/null || true)"
+  [ -n "$got" ] && break
+  [ "$waited" -ge "$wait_s" ] && break
+  sleep 3; waited=$((waited + 3))
+done
+if [ -z "$got" ]; then echo "npm publish: $name@$ver was published but is not visible on the registry yet (waited ${waited}s); check it with: npm view $name@$ver dist.integrity" >&2; exit 1; fi
+if [ "$got" != "$want" ]; then echo "npm publish: $name@$ver integrity MISMATCH: the registry has $got, the local tarball is $want." >&2; exit 1; fi
 echo "npm published $name@$ver (integrity matches the local tarball)."
