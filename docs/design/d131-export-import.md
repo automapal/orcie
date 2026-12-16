@@ -111,7 +111,10 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
 - `POST /api/imports` (the bundle as the body, streamed to disk, `BUNDLE_MAX_BYTES`) → `{id}`;
   `POST /api/imports/:id/preview {passphrase}` → `ImportPreview`; `POST /api/imports/:id/apply` → `ImportResult` (no
   passphrase, frontend-dev on `11967b9b`: the preview's derived keys are kept in this process's memory for that import only,
-  and dropped on apply, delete, the one-hour expiry or a restart; after a restart the preview asks for it again);
+  and dropped on apply, delete, the one-hour expiry or a restart; after a restart the preview asks for it again). QA's
+  conditions: only the derived `vaultKey` is kept (memory, never disk; the decrypted folder stays 0700), bound to the import
+  id and the owner session that previewed; apply from any other session is `403`, and apply refuses if the decrypted folder's
+  manifest hash changed since the preview;
   `DELETE /api/imports/:id`. An upload not applied within an hour is deleted.
 
 ## Slices (each with QA review; a vault slice gets the commander's Mac run)
@@ -139,5 +142,7 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
   imported conversation's first turn is tainted until the owner posts.
 - Vault (hook list): an entry round-trips and is never in the stream or a temp file in plaintext; an export without the vault
   tick carries none; an import re-seals under this Orcie's key (opening it with the bundle key afterwards fails).
+- Apply without the passphrase: from another owner session `403`; after the decrypted folder is changed, refused; after a
+  restart, refused until a new preview (mutation: skip the session check).
 - Workspace: members arrive with no `google_sub`, no password and no session, and sign-in by their email does nothing until
   a new invite is used.
