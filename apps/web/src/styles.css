@@ -1725,6 +1725,9 @@ select:disabled { opacity: .55; cursor: default; }
 .xi-field input, .xi-field select { max-width: 420px; }
 .xi-warn { margin: 0 0 6px 24px; color: var(--warn, #9a5b00); font-size: 13px; }
 .xi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.xi-warn-flat { margin-left: 0; }
+.xi-download { display: inline-flex; align-items: center; min-height: 36px; padding: 0 16px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+.xi-download:hover { filter: brightness(1.08); }
 .xi-agent { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .xi-tree { max-height: 320px; overflow-y: auto; }
 .xi-sha code { overflow-wrap: anywhere; font-size: 12px; }
@@ -1734,7 +1737,7 @@ select:disabled { opacity: .55; cursor: default; }
 .xi-card progress { width: 100%; max-width: 420px; }
 @media (max-width: 640px) {
   .xi-card { padding: 10px; }
-  .xi-card button, .xi-card .button, .xi-card label:has(> input[type=checkbox]), .xi-card label:has(> input[type=radio]) { min-height: 44px; }
+  .xi-card button, .xi-card .xi-download, .xi-card label:has(> input[type=checkbox]), .xi-card label:has(> input[type=radio]) { min-height: 44px; }
   .xi-card label:has(> input[type=checkbox]), .xi-card label:has(> input[type=radio]) { display: inline-flex; align-items: center; gap: 8px; }
   .xi-field input, .xi-field select { max-width: none; min-height: 44px; font-size: 16px; }
   .xi-tree { max-height: none; }

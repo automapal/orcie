@@ -26,6 +26,7 @@ function useIdleClear(value: string, clear: () => void) {
   }, [value, clear]);
 }
 
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const dmHref = (dmId: string) => formatLocation({ kind: "conversation", id: dmId, seq: undefined });
 
 export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor }: {
@@ -152,7 +153,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         ) : view.state === "ready" ? (
           <div data-testid="export-ready">
             <p className="admin-ok">The file is ready{view.bytes !== undefined ? ` (${bytesText(view.bytes)})` : ""}.</p>
-            <p><a className="button primary" data-testid="export-download" href={Api.exportFilePath(view.id)} download>Download</a></p>
+            <p><a className="xi-download" data-testid="export-download" href={Api.exportFilePath(view.id)} download>Download</a></p>
             {view.sha256 ? (
               <p className="xi-sha">SHA-256, to compare after you copy the file: <code data-testid="export-sha">{view.sha256}</code>{" "}
                 <button type="button" className="link" onClick={() => void copySha(view.sha256!)}>{copied ? "Copied" : "Copy"}</button></p>
@@ -341,15 +342,15 @@ function Preview({ p, busy, onApply }: { p: ImportPreview; busy: boolean; onAppl
           return (
             <li key={i} data-testid="import-agent">
               <strong>{a.name}</strong>{a.newName ? <> will be called <strong>{a.newName}</strong></> : null}
-              <span className="admin-sub"> · {a.conversations} conversations, {a.messages} messages, {a.notes} notes, {bytesText(a.dataBytes)} of files{a.browser ? ", browser sign-ins" : ""}</span>
+              <span className="admin-sub"> · {[plural(a.conversations, "conversation"), plural(a.messages, "message"), plural(a.notes, "note"), a.dataBytes ? `${bytesText(a.dataBytes)} of files` : "no files", ...(a.browser ? ["browser sign-ins"] : [])].join(", ")}</span>
               {r ? <p className="xi-raised" data-testid="import-raised">Turns on: {r.first.map((t) => <mark key={t} className="xi-mark">{t}</mark>).reduce<ReactNode[]>((acc, el, j) => (j ? [...acc, ", ", el] : [el]), [])}{r.first.length && r.rest.length ? ", " : ""}{r.rest.join(", ")}</p> : null}
             </li>
           );
         })}
       </ul>
-      {p.rooms.length ? <ul className="xi-list">{p.rooms.map((r, i) => <li key={i} data-testid="import-room">#{r.title}<span className="admin-sub"> · {r.agents} agents{r.linked ? " · linked: some members stay on the other Orcie" : ""}</span></li>)}</ul> : null}
+      {p.rooms.length ? <ul className="xi-list">{p.rooms.map((r, i) => <li key={i} data-testid="import-room">#{r.title}<span className="admin-sub"> · {plural(r.agents, "agent")}{r.linked ? " · linked: some members stay on the other Orcie" : ""}</span></li>)}</ul> : null}
       <p className="admin-sub">{[p.vaultEntries ? `${p.vaultEntries} vault ${p.vaultEntries === 1 ? "entry" : "entries"}` : "", p.people ? `${p.people} people, as invited` : "", p.schedules ? `${p.schedules} schedules arrive paused` : ""].filter(Boolean).join(" · ")}</p>
-      {p.warnings.map((w) => <p key={w} className="xi-warn" data-testid="import-warning" data-kind={w}>{WARNING_TEXT[w]}</p>)}
+      {p.warnings.map((w) => <p key={w} className="xi-warn xi-warn-flat" data-testid="import-warning" data-kind={w}>{WARNING_TEXT[w]}</p>)}
       <div className="xi-actions"><button type="button" className="primary" data-testid="import-apply" disabled={busy} onClick={onApply}>Import {n} {n === 1 ? "agent" : "agents"}</button></div>
     </div>
   );
