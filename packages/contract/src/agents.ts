@@ -80,6 +80,25 @@ export interface ProviderSwitchView {
   readonly stage: "waiting" | "restarting";
 }
 
+/** D124: the agent's latest `report_status`. */
+export const REPORT_LIMITS = { textMax: 200 } as const;
+export interface AgentReport {
+  /** Plain text, one line, at most REPORT_LIMITS.textMax characters (code points) including a final "…" when cut. */
+  readonly text: string;
+  /** ISO time the server stored it; the agent never supplies it. */
+  readonly at: string;
+}
+/**
+ * D124: the one rule for report text, used by the server on write. Tab, newline, carriage return and U+2028/2029 become a space
+ * (runs collapsed, ends trimmed); every other control character (C0, DEL, C1) and the bidi marks (U+200E/F, U+202A-202E, U+2066-2069) are removed; longer than textMax code points is cut
+ * to textMax - 1 plus "…". Returns "" when nothing is left (the report_status tool refuses that as a tool error `empty_report`).
+ */
+export function cleanReportText(raw: string): string {
+  const t = raw.replace(/[\t\n\r\u2028\u2029]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/ {2,}/g, " ").trim();
+  const cp = Array.from(t);
+  return cp.length <= REPORT_LIMITS.textMax ? t : cp.slice(0, REPORT_LIMITS.textMax - 1).join("").trimEnd() + "\u2026";
+}
+
 export interface AgentView {
   readonly id: string;
   readonly name: string;
@@ -97,6 +116,12 @@ export interface AgentView {
   readonly resources: AgentResources;
   /** The owner's DM with this agent. */
   readonly dmId: string;
+  /**
+   * D124: the agent's latest `report_status`, replaced by the next one, with no expiry. Owner only: omitted from every view a
+   * member gets. Absent when never reported or cleared (missing means null, D28 wire rule). The owner clears it with
+   * `DELETE /api/agents/:id/report` (204; audited `agent.report_cleared`).
+   */
+  readonly report?: AgentReport;
   /** Always present; a field never set is "". */
   readonly profile: AgentProfile;
   /** Always present; "" fields when unset (manager "" = reports to the owner). */
