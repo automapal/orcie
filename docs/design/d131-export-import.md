@@ -26,7 +26,8 @@ original is a separate, optional step. A shared room whose members end up on two
    agents keep running afterwards.
 4. **Import never overwrites.** Everything comes in as new rows. An agent id, conversation id or file id that already exists
    here is given a new id (one map for the whole import, applied to every reference). A name in use becomes "Name (imported)".
-   The owner sees a preview first and applies it with a second press.
+   The owner sees a preview first, which names every raised setting per agent (sudo, web, browser, disk, autonomy,
+   budget, vault grants), and applies it with a second press.
 5. **Schedules start paused**: reminders, tasks with a due time, autonomy schedules and the agent's own pause (`agent_pause`
    set), until the owner resumes each agent. Nothing an import brings in runs by itself.
 6. **Retire the original** is offered after a finished export as a link to the existing lay-off flow (archive first, typed
@@ -88,12 +89,14 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
 
 ## Import checks (before anything is written)
 
-1. Magic, version, KDF bounds, then the whole stream is decrypted into a private temp folder under the data folder (0700,
+1. Magic, version, KDF bounds (scrypt gets `maxmem` from `KDF_LIMITS`), free disk for the manifest's unpacked total plus
+   10 % (else `disk_full`, checked again against the running total while unpacking), then the whole stream is decrypted into a private temp folder under the data folder (0700,
    deleted afterwards however the import ends). A wrong passphrase and a damaged file give the same `wrong_passphrase_or_damaged`.
    Five wrong passphrases per uploaded bundle in 10 minutes, then `too_many_attempts`.
 2. Unpacking: regular files and folders only (no symlinks, hard links, devices or FIFOs), every path relative, normalised and
    inside its part (no `..`, no absolute path, no NUL), each size and the running total checked against the manifest and
-   `UNPACKED_MAX_BYTES`. The manifest's SHA-256 must match every member.
+   `UNPACKED_MAX_BYTES`. The manifest's SHA-256 must match every member. Restored files get the agent's own uid and gid
+   (never the bundle's), modes masked to `0755`/`0644` (no setuid, setgid, sticky or world-write bits) (QA on `f79adf80`).
 3. Rows go through the same parsers and limits the routes use (agent names, profile fields, room titles, message sizes, file
    types); an unknown table or column is refused. Any failure refuses the whole import (`bad_entry`) and writes nothing.
 4. Taint: imported messages keep their `tainted` flags; every imported conversation's session starts tainted (it ends with
@@ -106,7 +109,9 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
 - `POST /api/exports {ExportRequest}` → `202 ExportView`; `GET /api/exports/:id` → `ExportView`; `GET /api/exports/:id/file` →
   the bundle (attachment, `no-store`); `DELETE /api/exports/:id`. Files are kept 24 hours under the data folder, then deleted.
 - `POST /api/imports` (the bundle as the body, streamed to disk, `BUNDLE_MAX_BYTES`) → `{id}`;
-  `POST /api/imports/:id/preview {passphrase}` → `ImportPreview`; `POST /api/imports/:id/apply {passphrase}` → `ImportResult`;
+  `POST /api/imports/:id/preview {passphrase}` → `ImportPreview`; `POST /api/imports/:id/apply` → `ImportResult` (no
+  passphrase, frontend-dev on `11967b9b`: the preview's derived keys are kept in this process's memory for that import only,
+  and dropped on apply, delete, the one-hour expiry or a restart; after a restart the preview asks for it again);
   `DELETE /api/imports/:id`. An upload not applied within an hour is deleted.
 
 ## Slices (each with QA review; a vault slice gets the commander's Mac run)

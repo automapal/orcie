@@ -9,7 +9,8 @@ export const PASSPHRASE_MIN = 12;
 export const PASSPHRASE_MAX = 1024;
 /** scrypt work factors written by an export; an import refuses a header outside these bounds (no downgrade, no CPU bomb). */
 export const KDF = { name: "scrypt", N: 131072, r: 8, p: 1, saltBytes: 16 } as const;
-export const KDF_LIMITS = { minN: 131072, maxN: 1048576, r: 8, maxP: 4 } as const;
+// QA on f79adf80: maxN 2^18 at r=8 is 256 MiB per attempt; the reader passes scrypt a maxmem of 288 MiB to match.
+export const KDF_LIMITS = { minN: 131072, maxN: 262144, r: 8, maxP: 4, maxmemBytes: 288 * 1024 ** 2 } as const;
 /** Plaintext bytes per encrypted chunk (AES-256-GCM, a counter nonce, the header's hash and a last-chunk flag in the AAD). */
 export const CHUNK_BYTES = 65536;
 /** Largest bundle an import accepts, and the most a bundle may unpack to (checked while unpacking, before anything is applied). */
@@ -52,12 +53,16 @@ export interface ExportView {
   /** A ready file is kept 24 h, then deleted (the data it came from is untouched either way). */
   expiresAt?: string;
   failure?: "disk_full" | "agent_running_export" | "internal";
+  /** While running: bytes written so far of an estimate (web, f.d. 11967b9b). */
+  progress?: { done: number; total: number };
 }
 
 /** What an import would do, from a fully decrypted and checked bundle; nothing is written before `apply`. */
 export interface ImportPreview {
   id: string;
-  agents: Array<{ name: string; newName?: string /* when the name is taken here */; conversations: number; messages: number; notes: number; dataBytes: number; browser: boolean }>;
+  agents: Array<{ name: string; newName?: string /* when the name is taken here */; conversations: number; messages: number; notes: number; dataBytes: number; browser: boolean;
+    /** QA on f79adf80 (slice 3): every setting above a fresh hire's default, so a handed-over bundle can't add a sudo agent unseen. */
+    raised: { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyBudget?: number; vaultGrants?: number } }>;
   rooms: Array<{ title: string; agents: number; linked: boolean /* some members stay on the source: a linked shared room */ }>;
   vaultEntries: number;
   people: number; // workspace only: members come back as invited, never signed in
@@ -67,7 +72,7 @@ export interface ImportPreview {
 
 export type ImportFailure =
   | "not_a_bundle" | "version_unsupported" | "kdf_out_of_bounds" | "wrong_passphrase_or_damaged" | "too_large"
-  | "bad_entry" /* a path, link or row that fails the checks */ | "too_many_attempts" | "expired";
+  | "bad_entry" /* a path, link or row that fails the checks */ | "too_many_attempts" | "expired" | "disk_full";
 
 export interface ImportResult {
   agents: Array<{ sourceId: string; id: string; name: string }>;
