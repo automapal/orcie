@@ -1,3 +1,4 @@
+import { agentReport, reportedWhen } from "./reportStatus";
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { hostTag } from "./HostAgent";
 import type { HostAgentView } from "./contract";
@@ -42,15 +43,22 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect }: Ro
   const agentState = agent ? uiStatus(agent.status) : undefined;
   const busy = working || (c.kind !== "room" && isBusy(agentState));
   const busyWord = agentState === "browsing" ? "browsing" : "working";
+  // report_status: the agent's own one-line status, under its name (plain text; the whole of it and when, in the title).
+  const report = c.kind === "owner-dm" ? agentReport(agent) : undefined;
   return (
     <li>
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}
         data-unread={c.unread > 0 ? "true" : undefined} data-working={busy ? "true" : undefined} data-off={agent?.host?.off ? "true" : undefined}
-        title={[agent?.profile?.role, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
+        title={[agent?.profile?.role, report ? `${report.text} (${reportedWhen(report)})` : undefined, typeof preview === "string" ? preview : undefined].filter(Boolean).join(" · ") || undefined} onClick={() => onSelect(c)}>
         {c.kind === "room" ? <span className="room-mark" aria-hidden="true">#</span>
           : <Avatar name={agent?.name ?? c.title} size="sm" status={agent ? (busy ? busyWord : agent.kind === "external" ? externalPresence(agent.lastSeenAt, Date.now(), () => "").dot : uiStatus(agent.status)) : undefined} />}
-        <span className="title">{c.title}</span>
+        {report ? (
+          <span className="row-main">
+            <span className="title">{c.title}</span>
+            <span className="row-report" data-testid="row-report">{report.text}</span>
+          </span>
+        ) : <span className="title">{c.title}</span>}
         {c.kind === "member-dm" && memberName(c) ? <span className="tag" data-testid="member-dm-tag">{memberName(c)}</span> : null}
         {pinned && c.title.trim().toUpperCase() !== "HR" ? <span className="tag">HR</span> : null}
         {agent?.host ? (() => { const t = hostTag(agent.host); return <span className={`tag host-tag${t.warn ? " warn" : ""}`} data-testid="host-tag" title={t.title}>{t.text}</span>; })() : null}

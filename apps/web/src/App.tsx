@@ -46,6 +46,7 @@ import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, Si
 import { RoomSharing, sharingOf } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomPurpose } from "./RoomControls";
+import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { CreateRoomForm } from "./CreateRoomForm";
@@ -1110,6 +1111,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : null
         ) : null}
         {panel === "profile" && profileAgent ? <EditProfileForm key={profileAgent.id} name={profileAgent.name} profile={profileAgent.profile} team={profileAgent.org?.team ?? ""} web={profileAgent.web} browser={profileAgent.browser} browserAllowed={profileAgent.kind !== "external"} hostAgent={profileAgent.kind === "host"}
+          report={isOwner ? agentReport(profileAgent) : undefined}
           rooms={isOwner ? conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
