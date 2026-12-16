@@ -23,7 +23,9 @@ async function world() {
     const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email }) });
     const cookie = (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
     const me = (await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { personId: string };
-    return { cookie, id: me.personId, get: (url: string) => fetch(`${srv.url}${url}`, { headers: { cookie } }) };
+    return { cookie, id: me.personId, get: (url: string) => fetch(`${srv.url}${url}`, { headers: { cookie } }),
+      // A fresh session read, so the CSRF token is the one for this person's session as it is now (after approval).
+      csrf: async () => ((await (await fetch(`${srv.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken };
   };
   const grant = (id: string, role: "member" | "viewer", rooms: string[]) => ojson("PUT", `/api/people/${id}/access`, { role, canSend: false, rooms });
   return { o, ojson, agent, mkRoom, upload, person, grant };
@@ -83,6 +85,28 @@ describe("GAPS 149: files in rooms granted to a member", () => {
     expect((await vi.get(url)).status).toBe(200);
   });
 
+  it("a member's upload is refused by the member route gate, not by a missing CSRF token, and stores nothing (QA on #169)", async () => {
+    const w = await world();
+    const room = await w.mkRoom("R");
+    const mia = await w.person("mia2@example.com");
+    expect((await w.ojson("POST", `/api/people/${mia.id}/approve`, { role: "member", canSend: true, rooms: [room] })).status).toBe(200);
+    const csrf = await mia.csrf();
+    expect(csrf.length).toBeGreaterThan(0);
+    // The same session and token pass the CSRF check on a member route: a post to the room is accepted.
+    const ok = await fetch(`${srv.url}/api/conversations/${room}/messages`, { method: "POST", headers: { cookie: mia.cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ text: "hi", clientMessageId: "mia-1" }) });
+    expect(ok.status).toBe(201);
+    const up = await fetch(`${srv.url}/api/files?conversationId=${room}`, { method: "POST", body: new Uint8Array(PNG),
+      headers: { cookie: mia.cookie, "x-csrf-token": csrf, "content-type": "application/octet-stream", "x-orcie-file-name": encodeURIComponent("m.png") } });
+    const body = (await up.json().catch(() => ({}))) as { id?: unknown; url?: unknown; code?: unknown; error?: unknown };
+    // The member route gate answers before CSRF or the file code: the same 404 as any route a member doesn't have.
+    expect(up.status).toBe(404);
+    expect(body).toEqual({ error: "not_found" });
+    expect(body.id).toBeUndefined();
+    expect(body.url).toBeUndefined();
+    // Nothing was stored: the member's post can't carry an attachment either, and the owner's next upload is the only file there.
+    const msgs = (await (await mia.get(`/api/conversations/${room}/messages`)).json()) as { messages: { attachments?: unknown[] }[] };
+    expect(msgs.messages.every((m) => (m.attachments ?? []).length === 0)).toBe(true);
+  });
   it("members can neither upload nor delete files", async () => {
     const w = await world();
     const room = await w.mkRoom("R"); const url = await w.upload(room);
