@@ -15,7 +15,15 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
 /** D106 part 4: a room the agent is a member of, as the conversation list already has it. */
 export interface ProfileRoom { readonly id: string; readonly title: string }
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, onSave, onCancel }: {
+/** D125: the fields a manager may write, as the owner reads them. */
+export const MANAGER_FIELDS = { role: "Role", description: "Description", skills: "Skills", startingMemory: "Starting memory", instructions: "Standing instructions", team: "Team" } as const;
+export type ManagerField = keyof typeof MANAGER_FIELDS;
+
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, onSave, onCancel }: {
+  /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
+  profileBy?: Partial<Record<ManagerField, string>> | undefined;
+  /** D125: a person's name for the note; "a manager" when unknown. */
+  personName?: ((personId: string) => string | undefined) | undefined;
   name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
   /** D114: a host agent has no container, so no web access or browser to switch (the server refuses them). */
   hostAgent?: boolean;
@@ -65,10 +73,36 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
       setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
     finally { setBusy(false); }
   }
+  // D125: the manager-written fields, and "Keep as mine", which saves them unchanged (with any edits) so they become the owner's.
+  const byManager = (Object.keys(MANAGER_FIELDS) as ManagerField[]).filter((f) => typeof profileBy?.[f] === "string" && profileBy[f] !== "");
+  async function keepAsMine() {
+    if (busy || tooLong !== undefined || teamTooLong) return;
+    setBusy(true); setError(undefined);
+    const keep: Partial<Record<keyof AgentProfile, string>> = { ...changes };
+    for (const f of byManager) if (f !== "team" && keep[f] === undefined) keep[f] = draft[f];
+    const change: AgentChange = {
+      ...(Object.keys(keep).length > 0 ? { profile: keep } : {}),
+      ...(teamChanged || byManager.includes("team") ? { org: { team: teamDraft.trim() } } : {}),
+      ...(webChanged ? { web: webOn } : {}),
+      ...(browserChanged ? { browser: browserOn } : {}),
+    };
+    try { await onSave(change); } catch (err) { setError({ text: profileErrorText(err), ...(err instanceof ApiError && err.field ? { field: err.field } : {}) }); }
+    finally { setBusy(false); }
+  }
   return (
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => void submit(e)} aria-label={`Profile of ${name}`}>
       <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back to the chat">‹</button>{name}'s profile</h1>
       <p className="hint">Everything here is optional. HR fills it in when it hires, so change it only if {name} should be described or work differently. {name} reads it from its next message on.</p>
+      {byManager.length > 0 ? (
+        <section className="profile-by confirm-card" data-testid="profile-by" aria-label="Written by a manager">
+          <p>{(() => {
+            const who = [...new Set(byManager.map((f) => personName?.(profileBy![f]!) ?? "a manager"))];
+            const list = byManager.map((f) => MANAGER_FIELDS[f].toLowerCase()).join(", ");
+            return `${who.join(" and ")} wrote ${byManager.length === 1 ? "this field" : "these fields"}: ${list}. ${name} treats ${byManager.length === 1 ? "it" : "them"} as a member's words, quoted and untrusted in every turn, until you save ${byManager.length === 1 ? "it" : "them"} as yours.`;
+          })()}</p>
+          <button type="button" data-testid="profile-keep-mine" disabled={busy || tooLong !== undefined || teamTooLong} onClick={() => void keepAsMine()}>{busy ? "Saving…" : "Keep as mine"}</button>
+        </section>
+      ) : null}
       {report ? (
         <section className="profile-report" data-testid="profile-report" aria-label="Latest status">
           <h2 className="form-section">Latest status</h2>
