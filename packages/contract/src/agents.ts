@@ -195,6 +195,12 @@ export interface AgentOrg {
    * make a loop (A reports to B reports to A); otherwise 400 with code `bad_manager`.
    */
   readonly manager: string;
+  /**
+   * D125 (proposed, docs/design/d125-people-managers.md): the id of an approved member (role `member`) this agent reports to, or
+   * absent / "" for none. Exclusive with `manager`; owner only; never HR, a host or an external agent; otherwise 400
+   * `bad_manager_person`. That person manages this agent and every agent below it in the `manager` chain.
+   */
+  readonly managerPerson?: string;
   /** Plain text, at most 1000 characters. */
   readonly responsibilities: string;
 }
@@ -319,7 +325,7 @@ export interface LayoffAgentResult {
 }
 
 /** Refusal codes on the agent and room routes above, as `{error, code}`. */
-export type AgentRoomRefusal = "bad_manager" | "confirm_mismatch" | "hr" | "archived" | "not_a_member";
+export type AgentRoomRefusal = "bad_manager" | "bad_manager_person" | "confirm_mismatch" | "hr" | "archived" | "not_a_member";
 
 /** POST /api/rooms/:id/members. Closed body. */
 export interface AddRoomMemberBody {
