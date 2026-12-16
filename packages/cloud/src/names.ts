@@ -6,7 +6,7 @@
 //   lookup    relay -> cloud, signed with the relay's key (pinned in the cloud's config), `orcie-c1-lookup\n<name>\n<iat>`.
 //   hold      a name an instance gave up (renamed or released) can't go to another instance for 30 days, because browsers still
 //             hold the old owner's `__Host-` cookie for it. The same instance may take it back.
-import { randomBytes, verify, type KeyObject } from "node:crypto";
+import { createHash, randomBytes, verify, type KeyObject } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
@@ -14,6 +14,7 @@ import { ed25519FromRaw, REQUEST_ID, type Registry } from "./registry.js";
 export const SIGN_CLAIM = "orcie-c1-claim\n";
 export const SIGN_DELETE = "orcie-c1-delete\n";
 export const SIGN_LOOKUP = "orcie-c1-lookup\n";
+export const SIGN_SEEN = "orcie-c1-seen\n";
 export const SIGN_CERT = "orcie-c1-cert\n";
 export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
 export const HOLD_S = 30 * 24 * 3600;
@@ -333,6 +334,15 @@ export class Names {
    */
   /** How many Ed25519 verifies the lookup path has done (tests check that junk is refused before this). */
   verifyCalls = 0;
+
+  /** D135: the relay's signed report of open tunnels: fresh issue time, and its signature over the issue time and the body's SHA-256. */
+  relaySeenOk(iatHeader: unknown, sigHeader: unknown, body: Buffer): boolean {
+    const key = this.o.relayPublic;
+    if (!key || typeof iatHeader !== "string" || !/^\d{1,12}$/.test(iatHeader) || typeof sigHeader !== "string" || sigHeader.length !== 86 || !B64U.test(sigHeader)) return false;
+    if (Math.abs(this.nowS() - Number(iatHeader)) > SKEW_S) return false;
+    const sig = Buffer.from(sigHeader, "base64url");
+    return sig.length === 64 && verify(null, Buffer.from(`${SIGN_SEEN}${iatHeader}\n${createHash("sha256").update(body).digest("hex")}`), key, sig);
+  }
 
   /**
    * What a lookup request's relay headers amount to. `none`: not a relay request (key unset, a header missing, or not a name that

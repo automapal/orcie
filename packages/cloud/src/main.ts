@@ -59,7 +59,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
 }

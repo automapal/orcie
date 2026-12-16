@@ -131,3 +131,40 @@ describe("D135 the privacy page tells what is recorded", () => {
     expect(text).toMatch(/Orcie version and operating system/);
   });
 });
+
+describe("D135 the relay's report", () => {
+  it("only the relay's signature counts; a forged, stale or altered report writes nothing", async () => {
+    const { createHash, createPublicKey, generateKeyPairSync: gen, sign: sg } = await import("node:crypto");
+    const { createCloudServer } = await import("../src/server.js");
+    const relayKey = gen("ed25519"), stranger = gen("ed25519");
+    const c = makeCloud(); let now = START;
+    const db = join(c.dir, "cloud.db");
+    const registry = new Registry({ dbPath: db, nowMs: () => now });
+    const names = new Names({ dbPath: db, registry, relayPublic: relayKey.publicKey, nowMs: () => now });
+    const activity = new Activity({ dbPath: db, nowMs: () => now });
+    const { server } = createCloudServer({ store: c.store, registry, names, activity, nowMs: () => now } as never);
+    const raw = new DatabaseSync(db);
+    closers.push(() => { server.close(); raw.close(); activity.close(); names.close(); registry.close(); c.store.close(); rmSync(c.dir, { recursive: true, force: true }); });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    void createPublicKey;
+    const k = gen("ed25519"), s = registry.start(rawX(k.publicKey), "t"); if (!s.ok) throw new Error("start");
+    const ap = registry.approve(s.requestId, "google:x"); if (!ap.ok) throw new Error("approve");
+    const post = async (body: string, o: { key?: typeof relayKey.privateKey; iat?: number; signedBody?: string } = {}) => {
+      const iat = o.iat ?? Math.floor(now / 1000);
+      const sig = sg(null, Buffer.from(`orcie-c1-seen\n${iat}\n${createHash("sha256").update(o.signedBody ?? body).digest("hex")}`), o.key ?? relayKey.privateKey).toString("base64url");
+      const r = await fetch(`http://127.0.0.1:${port}/api/v1/relay/seen`, { method: "POST", body, headers: { "content-type": "application/json", "orcie-relay-iat": String(iat), "orcie-relay-signature": sig } });
+      return r.status;
+    };
+    const count = () => (raw.prepare("SELECT COUNT(*) AS n FROM activity_days WHERE via = 'tunnel'").get() as { n: number }).n;
+    const good = JSON.stringify({ ids: [ap.instanceId, "ghost"] });
+    expect(await post(good, { key: stranger.privateKey })).toBe(404);
+    expect(await post(good, { iat: Math.floor(now / 1000) - 3600 })).toBe(404);
+    expect(await post(good, { signedBody: JSON.stringify({ ids: ["other"] }) })).toBe(404);
+    expect(count()).toBe(0);
+    expect(await post(JSON.stringify({ ids: "x" }))).toBe(400);
+    expect(await post(JSON.stringify({ ids: Array.from({ length: 1001 }, (_, i) => `i${i}`) }))).toBe(400);
+    expect(await post(good)).toBe(204);
+    expect(count()).toBe(1); // the real instance; "ghost" is not one
+  });
+});

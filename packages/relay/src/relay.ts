@@ -114,6 +114,8 @@ export interface Relay {
   readonly server: Server;
   close(): void;
   tunnels(): string[];
+  /** D135: the instance ids of the tunnels open now (ready ones only), for the daily count of active installs. */
+  instances(): string[];
   /** D97(a): addresses the passthrough limits still remember (tests: it empties once their minute is up). */
   trackedAddresses(): number;
   /** The 80% warning, down the tunnel(s) it concerns: "global" for every tunnel, or one name. */
@@ -588,6 +590,7 @@ export function createRelay(o: RelayOptions): Relay {
   return {
     server,
     tunnels: () => [...tunnels.keys()],
+    instances: () => [...tunnels.values()].filter((t) => t.ready && t.instanceId !== "").map((t) => t.instanceId),
     trackedAddresses: () => new Set([...tlsRecent.keys(), ...tlsOpen.keys()]).size,
     notice(scope, pct) {
       const msg = { kind: "traffic_warning", scope: scope === "global" ? "global" : "name", pct };
