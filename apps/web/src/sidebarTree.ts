@@ -11,10 +11,12 @@ export interface SidebarTreeRow<A extends OrgAgent> {
   readonly under: number;
 }
 
-/** The agents in tree order: reports to the owner first, each agent's reports under it, by name within a level (HR too: D126, owner request). */
-export function sidebarTree<A extends OrgAgent>(agents: readonly A[]): SidebarTreeRow<A>[] {
+/** The agents in tree order: reports to the owner first, each agent's reports under it, by name within a level, `first` (HR) leading the top. */
+export function sidebarTree<A extends OrgAgent>(agents: readonly A[], first?: string): SidebarTreeRow<A>[] {
   const sorted = [...agents].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
   const roots = buildOrgTree(sorted);
+  const lead = first === undefined ? -1 : roots.findIndex((n) => n.agent.id === first);
+  if (lead > 0) roots.unshift(...roots.splice(lead, 1));
   const out: SidebarTreeRow<A>[] = [];
   const size = (n: OrgNode<A>): number => n.children.reduce((s, k) => s + 1 + size(k), 0);
   const walk = (n: OrgNode<A>, depth: number, above: readonly string[]) => {
