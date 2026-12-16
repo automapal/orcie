@@ -107,8 +107,8 @@ export class Invites {
 
   /**
    * `charge` is the per-instance rate limit: it runs only after the signature checked out (so unsigned requests naming an
-   * instance cannot use up its budget) and returns the seconds to wait, 0 to go on. Its 429 carries `retry_after`, the daily
-   * cap's does not.
+   * instance cannot use up its budget) and returns the seconds to wait, 0 to go on. Its 429 is `rate_limited` with `retry_after`; the daily
+   * cap's is `daily_cap`, so the two never look alike.
    */
   handle(r: InviteRequest, charge?: (inst: string) => number): Reply {
     const a = this.auth(r);
@@ -141,7 +141,7 @@ export class Invites {
     const now = this.nowS();
     // The daily budget counts every attempt, refused or not, and before the receiver's name is looked up.
     const used = (this.db.prepare("SELECT COUNT(*) AS n FROM invite_attempts WHERE inst = ? AND t > ?").get(inst, now - 24 * 3600) as { n: number }).n;
-    if (used >= INVITES_PER_DAY) return err(429, "rate_limited");
+    if (used >= INVITES_PER_DAY) return err(429, "daily_cap");
     this.db.prepare("INSERT INTO invite_attempts (inst, t) VALUES (?, ?)").run(inst, now);
     if (typeof to !== "string" || checkName(to) !== "ok") return err(404, "name_unknown");
     if (to === name) return err(400, "self_invite");

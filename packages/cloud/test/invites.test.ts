@@ -164,7 +164,7 @@ describe("D98 cloud invites", () => {
     for (let i = 0; i < 10; i++) expect(w.frame(a, "nobody", "invite", iid()).body).toEqual({ error: "name_unknown" });
     for (let i = 0; i < 10; i++) expect(w.frame(a, "alpha", "invite", iid()).body).toEqual({ error: "self_invite" });
     expect(INVITES_PER_DAY).toBe(20);
-    expect(w.frame(a, "beta", "invite", iid()).body).toEqual({ error: "rate_limited" });
+    expect(w.frame(a, "beta", "invite", iid()).body).toEqual({ error: "daily_cap" }); // its own code, never the per-instance 429's `rate_limited`
     w.advance(24 * 3600 + 1);
     expect(w.frame(a, "beta", "invite", iid()).status).toBe(202);
   });
@@ -242,7 +242,7 @@ describe("D98 cloud invites", () => {
     for (let i = 0; i < 10; i++) expect((await fetch(`${base}/api/v1/mailbox`, { headers: { "orcie-instance-id": a.id } })).status).toBe(401);
     // Three Orcies behind this address make 12 signed calls, more than the per-address 5 a minute that used to apply.
     for (const p of [a, b, c]) for (let i = 0; i < 4; i++) expect((await poll(p)).status).toBe(200);
-    // The fifth call of one instance is its own 429, with retry-after (so the instance reads it as busy, not as the daily cap).
+    // The fifth call of one instance is its own 429, with retry-after (`rate_limited`, which the instance reads as busy; the daily cap answers `daily_cap`).
     const over = await poll(a);
     expect(over.status).toBe(429);
     expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);

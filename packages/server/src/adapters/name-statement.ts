@@ -40,7 +40,7 @@ export function createNameStatement(o: NameStatementOptions): (name: string) => 
     if (r.status !== 200) {
       await r.body?.cancel().catch(() => undefined);
       if (r.status === 404) return undefined;
-      throw new PairingError("cloud_unreachable"); // 429 included: "rate_limited" is only the daily invite cap
+      throw new PairingError("cloud_unreachable"); // 429 included: the daily invite cap is its own code, `daily_cap`, on the invite routes
     }
     try { const t = (await r.text()).trim(); return t.length > 0 && t.length <= MAX ? t : undefined; } catch { throw new PairingError("cloud_unreachable"); }
   };

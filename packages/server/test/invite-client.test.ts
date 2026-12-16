@@ -55,10 +55,12 @@ describe("D98 invite mailbox client", () => {
     const { c } = setup(() => ({ status, body: { error: code } }));
     await expect(c.send("beta", "invite", "i", {})).rejects.toMatchObject({ code });
   });
-  it("a 429 is rate_limited (the daily cap) only with the body rate_limited and no retry-after; the per-address limit and a full mailbox are cloud_unreachable", async () => {
+  it("a 429 is rate_limited for the owner only with the body daily_cap, whatever the headers; every other 429 is cloud_unreachable", async () => {
     const send = async (answer: { status: number; body?: unknown; retryAfter?: string }) => { const { c } = setup(() => answer); return c.send("beta", "invite", "i", {}).then(() => "ok", (e: { code: string }) => e.code); };
-    expect(await send({ status: 429, body: { error: "rate_limited" } })).toBe("rate_limited");                          // the daily cap
-    expect(await send({ status: 429, body: { error: "rate_limited" }, retryAfter: "30" })).toBe("cloud_unreachable");  // the per-address limit
+    expect(await send({ status: 429, body: { error: "daily_cap" } })).toBe("rate_limited");                            // the daily cap
+    expect(await send({ status: 429, body: { error: "daily_cap" }, retryAfter: "30" })).toBe("rate_limited");          // retry-after does not decide
+    expect(await send({ status: 429, body: { error: "rate_limited" }, retryAfter: "30" })).toBe("cloud_unreachable");  // the per-instance or per-address limit
+    expect(await send({ status: 429, body: { error: "rate_limited" } })).toBe("cloud_unreachable");                    // the same code without the header: still busy
     expect(await send({ status: 429, body: { error: "mailbox_full" } })).toBe("cloud_unreachable");                    // a full mailbox
     expect(await send({ status: 429, body: { error: "mailbox_full" }, retryAfter: "30" })).toBe("cloud_unreachable");
     expect(await send({ status: 429 })).toBe("cloud_unreachable");                                                      // no body at all
