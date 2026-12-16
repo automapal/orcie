@@ -198,4 +198,9 @@ else
 fi
 echo "Released orcie $ver from $short. Update with: brew update && brew upgrade --cask automapal/tap/orcie"
 # (An if, not `[ ] &&`: as the last line, a false test would make a good --no-npm release exit 1.)
-if [ -n "$npm_tgz" ]; then echo "npm package (not published): $(tilde "$npm_keep/$(basename "$npm_tgz")")"; fi
+# Published only when the owner has put a token file in place (scripts/npm-publish.sh); without it, one "skipped" line. A failed
+# publish never undoes the release above: it says so and the tarball stays in the cache folder for a hand publish.
+if [ -n "$npm_tgz" ]; then
+  echo "npm package: $(tilde "$npm_keep/$(basename "$npm_tgz")")"
+  scripts/npm-publish.sh "$npm_keep/$(basename "$npm_tgz")" || echo "note: the npm publish did not finish; the release itself is done. Publish the package above by hand."
+fi

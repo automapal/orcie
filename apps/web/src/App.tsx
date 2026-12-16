@@ -145,6 +145,11 @@ function memberNameOf(c: ConversationView): string | undefined {
   return typeof m?.name === "string" && m.name.length > 0 && m.name.length <= 60 ? m.name : undefined;
 }
 
+/** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
+export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
+  return memberRoom && managed.length > 0 && canSend !== false;
+}
+
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
@@ -154,6 +159,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
+  // D125: a member who manages agents may add them to rooms they post in. Read once per session (and after an add); empty for anyone else.
+  const [managed, setManaged] = useState<readonly { id: string; name: string }[]>([]);
+  useEffect(() => {
+    if (isOwner) return;
+    let live = true;
+    Promise.resolve().then(() => api.managedAgents()).then((l) => { if (live && Array.isArray(l)) setManaged(l); }, () => undefined);
+    return () => { live = false; };
+  }, [api, isOwner]);
   // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
@@ -626,7 +639,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const headerMembers = roomMembers && isOwner && !selected?.mirror
     ? [...roomMembers, ...sharingOf(selected).remoteMembers.map((m) => ({ name: m.name, status: "idle", role: `from ${m.org}` }))] : roomMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
-  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean }[] } | undefined;
+  const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean; id?: string }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
   const hrDmId = allAgents.find((a) => agentRole(a) === "hr")?.dmId;
   const openAgent = selected?.kind === "owner-dm" ? agentsLive.find((a) => a.dmId === selected.id) : undefined;
@@ -1185,6 +1198,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {(panel === "none" || panel === "hire") && selected ? (
           <>
             <ChatHeader conversation={selected} agent={openAgent} working={workingNow.length > 0} isOwner={isOwner} roster={memberRoster}
+              managerAdd={managerAddOffered(!!memberRoster, managed, canSend) ? { agents: managed, onAdd: async (agentId) => {
+                try { await api.managerAddAgent(selected.id, agentId); } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+                setConversations(await api.conversations());
+              } } : undefined}
               pairNames={selected.kind === "agent-pair" ? (selected as { memberIds?: readonly string[] }).memberIds?.map((id) => allAgents.find((a) => a.id === id)?.name).filter((n): n is string => !!n) : undefined}
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? (() => { const p = providerList.find((x) => x.id === (openAgent.providerId ?? "claude") && !x.signedIn); return p ? PROVIDERS[p.id]?.name ?? p.label : undefined; })() : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}

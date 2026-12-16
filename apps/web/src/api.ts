@@ -983,6 +983,19 @@ export class Api {
   /** D94 switcher: make the held session in `slot` current; reload after. Throws ApiError 404 no_session when it has ended. */
   async switchSession(slot: Slot): Promise<void> { await this.call("POST", "/api/session/switch", { slot }); }
 
+  /** D125, an approved member: the agents they manage (none for anyone else; never a 404). Names cut to 80 characters. */
+  async managedAgents(): Promise<readonly { id: string; name: string }[]> {
+    const b = await this.call<{ agents?: unknown }>("GET", "/api/org");
+    return (Array.isArray(b.agents) ? b.agents : []).slice(0, 500).flatMap((a: unknown) => {
+      const r = a as { id?: unknown; name?: unknown };
+      return isValidId(r?.id) && typeof r.name === "string" ? [{ id: r.id, name: r.name.slice(0, 80) }] : [];
+    });
+  }
+  /** D125: a manager adds one of their agents to a room they may post in (POST /api/rooms/:id/agents). */
+  async managerAddAgent(roomId: string, agentId: string): Promise<void> {
+    if (!isValidId(agentId)) throw new Error("invalid agent id");
+    await this.call<unknown>("POST", `/api/rooms/${Api.id(roomId)}/agents`, { agentId });
+  }
   async conversations(): Promise<readonly ConversationView[]> {
     return (await this.call<{ conversations: ConversationView[] }>("GET", "/api/conversations")).conversations.map(normalizeConversation);
   }
