@@ -117,7 +117,7 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
 4. **Vault entries** in both directions (hook list).
 5. **Browser sign-ins** in both directions (hook list: `packages/browser` storage).
 6. **Team and workspace scopes**, members as invited, and rooms that become linked shared rooms.
-7. **Settings UI** (frontend): Export dialog with the passphrase twice and the two warnings, Import with the preview.
+7. **Settings UI** (frontend): Export dialog with the passphrase twice and the two warnings, Import with the preview. Designed in `docs/design/d131-web.md`.
 
 ## Tests (before code)
 
