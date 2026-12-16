@@ -1,4 +1,4 @@
-import { noticeVisibleToMembers, OWNER_ONLY_EVENT_TYPES, type NoticeCode } from "@orcie/contract";
+import { noticeVisibleToMembers, deliveryVisible, OWNER_ONLY_EVENT_TYPES, type DeliveryFailure, type MessageDelivery, type NoticeCode } from "@orcie/contract";
 
 /**
  * Who reads a stream. The owner sees everything; a member sees only the conversations granted to them and the agents
@@ -20,11 +20,11 @@ export const OWNER_VIEWER: Viewer = { role: "owner" };
  * A message as this viewer may see it: `tainted` is for the owner only (MessageView, spec 04 section 5), and an owner-only
  * notice code becomes `agent-unavailable` (events.ts, noticeVisibleToMembers), and a notice's agent id is dropped.
  */
-export function messageForViewer<M extends { readonly senderName?: string; readonly tainted?: boolean; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
+export function messageForViewer<M extends { readonly senderName?: string; readonly tainted?: boolean; readonly delivery?: MessageDelivery; readonly deliveryFailure?: DeliveryFailure; readonly noticeCode?: NoticeCode; readonly noticeAgentId?: string }>(viewer: Viewer, m: M): M {
   const nm = viewer.named && typeof (m as any).senderRole === "string" ? viewer.named(m as any) : undefined;
   if (nm !== undefined && nm !== (m as any).senderName) m = { ...m, senderName: nm };
   if (viewer.role === "owner") return m;
-  const { tainted: _drop, noticeAgentId: _agent, ...rest } = m;
+  const { tainted: _drop, noticeAgentId: _agent, delivery: _d, deliveryFailure: _df, ...rest } = m as M & { delivery?: unknown; deliveryFailure?: unknown };
   return (rest.noticeCode !== undefined && !noticeVisibleToMembers(rest.noticeCode) ? { ...rest, noticeCode: "agent-unavailable" } : rest) as M;
 }
 
@@ -67,6 +67,9 @@ export function canSend(viewer: Viewer, event: Record<string, unknown>): boolean
     case "message": {
       const m = event["message"];
       const cid = typeof m === "object" && m !== null ? str((m as Record<string, unknown>)["conversationId"]) : undefined;
+      // D128: the guest owner's post that is still pending, or failed, is the owner's alone until the host has stored it.
+      const dl = typeof m === "object" && m !== null ? (m as Record<string, unknown>)["delivery"] : undefined;
+      if (dl !== undefined && !deliveryVisible(dl as MessageDelivery, "other")) return false;
       return cid !== undefined && viewer.canSeeConversation(cid);
     }
     case "conversation": {

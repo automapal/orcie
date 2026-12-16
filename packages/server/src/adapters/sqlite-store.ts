@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { SEARCH_LIMITS, fileUrl, previewOf, type SearchHit, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
+import { ensureVisibleMessages } from "./sqlite-visible.js";
+import { SEARCH_LIMITS, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
 /** conversation-router EXTERNAL_PROVIDER: an external agent has no container, so no web or browser of its own. */
@@ -15,7 +16,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 
 type MsgRow = {
   conversation_id: string; seq: number; sender_id: string; sender_name: string; sender_role: string;
-  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; sender_org?: string | null;
+  text: string; created_at: string; parent_seq: number | null; client_message_id: string | null; tainted?: number; notice_code?: string | null; notice_agent_id?: string | null; sender_org?: string | null; delivery?: string | null; delivery_failure?: string | null;
 };
 
 /** A plain-text window of at most SEARCH_LIMITS.snippetMax characters around the first matching word, and [start, end) offsets of
@@ -81,6 +82,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_orgs")) db.exec("ALTER TABLE messages ADD COLUMN taint_orgs TEXT");
   // Trust (request #87): an agent line whose taint came only from this room's own member lines. Older rows are 0 (fail safe).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_local")) db.exec("ALTER TABLE messages ADD COLUMN taint_local INTEGER NOT NULL DEFAULT 0");
+  // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
+  ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
   const agentCols = (db.prepare("PRAGMA table_info(agents)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");
@@ -178,6 +181,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     ...(r.notice_code && r.sender_role === "system" ? { noticeCode: r.notice_code as NoticeCode } : {}),
     ...(r.notice_code && r.notice_agent_id && r.sender_role === "system" ? { noticeAgentId: r.notice_agent_id } : {}),
     ...(r.sender_org ? { senderOrg: r.sender_org } : {}),
+    ...(r.delivery ? { delivery: r.delivery as MessageDelivery } : {}),
+    ...(r.delivery && r.delivery_failure ? { deliveryFailure: r.delivery_failure as DeliveryFailure } : {}),
     ...(extra && r.parent_seq === null ? extra : {}),
   });
   const q = (sql: string) => db.prepare(sql);
@@ -465,8 +470,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const out: SearchHit[] = [], rids: number[] = [];
       let cursor = opts.before ?? Number.MAX_SAFE_INTEGER, scanned = 0, more = false;
       const sql = opts.conversationId
-        ? "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.conversation_id=? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT 200"
-        : "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.rowid < ? ORDER BY f.rowid DESC LIMIT 200";
+        ? "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.conversation_id=? AND f.rowid < ? AND (m.delivery IS NULL OR m.delivery = 'delivered') ORDER BY f.rowid DESC LIMIT 200"
+        : "SELECT m.rowid AS rid, m.* FROM messages_fts f JOIN messages m ON m.rowid = f.rowid WHERE messages_fts MATCH ? AND f.workspace_id=? AND f.rowid < ? AND (m.delivery IS NULL OR m.delivery = 'delivered') ORDER BY f.rowid DESC LIMIT 200";
       outer: while (scanned < 5000) {
         const rows = (opts.conversationId ? q(sql).all(match, workspaceId, opts.conversationId, cursor) : q(sql).all(match, workspaceId, cursor)) as Array<MsgRow & { rid: number }>;
         if (rows.length === 0) break;
@@ -517,8 +522,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         const createdAt = clock.now().toISOString();
         const tainted = m.tainted === true || m.senderRole === "member" || m.senderOrg !== undefined || (m.taintOrgs?.length ?? 0) > 0;
         const orgs = tainted && m.senderRole === "agent" && m.taintOrgs && m.taintOrgs.length > 0 ? JSON.stringify([...new Set(m.taintOrgs)].sort()) : null;
-        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
-          .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null);
+        q("INSERT INTO messages (workspace_id, conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, parent_seq, client_message_id, tainted, notice_code, sender_org, sender_peer, taint_orgs, taint_local, notice_agent_id, delivery) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(workspaceId, m.conversationId, next, m.senderId, m.senderName, m.senderRole, m.text, createdAt, parent ?? null, m.clientMessageId ?? null, tainted ? 1 : 0, m.senderRole === "system" ? m.noticeCode ?? null : null, m.senderOrg ?? null, m.senderOrg !== undefined ? m.senderPeer ?? null : null, orgs, tainted && m.senderRole === "agent" && m.taintLocal === true ? 1 : 0, m.senderRole === "system" && m.noticeCode ? m.noticeAgentId ?? null : null, m.delivery ?? null);
         for (const fid of ids) q("UPDATE files SET message_seq=? WHERE workspace_id=? AND id=?").run(next, workspaceId, fid);
         const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, m.conversationId, next) as MsgRow;
         const thread: ThreadSummary | undefined = parent !== undefined ? { parentSeq: parent, ...counts(m.conversationId, parent) } : undefined;
@@ -534,6 +539,53 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
         throw e;
       }
+    },
+    /** D128: moves a mirror post along its delivery states. Becoming `delivered` is published as a message event, so members get the line then. */
+    setDelivery(cid: string, seq: number, st: DeliveryState): MessageView | undefined {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const before = q("SELECT delivery FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND delivery IS NOT NULL").get(workspaceId, cid, seq) as { delivery: string } | undefined;
+        if (!before) { db.exec("ROLLBACK"); return undefined; }
+        let at = seq;
+        if (st.delivery === "delivered" && before.delivery !== "delivered") {
+          // The line joins the room when the host stored it: it takes the next number, so an agent whose read position is already past
+          // its old one (lines came in while it was pending) still gets it as unseen. Its files follow the number.
+          const max = (q("SELECT MAX(seq) AS n FROM messages WHERE workspace_id=? AND conversation_id=?").get(workspaceId, cid) as { n: number }).n;
+          if (max > seq) {
+            at = max + 1;
+            q("UPDATE messages SET seq=?, sent_seq=COALESCE(sent_seq, seq) WHERE workspace_id=? AND conversation_id=? AND seq=?").run(at, workspaceId, cid, seq);
+            q("UPDATE files SET message_seq=? WHERE workspace_id=? AND conversation_id=? AND message_seq=?").run(at, workspaceId, cid, seq);
+          }
+        }
+        q("UPDATE messages SET delivery=?, delivery_failure=? WHERE workspace_id=? AND conversation_id=? AND seq=?").run(st.delivery, st.failure ?? null, workspaceId, cid, at);
+        const row = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, cid, at) as MsgRow;
+        const message = view(row, counts(cid, at));
+        publish({ type: "message", message });
+        db.exec("COMMIT");
+        return message;
+      } catch (e) { try { db.exec("ROLLBACK"); } catch { /* already rolled back */ } throw e; }
+    },
+    /** D128: the owner's Delete of a failed mirror post. Only a failed line goes (false otherwise); the host's copy is untouched. */
+    deleteFailedPost(cid: string, seq: number): boolean {
+      return Number(q("DELETE FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=? AND delivery='failed'").run(workspaceId, cid, seq).changes) > 0;
+    },
+    /** D128: every mirror post still pending, for the restart sweep. */
+    pendingPosts(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }> {
+      return (q("SELECT conversation_id, seq, text, client_message_id, created_at FROM messages WHERE workspace_id=? AND delivery='pending' AND client_message_id IS NOT NULL ORDER BY created_at").all(workspaceId) as Array<{ conversation_id: string; seq: number; text: string; client_message_id: string; created_at: string }>)
+        .map((r) => ({ conversationId: r.conversation_id, seq: r.seq, text: r.text, clientMessageId: r.client_message_id, createdAt: r.created_at }));
+    },
+    /** D128: the line this sender wrote with this client id, if any (a Retry finds the post it repeats). */
+    messageByClientId(cid: string, senderId: string, clientMessageId: string): MessageView | undefined {
+      const r = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND sender_id=? AND client_message_id=?").get(workspaceId, cid, senderId, clientMessageId) as MsgRow | undefined;
+      return r ? view(r, counts(cid, r.seq)) : undefined;
+    },
+    messageBySeq(cid: string, seq: number): MessageView | undefined {
+      const r = q("SELECT * FROM messages WHERE workspace_id=? AND conversation_id=? AND seq=?").get(workspaceId, cid, seq) as MsgRow | undefined;
+      return r ? view(r, counts(cid, seq)) : undefined;
+    },
+    /** D128: how many posts of this mirror are pending now (the cap). */
+    pendingCount(cid: string): number {
+      return (q("SELECT COUNT(*) AS n FROM messages WHERE workspace_id=? AND conversation_id=? AND delivery='pending'").get(workspaceId, cid) as { n: number }).n;
     },
     addFile(f) {
       q("INSERT INTO files (workspace_id, id, conversation_id, name, content_type, size, created_at) VALUES (?,?,?,?,?,?,?)")

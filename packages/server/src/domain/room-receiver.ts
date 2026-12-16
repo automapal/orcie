@@ -20,6 +20,8 @@ export interface RoomReceiverDeps {
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
     joined?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
     left?(r: { peerId: string; org: string; roomId: string; agentRef: string; name: string }): void;
+    /** D128: this post id is already stored for this pairing; a resend of it is answered again but never counts against the rate. */
+    seen?(r: { peerId: string; roomId: string; postId: string }): boolean;
     /** D105: the guest owner's own post. `org` is the pairing's name; the person is that org's, never a name from the frame. True: stored. */
     post?(r: { peerId: string; org: string; roomId: string; postId: string; text: string; parentSeq?: number; name?: string }): boolean | Promise<boolean>;
   };
@@ -92,7 +94,7 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         // Only from an Orcie the room is shared with (the host's own act) that has not left it.
         if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) { refuse(ctx, "room.post", "left"); return answer("not_shared"); }
         if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) { refuse(ctx, "room.post", "not_shared"); return answer("not_shared"); }
-        if (!postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
+        if (!d.hooks?.seen?.({ peerId: ctx.peerId, roomId: f.roomId, postId: f.postId }) && !postOk(ctx.peerId)) { refuse(ctx, "room.post", "rate"); return answer("room_post_rate"); }
         const stored = await d.hooks?.post?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, postId: f.postId, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), ...(f.name !== undefined ? { name: f.name } : {}) });
         answer(stored === true ? "accepted" : "not_shared");
       },

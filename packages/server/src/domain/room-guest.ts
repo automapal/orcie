@@ -4,7 +4,7 @@
 //
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
-import { ROOM_LIMITS, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
+import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
@@ -34,8 +34,12 @@ export interface RoomGuestDeps {
   now(): Date;
   /** D105: a new id for one room.post (the id alphabet). */
   newPostId?(): string;
-  /** D105: how long the owner's post waits for the host's answer before it counts as host_unreachable (default 10 s). */
+  /** D128: how long the owner's post stays pending before it is failed (host_unreachable); default DELIVERY_LIMITS.windowMs. */
   postTimeoutMs?: number | (() => number);
+  /** D128: when the same room.post is sent again while pending (ms after the first send); default DELIVERY_LIMITS.resendAfterMs. */
+  resendAfterMs?: readonly number[];
+  /** D128: the stored state of the owner's posts. `get` is "deleted" when the line is gone (the owner deleted it). */
+  delivery?: { get(conversationId: string, seq: number): DeliveryState | "deleted"; set(conversationId: string, seq: number, st: DeliveryState): void };
 }
 
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
@@ -72,7 +76,9 @@ export interface RoomGuest {
    * the host's message wakes them (the same guest turn); their answers go back as room.reply. Refused, unreachable or no answer in
    * time: nothing is stored here and nobody wakes.
    */
-  post(conversationId: string, text: string, storeLine: () => void, postId?: string, name?: string): Promise<GuestResult>;
+  post(conversationId: string, text: string, storeLine: () => number | undefined, postId?: string, name?: string): GuestResult;
+  /** D128: sends a stored post again (Retry, or the restart sweep): the same post id, back to pending first when it had failed. */
+  resend(r: { conversationId: string; seq: number; text: string; postId: string; name?: string; since?: number }): GuestResult;
 }
 
 const NOT_FOUND: GuestResult = { ok: false, status: 404, code: "not_found" };
@@ -103,6 +109,57 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     const m = d.store.byConversation(conversationId);
     return m && m.state === "active" ? m : undefined;
   };
+  // D128: the owner's posts that are pending or may still be answered late, by post id. An entry goes when the post is delivered, its
+  // line deleted, the mirror ends, or an hour after it failed.
+  interface Out { conversationId: string; seq: number; peerId: string; roomId: string; text: string; name?: string; postId: string; timers: ReturnType<typeof setTimeout>[]; sentAt: number }
+  const outs = new Map<string, Out>();
+  const outOf = (r: { conversationId: string; seq: number; postId: string }): Out => outs.get(r.postId) ?? { conversationId: r.conversationId, seq: r.seq, peerId: "", roomId: "", text: "", postId: r.postId, timers: [], sentAt: 0 };
+  const clearTimers = (o: Out) => { for (const t of o.timers.splice(0)) clearTimeout(t); };
+  const sendPost = (o: Out): boolean => d.send(o.peerId, "room.post", { roomId: o.roomId, postId: o.postId, text: o.text, ...(o.name ? { name: o.name } : {}) });
+  /** One event for a post: the state machine decides, the stored state follows, and a delivery wakes the owner's agents once. */
+  const onPostEvent = (o: Out, ev: DeliveryEvent): void => {
+    const cur = d.delivery?.get(o.conversationId, o.seq);
+    if (cur === undefined) return;
+    if (cur === "deleted") {
+      if (ev.kind === "answer" && ev.result === "accepted") d.audit("mirror.late_accept_after_delete", `mirror ${o.conversationId}: the host stored a post the owner had deleted here; it stays gone and nobody was woken`);
+      clearTimers(o); outs.delete(o.postId);
+      return;
+    }
+    const effect = ev.kind === "answer" && ev.result === "accepted" ? acceptedEffect(cur) : "none";
+    const next = nextDelivery(cur, ev);
+    if (next.delivery !== cur.delivery || next.failure !== cur.failure) d.delivery?.set(o.conversationId, o.seq, next);
+    if (next.delivery === "delivered") { clearTimers(o); outs.delete(o.postId); }
+    else if (next.delivery === "failed") {
+      clearTimers(o);
+      if (ev.kind === "window") o.timers.push(setTimeout(() => outs.delete(o.postId), 3_600_000)); // a late answer still counts for an hour
+      if (ev.kind === "answer" || ev.kind === "mirror_ended") outs.delete(o.postId);
+    }
+    d.audit(next.delivery === "delivered" ? "room.post_sent" : "room.post_refused", `mirror ${o.conversationId}: the owner's post ${next.delivery === "delivered" ? "was stored by the host" : next.delivery === "failed" ? `failed: ${next.failure}` : "is pending"}`);
+    if (effect === "deliver_and_wake") {
+      const m = active(o.conversationId);
+      const agents = d.store.agents(o.conversationId);
+      if (m && agents.length > 0 && d.turn && turnOk(m.peerId, agents.length)) {
+        const roomSeq = lastSeq.get(o.conversationId) ?? 1;
+        for (const a of agents) wokenBy.set(wkey(o.conversationId, a), { roomSeq, gen: ++gen });
+        // The woken turn carries the post in its own text: it may sit below the agents' read cursor (a late delivery keeps its seq).
+        d.turn({ conversationId: o.conversationId, peerId: m.peerId, roomId: m.roomId, agentIds: agents, text: o.text, hostOrg: m.hostOrg, roomSeq });
+      }
+    }
+  };
+  const start = (r: { conversationId: string; seq: number; text: string; postId: string; name?: string; since?: number }): GuestResult => {
+    const m = active(r.conversationId);
+    if (!m) return refusal("mirror_ended");
+    const prev = outs.get(r.postId); if (prev) clearTimers(prev);
+    const o: Out = { conversationId: r.conversationId, seq: r.seq, peerId: m.peerId, roomId: m.roomId, text: r.text, postId: r.postId, timers: [], sentAt: d.now().getTime(), ...(r.name ? { name: r.name } : {}) };
+    outs.set(r.postId, o);
+    sendPost(o); // a failed send is not an error: the resends below try again until the window ends
+    const windowMs = (typeof d.postTimeoutMs === "function" ? d.postTimeoutMs() : d.postTimeoutMs) ?? DELIVERY_LIMITS.windowMs;
+    const left = Math.max(0, windowMs - (r.since !== undefined ? d.now().getTime() - r.since : 0));
+    for (const after of d.resendAfterMs ?? DELIVERY_LIMITS.resendAfterMs) if (after < left) o.timers.push(setTimeout(() => { if (outs.get(o.postId) === o) sendPost(o); }, after));
+    o.timers.push(setTimeout(() => { if (outs.get(o.postId) === o) onPostEvent(o, { kind: "window" }); }, left));
+    return { ok: true };
+  };
+  const endPosts = (conversationId: string): void => { for (const o of [...outs.values()]) if (o.conversationId === conversationId) onPostEvent(o, { kind: "mirror_ended" }); };
   return {
     hooks: {
       invited(f) {
@@ -144,15 +201,16 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         }
       },
       postResult(f) {
-        const p = pending.get(f.postId);
+        const p = outs.get(f.postId);
         if (!p || p.peerId !== f.peerId || p.roomId !== f.roomId) return refuse(f.peerId, "room.post_result", "unknown_post");
-        p.done(f.result);
+        onPostEvent(p, { kind: "answer", result: f.result });
       },
       ended(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
         if (!m || m.state !== "active") return refuse(f.peerId, "room.leave", "no_mirror");
         if (f.agentId === undefined) {
           d.store.end(m.conversationId, "removed");
+          endPosts(m.conversationId);
           d.notice(m.conversationId, `Removed by ${m.hostOrg}`);
           return;
         }
@@ -188,38 +246,30 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.audit(ok ? "room.reply_sent" : "room.reply_unsent", `mirror ${conversationId}: agent ${agentId} answered room message ${w.roomSeq}${ok ? "" : " (host unreachable)"}`);
       return ok;
     },
-    async post(conversationId, text, storeLine, givenId, ownerName) {
+    post(conversationId, text, storeLine, givenId, ownerName) {
       const byId = d.store.byConversation(conversationId);
       if (!byId) return NOT_FOUND;
-      const m = active(conversationId);
-      if (!m) return refusal("mirror_ended");
-      const body = text.slice(0, ROOM_LIMITS.textMax);
-      // GAPS (QA on d940954c): the caller derives the id from the owner's client message id, so a retry of a post the host stored but
-      // answered too late is the same post there (the host stores each post id once).
+      if (!active(conversationId)) return refusal("mirror_ended");
+      // GAPS (QA on d940954c): the caller derives the id from the owner's client message id, so a Retry is the same post on the host
+      // (the host stores each post id once).
       const postId = givenId ?? d.newPostId?.() ?? `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-      if (pending.has(postId)) return refusal("host_unreachable"); // the same post is already waiting for its answer
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const answered = new Promise<RoomPostResult | "timeout">((done) => {
-        pending.set(postId, { peerId: m.peerId, roomId: m.roomId, done });
-        timer = setTimeout(() => done("timeout"), (typeof d.postTimeoutMs === "function" ? d.postTimeoutMs() : d.postTimeoutMs) ?? 10_000);
-      });
-      // The owner's display name, cleaned to what the strict parse takes; none (or nothing left) and the host shows "Owner".
-      const name = ownerName !== undefined ? roomLabel(ownerName, "") : "";
-      if (!d.send(m.peerId, "room.post", { roomId: m.roomId, postId, text: body, ...(name ? { name } : {}) })) { clearTimeout(timer); pending.delete(postId); return refusal("host_unreachable"); }
-      const result = await answered;
-      clearTimeout(timer); pending.delete(postId);
-      d.audit(result === "accepted" ? "room.post_sent" : "room.post_refused", `mirror ${conversationId}: the owner's post ${result === "timeout" ? "got no answer" : result}`);
-      if (result === "timeout") return refusal("host_unreachable");
-      if (result !== "accepted") return refusal(result);
-      if (!active(conversationId)) return refusal("mirror_ended"); // ended while waiting: the host has it, but nothing more here
-      storeLine();
-      const agents = d.store.agents(conversationId);
-      if (agents.length > 0 && d.turn && turnOk(m.peerId, agents.length)) {
-        const roomSeq = lastSeq.get(conversationId) ?? 1;
-        for (const a of agents) wokenBy.set(wkey(conversationId, a), { roomSeq, gen: ++gen });
-        d.turn({ conversationId, peerId: m.peerId, roomId: m.roomId, agentIds: agents, text: body, hostOrg: m.hostOrg, roomSeq });
-      }
-      return { ok: true };
+      // D128: the line is stored at once (pending); the host's answer, the resends and the window are handled in the background.
+      const seq = storeLine();
+      if (seq === undefined) return NOT_FOUND;
+      return start({ conversationId, seq, text: text.slice(0, ROOM_LIMITS.textMax), postId, ...(ownerName !== undefined ? { name: roomLabel(ownerName, "") } : {}) });
+    },
+    resend(r) {
+      if (!d.store.byConversation(r.conversationId)) return NOT_FOUND;
+      if (!active(r.conversationId)) { onPostEvent(outOf(r), { kind: "mirror_ended" }); return refusal("mirror_ended"); }
+      // The stored state first: a failed line that can be retried goes back to pending (nextDelivery says which can).
+      const cur = d.delivery?.get(r.conversationId, r.seq);
+      if (cur === undefined || cur === "deleted") return NOT_FOUND;
+      if (cur.delivery === "failed") {
+        const next = nextDelivery(cur, { kind: "retry" });
+        if (next.delivery === "failed") return refusal(next.failure === "mirror_ended" ? "mirror_ended" : "not_shared");
+        d.delivery?.set(r.conversationId, r.seq, next);
+      } else if (cur.delivery === "delivered") return { ok: true };
+      return start({ conversationId: r.conversationId, seq: r.seq, text: r.text.slice(0, ROOM_LIMITS.textMax), postId: r.postId, ...(r.name !== undefined ? { name: r.name } : {}), ...(r.since !== undefined ? { since: r.since } : {}) });
     },
     view(conversationId) {
       const m = d.store.byConversation(conversationId);
@@ -256,12 +306,13 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!m) return NOT_FOUND;
       // Leaving always works here, reachable host or not: the mirror ends now and every later frame for it is refused.
       d.store.end(conversationId, "left");
+      endPosts(conversationId);
       d.send(m.peerId, "room.leave", { roomId: m.roomId });
       d.audit("room.left", `mirror ${conversationId}: left`);
       return { ok: true };
     },
     peerCut(peerId) {
-      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) d.notice(m.conversationId, "Ended: pairing cut");
+      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut"); }
       turns.delete(peerId);
     },
   };

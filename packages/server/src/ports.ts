@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
+import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -8,6 +8,8 @@ export interface NewMessage {
   readonly senderRole: MessageView["senderRole"];
   readonly text: string;
   readonly clientMessageId?: string;
+  /** D128: set only on the guest owner's own post in a mirror; it starts `pending`. */
+  readonly delivery?: "pending";
   readonly parentSeq?: number;
   /** Set by the platform on its own notices only (system messages); clients show their fixed text for it. */
   readonly noticeCode?: NoticeCode;
@@ -151,6 +153,13 @@ export interface Store {
   search(query: string, opts: { limit: number; before?: number; conversationId?: string; showTaint: boolean; canSee: (conversationId: string) => boolean }): { results: SearchHit[]; nextBefore?: string };
   thread(conversationId: string, seq: number): { parent: MessageView; replies: MessageView[] } | undefined;
   append(m: NewMessage): AppendResult;
+  /** D128 (see delivery.ts): the delivery state of the guest owner's posts in mirrors. */
+  setDelivery?(conversationId: string, seq: number, st: DeliveryState): MessageView | undefined;
+  deleteFailedPost?(conversationId: string, seq: number): boolean;
+  pendingPosts?(): Array<{ conversationId: string; seq: number; text: string; clientMessageId: string; createdAt: string }>;
+  pendingCount?(conversationId: string): number;
+  messageByClientId?(conversationId: string, senderId: string, clientMessageId: string): MessageView | undefined;
+  messageBySeq?(conversationId: string, seq: number): MessageView | undefined;
   /** G5 files: the row only; the caller has already written the bytes. */
   addFile(f: Omit<StoredFile, "messageSeq">): void;
   file(id: string): StoredFile | undefined;
