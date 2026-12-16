@@ -20,12 +20,12 @@ async function boot() {
   const owner = await ownerSession(srv.url, dir, false);
   const call = (s: S, method: string, path: string, body?: unknown, csrf = true) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, ...(csrf ? { "x-csrf-token": s.csrf } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
-  const member = async (email: string): Promise<S & { id: string }> => {
+  const member = async (email: string, approve = true): Promise<S & { id: string }> => {
     const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email }) });
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
     const id = ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; email: string }> }).people.find((p) => p.email === email)!.id;
-    expect((await call(owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
+    if (approve) expect((await call(owner, "POST", `/api/people/${id}/approve`, { role: "member", canSend: true, rooms: [] })).status).toBe(200);
     return { cookie, csrf, id };
   };
   const refusedRows = async () => (((await (await call(owner, "GET", "/api/audit?kind=vault.refused")).json()) as { entries: Array<{ kind: string; detail: string }> }).entries).map((e) => e.detail);
@@ -48,6 +48,11 @@ describe("vault.refused", () => {
     const m = await member("mia@example.test");
     expect((await call(m, "POST", "/api/vault", { service: "x", account: "a", secret: SECRET })).status).toBe(404);
     expect((await call(m, "DELETE", `/api/vault/${vid}`)).status).toBe(404);
+    // QA on 236d32b7: a signed-out request and a pending person's leave no row, so nobody outside can fill the log in a loop.
+    for (let i = 0; i < 5; i++) expect((await fetch(`${srv!.url}/api/vault`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+    expect((await call({ cookie: "orcie_sid=forged", csrf: "x" }, "DELETE", `/api/vault/${vid}`)).status).toBe(401);
+    const pending = await member("newcomer@example.test", false);
+    expect((await call(pending, "POST", "/api/vault", { service: "x", account: "a", secret: SECRET })).status).toBe(403);
     // A read is not a write: nothing recorded for it.
     expect((await call(m, "GET", "/api/vault")).status).toBe(404);
     const rows = (await refusedRows()).reverse(); // oldest first

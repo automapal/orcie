@@ -2026,9 +2026,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
       // Audit gap (vault.refused): every refused write to the vault (POST, PATCH, PUT, DELETE under /api/vault), whoever sent it and
       // wherever it was refused (a member's 404, CSRF, two-step, a bad body, a grant rule). Method, route, status, the short code and
-      // who asked; never the body, a secret, a service name or the refusal's wording.
-      if (hit && method !== "GET" && (hit.policy.pattern === "/api/vault" || hit.policy.pattern.startsWith("/api/vault/"))) {
-        const pattern = hit.policy.pattern, entry = hit.params["id"], by = !session ? "signed out" : session.person.role === "owner" ? (session.person.id === OWNER_ID ? "owner" : `co-owner ${session.person.id}`) : `${session.person.state === "pending" ? "pending" : "member"} ${session.person.id}`;
+      // who asked (approved sessions only, below); never the body, a secret, a service name or the refusal's wording.
+      // QA on 236d32b7: only for an approved person's session (owner, co-owner, approved member). A signed-out request or a pending
+      // person (anyone with a Google account) leaves no row, or anyone on the internet could fill the audit log in a loop.
+      if (hit && session && session.person.state !== "pending" && method !== "GET" && (hit.policy.pattern === "/api/vault" || hit.policy.pattern.startsWith("/api/vault/"))) {
+        const pattern = hit.policy.pattern, entry = hit.params["id"], by = session.person.role === "owner" ? (session.person.id === OWNER_ID ? "owner" : `co-owner ${session.person.id}`) : `member ${session.person.id}`;
         res.once("finish", () => {
           if (res.statusCode < 400) return;
           const code = REFUSAL_CODES.get(res);
