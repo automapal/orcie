@@ -140,9 +140,15 @@ describe("the agent service's /credential (D66)", () => {
     const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
     await h.started;
     const p = post(url, "/credential", h.hook().token, { host: "github.com" }); // nobody answers on the stream
-    await new Promise((r) => setTimeout(r, 50));
+    // Wait for the request to be on the turn's stream (the event), not for a fixed time: only then is it open when the turn ends.
+    const reader = (await tp).body!.getReader(); const dec = new TextDecoder(); let buf = "";
+    while (!buf.includes('"type":"credential"')) {
+      const r = await reader.read();
+      if (r.done) throw new Error("the turn's stream ended before the credential request appeared");
+      buf += dec.decode(r.value);
+    }
     h.release();
     expect((await p).status).toBe(404);
-    await (await tp).text().catch(() => "");
+    await reader.cancel().catch(() => undefined);
   });
 });
