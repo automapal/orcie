@@ -27,7 +27,7 @@ async function orcie(enroll = false) {
   const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key") });
   servers.push(srv);
   const owner = await ownerSession(srv.url, dir, enroll);
-  const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf }, ...(body !== undefined ? { body: Buffer.isBuffer(body) ? body : JSON.stringify(body) } : {}) });
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie: owner.cookie, "x-csrf-token": owner.csrf }, ...(body !== undefined ? { body: Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body) } : {}) });
   const agent = async (name: string) => { const r = await call("POST", "/api/agents", { name, providerId: "fake" }); expect(r.status).toBe(201); return (await r.json()) as { id: string; dmId: string }; };
   const sql = (q: string, ...a: Array<string | number | null>) => { const db = new DatabaseSync(join(dir, "orcie.db")); try { return db.prepare(q).all(...a) as Array<Record<string, unknown>>; } finally { db.close(); } };
   return { dir, srv, owner: owner as S, call, agent, sql };
