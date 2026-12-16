@@ -63,32 +63,39 @@ export function parseCreateAgent(raw: unknown, providerIds: readonly string[], h
 
 /** PATCH /api/agents/:id: closed body, `profile` and/or `web`. */
 export function parseUpdateAgent(raw: unknown): Parsed<UpdateAgentBody> {
-  const o = closedObject(raw, ["profile", "web", "org", "browser", "sharedRooms", "confirmLeave"]);
+  const o = closedObject(raw, ["profile", "web", "org", "browser", "sharedRooms", "confirmLeave", "confirmAgents"]);
   if (typeof o === "string") return { ok: false, error: o };
   if (o["profile"] === undefined && o["web"] === undefined && o["org"] === undefined && o["browser"] === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "nothing to change: send profile, org, web, browser or sharedRooms" };
   if (o["sharedRooms"] !== undefined && typeof o["sharedRooms"] !== "boolean") return { ok: false, error: "sharedRooms must be true or false" };
   if (o["confirmLeave"] !== undefined && (o["confirmLeave"] !== true || o["sharedRooms"] !== false)) return { ok: false, error: "confirmLeave is only true, with sharedRooms false" };
+  // D125: confirmAgents goes with a change that can widen what a person manages (the 409 manager_confirm list the owner saw).
+  const confirm = o["confirmAgents"];
+  if (confirm !== undefined && (!Array.isArray(confirm) || confirm.length > 500 || !confirm.every(isValidId))) return { ok: false, error: "confirmAgents must be a list of agent ids" };
   if (o["browser"] !== undefined && typeof o["browser"] !== "boolean") return { ok: false, error: "browser must be true or false" };
   if (o["browser"] === true && o["web"] === false) return { ok: false, error: "the browser needs web access on", code: "needs_web" };
   let org: Partial<AgentOrg> | undefined;
   if (o["org"] !== undefined) {
-    const g = closedObject(o["org"], ["team", "manager", "responsibilities"]);
+    const g = closedObject(o["org"], ["team", "manager", "responsibilities", "managerPerson"]);
     if (typeof g === "string") return { ok: false, error: `org: ${g}` };
     const out: { -readonly [K in keyof AgentOrg]?: string } = {};
     for (const [k, v] of Object.entries(g)) {
       if (typeof v !== "string") return { ok: false, error: `org.${k} must be text` };
       if (k === "manager" && v !== "" && !isValidId(v)) return { ok: false, error: "org.manager must be an agent id or empty", code: "bad_manager" };
+      if (k === "managerPerson" && v !== "" && !isValidId(v)) return { ok: false, error: "org.managerPerson must be a person id or empty", code: "bad_manager_person" };
       const max = k === "team" ? ORG_LIMITS.team : k === "responsibilities" ? ORG_LIMITS.responsibilities : 64;
       if ([...v].length > max) return { ok: false, error: `org.${k} must be at most ${max} characters` };
-      if (k !== "manager" && CONTROL_CHARS.test(v.replace(/\n/g, ""))) return { ok: false, error: `org.${k} has control characters` };
+      if (k !== "manager" && k !== "managerPerson" && CONTROL_CHARS.test(v.replace(/\n/g, ""))) return { ok: false, error: `org.${k} has control characters` };
       out[k as keyof AgentOrg] = v;
     }
+    // D125: an agent reports to one agent, to one person, or to the owner.
+    if (out.manager && out.managerPerson) return { ok: false, error: "an agent reports to an agent or to a person, not both", code: "bad_manager_person" };
     org = out;
   }
+  if (confirm !== undefined && org === undefined && o["sharedRooms"] === undefined) return { ok: false, error: "confirmAgents goes with an org or sharedRooms change", code: "bad_manager_person" };
   if (o["web"] !== undefined && typeof o["web"] !== "boolean") return { ok: false, error: "web must be true or false" };
   const p = o["profile"] === undefined ? undefined : parseProfile(o["profile"]);
   if (p && !p.ok) return p;
-  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}), ...(o["browser"] !== undefined ? { browser: o["browser"] as boolean } : {}), ...(o["sharedRooms"] !== undefined ? { sharedRooms: o["sharedRooms"] as boolean } : {}), ...(o["confirmLeave"] === true ? { confirmLeave: true as const } : {}) } };
+  return { ok: true, value: { ...(p ? { profile: p.value } : {}), ...(org ? { org } : {}), ...(o["web"] !== undefined ? { web: o["web"] as boolean } : {}), ...(o["browser"] !== undefined ? { browser: o["browser"] as boolean } : {}), ...(o["sharedRooms"] !== undefined ? { sharedRooms: o["sharedRooms"] as boolean } : {}), ...(o["confirmLeave"] === true ? { confirmLeave: true as const } : {}), ...(confirm !== undefined ? { confirmAgents: [...new Set(confirm as string[])] } : {}) } };
 }
 
 const badTitle = (title: unknown) => typeof title !== "string" || title.trim().length < 1 || title.length > ROOM_TITLE_MAX || CONTROL_CHARS.test(title);

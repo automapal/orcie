@@ -100,6 +100,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/setup-code", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
+  /** D125: the caller's managed agents (org-managers.ts OrgBody); any approved person, filtered: a non-manager gets an empty list. */
+  { method: "GET", pattern: "/api/org", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id", access: "viewer" },
   { method: "GET", pattern: "/api/conversations/:id/messages", access: "viewer" },
   { method: "POST", pattern: "/api/conversations/:id/messages", access: "member" },
