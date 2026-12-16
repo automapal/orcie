@@ -1,4 +1,4 @@
-// D125: people as managers in the org chart. Shapes only; no route below exists until the code PR adds it to M1_ROUTES.
+// D125: people as managers in the org chart. GET /api/org is in M1_ROUTES (slice 1); the other routes below come with their slices.
 // Design: docs/design/d125-people-managers.md. Author: automapal-backend-dev.
 
 /**
@@ -25,7 +25,15 @@ export interface ManagedAgentView {
  * PATCH /api/agents/:id {org: {managerPerson}} needs the owner's confirm of the full list it grants (QA): without `confirmAgents`,
  * or with a list that is no longer exact, 409 `manager_confirm` with {@link ManagerConfirm}; repeat with `confirmAgents` = `agents`' ids.
  */
-export interface ManagerConfirm { readonly code: "manager_confirm"; readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string }> }
+export interface ManagerConfirm {
+  readonly code: "manager_confirm";
+  readonly agents: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  /**
+   * One chain, never two (lead): the agents in `agents` another person manages now, who loses them on save (`from`, their person
+   * id). Absent when none moves.
+   */
+  readonly moves?: ReadonlyArray<{ readonly id: string; readonly from: string }>;
+}
 
 /**
  * POST /api/rooms/:id/agents (approved member, CSRF): a manager adds one of their managed agents to a room they are granted with

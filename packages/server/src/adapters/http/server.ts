@@ -1783,8 +1783,62 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const NOBODY: Viewer = { role: "member", canSeeConversation: () => false, sharesAgent: () => false };
   /** D116: the owner can grant a worker agent; HR (and, with D114, a host agent) can't be shared. */
   const grantableAgent = (agentId: string) => { const a = store.agents().find((x) => x.id === agentId); return a !== undefined && a.role === "worker" && a.providerId !== HOST_PROVIDER; }; // a host agent runs as the owner: it is never shared with a member
-  const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && people.grants(p.id).agents.includes(agentId) && grantableAgent(agentId);
-  const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of people.grants(p.id).agents) if (grantableAgent(a)) store.ensureMemberDm(a, p.id); };
+  /**
+   * D125: an agent a person may manage (and so DM): a worker that is not HR, a host agent, an external agent or out of shared rooms
+   * (D119). One that is not stays in the chart, and the chain below it still counts.
+   */
+  const managerEligible = (a: AgentRow) => a.role === "worker" && a.providerId !== HOST_PROVIDER && a.providerId !== EXTERNAL_PROVIDER && a.noSharedRooms !== true;
+  /** D125: only an approved member manages anyone; an owner, a viewer, a pending or a disabled person reaches nothing through the chart. */
+  const managerPersonOk = (personId: string) => { const p = people.get(personId); return p !== undefined && p.role === "member" && p.state === "approved"; };
+  /**
+   * D125: every approved member who manages agents, with the agents they manage: an eligible agent whose own `managerPerson`, or an
+   * ancestor's in the `manager` chain, is that person. Derived from the chart on every call, never stored.
+   */
+  const managedMap = (agents: readonly AgentRow[] = store.agents()): Map<string, string[]> => {
+    const byId = new Map(agents.map((a) => [a.id, a])), ok = new Map<string, boolean>(), out = new Map<string, string[]>();
+    for (const a of agents) {
+      if (!managerEligible(a)) continue;
+      const seen = new Set<string>();
+      for (let at: AgentRow | undefined = a; at && !seen.has(at.id); at = at.org.manager ? byId.get(at.org.manager) : undefined) {
+        seen.add(at.id); // the chain is loop-checked on save; this guards a hand-edited database
+        const mp = at.org.managerPerson;
+        if (!mp) continue;
+        if (!ok.has(mp)) ok.set(mp, managerPersonOk(mp));
+        if (!ok.get(mp)) continue;
+        const list = out.get(mp) ?? [];
+        if (!list.includes(a.id)) list.push(a.id);
+        out.set(mp, list);
+      }
+    }
+    return out;
+  };
+  const managedBy = (personId: string): string[] => managedMap().get(personId) ?? [];
+  /** D116 + D125: the agents a member may DM, granted by the owner or derived from the chart. Read fresh on every call. */
+  const memberDmAgents = (p: Person): string[] => p.role !== "member" ? [] : [...new Set([...people.grants(p.id).agents.filter(grantableAgent), ...(p.state === "approved" ? managedBy(p.id) : [])])];
+  const memberDmGranted = (p: Person, agentId: string) => p.role === "member" && grantableAgent(agentId) && (people.grants(p.id).agents.includes(agentId) || (p.state === "approved" && managedBy(p.id).includes(agentId)));
+  const ensureMemberDms = (p: Person) => { if (p.role === "member" && p.state === "approved") for (const a of memberDmAgents(p)) store.ensureMemberDm(a, p.id); };
+  /**
+   * D125: after an owner's write, what the chart lets each manager reach is compared with before: a `managerPerson` that no longer
+   * names an approved member is cleared (`grant.manager_cleared`, the agent then reports to the owner), and every change in a
+   * manager's reach leaves `grant.manager_derived` with the ids gained and lost. A newly reached agent's DM is made at once.
+   */
+  const reconcileManagers = (before: Map<string, string[]>) => {
+    for (const a of store.agents()) {
+      const mp = a.org.managerPerson;
+      if (mp && !managerPersonOk(mp)) {
+        store.updateProfile(a.id, {}, undefined, { managerPerson: "" });
+        audit.record({ kind: "grant.manager_cleared", agentId: a.id, detail: `${a.id}: ${mp} is no longer an approved member` }, clock.now());
+      }
+    }
+    const after = managedMap();
+    for (const pid of new Set([...before.keys(), ...after.keys()])) {
+      const was = before.get(pid) ?? [], now = after.get(pid) ?? [];
+      const gained = now.filter((x) => !was.includes(x)), lost = was.filter((x) => !now.includes(x));
+      if (!gained.length && !lost.length) continue;
+      for (const g of gained) if (grantableAgent(g)) store.ensureMemberDm(g, pid);
+      audit.record({ kind: "grant.manager_derived", detail: `${pid} +[${gained.join(" ")}] -[${lost.join(" ")}]` }, clock.now());
+    }
+  };
   /** D116: every agent a member may DM, granted or taken away, leaves an audit row (and a revoke hides the DM at once: canSee reads the grant fresh). */
   const setAccessAudited = (personId: string, a: Parameters<typeof people.setAccess>[1]) => {
     const before = new Set(people.grants(personId).agents);
@@ -2046,6 +2100,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "vault.refused", detail: `${method} ${pattern}${entry !== undefined && /^v_[A-Za-z0-9_-]{8,32}$/.test(entry) ? ` ${entry}` : ""}: ${res.statusCode}${code ? ` ${code}` : ""} (${by})` }, clock.now());
         });
       }
+      // D125: any owner write can change what a manager reaches (the chart, a lay-off, the D119 flag, a host conversion, a person's
+      // state or role): compare before and after, and audit it (reconcileManagers). The reach itself is read fresh on every request.
+      if (hit && session && session.person.role === "owner" && method !== "GET") {
+        const before = managedMap();
+        res.once("finish", () => { try { reconcileManagers(before); } catch (e) { console.error("manager audit failed:", e instanceof Error ? e.message : "unknown error"); } });
+      }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
@@ -2081,7 +2141,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const memberRoute = !!pat && !pat.startsWith("/api/2fa");
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
-          const memberOk = !!hit && ((method === "GET" && (pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
+          const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
             || (method === "POST" && pat === "/api/conversations/:id/messages"));
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
@@ -2686,13 +2746,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { configured: true, clientId: b!["clientId"], redirectUri: `http://${linkHost()}/api/auth/google/callback` });
         }
         case "GET /api/people": {
+          const managed = managedMap(), via = new Map<string, string[]>();
+          for (const a of store.agents()) if (a.org.managerPerson) via.set(a.org.managerPerson, [...(via.get(a.org.managerPerson) ?? []), a.id]);
           const list = people.list().map((p) => ({
             id: p.id, displayName: p.displayName, email: p.email, state: p.state, role: p.role, createdAt: p.createdAt,
             ...(p.lastSeenAt ? { lastSeenAt: p.lastSeenAt } : {}), googleLinked: p.googleSub !== null,
             ...(p.state === "pending" && people.denial(p.id, clock.now()) ? { deniedUntil: new Date(people.denial(p.id, clock.now())!).toISOString() } : {}),
             ...(p.role === "owner" ? {} : { canSend: p.canSend, grants: people.grants(p.id), dmCap: people.dmCap(p.id) }),
+            ...(managed.get(p.id)?.length || via.get(p.id)?.length ? { manages: { agents: managed.get(p.id) ?? [], via: via.get(p.id) ?? [] } } : {}),
           }));
           return send(res, 200, { people: list });
+        }
+        // D125: the caller's managed agents, as a manager sees them (ManagedAgentView): nothing owner-only. Everyone else, the owner
+        // included, gets an empty list, never a 404, so a manager and a non-manager look alike from outside.
+        case "GET /api/org": {
+          const me = session!.person;
+          const ids = me.role === "member" && me.state === "approved" ? managedBy(me.id) : [];
+          const agents = ids.map((x) => store.agent(x)).filter((a): a is AgentRow => a !== undefined);
+          return send(res, 200, { agents: agents.map((a) => ({ id: a.id, name: a.name, role: a.profile.role, team: a.org.team, manager: ids.includes(a.org.manager) ? a.org.manager : "" })) });
         }
         case "GET /api/people/requests": {
           sweepAccessRequests();
@@ -4056,7 +4127,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (touchesProvider(body.value)) return send(res, 400, PROVIDER_VIA_RESOURCES); // D100: switched only with its model, never ignored
           const parsed = parseUpdateAgent(body.value);
           if (!parsed.ok) return send(res, 400, refusal(parsed));
-          const org = parsed.value.org;
+          let org = parsed.value.org;
+          // D125: an agent reports to one agent, to one person, or to the owner: setting one clears the other.
+          if (org?.manager !== undefined && !org.managerPerson) org = { ...org, managerPerson: "" }; // "reports to the owner" clears a person too
+          if (org?.managerPerson) {
+            org = { ...org, manager: "" };
+            const target = store.agent(id!);
+            if (!target) return notFound(res);
+            const person = people.get(org.managerPerson!);
+            if (!person || !managerPersonOk(person.id) || !managerEligible(target)) return send(res, 400, { error: "a person manager is an approved member, of a worker agent that is not HR, on this Mac, external or out of shared rooms", code: "bad_manager_person" });
+            // The owner confirms the full list the person would manage, as the chart stands now (QA): this agent's subtree, plus
+            // what the person already manages. A list that changed in between gets 409 again with the new one.
+            const would = managedMap(store.agents().map((a) => a.id === target.id ? { ...a, org: { ...a.org, manager: "", managerPerson: person.id } } : a)).get(person.id) ?? [], confirmed = parsed.value.confirmAgents;
+            if (!confirmed || confirmed.length !== would.length || !would.every((x) => confirmed.includes(x))) {
+              // One chain, never two (lead): what another person manages now and would lose to this one is listed too.
+              const moves = [...managedMap()].filter(([pid]) => pid !== person.id).flatMap(([pid, ids]) => ids.filter((x) => would.includes(x)).map((x) => ({ id: x, from: pid })));
+              return send(res, 409, { error: "confirm the agents this person will manage", code: "manager_confirm", agents: would.map((x) => ({ id: x, name: store.agent(x)?.name ?? x })), ...(moves.length ? { moves } : {}) });
+            }
+          }
           if (org?.manager) {
             // The manager must be another active agent, and the chain upwards must never come back to this one.
             const known = new Map(store.agents().map((a) => [a.id, a]));
@@ -4094,6 +4182,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!updated) return notFound(res);
           const changed = [...(flip ? [`sharedRooms=${parsed.value.sharedRooms}`, ...(left.length ? [`left ${left.join(" ")}`] : [])] : []), ...Object.keys(parsed.value.profile ?? {}), ...Object.keys(org ?? {}).map((k) => `org.${k}`), ...(parsed.value.web !== undefined ? [`web=${parsed.value.web}`] : []), ...(updated.browser !== before.browser ? [`browser=${updated.browser}`] : [])];
           audit.record({ kind: "agent.profile_changed", agentId: id!, detail: `fields: ${changed.join(", ") || "none"}` }, clock.now());
+          if ((before.org.managerPerson ?? "") !== (updated.org.managerPerson ?? "")) audit.record({ kind: "agent.manager_person", agentId: id!, detail: `${id} -> ${updated.org.managerPerson || "none"}` }, clock.now());
           // The browser sidecar starts or goes with the switch; the agent's container is recreated with or without its socket.
           if (updated.browser !== before.browser && opts.containers) {
             router.stop(updated.id);

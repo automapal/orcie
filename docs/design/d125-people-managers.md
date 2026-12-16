@@ -43,8 +43,10 @@ DMs included. So each managed agent lets the manager ask it about the owner's ch
     - a viewer, a pending or disabled person, an unknown id;
     - HR, host agents (D114) and external agents. These can't be managed by a person, for the same reason D116 refuses
       granting them.
-- Nested managers: P sets agent A, and Q sets agent B under A. Q manages B's subtree, and P manages all of A's subtree,
-  B's included. An agent can have several managers, one per person-managed ancestor.
+- One chain, never two (lead, 2026-12-16, with slice 1): P sets agent A, and Q is then set on agent B under A. B now
+  reports to Q, not to A, so B's whole subtree moves from P to Q. The 409 `manager_confirm` lists the move (`moves`: each
+  agent and the person who loses it), and both changes are audited (`grant.manager_derived`). Each agent has at most one
+  managing person: the nearest `managerPerson` up its chain.
 - A cycle can't happen: `manager` is already loop-checked (`bad_manager`), and `managerPerson` is a leaf on the person side.
 
 ## What a manager may do (the commander's proposed defaults)
@@ -147,7 +149,7 @@ before code. The design works either way: only the context switch differs.
    - is audited.
 2. Derivation: P on A gives P the DMs of A and of A's whole subtree, and none outside it.
    - Moving B out of A's subtree hides B's DM at once (404, off the stream).
-   - Nested managers: Q on B gives Q B's subtree only, while P keeps it.
+   - Q on B (under A, managed by P): B's subtree moves from P to Q, listed in `moves` and audited on both sides.
    - HR, host, external and `sharedRooms: false` agents in the subtree are never DM-able by P; their reports still are.
    - A disabled or pending manager reaches none, and each of those changes writes `grant.manager_derived` with the ids.
 3. A manager's DM turn is restricted and tainted: the vault and owner-only tools are refused, and the per-member cap
