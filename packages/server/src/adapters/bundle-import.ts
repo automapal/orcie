@@ -35,7 +35,7 @@ export interface ImportPlan {
   positions: Array<{ agentId: string; conversationId: string; seq: number }>;
   /** Folders and files to move in after the rows commit: from the unpacked folder to the data folder. */
   moves: Array<{ from: string; to: string }>;
-  result: { agents: Array<{ sourceId: string; id: string; name: string }>; messages: number; schedulesPaused: number };
+  result: { agents: Array<{ sourceId: string; id: string; name: string; dmId: string }>; messages: number; schedulesPaused: number };
 }
 
 export interface ImportHost {
@@ -162,7 +162,7 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
       const lvl = autonomyOf.get(sourceId);
       if (lvl !== undefined && lvl !== "off") raised.autonomy = true;
       preview.push({ name, ...(newName !== name ? { newName } : {}), conversations: 0, messages: 0, notes: 0, dataBytes: 0, browser: false, raised });
-      result.push({ sourceId, id, name: newName });
+      result.push({ sourceId, id, name: newName, dmId: convMap.get(dmSrc)! });
     }
     // Second pass on agents: references between them (manager, hired by) follow the map or are cleared; a person isn't carried.
     for (const a of outAgents) {

@@ -89,6 +89,7 @@ describe("D131 slice 3: import", () => {
     expect(row["name"]).toBe("Ada imported");
     const dm = String(row["dm_id"]);
     expect(dm).not.toBe(here.dmId);
+    expect(newAda.dmId).toBe(dm); // the result names the new DM, not the bundle's
     expect(t.sql("SELECT title FROM conversations WHERE id = ?", dm)[0]!["title"]).toBe("Ada imported");
     expect(t.sql("SELECT text FROM messages WHERE conversation_id = ?", dm).map((m) => m["text"])).toContain("remember the launch date");
     // The file: a new id (the bundle's was taken here), its bytes moved in under it, here's own file untouched.
@@ -166,8 +167,10 @@ describe("D131 slice 3: import", () => {
     expect(preview).toMatchObject({ id, schedules: 3 });
     const a = await t.call("POST", `/api/imports/${id}/apply`);
     expect(a.status).toBe(200);
-    const result = (await a.json()) as { agents: Array<{ id: string; name: string }>; messages: number };
+    const result = (await a.json()) as { agents: Array<{ id: string; name: string; dmId: string }>; messages: number };
     expect(result.agents.map((x) => x.name).sort()).toEqual(["Ada", "Bo"]);
+    // dmId: each agent's DM here, the one it owns (the page links to it without reloading the agents).
+    for (const x of result.agents as Array<{ id: string; dmId: string }>) expect(t.sql("SELECT dm_id FROM agents WHERE id = ?", x.id)[0]!["dm_id"]).toBe(x.dmId);
     const list = ((await (await t.call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; paused?: true }> }).agents;
     for (const x of result.agents) expect(list.find((l) => l.id === x.id)?.paused).toBe(true);
     expect((await t.call("POST", `/api/imports/${id}/apply`)).status).toBe(404); // gone once applied

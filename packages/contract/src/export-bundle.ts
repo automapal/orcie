@@ -78,7 +78,7 @@ export type ImportFailure =
   | "bad_entry" /* a path, link or row that fails the checks */ | "too_many_attempts" | "expired" | "disk_full";
 
 export interface ImportResult {
-  agents: Array<{ sourceId: string; id: string; name: string }>;
+  agents: Array<{ sourceId: string; id: string; name: string; dmId: string /* its DM here, for the page to link */ }>;
   rooms: number;
   messages: number;
   vaultEntries: number;
