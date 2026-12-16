@@ -49,6 +49,14 @@ describe("Settings → Agents (sudo)", () => {
     expect(lines(list)).toEqual(["AnnNo sudo", "LeadNo sudo", "  BeaNo sudo"]);
     expect(within(list).getByTestId("sudo-Bea")).toBeTruthy();
   });
+  it("a folded manager never hides an agent with sudo on (QA)", async () => {
+    window.localStorage.setItem("orcie.orgtree.folds", JSON.stringify({ "sudo:l": true }));
+    const ag = (id: string, name: string, manager = "", sudo = false) => ({ id, name, kind: "container", sudo, org: { manager, team: "", responsibilities: "" } }) as unknown as AgentView;
+    const api = { agents: vi.fn(async () => [ag("b", "Bea", "l", true), ag("c", "Cy", "l"), ag("l", "Lead")]), setAgentSudo: vi.fn(), vaultList: vi.fn(async () => []) } as unknown as Api;
+    render(<AgentsSudoSection api={api} onSignedOut={() => undefined} vault />);
+    const list = await screen.findByTestId("sudo-agents");
+    expect(lines(list)).toEqual(["LeadNo sudo", "  BeaSudo on: can't use passwords"]); // Cy stays folded
+  });
 });
 
 describe("Hire: Reports to", () => {

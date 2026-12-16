@@ -67,8 +67,9 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
         </div>
       ) : null}
       {agents === undefined ? <p>Loading…</p> : agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : (
-        // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager.
-        <OrgTreeList items={withPeople(agents)} scope="sudo" className="provider-list" testId="sudo-agents" renderItem={(it) => {
+        // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager; an agent
+        // with sudo on always shows (QA), as a granted agent does in Passwords.
+        <OrgTreeList items={withPeople(agents)} scope="sudo" className="provider-list" testId="sudo-agents" keepOpen={new Set(agents.filter((a) => a.sudo === true).map((a) => a.id))} renderItem={(it) => {
             if (it.kind !== "agent") return <span>{it.name}</span>;
             const a = it.agent;
             const on = a.sudo === true;
