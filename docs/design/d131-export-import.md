@@ -80,8 +80,11 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
 - **Stream:** AES-256-GCM per chunk, nonce = 96-bit big-endian chunk counter (fresh key per file, so no reuse), AAD =
   `SHA-256(magic + header line) || counter || lastFlag`. Reordered, dropped, repeated or truncated chunks fail; a stream
   without a chunk flagged last fails.
-- **Inside the stream:** a tar of `manifest.json` (format version, the source build, table row counts, every member's path,
-  size and SHA-256), `rows/<table>.jsonl`, `agents/<id>/data.tar`, `browser/<id>.tar` and `vault.jsonl`.
+- **Inside the stream:** an archive of `rows/<table>.jsonl`, `agents/<id>/…`, `browser/<id>/…` and `vault.jsonl`, closed by a
+  manifest (every member's path, type, size and SHA-256). Built in slice 1 (`bundle-archive.ts`) as its own two-kind format
+  rather than tar: only files and folders can be written, so links, devices and FIFOs can't be expressed at all, and the
+  manifest is a trailer, because an export streams `/data` and can't hash it before reading it. Unpacking checks it against
+  what it wrote, exactly.
 - **Vault entries** are opened with the source's vault key and re-sealed with `vaultKey` (the existing `sealSecret`, AAD bound
   to the bundle's salt and the entry id), so they are sealed twice: once on their own, once by the stream. On import they are
   opened with `vaultKey` and sealed again with this Orcie's vault key before they are stored. A plaintext secret exists only in
