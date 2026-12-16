@@ -949,6 +949,12 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .browser-panel.pip .bp-head { flex-wrap: nowrap; }
 /* D133: the floating view scrolls when it is taller than the window (the owner's controls); its top bar, the only drag handle, stays pinned at its top. */
 .browser-panel.pip .bp-head { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+/* D133 (commander's check): the whole floating view fits the window, so the owner's controls (Type, the note, Hand back) are
+   never cut off. Only the picture gives way: it is 16:10 of the view's width until the window is too short, then it shrinks
+   (the picture is letterboxed inside it). */
+.browser-panel.pip { container-type: inline-size; }
+.browser-panel.pip > * { flex-shrink: 0; }
+.browser-panel.pip .bp-screen { flex: 0 1 auto; aspect-ratio: auto; height: calc(100cqw / 1.6); min-height: 96px; }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
 .browser-panel.pip .bp-holder { margin-right: auto; }
 /* The status names the agent, so it can be long: it may shrink and wrap to a second line, but is never cut off, and it never

@@ -73,6 +73,8 @@ test.describe("D133: the floating browser view never gets stuck", () => {
       await expect(page.getByTestId("browser-panel")).toHaveClass(/owner/);
       await expect.poll(async () => (await page.getByTestId("browser-head").boundingBox())!.y).toBeGreaterThanOrEqual(0);
       const head = await inWindow(page, "browser-head");
+      await inWindow(page, "browser-release"); // the whole panel fits: Hand back is reachable, not cut off below the window
+      expect(await page.getByTestId("browser-panel").evaluate((e) => e.scrollHeight - e.clientHeight), "nothing hidden inside the view").toBeLessThanOrEqual(1);
 
       // Still draggable by its header while the owner holds control.
       const before = (await page.getByTestId("browser-panel").boundingBox())!;
@@ -85,6 +87,7 @@ test.describe("D133: the floating browser view never gets stuck", () => {
       const after = (await page.getByTestId("browser-panel").boundingBox())!;
       expect(Math.abs(after.x - before.x) + Math.abs(after.y - before.y), "it moved").toBeGreaterThan(20);
       await inWindow(page, "browser-head");
+      await inWindow(page, "browser-release");
       expect(head.height).toBeGreaterThan(0);
       await page.screenshot({ path: test.info().outputPath(`d133-pip-owner-${width}.png`) });
 
