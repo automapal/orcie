@@ -122,7 +122,10 @@ before code. The design works either way: only the context switch differs.
   - 201 on success.
   - 404 for a room the caller isn't granted, or an agent they don't manage. One answer for both, so the route can't be
     used to find which rooms or agents exist.
-  - 409 `archived`, 409 `room_shared` (C4) and 403 `cannot_send` are the only other answers.
+  - 409 `archived`, 409 `room_shared` (C4) and 403 `cannot_send`.
+  - 409 `room_audience` (QA on 13ac9ff7): the agent carries the owner's context, so a manager may add it only to a room whose
+    every other reader may already DM that agent (granted or managed). A viewer in the room never may. No names are given.
+  - The add clears the room's trust (#87), as an external agent's add does: a manager's add is not the owner's choice.
 - Routes go into `M1_ROUTES` with the code, not before. Until then, the member walk test (`audit-gaps.test.ts`) keeps
   every other route a 404.
 

@@ -4488,9 +4488,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
           if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
           if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return send(res, 409, { error: "the room is shared with another Orcie", code: "room_shared" });
+          // QA on 13ac9ff7: under D93 the agent carries the owner's context, so everyone who reads the room would reach it. Only a
+          // room whose every other reader may already DM that agent (granted or managed); a viewer never may. No names are given.
+          if (!room.memberIds.includes(agentId) && people.list().some((x) => x.role !== "owner" && x.id !== me.id && canSee(x, room.id) && !memberDmGranted(x, agentId))) {
+            return send(res, 409, { error: "someone in this room can't talk to this agent; ask an owner to add it", code: "room_audience" });
+          }
           if (!room.memberIds.includes(agentId)) {
             if (store.addRoomMember(room.id, agentId) !== "ok") return notFound(res);
             audit.record({ kind: "room.agent_added_by_manager", agentId, detail: `${room.id} ${agentId} (manager ${me.id})` }, clock.now());
+            // QA on 13ac9ff7: a trusted room (#87) would let the agent take member text untainted; a manager's add is not the owner's choice.
+            clearTrust(room.id, "manager_added_agent");
             agentJoinedRoom(room.id, agentId);
           }
           return send(res, 201, memberRoomView(me, store.conversation(room.id)!));

@@ -350,6 +350,38 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect(await audit("room.agent_added_by_manager")).toEqual([]);
   });
 
+  it("409 room_audience while anyone else reading the room can't DM that agent (QA: owner context); fine once they can", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test"), kim = await person("kim@example.test"), vic = await person("vic@example.test", "viewer");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const r = await room(call, owner, "Team");
+    await grant(call, owner, p.id, [r]);
+    await grant(call, owner, kim.id, [r]);
+    const add = async () => { const x = await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a }); return [x.status, ((await x.json()) as { code?: string }).code]; };
+    expect(await add()).toEqual([409, "room_audience"]); // Kim reads the room but can't DM Atlas
+    expect((await call(owner, "PUT", `/api/people/${kim.id}/access`, { role: "member", canSend: true, rooms: [r], agents: [a] })).status).toBe(200);
+    expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [r] })).status).toBe(200);
+    expect(await add()).toEqual([409, "room_audience"]); // a viewer never may
+    expect((await call(owner, "PUT", `/api/people/${vic.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
+    expect(await audit("room.agent_added_by_manager")).toEqual([]);
+    expect(await add()).toEqual([201, undefined]);
+  });
+
+  it("clears the room's trust (#87): the agent would otherwise take member text untainted", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const r = await room(call, owner, "Trusted");
+    await grant(call, owner, p.id, [r]);
+    expect((await call(owner, "PUT", `/api/rooms/${r}/trust`, {})).status).toBe(200);
+    expect((await call(p, "POST", `/api/rooms/${r}/agents`, { agentId: a })).status).toBe(201);
+    expect(await audit("room.trust_cleared")).toEqual([`${r}: manager_added_agent`]);
+    const view = ((await (await call(owner, "GET", `/api/conversations/${r}`)).json()) as { trusted?: boolean });
+    expect(view.trusted).toBeUndefined();
+  });
+
   it("409 room_shared for a room of ours shared with another Orcie", async () => {
     const { owner, call, person, agent, setManager } = await boot(true);
     const p = await person("mia@example.test");

@@ -45,10 +45,12 @@ export interface ManagerConfirm {
 /**
  * POST /api/rooms/:id/agents (approved member, CSRF): a manager adds one of their managed agents to a room they are granted with
  * canSend. 201 with the room's view. 404 for a room not granted to the caller or an agent they don't manage (one answer for both);
- * 409 `archived` or `room_shared` (a C4 room shared with another Orcie); 403 `cannot_send`. Removing an agent stays owner-only.
+ * 409 `archived` or `room_shared` (a C4 room shared with another Orcie); 403 `cannot_send`; 409 `room_audience` when anyone else who
+ * reads the room can't already DM that agent (QA: it carries the owner's context). The add clears the room's trust (#87). Removing
+ * an agent stays owner-only.
  */
 export interface ManagerAddAgentBody { readonly agentId: string }
-export type ManagerAddAgentRefusal = "archived" | "room_shared" | "cannot_send";
+export type ManagerAddAgentRefusal = "archived" | "room_shared" | "cannot_send" | "room_audience";
 
 /** Owner's People list only: what this person manages (derived), and the agents that name them as `managerPerson`. */
 export interface PersonManages {
