@@ -435,5 +435,23 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "report_status",
+    "description": "Tell the owner what you are doing, in one line: it shows next to your name and the next report replaces it. It needs no answer and does not wait. At most one a minute and 200 characters; plain text, no secrets.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "One line, at most 200 characters.",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
   }
 ];

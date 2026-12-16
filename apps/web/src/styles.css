@@ -1659,3 +1659,9 @@ select:disabled { opacity: .55; cursor: default; }
 .room-purpose-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .room-purpose-line.open { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .room-purpose-line:not(.open) { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; } }
+
+/* report_status: an agent's one-line status, under its name in the sidebar and at the top of its Profile (plain text). */
+.sidebar .row .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sidebar .row .row-main .title { flex: none; }
+.sidebar .row .row-report { font-size: 11px; line-height: 14px; color: var(--side-title); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-report-text { margin: 2px 0 0; overflow-wrap: anywhere; }
