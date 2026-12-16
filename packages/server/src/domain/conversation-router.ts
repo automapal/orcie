@@ -9,10 +9,10 @@ import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStor
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
-import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES } from "./memory-block.js";
+import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
-import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame } from "./profile.js";
+import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
 import { activitySummary, builtinSummary, isPlatformToolEvent, isWebTool, toolLabel, webSummary } from "./activity.js";
 import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
@@ -39,6 +39,8 @@ export interface RouterDeps {
   readonly codeHost?: (ctx: ToolContext, host: string) => { readonly username: string; readonly password: string } | undefined;
   /** L2.4: the people who can read a conversation (the owner and every approved member or viewer granted its room), for the roster block. */
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
+  /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
+  readonly memberName?: (personId: string) => string;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -371,7 +373,10 @@ export function createRouter(d: RouterDeps): Router {
       && (sessionOrgs.length === 0 || ownerPosts.some((m) => namedWithAt(m.text, [{ id: agentId, name }], { self: d.selfOrgs?.() ?? [] }).length > 0));
     // A retry of a turn that was tainted when it was interrupted is tainted from the start (it counts in taintedInFlight, so the
     // agent's other turns see it too), and its stored session is marked: the provider may have kept part of the killed turn.
-    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true;
+    // D125 (lead): an agent with any profile field a member manager wrote is tainted from the start of every turn, the owner's own
+    // included, until an owner saves the field: that text reaches the turn (quoted as data) and could steer it.
+    const profileTainted = memberWrittenFields(agent).length > 0;
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true || profileTainted;
     const orgs = new Set<string>(tainted ? [...(rv?.orgs ?? []), ...(sessionTainted && !ownerClears ? sessionOrgs : []), ...(retry?.taintOrgs ?? [])] : []);
     if (retry?.tainted) {
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
@@ -444,7 +449,10 @@ export function createRouter(d: RouterDeps): Router {
       // the sidecar), but the tools come only with a running sidecar.
       let browserNow = browserOn;
       if (browserOn && d.browserLease) { const l = await d.browserLease(agentId); browserRelease = l.release; browserNow = l.ok; }
-      const system = rt !== undefined ? (profileFrame(agent.name, { ...agent.profile, startingMemory: "" }) || restrictedFrame(agent.name, agent.profile)) : [profileFrame(agent.name, agent.profile, agent.org), platformRules(agent.name), browserNote].filter(Boolean).join("\n\n");
+      // D125: only owner text goes into the frame; what a member manager wrote is quoted as data in the prompt (below).
+      const own = ownerProfileOf(agent);
+      const system = rt !== undefined ? (profileFrame(agent.name, { ...own.profile, startingMemory: "" }) || restrictedFrame(agent.name, own.profile)) : [profileFrame(agent.name, own.profile, own.org), platformRules(agent.name), browserNote].filter(Boolean).join("\n\n");
+      const memberProfile = rt !== undefined && !memberTurn ? "" : memberProfileBlock(agent, (pid) => d.memberName?.(pid) ?? "a member", QUOTED_DATA_HEADER);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
       // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
@@ -452,7 +460,8 @@ export function createRouter(d: RouterDeps): Router {
       // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
       // The conversations its lines come from are collected: a line not reviewed for this agent in its own conversation taints the turn.
       const blockSources: { conversationId: string; seq: number }[] = [];
-      const block = rt !== undefined && !memberTurn ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      const memBlock = rt !== undefined && !memberTurn ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      const block = [memberProfile, memBlock].filter(Boolean).join("\n\n");
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
       // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
       // D100: a resumed session gets the messages it never saw, from after its last turn to this batch (another provider's turns,
