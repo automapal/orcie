@@ -223,7 +223,8 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
     ["section-rooms", "Rooms", shown.filter((c) => c.kind === "room"), onNewRoom ? { label: "Create a room", testId: "new-room", onClick: onNewRoom } : undefined],
-    ["section-direct", "Agents", directShown, onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined],
+    // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
+    ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", "Agents", directShown, onNewAgent ? { label: "Hire an agent", testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     ["section-agent-chats", "Agent chats", shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
     // D116: a member's own DMs with the agents they were let message; the owners see every member's, apart from their own DMs.
     ...(shown.some((c) => c.kind === "member-dm") ? [[memberView ? "section-member-direct" : "section-member-chats", memberView ? "Agents" : "Member chats", shown.filter((c) => c.kind === "member-dm"), undefined] as [string, string, readonly ConversationView[], undefined]] : []),
