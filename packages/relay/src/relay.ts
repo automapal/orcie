@@ -10,7 +10,7 @@ import { createServer as netServer, type Socket } from "node:net";
 import { Duplex } from "node:stream";
 import { checkName, NAME_DOMAIN } from "@orcie/contract";
 import { DATA_CHUNK, Decoder, encode, FRAME, json, type Frame } from "./frames.js";
-import { errorPage, nameOfHost, type RelayError } from "./host.js";
+import { errorPage, hostCount, nameOfHost, originForm, type RelayError } from "./host.js";
 import { hashedAsset, type TrafficCap } from "./cap.js";
 import type { Lookups } from "./lookup.js";
 import { rawOf, tunnelMessage, verifyWith } from "./proof.js";
@@ -84,7 +84,6 @@ export const apiHostOf = (host: unknown): string | undefined => {
   if (typeof host !== "string" || host.length > 300) return undefined;
   return host.toLowerCase().replace(/:\d{1,5}$/, "").replace(/\.$/, "");
 };
-const hostCount = (raw: string[]) => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
 
 type HttpStream = { kind: "http"; res: ServerResponse; ip: string; path: string; page: boolean; session?: boolean; bodyOk: boolean; answered: boolean; pre: number; preMax: number; charged: boolean; sent: number; limit: number; stop?: () => void; release?: () => void };
 type UpStream = { kind: "up"; sock: Duplex; head: Buffer | undefined; pending: Buffer[]; pendingBytes: number };
@@ -231,6 +230,8 @@ export function createRelay(o: RelayOptions): Relay {
     const ip = visitorIp(req.socket);
     // Behind the SNI front every socket has a recorded address; a blank one is a bug, and nothing is forwarded without it.
     if (!ip && o.sni) { log({ ev: "ip_unknown" }); stopReading(req, res); return page(res, "instance_offline"); }
+    // Public entry: origin-form targets only. An absolute-form or `//host` target is refused as a bad host, never routed on.
+    if (!originForm(req.url)) { stopReading(req, res); return page(res, "bad_host"); }
     if (o.api && hostCount(req.rawHeaders) === 1 && apiHostOf(req.headers.host) === o.api.host) return toCloud(req, res, ip, o.api);
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") { stopReading(req, res); return page(res, r); }
@@ -341,6 +342,7 @@ export function createRelay(o: RelayOptions): Relay {
     if (!ip && o.sni) { log({ ev: "ip_unknown" }); return rawPage(sock, "instance_offline"); }
     // Before the instance's 101 nobody is known to be signed in: the per-address limit for traffic without a session applies.
     if (!o.cap.allowUnauthRequest(ip)) return rawPage(sock, "rate_limited");
+    if (!originForm(req.url)) return rawPage(sock, "bad_host");
     const r = await route(req.headers.host, req.rawHeaders, ip);
     if (typeof r === "string") return rawPage(sock, r);
     const { t } = r;

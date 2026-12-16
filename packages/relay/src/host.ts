@@ -30,3 +30,8 @@ export function errorPage(code: RelayError): { status: number; headers: Record<s
   const body = `<!doctype html><meta charset="utf-8"><title>Orcie</title><p>${e.text}</p><p><small>${code}</small></p>\n`;
   return { status: e.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-orcie-relay-error": code, "content-security-policy": "default-src 'none'" }, body };
 }
+
+/** How many Host headers a request carried, from its raw header list (a duplicate is refused on every public path). */
+export const hostCount = (raw: string[]): number => raw.filter((_, i) => i % 2 === 0 && raw[i]!.toLowerCase() === "host").length;
+/** The only request targets a public path takes: origin-form, one leading slash (never absolute-form, never `//host/...`). */
+export const originForm = (target: string | undefined): boolean => typeof target === "string" && target.startsWith("/") && !target.startsWith("//");
