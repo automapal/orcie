@@ -111,7 +111,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 32 deep link opens the right conversation after reload | done | e2e `ui-live.spec.ts`, `smoke.spec.ts`; web `routes.test.ts` | - |
 | 33 markup in message text renders as text | done | e2e `smoke.spec.ts`, `profile-ui.spec.ts` | - |
 | 34 owner message ending taint starts a fresh session | done | `routing.test.ts` (the owner ends it: fresh session) | - |
-| 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | partial: block suppressed (routing.test.ts, scenario 35); recall limits and QA's e2e to do | `routing.test.ts` | orcie-backend-dev + QA |
+| 35 turn in a non-owner-readable conversation: no owner memory block, recall limited | superseded by D93 (owner, 2026-12-07/08): every turn gets the agent's full context and `recall` searches every conversation it has seen, so there is no block to suppress and no recall limit to build. What D93 keeps, and its tests cover: member and peer text taints the turn and the gated tools stay refused (`routing.test.ts` "D93 (was scenario 35)" and the D93 tests beside it) | `routing.test.ts` | automapal-backend-dev-2 |
 | 36 member sees only granted rooms | done | `members-grants.test.ts` (L2.3), `members-scenarios.test.ts` (room joined later) | - |
 | 37 short unasked acknowledgement dropped | done | `routing.test.ts` (acknowledgements only when not asked) | - |
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
