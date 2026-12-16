@@ -34,5 +34,15 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("profile-report-when")).toContainText("Reported 5 min ago by echo.");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.screenshot({ path: test.info().outputPath(`report-profile-${width}.png`) });
+    // D124: the owner clears it.
+    let cleared = false;
+    await page.route("**/api/agents/echo/report", async (r) => {
+      if (r.request().method() !== "DELETE") return r.fallback();
+      cleared = true;
+      await r.fulfill({ status: 204, body: "" });
+    });
+    await page.getByTestId("profile-report-clear").click();
+    await expect(page.getByTestId("profile-report")).toHaveCount(0);
+    expect(cleared).toBe(true);
   });
 }

@@ -1,9 +1,10 @@
 // report_status: an agent's own one-line status, under its name in the sidebar and at the top of its Profile, as plain text.
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { EditProfileForm } from "../src/EditProfileForm";
 import { agentReport, REPORT_MAX, reportedWhen } from "../src/reportStatus";
 import { Sidebar } from "../src/Sidebar";
+import { Api } from "../src/api";
 
 const AT = "2026-12-16T09:00:00.000Z";
 const conv = (id: string, title: string, memberIds: string[]) =>
@@ -18,7 +19,7 @@ describe("report_status on the page", () => {
       expect(agentReport({ report })).toBeUndefined();
     expect(agentReport(undefined)).toBeUndefined();
     const long = agentReport({ report: { text: "\u{1F600}".repeat(REPORT_MAX + 5), at: AT } })!;
-    expect([...long.text]).toHaveLength(REPORT_MAX + 1); // 200 emoji, then the ellipsis; no emoji cut in half
+    expect([...long.text]).toHaveLength(REPORT_MAX); // 199 emoji and the ellipsis, as the contract cuts; no emoji cut in half
     expect(long.text.endsWith("…")).toBe(true);
     expect(reportedWhen({ text: "x", at: AT }, new Date(AT).getTime() + 5 * 60_000)).toBe("Reported 5 min ago");
   });
@@ -44,5 +45,27 @@ describe("report_status on the page", () => {
     expect(screen.getByTestId("profile-report-when")).toHaveTextContent(/^Reported .* by Ada\. It sets this itself; it isn't checked by you\.$/);
     rerender(<EditProfileForm name="Ada" profile={profile} onSave={async () => undefined} onCancel={() => undefined} />);
     expect(screen.queryByTestId("profile-report")).toBeNull();
+  });
+
+  it("the owner clears it from Profile; a failure says so and keeps it", async () => {
+    const onClearReport = vi.fn().mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce(undefined);
+    render(<EditProfileForm name="Ada" profile={profile} report={{ text: "Busy", at: AT }} onClearReport={onClearReport} onSave={async () => undefined} onCancel={() => undefined} />);
+    fireEvent.click(screen.getByTestId("profile-report-clear"));
+    expect(await screen.findByTestId("profile-report-clear-error")).toHaveTextContent("That didn't work. Try again.");
+    fireEvent.click(screen.getByTestId("profile-report-clear"));
+    await waitFor(() => expect(onClearReport).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByTestId("profile-report-clear-error")).toBeNull());
+  });
+
+  it("without a clear handler (a member's view) there is no Clear button", () => {
+    render(<EditProfileForm name="Ada" profile={profile} report={{ text: "Busy", at: AT }} onSave={async () => undefined} onCancel={() => undefined} />);
+    expect(screen.queryByTestId("profile-report-clear")).toBeNull();
+  });
+
+  it("clearing sends DELETE /api/agents/:id/report", async () => {
+    const api = new Api();
+    const f = vi.spyOn(api as unknown as { call: (...a: unknown[]) => Promise<unknown> }, "call").mockResolvedValue(undefined);
+    await api.clearAgentReport("a1");
+    expect(f).toHaveBeenCalledWith("DELETE", "/api/agents/a1/report");
   });
 });

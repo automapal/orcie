@@ -1171,6 +1171,10 @@ export class Api {
     return r?.trusted === true;
   }
   /** Owner only: rename, change the reply mode, archive or unarchive. Closed body, at least one field. */
+  /** D124, owner only: clear the agent's latest report_status (204). */
+  async clearAgentReport(agentId: string): Promise<void> {
+    await this.call<unknown>("DELETE", `/api/agents/${Api.id(agentId)}/report`);
+  }
   async updateRoom(roomId: string, change: { title?: string; purpose?: string; replyMode?: "parallel" | "sequential"; archived?: boolean }): Promise<ConversationView> {
     const body: Record<string, unknown> = {};
     if (change.title !== undefined) { const t = change.title.trim(); if (t.length < 1 || t.length > ROOM_TITLE_MAX) throw new Error("invalid room title"); body["title"] = t; }

@@ -15,17 +15,21 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
 /** D106 part 4: a room the agent is a member of, as the conversation list already has it. */
 export interface ProfileRoom { readonly id: string; readonly title: string }
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, onSave, onCancel }: {
   name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
   /** D114: a host agent has no container, so no web access or browser to switch (the server refuses them). */
   hostAgent?: boolean;
   /** D106 part 4: its rooms; undefined hides the section (a member's view, or no list yet). */
   /** report_status: the status it last reported (plain text, the agent's own words). */
   report?: AgentReport | undefined;
+  /** D124: the owner clears it (DELETE /api/agents/:id/report). */
+  onClearReport?: (() => Promise<void>) | undefined;
   rooms?: readonly ProfileRoom[] | undefined; onOpenRoom?: ((id: string) => void) | undefined;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | undefined>(undefined);
   const [teamDraft, setTeamDraft] = useState(team);
   const teamChanged = teamDraft.trim() !== team.trim();
   const teamTooLong = [...teamDraft].length > ORG_LIMITS.team;
@@ -70,6 +74,9 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           <h2 className="form-section">Latest status</h2>
           <p className="profile-report-text" data-testid="profile-report-text">{report.text}</p>
           <p className="hint" data-testid="profile-report-when">{reportedWhen(report)} by {name}. It sets this itself; it isn't checked by you.</p>
+          {onClearReport ? <button type="button" className="link" data-testid="profile-report-clear" disabled={clearing}
+            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch(() => setClearError("That didn't work. Try again.")).finally(() => setClearing(false)); }}>{clearing ? "Clearing…" : "Clear it"}</button> : null}
+          {clearError ? <p className="error" role="alert" data-testid="profile-report-clear-error">{clearError}</p> : null}
         </section>
       ) : null}
       <h2 className="form-section">The job</h2>

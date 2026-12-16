@@ -3,7 +3,7 @@ import { ago } from "./relativeTime";
 /** report_status: the one-line status an agent last reported. The agent writes it, so the page shows it as plain text only. */
 export interface AgentReport { readonly text: string; readonly at: string }
 
-/** The longest status the page shows, in code points; longer is cut (the server caps it too). */
+/** The longest status the page shows, in code points with the "…" (REPORT_LIMITS.textMax, D124); the server cuts first. */
 export const REPORT_MAX = 200;
 // Control characters, line and paragraph separators and bidi marks: never shown, the line is dropped instead.
 // eslint-disable-next-line no-control-regex
@@ -18,7 +18,7 @@ export function agentReport(a: object | undefined): AgentReport | undefined {
   const t = text.trim();
   if (!t || BAD.test(t)) return undefined;
   const cps = [...t];
-  return { text: cps.length > REPORT_MAX ? `${cps.slice(0, REPORT_MAX).join("")}…` : t, at };
+  return { text: cps.length > REPORT_MAX ? `${cps.slice(0, REPORT_MAX - 1).join("").trimEnd()}…` : t, at }; // as the contract's cleanReportText cuts
 }
 
 /** "Reported 5 min ago", for a title or a line under the text. */
