@@ -3423,9 +3423,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // The same post again: pending or delivered is answered as it is; a failed one that can be retried goes back to pending and
               // is sent again (at most one Retry every few seconds); one that cannot is 409.
               if (same.delivery === "failed") {
+                if (!retriable(same.deliveryFailure ?? "host_unreachable")) return send(res, 409, { error: "not_retriable", code: "not_retriable" });
                 const last = lastRetry.get(`${id}\u0000${same.seq}`) ?? 0;
                 if (clock.now().getTime() - last < DELIVERY_LIMITS.retryEveryMs) return send(res, 429, { error: "retry_too_soon", code: "retry_too_soon" });
-                if (!retriable(same.deliveryFailure ?? "host_unreachable")) return send(res, 409, { error: "not_retriable", code: "not_retriable" });
                 lastRetry.set(`${id}\u0000${same.seq}`, clock.now().getTime());
                 const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() });
                 if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });

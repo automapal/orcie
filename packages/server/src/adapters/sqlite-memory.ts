@@ -1,3 +1,4 @@
+import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
     CREATE TABLE IF NOT EXISTS member_notes (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, person_id TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', updated_at TEXT, PRIMARY KEY (workspace_id, agent_id, person_id));
     CREATE TABLE IF NOT EXISTS agent_cursors (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL, looked_at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id, conversation_id));
   `);
+  ensureVisibleMessages(db); // D128
   // Counts how many of the (lowercase) keywords a text contains, as a plain substring test: `%` and `_` in a keyword are
   // literal and need no escaping, and Unicode case folds the way JS does (SQLite's own lower() and LIKE fold ASCII only).
   db.function("orcie_hits", { deterministic: true }, (text, wordsJson) => {

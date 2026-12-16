@@ -1,6 +1,6 @@
 # D128: asynchronous delivery of the guest owner's posts (design)
 
-Author: automapal-backend-dev-2. Status: proposed (lead's ruling 2026-12-16 on the D105 GAPS follow-up). Design first, no code.
+Author: automapal-backend-dev-2. Status: server side built on `backend-dev-2/d128-server` (lead's ruling 2026-12-16 on the D105 GAPS follow-up); web side not started. Two changes from the design QA approved (`c5be2dc8`): no separate `delivery` stream event (a `message` event carries each change), and on delivery the line takes the next `seq` instead of keeping its old one.
 Shapes: `packages/contract/src/delivery.ts` (types, limits, the state machine `nextDelivery`) and `MessageView.delivery` /
 `deliveryFailure` in `events.ts`. Replaces D105's "wait up to 10 s for the host" rule; D105's other rules stand.
 
@@ -46,9 +46,10 @@ The post is stored here **at once** and shown as pending; delivery then happens 
 - **Limits.** At most 20 pending posts per mirror (429 `too_many_pending`, nothing stored), so resends stay bounded.
 - **Restart.** `delivery` and `deliveryFailure` are stored with the message. On start, pending posts older than the window become
   `failed` (`host_unreachable`); younger ones resume their resend schedule from now. Retry is safe either way (same post id).
-- **Stream.** A new owner-only event `delivery {conversationId, seq, clientMessageId, delivery, deliveryFailure?}` on every
-  change; it is added to `StreamEvent` and `OWNER_ONLY_EVENT_TYPES` with the server code (the web's exhaustive switch needs its
-  case in the same change). A reload reads the state from the message view.
+- **Stream.** No new event type: each change of state is a `message` event for the same line (owner only while pending or failed;
+  members get it when it is delivered). **On delivery the line takes the next `seq`** (it joins the room when the host stored it),
+  so an agent whose read position is already past its old number still gets it as unseen; clients match their pending copy by
+  `clientMessageId`, not by `seq`. A reload reads the state from the message view.
 - **Still refused at once, nothing stored:** not the owner (403), no such mirror (404), the mirror already ended (409
   `mirror_ended`), a thread parent or attachment (400 `mirror_text_only`), over the pending cap.
 
@@ -80,12 +81,10 @@ posts a minute per peer on the host, text only, owner only, the wake rule (guest
    history, memory block, `recall`, `read_room`, search and wake text do not contain it; once delivered they do (each path
    has its own test, mutation-checked); a deleted failed post is never shown to a member, and a late `accepted` after Delete
    leaves the line gone, wakes nobody and audits once.
-2c. Late delivery and the agent cursor (QA on c5be2dc8): a post delivered late keeps its old `seq`, which can sit below lines the
-   agents have already read (D100: a turn takes only what came after its last turn). The turn woken on delivery must carry that
-   post by id, whatever the cursor says; test: post pending, other lines read by the agent, then `accepted`: the woken turn
+2c. Late delivery and the agent cursor (QA on c5be2dc8): a post delivered late must still reach the agents although lines came in
+   while it was pending (D100: a turn takes only what came after its last turn). It takes the next `seq` on delivery; test: post pending, other lines read by the agent, then `accepted`: the woken turn
    contains the post once, and the next turn does not repeat it.
-3. Privacy: a member's and a viewer's message view and stream never carry `delivery` or `deliveryFailure`; the `delivery` event
-   is on the owner stream only.
+3. Privacy: a member's and a viewer's message view and stream never carry `delivery` or `deliveryFailure`, and never a pending or failed line.
 4. Delete: only failed posts, only the owner, audited, the host's copy stays.
 5. Host: a resent stored post id does not count against the 20 a minute and wakes nobody.
 

@@ -12,7 +12,9 @@
 //   nothing stored.
 // DELETE /api/conversations/:id/messages/:seq (owner only, CSRF, audited mirror.post_deleted): removes the owner's own post from
 //   this Orcie's copy, only while it is `failed` (409 `not_failed` otherwise, 404 for anything else). The host's copy is not touched.
-// Owner stream: an event `delivery` {conversationId, seq, clientMessageId, delivery, deliveryFailure?} on every change (owner only).
+// Stream: every change is a `message` event for the same line (owner only until delivered; members get it when it is delivered).
+//   On delivery the line takes the next seq (it joins the room when the host stored it), so clients match their pending copy by
+//   `clientMessageId`, not by seq.
 
 /** pending: sent, no answer yet. delivered: the host stored it (room.post_result "accepted"). failed: see DeliveryFailure. */
 export type MessageDelivery = "pending" | "delivered" | "failed";

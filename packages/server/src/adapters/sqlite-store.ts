@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Db } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { SEARCH_LIMITS, fileUrl, previewOf, type MessageDelivery, type DeliveryFailure, type DeliveryState, type SearchHit, type ConversationView, type MessageView, type NoticeCode, type ThreadSummary } from "@orcie/contract";
 import type { AgentRow, AppendResult, Clock, NewMessage, Store } from "../ports.js";
 
@@ -81,14 +82,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_orgs")) db.exec("ALTER TABLE messages ADD COLUMN taint_orgs TEXT");
   // Trust (request #87): an agent line whose taint came only from this room's own member lines. Older rows are 0 (fail safe).
   if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "taint_local")) db.exec("ALTER TABLE messages ADD COLUMN taint_local INTEGER NOT NULL DEFAULT 0");
-  // D128: delivery of the guest owner's own post in a mirror (NULL on every other message), and why it failed.
-  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "delivery")) db.exec("ALTER TABLE messages ADD COLUMN delivery TEXT");
-  if (!(db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).some((c) => c.name === "delivery_failure")) db.exec("ALTER TABLE messages ADD COLUMN delivery_failure TEXT");
-  // D128: what everyone but the owner's own views may read: no line that is still pending or failed. Every read an agent does goes
-  // through this view (sqlite-memory.ts, sqlite-delivery.ts), so no agent path can see a post the room never got. Made again on
-  // every start, because `SELECT *` fixes the columns the table has when the view is made.
-  db.exec("DROP VIEW IF EXISTS messages_visible");
-  db.exec("CREATE VIEW messages_visible AS SELECT * FROM messages WHERE delivery IS NULL OR delivery = 'delivered'");
+  // D128: delivery columns and the view agents read through (sqlite-visible.ts); made again here, after every column above exists.
+  ensureVisibleMessages(db);
   // Databases made before roles and resource limits existed: every agent is a worker with the default 1 CPU and 2 GB.
   const agentCols = (db.prepare("PRAGMA table_info(agents)").all() as Array<{ name: string }>).map((c) => c.name);
   if (!agentCols.includes("role")) db.exec("ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT 'worker'");

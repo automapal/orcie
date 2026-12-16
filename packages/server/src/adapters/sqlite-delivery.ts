@@ -1,3 +1,4 @@
+import { ensureVisibleMessages } from "./sqlite-visible.js";
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     CREATE TABLE IF NOT EXISTS trusted_rooms (workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, trusted_at TEXT NOT NULL, PRIMARY KEY (workspace_id, conversation_id));
     CREATE TABLE IF NOT EXISTS wake_requests (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, due_at_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
   `);
+  ensureVisibleMessages(db); // D128
   const q = (sql: string) => db.prepare(sql);
   if (!(db.prepare("PRAGMA table_info(wake_requests)").all() as Array<{ name: string }>).some((c) => c.name === "conversation_id")) db.exec("ALTER TABLE wake_requests ADD COLUMN conversation_id TEXT"); // D115: the owner DM a still_working wake returns to
   type M = { seq: number; sender_id: string; sender_name: string; sender_role: string; text: string; created_at: string; tainted: number; parent_seq?: number | null; sender_org?: string | null };
