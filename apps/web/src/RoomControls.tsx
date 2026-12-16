@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { notShareableText } from "./NoSharedRooms";
 import { AgentPicker } from "./AgentPicker";
 import { ApiError } from "./api";
+import { purposeLength, purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
+export { roomPurpose } from "./roomPurpose";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
@@ -47,14 +49,14 @@ export function usePopover() {
  * Owner controls in a room header (U2), adapted under D38 from the earlier Orcie room header: "Agents (N)" opens a checklist
  * of all agents (tick adds, untick removes, at once), and the room menu renames, sets how replies work, and archives.
  */
-export function RoomControls({ title, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote }: {
+export function RoomControls({ title, purpose, memberIds, agents, replyMode = "parallel", archived = false, onAdd, onRemove, onUpdate, sharing, trusted = false, onTrust, hiddenNote }: {
   /** D119: why some agents aren't listed (set to "Don't add to shared rooms" while the room is shared). */
   hiddenNote?: string | undefined;
   /** C4: the Share control, shown next to Add (owner only). */
   sharing?: ReactNode;
-  title: string; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
+  title: string; purpose?: string | undefined; memberIds: readonly string[]; agents: readonly RoomAgent[]; replyMode?: ReplyMode; archived?: boolean;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>;
-  onUpdate: (change: { title?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
+  onUpdate: (change: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean }) => Promise<void>;
   /** D93 Trust (#87, owner only): whether this room is trusted, and turning it on or off. */
   trusted?: boolean;
   onTrust?: ((on: boolean) => Promise<void>) | undefined;
@@ -70,6 +72,10 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
   // Shown at once while a change is on its way; dropped when it lands or fails.
   const [intent, setIntent] = useState<Readonly<Record<string, boolean>>>({});
   useEffect(() => setName(title), [title]);
+  const [aim, setAim] = useState(purpose ?? "");
+  useEffect(() => setAim(purpose ?? ""), [purpose]);
+  const aimProblem = purposeProblem(aim);
+  const aimChanged = aim.trim() !== (purpose ?? "");
 
   async function run(key: string, f: () => Promise<void>) {
     setBusy(key); setError(undefined);
@@ -80,6 +86,12 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
     const t = name.trim();
     if (!t || t === title || t.length > ROOM_TITLE_MAX) return;
     void run("rename", () => onUpdate({ title: t }));
+  }
+
+  function savePurpose(e: FormEvent) {
+    e.preventDefault();
+    if (aimProblem || !aimChanged) return;
+    void run("purpose", () => onUpdate({ purpose: aim.trim() }));
   }
 
   return (
@@ -114,7 +126,7 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
       </div>
       {!archived && sharing ? sharing : null}
       <div className="hdr-pop" ref={menu.box}>
-        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" title="Room settings: rename, archive" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" title="Room settings: rename, purpose, archive" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
         {menu.open ? (
           <div className="pop" role="dialog" aria-label="Room settings" data-testid="room-menu-panel">
             <form className="pop-form" onSubmit={rename}>
@@ -125,6 +137,20 @@ export function RoomControls({ title, memberIds, agents, replyMode = "parallel",
                 </span>
               </label>
             </form>
+            {!archived ? (
+              <form className="pop-form" onSubmit={savePurpose}>
+                <label className="pop-label">Purpose
+                  <span className="pop-inline">
+                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder="e.g. Plan the spring launch" autoComplete="off"
+                      aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
+                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{aim.trim() === "" && purpose ? "Clear" : "Save"}</button>
+                  </span>
+                </label>
+                <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
+                  ? <span className="error">{aimProblem}</span>
+                  : <>One line under the room name. The agents here see it too. {purposeLength(aim)}/{ROOM_PURPOSE_MAX}</>}</p>
+              </form>
+            ) : null}
             {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">
               <legend>Replies</legend>
               {(["parallel", "sequential"] as const).map((m) => (

@@ -1,11 +1,12 @@
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
+import { roomPurpose } from "./roomPurpose";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -86,6 +87,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
+  const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   return (
     <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
@@ -107,6 +109,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
         </p>
+        {isRoom && purposeLine ? <PurposeLine key={purposeLine} text={purposeLine} /> : null}
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
@@ -170,3 +173,12 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
 }
 
 function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }
+
+/** D106: the room's purpose under its name. Cut to one line (two on a phone); a tap or click shows all of it (commander's nit). */
+function PurposeLine({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className={`chat-status room-purpose-line${open ? " open" : ""}`} data-testid="room-purpose-line" title={text}
+      aria-expanded={open} aria-label={open ? `Purpose: ${text}. Show less` : `Purpose: ${text}`} onClick={() => setOpen((o) => !o)}>{text}</button>
+  );
+}
