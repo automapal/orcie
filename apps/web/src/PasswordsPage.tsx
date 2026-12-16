@@ -2,6 +2,7 @@
 // QA's rules for secrets (D59) hold here as on the Claude card: the secret is typed into a SecretInput only, read from the
 // field when sending and cleared at once (on save, Cancel and leaving the page), never kept in React state, storage, the
 // address or the page's text. No route ever sends a secret back, so the page can't show one.
+import { OrgTreeList, withPeople } from "./OrgTreeList";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, SignedOutError, isVaultService, isVaultUrl, originOf, type Api } from "./api";
 import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT_SECRET_MAX, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView } from "./contract";
@@ -10,7 +11,7 @@ import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
 
 /** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password; it can be given a code-host token (owner, #59), with a warning. */
-export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean }
+export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }
 
 const ACCOUNT_MAX = 512;
 
@@ -407,16 +408,19 @@ function GrantToggles({ entry, agents, busy, onSet }: {
       {offered.length === 0 ? <p className="admin-sub">No agents to choose from yet.</p> : (
         <fieldset className="vault-agents" disabled={busy || entry.short}>
           <legend className="sr-only">Agents that may use {entry.service}</legend>
-          {offered.map((a) => {
+          {/* Owner request: the org chart's order, reports indented under their manager, a fold per manager; a granted agent always shows. */}
+          <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={new Set(current)} renderItem={(it) => {
+            if (it.kind !== "agent") return <span>{it.name}</span>;
+            const a = it.agent;
             const on = current.includes(a.id);
             const blocked = a.sudo === true && !on;
             return (
-              <label key={a.id} className="vault-agent">
+              <label className="vault-agent">
                 <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} disabled={blocked} onChange={() => flip(a.id)} /> {a.name}
                 {a.sudo ? <span className="admin-sub" data-testid={`vault-grant-sudo-${entry.service}-${a.name}`}> (Not available to agents with sudo{blocked ? "" : ": this grant doesn't work while it has sudo"})</span> : null}
               </label>
             );
-          })}
+          }} />
         </fieldset>
       )}
       {external > 0 ? <p className="admin-sub">Agents that run on other computers can't be given passwords.</p> : null}
@@ -542,13 +546,13 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
       {offered.length === 0 ? <p className="admin-sub">No agents to choose from yet.</p> : (
         <fieldset className="vault-agents" disabled={busy || entry.short}>
           <legend className="sr-only">Agents that get {entry.service}</legend>
-          {offered.map((a) => (
-            <label key={a.id} className="vault-agent">
+          <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={picked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
+            <label className="vault-agent">
               <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> {a.name}
               {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> (excluded)</span> : null}
               {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token; use a token limited to one repository, created with "Only select repositories")</span> : null}
             </label>
-          ))}
+          ); }} />
         </fieldset>
       )}
       <label className="vault-field">Also every agent whose name starts with

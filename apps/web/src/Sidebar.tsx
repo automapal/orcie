@@ -4,7 +4,8 @@ import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
 import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { OrgToggle, treeIndent } from "./OrgTreeList";
 import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
 import { Avatar } from "./Avatar";
@@ -52,14 +53,9 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
   const report = c.kind === "owner-dm" ? agentReport(agent) : undefined;
   return (
     <li className={tree ? "tree-li" : undefined} data-depth={tree ? tree.depth : undefined}
-      style={tree && tree.depth > 0 ? ({ "--tree-indent": `${Math.min(tree.depth, 6) * 14}px` } as CSSProperties) : undefined}>
+      style={tree ? treeIndent(tree.depth) : undefined}>
       {tree?.toggle ? (
-        <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agent?.id} aria-expanded={tree.toggle.open}
-          aria-label={`${tree.toggle.open ? "Hide" : "Show"} the ${tree.toggle.under} ${tree.toggle.under === 1 ? "agent" : "agents"} under ${c.title}`}
-          title={tree.toggle.open ? "Hide its reports" : `Show its ${tree.toggle.under} ${tree.toggle.under === 1 ? "report" : "reports"}`} onClick={tree.toggle.onToggle}>
-          <span aria-hidden="true">{tree.toggle.open ? "▾" : "▸"}</span>
-          {!tree.toggle.open && tree.toggle.unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
-        </button>
+        <OrgToggle open={tree.toggle.open} under={tree.toggle.under} name={c.title} unreadUnder={tree.toggle.unreadUnder} agentId={agent?.id} onToggle={tree.toggle.onToggle} />
       ) : tree && (tree.spacer || tree.depth > 0) ? <span className="tree-spacer" aria-hidden="true" /> : null}
       <button type="button" className="row" data-testid="conversation-item" data-id={c.id}
         aria-current={selected ? "page" : undefined} data-pinned={pinned ? "true" : undefined}

@@ -1675,3 +1675,13 @@ select:disabled { opacity: .55; cursor: default; }
 .sidebar .row .row-main .title { flex: none; }
 .sidebar .row .row-report { font-size: 11px; line-height: 14px; color: var(--side-title); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-report-text { margin: 2px 0 0; overflow-wrap: anywhere; }
+/* The shared org tree in pickers and lists (OrgTreeList): the same indent and toggle as the sidebar, in the page's colours. */
+.org-tree-list { list-style: none; margin: 0; padding: 0; }
+.org-tree-list .tree-li { display: flex; align-items: center; min-width: 0; }
+.org-tree-list .tree-item { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.org-tree-list .tree-toggle, .org-tree-list .tree-spacer { flex: none; box-sizing: border-box; width: calc(24px + var(--tree-indent, 0px)); height: 32px; }
+.org-tree-list .tree-toggle { display: inline-flex; align-items: center; justify-content: flex-end; padding: 0 4px 0 0; border: 0; border-radius: 4px; background: none; color: inherit; cursor: pointer; font-size: 20px; line-height: 1; }
+.org-tree-list .tree-toggle:hover { background: var(--line); }
+.org-tree-list .tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.org-tree-list .tree-li[data-kind="person"] .tree-item { font-weight: 600; }
+@media (max-width: 640px) { .org-tree-list .tree-toggle, .org-tree-list .tree-spacer { width: calc(36px + var(--tree-indent, 0px)); height: 44px; } }
