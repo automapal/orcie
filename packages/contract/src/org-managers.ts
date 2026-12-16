@@ -40,3 +40,28 @@ export interface PersonManages {
   readonly agents: readonly string[];
   readonly via: readonly string[];
 }
+
+/** D125 (owner decision): the profile fields a manager may write on a managed agent. Closed body; anything else is 400. */
+export interface ManagerProfilePatch {
+  readonly role?: string;
+  readonly description?: string;
+  readonly skills?: string;
+  readonly startingMemory?: string;
+  readonly instructions?: string;
+  readonly team?: string;
+}
+
+/**
+ * PATCH /api/org/agents/:id (approved member, CSRF): edit a managed agent's profile; 200 with its ManagedAgentView, 404 for any agent
+ * the caller doesn't manage. POST /api/org/agents: hire into the caller's own chain; 201 with its ManagedAgentView. The new agent
+ * gets the owner's default provider, model and resources, with web, browser and sudo off and no grants. It counts against the
+ * owner's hire limits (409 `hire_limit`). Text a manager writes is member text: quoted as data and tainting every turn of the agent.
+ */
+export interface ManagerHireBody extends ManagerProfilePatch {
+  readonly name: string;
+  /** "me": the new agent reports to the caller (`managerPerson`); otherwise the id of an agent the caller manages (`manager`). */
+  readonly reportsTo: string;
+}
+
+/** Owner's agent view only: who last wrote each profile field that isn't the owner's (a member's person id). Absent when all are the owner's. */
+export type ProfileBy = Partial<Record<"role" | "description" | "skills" | "startingMemory" | "instructions" | "team", string>>;

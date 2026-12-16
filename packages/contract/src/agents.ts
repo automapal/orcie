@@ -1,4 +1,5 @@
 import type { AutonomyLevel } from "./autonomy.js";
+import type { ProfileBy } from "./org-managers.js";
 // Agents and rooms (L1.2, L1.6). Owner-only routes; spec 02 and 01 section 7b.
 import type { AgentStatus } from "./events.js";
 import type { ConversationView } from "./conversations.js";
@@ -122,6 +123,8 @@ export interface AgentView {
    * `DELETE /api/agents/:id/report` (204; audited `agent.report_cleared`).
    */
   readonly report?: AgentReport;
+  /** D125 (proposed): owner's view only, the profile fields a manager wrote (member text); see org-managers.ts. */
+  readonly profileBy?: ProfileBy;
   /** Always present; a field never set is "". */
   readonly profile: AgentProfile;
   /** Always present; "" fields when unset (manager "" = reports to the owner). */

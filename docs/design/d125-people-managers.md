@@ -3,6 +3,8 @@
 Author: automapal-backend-dev. Status: proposed (owner request 2026-12-16, relayed by the commander). The design goes to QA
 review before any code. Shapes: `packages/contract/src/org-managers.ts` and `AgentOrg.managerPerson` in `agents.ts`.
 Revised with QA's points and the lead's ruling (2026-12-16): managers don't see agent status, so D124 stays owner-only.
+Revised again with the owner's decision (2026-12-16, via the commander): managers also edit profiles in their chain and hire
+into it. The lead's ruling on that: manager-written profile text is member text in every turn.
 
 ## What the owner asked
 
@@ -53,10 +55,30 @@ DMs included. So each managed agent lets the manager ask it about the owner's ch
 | @ a managed agent in a room | Already D88: in any room both are in, a room grant decides. Nothing new. |
 | Add a managed agent to a room the manager is granted with `canSend` | New member route (below). Not to an archived room, not to a room shared with another Orcie (C4), and not an agent the room's listen-only mode would hide. Removing an agent stays owner-only. |
 | See the managed agents in an org chart | New member read (below): name, role, team, and who it reports to inside the chain. No status and no D124 report: those stay owner-only (lead, 2026-12-16), unless the owner asks otherwise. |
+| Edit the profile of a managed agent (owner decision) | `PATCH /api/org/agents/:id`, with a closed body of `role, description, skills, startingMemory, instructions, team`. Every edit is audited (`agent.profile_by_manager`, field names only). The text is stored as member text (below). |
+| Hire into their own chain (owner decision) | `POST /api/org/agents`, with a closed body of `name`, the profile fields above, and `reportsTo`. `reportsTo` is `"me"` (sets `managerPerson` to the manager) or the id of an agent the manager manages (sets `manager`). The agent gets the owner's default provider, model and resources. Web and browser are off, and so are sudo, grants and passwords. It counts against the owner's hire limits (`HIRE_CAPS`: the total, and per hour), and it is audited (`agent.hired_by_manager`). Profile text given at hire is member text. |
 
 | Not allowed (unchanged owner-only routes, same 404 as any owner route) |
 |---|
-| Passwords and vault grants; hire, lay off, restart; sudo; relaxed mode; provider, model or resources; profile and org edits (including moving agents in the chart); reading any conversation of the agent the manager isn't in (owner DMs, other members' DMs, agent pairs, rooms not granted to them). |
+| Passwords and vault grants; lay off, restart; sudo; web and browser; relaxed mode; provider, model or resources; moving an existing agent in the chart (`manager`, `managerPerson`); HR, host, external and D119 agents (never in the set); reading any conversation of the agent the manager isn't in (owner DMs, other members' DMs, agent pairs, rooms not granted to them). |
+
+## Manager-written profile text is member text (QA, lead-ruled)
+
+Standing instructions, starting memory and skills reach every turn of the agent, owner-only turns included, through
+`profileFrame` and the starting notes. Under D93, a manager who writes them could steer an agent that holds the owner's DMs.
+So:
+
+- **Stored with its writer:** each profile field remembers who last wrote it. That is `owner` (the first owner, a co-owner
+  or HR, as today) or `member <person id>`. The owner's agent view shows it as `profileBy`.
+- **Quoted as data in every turn:** a field written by a member is never part of the system or profile frame. It goes into
+  the turn as a quoted, `neutralize`d block under `QUOTED_DATA_HEADER`, labelled "written by <member name>, not by the
+  owner".
+- **Taints the turn:** a turn whose agent has any member-written field is tainted from its start, the owner's own turns
+  included. The gated tools are refused (vault, `remember`, egress and the rest of D30), as for any other untrusted text.
+- **The owner takes it back by saving it:** when an owner saves a field, even unchanged, the writer becomes `owner`, and
+  the taint ends with the next turn. The profile page says which fields came from a manager and offers "Keep as mine".
+- **Role, description and team** reach the roster and the org chart, not the frame, so they are flattened and neutralised
+  as names are, and they don't taint.
 
 Member turns stay as D116 has them: restricted (no vault, no relaxed, no hiring, approvals or settings, no owner-only
 tools), and their relays count as the member's text (C3).
@@ -141,6 +163,20 @@ before code. The design works either way: only the context switch differs.
 7. Every owner-only agent route stays 404 for a manager (the member walk test, run as a manager).
 8. Mutation checks: derivation that ignores the subtree, a missing `canSend` check, and context that ignores the owner's
    choice on the open point. Each must fail a test.
+
+9. Manager profile edits:
+   - only on managed agents (the same 404 otherwise), only the six fields (closed body), and audited with field names;
+   - a manager-written instruction appears in an owner-only turn's prompt only inside the quoted data block, labelled,
+     never in the system or profile frame;
+   - that turn is tainted: `vault_get` and `remember` are refused;
+   - after the owner saves the field ("Keep as mine"), the next owner turn is untainted and the text is back in the frame.
+   - Mutation: dropping the taint, or putting member text in the frame, fails a test.
+10. Manager hires:
+    - `reportsTo` "me" or a managed agent only; an agent outside the chain gets 404;
+    - provider, model, resources, web, browser, sudo and grants are refused in the body (closed), and the hire gets the
+      owner's defaults;
+    - the owner's `HIRE_CAPS` total and per-hour limits count it;
+    - it is audited, and its profile text is member text (test 9 applies).
 
 ## Owners
 
