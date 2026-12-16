@@ -833,7 +833,11 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
       const sudoWant = spec.sudo === true ? "1" : "0";
       const sameSudo = l.kind === "ours" && (l.j.Config?.Labels?.[SUDO_LABEL] ?? "0") === sudoWant;
       const block = !!opts.hostBlock && !(await (opts.hostBlock.skip?.() ?? Promise.resolve(false)).catch(() => false));
-      const blockWant = block ? "1" : "0";
+      // Lead ruling 2026-12-17 (QA on edf55ef2): on a Mac Docker never restarts an agent by itself, even in Orcie's own VM. After a VM
+      // restart Docker would bring it back before `orcie up` has put the gateway rule back, so the agent would reach this computer
+      // in between. Orcie starts it (the server's ensure, which checks the rule at that start). Label "2": no helper, restart no.
+      const restartNo = block || platform.os === "darwin";
+      const blockWant = block ? "1" : restartNo ? "2" : "0";
       const sameBlock = l.kind === "ours" && (l.j.Config?.Labels?.[HOST_BLOCK_LABEL] ?? "0") === blockWant;
       if (current.state === "running" && current.imageId === wantId && hadBrowser === withBrowser && sameEnv && sameDisk && sameSudo && sameBlock) {
         // D121: a running agent is checked too, since Docker may have restarted it (a fresh namespace) without us.
@@ -870,7 +874,7 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
           // D121: the host block's marker, read-only here; the service waits for it (ORCIE_HOST_BLOCK=1).
           "--label", `${HOST_BLOCK_LABEL}=${blockWant}`,
           ...(block ? ["--env", "ORCIE_HOST_BLOCK=1", "--mount", `type=volume,src=${await ensureHostBlockVolume(spec.agentId, true)},dst=${HOST_BLOCK_DIR},readonly`] : []),
-          ...restartFor(spec.disk, block),
+          ...restartFor(spec.disk, restartNo),
           "--", spec.image,
         ]);
       } finally {
