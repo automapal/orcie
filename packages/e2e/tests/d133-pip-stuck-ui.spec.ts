@@ -97,7 +97,10 @@ test.describe("D133: the floating browser view never gets stuck", () => {
       await inWindow(page, "browser-head");
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("orcie.browserPip") ?? "null") as { right: number; bottom: number } | null);
       expect(saved!.right).toBeLessThan(width);
-      if (width < 700) expect((await page.getByTestId("browser-reset-spot").boundingBox())!.width).toBeGreaterThanOrEqual(28);
+      if (width < 700) { // the phone touch target (QA on 732aed63)
+        const b = (await page.getByTestId("browser-reset-spot").boundingBox())!;
+        expect(Math.min(b.width, b.height), "Reset position is a 44 px target on a phone").toBeGreaterThanOrEqual(44);
+      }
       await page.screenshot({ path: test.info().outputPath(`d133-pip-reset-${width}.png`) });
     });
   }

@@ -48,11 +48,11 @@ export function resetPipSpot(): void { lastSpot = undefined; try { window.localS
 export function clampWidth(w: number, vw: number): number { return Math.round(Math.max(PIP_WIDTH.min, Math.min(w, PIP_WIDTH.max, vw - 2 * EDGE))); }
 const wideScreen = () => window.innerWidth > 640;
 
-/** Keeps the whole view on screen, and its header above all: a view taller than the window is placed as if it were the window's
- * height (CSS caps it there), so its top, where the header is, never goes above the window (D133). */
+/** Keeps the whole view on screen. A view taller than the window sits at the bottom edge; CSS caps its height at the window's,
+ * so its top, where the header is, stays on screen too (D133). */
 export function clampSpot(s: PipSpot, w: number, h: number, vw: number, vh: number): PipSpot {
-  const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - Math.min(w, vw - 2 * EDGE) - EDGE));
-  const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - Math.min(h, vh - 2 * EDGE) - EDGE));
+  const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - w - EDGE));
+  const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - h - EDGE));
   return { right: Math.round(right), bottom: Math.round(bottom), ...(s.width !== undefined ? { width: s.width } : {}) };
 }
 
