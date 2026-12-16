@@ -233,7 +233,7 @@ describe("D98 invites: the `invites` event", () => {
     b.state.rows = [{ id: "inv_8", direction: "in", name: "bob", state: "code", code: "654 321" }];
     r2.rerender(<IncomingInvites api={b.api} publicAddress={false} pollMs={0} changes={1} onCount={onCount} onSignedOut={out} />);
     expect(await screen.findByTestId("invite-in-code")).toHaveTextContent("654 321");
-    expect(onCount).toHaveBeenLastCalledWith(1);
+    await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(1)); // the count is reported in an effect after the render
   });
   it("Needs you doesn't say nothing needs you while an invite waits, and reports the count to the bell", async () => {
     const { NeedsPage } = await import("../src/NeedsPage");
@@ -243,7 +243,7 @@ describe("D98 invites: the `invites` event", () => {
     render(<NeedsPage api={full as unknown as Api} agents={[]} rooms={[]} changes={0} onOpenConversation={() => undefined} onSignedOut={() => undefined} onCount={() => undefined} onAccessCount={() => undefined} onInvitesCount={onInvitesCount} />);
     expect(await screen.findByTestId("invite-in")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("needs-empty")).toHaveTextContent("Nothing else from your agents."));
-    expect(onInvitesCount).toHaveBeenLastCalledWith(1);
+    await waitFor(() => expect(onInvitesCount).toHaveBeenLastCalledWith(1));
   });
 });
 
