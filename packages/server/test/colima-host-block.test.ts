@@ -131,7 +131,7 @@ const rt = (d: ReturnType<typeof docker>, extra: object) => createDockerRuntime(
 
 describe("the runtime decides at each agent start", () => {
   it("skip true (own VM, rule in place): no helper, no marker, label 0, Docker may restart the agent", async () => {
-    const d = docker(); await rt(d, { skip: async () => true }).ensure(spec);
+    const d = docker(); await createDockerRuntime({ workspaceId: "default", exec: withNets(d.exec), platform: { ...hostPlatform, os: "linux" }, ...hb({ skip: async () => true }) }).ensure(spec);
     expect(d.helpers()).toHaveLength(0);
     const run = d.agentRun();
     expect(run).toEqual(expect.arrayContaining(["--label", `${HOST_BLOCK_LABEL}=0`]));

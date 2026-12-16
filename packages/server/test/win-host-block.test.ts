@@ -4,6 +4,7 @@ import { Script } from "node:vm";
 import { createDockerRuntime, enginePlan, isDockerDesktop, DOCKER_DESKTOP_VM_RANGE, HOST_BLOCK_CHAIN, HOST_REACHABLE_EXIT, hostProbePorts, HOST_BLOCK_DIR, HOST_BLOCK_LABEL, HOST_BLOCK_SCRIPT, WORKSPACE_LABEL, type Exec } from "../src/adapters/docker-runtime.js";
 import type { ContainerSpec } from "../src/ports.js";
 import { withNets } from "./fake-nets.js";
+import { hostPlatform } from "../src/adapters/platform.js";
 import { hostBlocked, runStamp, waitForHostBlock } from "../../agent/src/host-block.js";
 
 const spec: ContainerSpec = { agentId: "alice", image: "orcie-agent-codex:1", storageDir: "/srv/a", env: { AGENT_TOKEN: "tok-secret-0123456789" }, cpus: 1, memoryMb: 512, servicePort: 7000 };
@@ -47,7 +48,7 @@ function docker(o: { running?: boolean; labels?: Record<string, string>; marker?
   };
   return { exec, calls, helperRuns: () => calls.filter((c) => c[0] === "run" && c.includes("--rm")) };
 }
-const rt = (exec: Exec, on = true) => createDockerRuntime({ workspaceId: "default", exec: withNets(exec), ...(on ? { hostBlock: { image: "orcie-agent:1", ports: [8088, 7792] } } : {}) });
+const rt = (exec: Exec, on = true) => createDockerRuntime({ workspaceId: "default", exec: withNets(exec), platform: { ...hostPlatform, os: "linux" }, ...(on ? { hostBlock: { image: "orcie-agent:1", ports: [8088, 7792] } } : {}) });
 
 describe("host block on Docker Desktop (D121)", () => {
   it("a new agent gets the marker read-only and ORCIE_HOST_BLOCK=1, then the helper runs in its namespace with NET_ADMIN", async () => {

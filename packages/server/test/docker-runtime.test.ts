@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hostPlatform } from "../src/adapters/platform.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -169,7 +170,7 @@ describe("docker runtime", () => {
   it("keeps a running container with the current image id and the same environment (its label matches, under the same key)", async () => {
     const envKey = Buffer.alloc(32, 7);
     const s = docker({ container: { running: true, id: "sha256:aaa", labels: { [WORKSPACE_LABEL]: "default", [ENV_LABEL]: envLabel(envKey, "sha256:aaa", spec.env) } } });
-    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec), envKey }).ensure(spec);
+    await createDockerRuntime({ workspaceId: "default", exec: withNets(s.exec), envKey, platform: { ...hostPlatform, os: "linux" } }).ensure(spec); // Linux: on a Mac the restart label differs and the agent is made again
     expect(s.calls.map((c) => c[0])).toEqual(["container", "container", "image"]);
   });
   it("the env label: keyed, over the image id and every name=value; reveals nothing without the key", async () => {

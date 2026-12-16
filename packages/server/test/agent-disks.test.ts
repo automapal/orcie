@@ -1,6 +1,7 @@
 // The disk limit's wiring against a scripted Docker CLI: what runs privileged (and with what), what never does, the mount the
 // agent gets, and the refusals. agent-disks.docker.test.ts runs the same on a real engine.
 import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { hostPlatform } from "../src/adapters/platform.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -138,7 +139,7 @@ describe("disk limit wiring (scripted Docker)", () => {
   it("without a disk, /data stays the bind-mounted folder and the label says none", async () => {
     const e = engine();
     const { disk: _d, ...plain } = spec();
-    await createDockerRuntime({ workspaceId: "default", exec: e.exec }).ensure(plain);
+    await createDockerRuntime({ workspaceId: "default", exec: e.exec, platform: { ...hostPlatform, os: "linux" } }).ensure(plain); // a Mac gets restart no
     const run = e.calls.find((c) => c[0] === "run" && c.includes("--detach"))!;
     expect(run).toContain(`type=bind,src=${join(root, "agents", "alice")},dst=/data`);
     expect(run).toContain(`${DISK_LABEL}=none`);
