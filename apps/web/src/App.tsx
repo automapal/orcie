@@ -236,6 +236,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
   const [invitesOk, setInvitesOk] = useState(false); // GET /api/session features.invites (D98: the pairing record is wired)
+  const [exportsOk, setExportsOk] = useState(false); // GET /api/session features.exports (D131: /api/exports, /api/imports)
   const [vmOk, setVmOk] = useState(false); // GET /api/session features.vm (D75: GET/PUT /api/system/vm)
   const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
   const [vaultOn, setVaultOn] = useState(false); // GET /api/session features.vault: whether agents can use the vault yet (D57)
@@ -367,7 +368,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
@@ -1212,7 +1213,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
-          twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          exports={exportsOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (

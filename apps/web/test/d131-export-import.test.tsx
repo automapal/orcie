@@ -4,6 +4,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExportImportSection, forgetLastExport } from "../src/ExportImportSection";
+import { SettingsPage } from "../src/SettingsPage";
+import { Api as ApiClass } from "../src/api";
 import { ApiError, type Api } from "../src/api";
 import { EXPORT_TEXT, IMPORT_TEXT, buildScope, exportFailureText, importErrorText, normalizeExportView, normalizePreview, passOk, raisedText, teamOf } from "../src/exportImport";
 import type { ExportView, ImportFailure, ImportPreview } from "../src/contract";
@@ -267,5 +269,35 @@ describe("D131 Import card", () => {
     fireEvent.click(screen.getByTestId("import-open"));
     fireEvent.change(screen.getByTestId("import-file"), { target: { files: [new File(["x"], "big.orcie")] } });
     expect(await screen.findByTestId("import-error")).toHaveTextContent(IMPORT_TEXT.too_large_here);
+  });
+});
+
+// Lead on cc901de2: the section shows only when the server says it serves export and import (`features.exports: true`), so the
+// screens and the routes can merge apart.
+describe("D131 behind features.exports", () => {
+  const settings = (exports?: boolean, section?: "export") => render(<SettingsPage api={mockApi()} section={section} onSignedOut={() => undefined} linkPending={false} onSection={() => undefined}
+    {...(exports === undefined ? {} : { exports })} />);
+  const labels = () => [...screen.getByTestId("settings-nav").querySelectorAll(".settings-nav-label")].map((e) => e.textContent);
+  it("the session's flag: only true turns it on", () => {
+    expect(ApiClass.features({ features: { exports: true } } as never).exports).toBe(true);
+    for (const v of [undefined, false, "true", 1]) expect(ApiClass.features({ features: { exports: v } } as never).exports).toBe(false);
+    expect(ApiClass.features(undefined).exports).toBe(false);
+  });
+  it("no flag: not listed, and its address shows Account instead", () => {
+    settings(undefined, "export");
+    expect(labels()).not.toContain("Export and import");
+    expect(screen.queryByTestId("export-section")).toBeNull();
+    expect(screen.getByTestId("settings-section-account")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-title-section")).toBeNull();
+  });
+  it("flag false: not listed, not shown", () => {
+    settings(false, "export");
+    expect(labels()).not.toContain("Export and import");
+    expect(screen.queryByTestId("export-section")).toBeNull();
+  });
+  it("flag true: listed before System, and shown", () => {
+    settings(true, "export");
+    expect(labels().slice(-2)).toEqual(["Export and import", "System"]);
+    expect(screen.getByTestId("export-section")).toBeInTheDocument();
   });
 });

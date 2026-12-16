@@ -50,6 +50,16 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await mockRoutes(page, seen);
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: w, height: h });
+    // Without the flag (the real session today) the section isn't listed; then the real session with features.exports added
+    // (slice 2 sets it with the routes).
+    await page.goto(`${srv.base()}/settings`);
+    await expect(page.getByTestId("settings-nav")).toBeVisible();
+    await expect(page.getByTestId("settings-nav-export")).toHaveCount(0);
+    await page.route("**/api/session", async (r: Route) => {
+      const res = await r.fetch();
+      const body = (await res.json()) as { features?: Record<string, unknown> };
+      await r.fulfill({ response: res, json: { ...body, features: { ...(body.features ?? {}), exports: true } } });
+    });
     await page.goto(`${srv.base()}/settings/export`);
     const section = page.getByTestId("export-section");
     await expect(section).toBeVisible();
