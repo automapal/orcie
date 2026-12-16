@@ -72,6 +72,11 @@ never brings their old reach back without a confirm.
 |---|
 | Passwords and vault grants; lay off, restart; sudo; web and browser; relaxed mode; provider, model or resources; moving an existing agent in the chart (`manager`, `managerPerson`); HR, host, external and D119 agents (never in the set); reading any conversation of the agent the manager isn't in (owner DMs, other members' DMs, agent pairs, rooms not granted to them). |
 
+As built (slice 4): the owner's defaults for a manager's hire are the HR agent's provider and model (as HR's own hires
+default to), with the default resources; without a usable one the answer is 409 `no_default_provider`. Errors: 404 for a
+`reportsTo` outside the caller's chain (and for a caller who manages nobody), 400 for any other body field, 409
+`name_taken`, and the owner's 409 `agent_limit` / 429 `hire_rate` (one budget with the owner's own hires).
+
 ## Manager-written profile text is member text (QA, lead-ruled)
 
 Standing instructions, starting memory and skills reach every turn of the agent, owner-only turns included, through
