@@ -75,7 +75,9 @@ export interface ManagerProfilePatch {
  * PATCH /api/org/agents/:id (approved member, CSRF): edit a managed agent's profile; 200 with its ManagedAgentView, 404 for any agent
  * the caller doesn't manage. POST /api/org/agents: hire into the caller's own chain; 201 with its ManagedAgentView. The new agent
  * gets the owner's default provider, model and resources, with web, browser and sudo off and no grants. It counts against the
- * owner's hire limits (409 `hire_limit`). Text a manager writes is member text: quoted as data and tainting every turn of the agent.
+ * owner's hire limits (409 `agent_limit`, 429 `hire_rate`), and one manager may have at most 5 active hires of their own (409
+ * `manager_hire_limit`); a read-only member gets 403 `cannot_send`. Text a manager writes is member text: quoted as data and
+ * tainting every turn of the agent.
  */
 export interface ManagerHireBody extends ManagerProfilePatch {
   readonly name: string;

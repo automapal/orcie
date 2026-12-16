@@ -109,7 +109,7 @@ import { openSqliteUsage } from "../sqlite-usage.js";
 import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
-import { createHiring, hireCapHit, type HireCaps } from "../../domain/hiring.js";
+import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
 import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
@@ -2802,6 +2802,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const reportsTo = b["reportsTo"] as string;
           if (!ids.length || (reportsTo !== "me" && !ids.includes(reportsTo))) { return notFound(res); }
           if (reportsTo === "me" && !managerPersonOk(me.id)) return notFound(res);
+          // Lead (QA on a40637dc): a read-only member hires nobody, as they add nobody to a room.
+          if (!canPost(me)) return send(res, 403, { error: "you can read but not post, so you can't hire agents", code: "cannot_send" });
+          // Lead: at most MANAGER_HIRE_CAP active agents hired by one manager, so one manager can't use up the owner's whole limit.
+          if (store.agents().filter((a) => a.hiredBy === me.id).length >= MANAGER_HIRE_CAP) {
+            audit.record({ kind: "hire.refused", detail: `manager limit ${MANAGER_HIRE_CAP} (manager ${me.id})` }, clock.now());
+            return send(res, 409, { error: `you have hired ${MANAGER_HIRE_CAP} agents that are still working; ask an owner to lay one off first`, code: "manager_hire_limit" });
+          }
           const { name, reportsTo: _r, team, ...prof } = b;
           const hr = store.agents().find((a) => a.role === "hr");
           if (!hr || hr.providerId === HOST_PROVIDER || hr.providerId === EXTERNAL_PROVIDER) return send(res, 409, { error: "the owner has no default provider for new agents", code: "no_default_provider" });
@@ -2816,7 +2823,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(parsed.value.name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
           const capped = hireCapHit(store, clock.now(), opts.hireCaps);
           if (capped) { audit.record({ kind: "hire.refused", detail: `${capped.reason} (manager ${me.id})` }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
-          const created = store.createAgent({ name: parsed.value.name, providerId: hr.providerId, model, web: false, browser: false });
+          const created = store.createAgent({ name: parsed.value.name, providerId: hr.providerId, model, web: false, browser: false, hiredBy: me.id });
           const org = { ...(reportsTo === "me" ? { managerPerson: me.id, manager: "" } : { manager: reportsTo, managerPerson: "" }), ...(teamParsed?.ok && teamParsed.value.org?.team !== undefined ? { team: teamParsed.value.org.team } : {}) };
           const placed = store.updateProfile(created.id, parsed.value.profile ?? {}, undefined, org, undefined, me.id)!;
           audit.record({ kind: "agent.hired_by_manager", agentId: created.id, detail: `${created.id} -> ${reportsTo === "me" ? me.id : reportsTo} (manager ${me.id})${Object.keys(prof).length || team !== undefined ? `; fields: ${[...Object.keys(prof), ...(team !== undefined ? ["team"] : [])].join(", ")}` : ""}` }, clock.now());
