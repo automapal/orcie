@@ -18,6 +18,7 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     CREATE TABLE IF NOT EXISTS agent_autonomy (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, level TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS agent_pause (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS agent_budget (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, daily_tokens INTEGER, daily_actions INTEGER, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS agent_report (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
     CREATE TABLE IF NOT EXISTS relaxed_mode (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_agents_on (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_agent_folders (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
@@ -71,6 +72,17 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     setAutonomy(agentId, level) {
       const before = this.autonomy(agentId);
       if (before !== level) q("INSERT OR REPLACE INTO agent_autonomy (workspace_id, agent_id, level) VALUES (?,?,?)").run(workspaceId, agentId, level);
+      return before;
+    },
+    report(agentId) {
+      return q("SELECT text, at FROM agent_report WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { text: string; at: string } | undefined;
+    },
+    setReport(agentId, r) {
+      q("INSERT OR REPLACE INTO agent_report (workspace_id, agent_id, text, at) VALUES (?,?,?,?)").run(workspaceId, agentId, r.text, r.at);
+    },
+    clearReport(agentId) {
+      const before = this.report(agentId);
+      if (before) q("DELETE FROM agent_report WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
       return before;
     },
     agentPausedSince(agentId) {
