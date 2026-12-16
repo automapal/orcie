@@ -1,0 +1,299 @@
+// D125 slice 1: a person as an agent's manager (docs/design/d125-people-managers.md, tests 1, 2, 3, 4, 6 and 7).
+// Author: automapal-backend-dev.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { M1_ROUTES } from "@orcie/contract";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { ownerSession } from "./browser-auth.js";
+import { openSqlitePeople } from "../src/adapters/sqlite-people.js";
+
+let dir = "", keyDir = "", srv: RunningServer | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir]) if (d) rmSync(d, { recursive: true, force: true }); dir = keyDir = ""; });
+
+type S = { cookie: string; csrf: string };
+async function boot() {
+  dir = mkdtempSync(join(tmpdir(), "orcie-d125-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-d125k-"));
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, hrProviderId: "fake", serverKeyPath: join(keyDir, "server.key") });
+  const owner = await ownerSession(srv.url, dir, false);
+  const call = (s: S, method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie: s.cookie, "x-csrf-token": s.csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+  const ctl = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  const person = async (email: string, role: "member" | "viewer" | "pending" = "member"): Promise<S & { id: string }> => {
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email }) });
+    const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    const id = ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; email: string }> }).people.find((p) => p.email === email)!.id;
+    if (role !== "pending") expect((await call(owner, "POST", `/api/people/${id}/approve`, { role, canSend: role === "member", rooms: [] })).status).toBe(200);
+    return { cookie, csrf, id };
+  };
+  const byName = new Map<string, string>(); // a member DM's title is its agent's name
+  const agent = async (name: string, manager = ""): Promise<string> => {
+    const r = await call(owner, "POST", "/api/agents", { name, providerId: "fake" });
+    expect(r.status).toBe(201);
+    const id = ((await r.json()) as { id: string }).id;
+    byName.set(name, id);
+    if (manager) expect((await call(owner, "PATCH", `/api/agents/${id}`, { org: { manager } })).status).toBe(200);
+    return id;
+  };
+  /** Set a person manager through both steps; returns the confirm list the first step gave. */
+  const setManager = async (agentId: string, personId: string): Promise<string[]> => {
+    const first = await call(owner, "PATCH", `/api/agents/${agentId}`, { org: { managerPerson: personId } });
+    expect(first.status).toBe(409);
+    const body = (await first.json()) as { code: string; agents: Array<{ id: string; name: string }> };
+    expect(body.code).toBe("manager_confirm");
+    const ids = body.agents.map((a) => a.id);
+    const second = await call(owner, "PATCH", `/api/agents/${agentId}`, { org: { managerPerson: personId }, confirmAgents: ids });
+    expect(second.status).toBe(200);
+    return ids;
+  };
+  const dms = async (s: S) => (((await (await call(s, "GET", "/api/conversations")).json()) as { conversations: Array<{ id: string; kind: string; title: string }> }).conversations).filter((c) => c.kind === "member-dm").map((c) => ({ ...c, agentId: byName.get(c.title)! }));
+  const dmAgents = async (s: S) => (await dms(s)).map((c) => c.agentId).sort();
+  const org = async (s: S) => ((await (await call(s, "GET", "/api/org")).json()) as { agents: Array<Record<string, string>> }).agents;
+  const audit = async (kind: string) => (((await (await call(owner, "GET", `/api/audit?kind=${kind}`)).json()) as { entries: Array<{ detail: string }> }).entries).map((e) => e.detail).reverse();
+  return { owner, call, ctl, person, agent, setManager, dms, dmAgents, org, audit };
+}
+const sorted = (xs: string[]) => [...xs].sort();
+
+describe("D125 setting a person manager", () => {
+  it("needs the owner's confirm of the exact list, asks again when the chart changed, and is audited", async () => {
+    const { owner, call, person, agent, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a), d = await agent("Dee");
+    const first = await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id } });
+    expect(first.status).toBe(409);
+    const firstBody = (await first.json()) as { agents: Array<{ id: string; name: string }>; moves?: unknown };
+    const list = firstBody.agents;
+    expect(firstBody.moves).toBeUndefined(); // nobody else manages any of them
+    expect(sorted(list.map((x) => x.id))).toEqual(sorted([a, b]));
+    expect(list.find((x) => x.id === b)!.name).toBe("Bo");
+    // The chart changes in between: Dee now reports to Bo, so the list the owner saw is no longer exact.
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: b } })).status).toBe(200);
+    const stale = await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: list.map((x) => x.id) });
+    expect(stale.status).toBe(409);
+    expect(sorted(((await stale.json()) as { agents: Array<{ id: string }> }).agents.map((x) => x.id))).toEqual(sorted([a, b, d]));
+    // Nor is a list of the same length with another id in it, or a superset.
+    expect((await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [a, b, "x_other"] })).status).toBe(409);
+    expect((await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [a, b, d, "x_other"] })).status).toBe(409);
+    const ok = await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: p.id }, confirmAgents: [d, b, a] });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as { org: { manager: string; managerPerson?: string } }).org).toMatchObject({ manager: "", managerPerson: p.id });
+    expect(await audit("agent.manager_person")).toEqual([`${a} -> ${p.id}`]);
+    expect(await audit("grant.manager_derived")).toEqual([`${p.id} +[${[a, b, d].join(" ")}] -[]`]);
+    // Clearing it needs no confirm and is audited too.
+    expect((await call(owner, "PATCH", `/api/agents/${a}`, { org: { managerPerson: "" } })).status).toBe(200);
+    expect(await audit("agent.manager_person")).toEqual([`${a} -> ${p.id}`, `${a} -> none`]);
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${[a, b, d].join(" ")}]`);
+  });
+
+  it("refuses an owner, a viewer, a pending, a disabled or an unknown person, HR, external and out-of-rooms agents, and both managers at once", async () => {
+    const { owner, call, person, agent, audit } = await boot();
+    const m = await person("mia@example.test"), v = await person("vic@example.test", "viewer"), pend = await person("pat@example.test", "pending");
+    const gone = await person("gus@example.test");
+    expect((await call(owner, "PATCH", `/api/people/${gone.id}`, { state: "disabled" })).status).toBe(200);
+    const a = await agent("Atlas"), other = await agent("Other");
+    const code = async (agentId: string, body: unknown) => { const r = await call(owner, "PATCH", `/api/agents/${agentId}`, body); return [r.status, ((await r.json()) as { code?: string }).code]; };
+    for (const who of ["owner", v.id, pend.id, gone.id, "p_nobody12345"]) expect(await code(a, { org: { managerPerson: who }, confirmAgents: [a] }), who).toEqual([400, "bad_manager_person"]);
+    expect(await code(a, { org: { managerPerson: m.id, manager: other }, confirmAgents: [a] })).toEqual([400, "bad_manager_person"]);
+    expect(await code(a, { org: { managerPerson: "not an id" } })).toEqual([400, "bad_manager_person"]);
+    expect(await code(a, { confirmAgents: [a], web: false })).toEqual([400, "bad_manager_person"]); // confirmAgents only goes with a person
+    const hr = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ id: string; role: string }> }).agents.find((x) => x.role === "hr")!.id;
+    expect(await code(hr, { org: { managerPerson: m.id }, confirmAgents: [hr] })).toEqual([400, "bad_manager_person"]);
+    const ext = await call(owner, "POST", "/api/agents/external", { name: "far" });
+    expect(ext.status).toBe(201);
+    const extId = ((await ext.json()) as { agent: { id: string } }).agent.id;
+    expect(await code(extId, { org: { managerPerson: m.id }, confirmAgents: [extId] })).toEqual([400, "bad_manager_person"]);
+    expect((await call(owner, "PATCH", `/api/agents/${other}`, { sharedRooms: false })).status).toBe(200);
+    expect(await code(other, { org: { managerPerson: m.id }, confirmAgents: [other] })).toEqual([400, "bad_manager_person"]);
+    // A manager can't set it themselves: the agents routes stay owner-only.
+    expect((await call(m, "PATCH", `/api/agents/${a}`, { org: { managerPerson: m.id }, confirmAgents: [a] })).status).toBe(404);
+    expect(await audit("agent.manager_person")).toEqual([]);
+  });
+
+  it("an agent reports to one: an agent manager clears the person, and 'reports to the owner' clears it too", async () => {
+    const { owner, call, person, agent, setManager } = await boot();
+    const m = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo");
+    await setManager(a, m.id);
+    const moved = await call(owner, "PATCH", `/api/agents/${a}`, { org: { manager: b } });
+    expect(((await moved.json()) as { org: Record<string, string> }).org).toEqual({ team: "", manager: b, responsibilities: "" });
+    await setManager(a, m.id);
+    const top = await call(owner, "PATCH", `/api/agents/${a}`, { org: { manager: "" } });
+    expect(((await top.json()) as { org: Record<string, string> }).org.managerPerson).toBeUndefined();
+  });
+});
+
+describe("D125 derivation: what a manager reaches", () => {
+  it("P on A reaches A's whole subtree and nothing outside; moving one out hides its DM at once; nested managers each keep theirs", async () => {
+    const { owner, call, person, agent, setManager, dms, dmAgents, org, audit } = await boot();
+    const p = await person("mia@example.test"), q = await person("quinn@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a), c = await agent("Cy", b), d = await agent("Dee");
+    expect(sorted(await setManager(a, p.id))).toEqual(sorted([a, b, c]));
+    expect(await dmAgents(p)).toEqual(sorted([a, b, c]));
+    expect(await dmAgents(q)).toEqual([]);
+    const view = await org(p);
+    expect(view.map((x) => Object.keys(x).sort().join())).toEqual(Array(3).fill("id,manager,name,role,team"));
+    expect(Object.fromEntries(view.map((x) => [x.id, x.manager]))).toEqual({ [a]: "", [b]: a, [c]: b });
+    expect(await org(q)).toEqual([]);
+    expect(await org(owner)).toEqual([]);
+    // Cy moves out of the subtree: its DM is gone for P at once (404), and the change is audited.
+    const cyDm = (await dms(p)).find((x) => x.agentId === c)!.id;
+    expect((await call(p, "GET", `/api/conversations/${cyDm}/messages`)).status).toBe(200);
+    expect((await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: d } })).status).toBe(200);
+    expect((await call(p, "GET", `/api/conversations/${cyDm}/messages`)).status).toBe(404);
+    expect(await dmAgents(p)).toEqual(sorted([a, b]));
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${c}]`);
+    // Q on Bo: Bo then reports to Q, not to Atlas (an agent reports to one agent, one person or the owner), so Bo's subtree
+    // moves from P to Q. Both changes are audited.
+    // Moving Cy back under Bo widens P's reach: the same confirm first, naming what P gains (QA on 0974c583).
+    const back = await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: b } });
+    expect(back.status).toBe(409);
+    expect(await back.json()).toMatchObject({ code: "manager_confirm", agents: [{ id: c, name: "Cy" }], gains: [{ personId: p.id, agents: [c] }] });
+    expect(await dmAgents(p)).toEqual(sorted([a, b])); // nothing changed yet
+    expect((await call(owner, "PATCH", `/api/agents/${c}`, { org: { manager: b }, confirmAgents: [c] })).status).toBe(200);
+    expect(await dmAgents(p)).toEqual(sorted([a, b, c]));
+    const asked = (await (await call(owner, "PATCH", `/api/agents/${b}`, { org: { managerPerson: q.id } })).json()) as { moves?: Array<{ id: string; from: string }> };
+    expect(sorted(asked.moves!.map((x) => `${x.id}<${x.from}`))).toEqual(sorted([`${b}<${p.id}`, `${c}<${p.id}`]));
+    expect(sorted(await setManager(b, q.id))).toEqual(sorted([b, c]));
+    expect(await dmAgents(q)).toEqual(sorted([b, c]));
+    expect(await dmAgents(p)).toEqual([a]);
+    expect(Object.fromEntries((await org(q)).map((x) => [x.id, x.manager]))).toEqual({ [b]: "", [c]: b });
+    expect((await audit("grant.manager_derived")).slice(-2).sort()).toEqual([`${p.id} +[] -[${b} ${c}]`, `${q.id} +[${b} ${c}] -[]`].sort());
+  });
+
+  it("moving an agent into a managed chain needs the confirm (QA); moving it out needs none", async () => {
+    const { owner, call, person, agent, setManager, dmAgents, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), d = await agent("Dee"), e = await agent("Eli", d);
+    await setManager(a, p.id);
+    const bare = await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a } });
+    expect(bare.status).toBe(409);
+    const body = (await bare.json()) as { agents: Array<{ id: string }>; gains: Array<{ personId: string; agents: string[] }>; moves?: unknown };
+    expect(sorted(body.agents.map((x) => x.id))).toEqual(sorted([d, e]));
+    expect(body.gains.map((g) => [g.personId, sorted(g.agents)])).toEqual([[p.id, sorted([d, e])]]);
+    expect(body.moves).toBeUndefined();
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a }, confirmAgents: [d] })).status).toBe(409); // not exact
+    expect(await dmAgents(p)).toEqual([a]);
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: a }, confirmAgents: [e, d] })).status).toBe(200);
+    expect(await dmAgents(p)).toEqual(sorted([a, d, e]));
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[${d} ${e}] -[]`);
+    // Narrowing is not asked, and is audited.
+    expect((await call(owner, "PATCH", `/api/agents/${d}`, { org: { manager: "" } })).status).toBe(200);
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${d} ${e}]`);
+    // A move that reaches no managed chain is not asked either.
+    expect((await call(owner, "PATCH", `/api/agents/${e}`, { org: { manager: "" } })).status).toBe(200);
+  });
+
+  it("an out-of-shared-rooms agent in the subtree is skipped, but its reports still count", async () => {
+    const { owner, call, person, agent, setManager, dmAgents, org, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), e = await agent("Eve", a), f = await agent("Fay", e);
+    expect((await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: false })).status).toBe(200);
+    expect(sorted(await setManager(a, p.id))).toEqual(sorted([a, f]));
+    expect(await dmAgents(p)).toEqual(sorted([a, f]));
+    expect(Object.fromEntries((await org(p)).map((x) => [x.id, x.manager]))).toEqual({ [a]: "", [f]: "" }); // Eve isn't in the list
+    // Turning the flag back on adds Eve, audited.
+    const on = await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: true });
+    expect(on.status).toBe(409);
+    expect(await on.json()).toMatchObject({ code: "manager_confirm", agents: [{ id: e }], gains: [{ personId: p.id, agents: [e] }] });
+    expect((await call(owner, "PATCH", `/api/agents/${e}`, { sharedRooms: true, confirmAgents: [e] })).status).toBe(200);
+    expect(await dmAgents(p)).toEqual(sorted([a, e, f]));
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[${e}] -[]`);
+  });
+
+  it("a lay-off drops the agent from the chain, and its reports move to the owner", async () => {
+    const { owner, call, person, agent, setManager, dmAgents, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a), c = await agent("Cy", b);
+    await setManager(a, p.id);
+    expect((await call(owner, "POST", `/api/agents/${b}/layoff`, { confirm: "Bo" })).status).toBeLessThan(300);
+    expect(await dmAgents(p)).toEqual([a]);
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${b} ${c}]`);
+  });
+});
+
+describe("D125 when the manager is no longer an approved member", () => {
+  it("disabling them clears every managerPerson naming them, one row per agent, and they reach nothing", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a), z = await agent("Zed");
+    await setManager(a, p.id); await setManager(z, p.id);
+    expect((await call(owner, "PATCH", `/api/people/${p.id}`, { state: "disabled" })).status).toBe(200);
+    expect(sorted((await audit("grant.manager_cleared")).map((x) => x.split(":")[0]!))).toEqual(sorted([a, z]));
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${[a, b, z].join(" ")}]`);
+    const agents = ((await (await call(owner, "GET", "/api/agents")).json()) as { agents: Array<{ id: string; org: { managerPerson?: string } }> }).agents;
+    expect(agents.filter((x) => x.org.managerPerson)).toEqual([]);
+    // Approved again, they manage nothing until the owner sets it again.
+    expect((await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" })).status).toBe(200);
+    const view = ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; manages?: unknown }> }).people.find((x) => x.id === p.id)!;
+    expect(view.manages).toBeUndefined();
+  });
+
+  it("being made a viewer clears it too; People shows what a manager manages and through whom", async () => {
+    const { owner, call, person, agent, setManager, audit } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas"), b = await agent("Bo", a);
+    await setManager(a, p.id);
+    const view = ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; manages?: { agents: string[]; via: string[] } }> }).people.find((x) => x.id === p.id)!;
+    expect({ agents: sorted(view.manages!.agents), via: view.manages!.via }).toEqual({ agents: sorted([a, b]), via: [a] });
+    expect((await call(owner, "PUT", `/api/people/${p.id}/access`, { role: "viewer", canSend: false, rooms: [] })).status).toBe(200);
+    expect(await audit("grant.manager_cleared")).toEqual([`${a}: ${p.id} is no longer an approved member`]);
+    expect((await audit("grant.manager_derived")).at(-1)).toBe(`${p.id} +[] -[${a} ${b}]`);
+  });
+
+  it("the chart is read with the person's state: a manager set back to pending outside any owner request manages nobody", async () => {
+    const { call, owner, person, agent, setManager, org } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const manages = async () => ((await (await call(owner, "GET", "/api/people")).json()) as { people: Array<{ id: string; manages?: { agents: string[] } }> }).people.find((x) => x.id === p.id)!.manages;
+    expect((await manages())!.agents).toEqual([a]);
+    openSqlitePeople(dir, "default", new Date()).setState(p.id, "pending", new Date()); // as D78's 14-day sweep does, with no owner write
+    expect((await manages())?.agents ?? []).toEqual([]);
+    // The owner approving them again never brings the old reach back without a confirm: the stale managerPerson is cleared first.
+    expect((await call(owner, "PATCH", `/api/people/${p.id}`, { state: "approved" })).status).toBe(200);
+    expect(await manages()).toBeUndefined();
+    expect(await org(p)).toEqual([]);
+  });
+});
+
+describe("D125 a manager's DM turn", () => {
+  it("is a member DM turn: restricted, its vault call refused, its reply tainted", async () => {
+    const { owner, call, ctl, person, agent, setManager, dms } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const dm = (await dms(p))[0]!.id;
+    await ctl("POST", "/api/test/script", { replies: [{ text: "hi mia", tools: [{ name: "vault_get", args: { service: "x" } }] }] });
+    expect((await call(p, "POST", `/api/conversations/${dm}/messages`, { text: "hello from the manager", clientMessageId: "m1" })).status).toBe(201);
+    await srv!.idle();
+    const t = (((await (await ctl("GET", "/api/test/turns")).json()) as { turns: Array<{ prompt: string; restricted?: boolean; toolResults: Array<{ ok: boolean }> }> }).turns).find((x) => x.prompt.includes("hello from the manager"))!;
+    expect(t.restricted).toBe(true);
+    expect(t.toolResults.filter((r) => r.ok)).toEqual([]);
+    const msgs = ((await (await call(owner, "GET", `/api/conversations/${dm}/messages`)).json()) as { messages: Array<{ senderRole: string; tainted?: boolean }> }).messages;
+    expect(msgs.filter((x) => x.senderRole === "agent").length).toBeGreaterThan(0);
+    expect(msgs.filter((x) => x.senderRole === "agent").every((x) => x.tainted === true)).toBe(true);
+  });
+});
+
+describe("D125 the member walk, run as a manager", () => {
+  const MEMBER_OK = new Set(["GET /api/org", "GET /api/events", "GET /api/conversations", "GET /api/conversations/:id", "GET /api/conversations/:id/messages", "GET /api/conversations/:id/threads/:seq", "GET /api/search", "GET /api/files/:id", "POST /api/conversations/:id/messages"]);
+  const OPEN = new Set(["public", "health", "session"]);
+  it("every owner-only route, the managed agent's own included, answers like an unknown route", async () => {
+    const { person, agent, setManager, call } = await boot();
+    const p = await person("mia@example.test");
+    const a = await agent("Atlas");
+    await setManager(a, p.id);
+    const bad: string[] = [];
+    for (const r of M1_ROUTES) {
+      const key = `${r.method} ${r.pattern}`;
+      if (OPEN.has(r.access) || MEMBER_OK.has(key) || r.pattern === "/api/events") continue;
+      const path = r.pattern.replace(/:seq\b/g, "1").replace(/:[A-Za-z]+/g, a); // the managed agent's id in every slot
+      const res = await call(p, r.method, path, r.method === "GET" || r.method === "DELETE" ? undefined : {});
+      const got = `${res.status} ${await res.text()}`;
+      if (got !== '404 {"error":"not_found"}') bad.push(`${key}: ${got}`);
+    }
+    expect(bad).toEqual([]);
+  });
+});

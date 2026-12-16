@@ -92,7 +92,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   // Retired agents keep their rows and history but take part in nothing (spec 02.4).
   if (!agentCols.includes("retired")) db.exec("ALTER TABLE agents ADD COLUMN retired INTEGER NOT NULL DEFAULT 0");
   // Profiles (spec 02.3): plain text, "" when unset.
-  for (const c of ["profile_role", "profile_description", "profile_instructions", "profile_skills", "profile_memory", "org_team", "org_manager", "org_responsibilities"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  for (const c of ["profile_role", "profile_description", "profile_instructions", "profile_skills", "profile_memory", "org_team", "org_manager", "org_responsibilities", "org_manager_person"]) if (!agentCols.includes(c)) db.exec(`ALTER TABLE agents ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
   // Web access (agent-browser B1): off for every agent until the owner turns it on (fail closed, spec 00.4.3). A new column, so a
   // data folder that ran the short-lived on-by-default build (its profile_web column) starts with web off for everyone too.
   if (!agentCols.includes("web_on")) db.exec("ALTER TABLE agents ADD COLUMN web_on INTEGER NOT NULL DEFAULT 0");
@@ -218,7 +218,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
     profile: { role: String(r.profile_role ?? ""), description: String(r.profile_description ?? ""), instructions: String(r.profile_instructions ?? ""), skills: String(r.profile_skills ?? ""), startingMemory: String(r.profile_memory ?? "") }, web: Number(r.web_on ?? 0) === 1,
     browser: Number(r.web_on ?? 0) === 1 && Number(r.browser_on ?? 0) === 1, sudo: Number(r.sudo_on ?? 0) === 1,
     ...(Number(r.shared_rooms_off ?? 0) === 1 ? { noSharedRooms: true } : {}),
-    org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? "") } });
+    org: { team: String(r.org_team ?? ""), manager: String(r.org_manager ?? ""), responsibilities: String(r.org_responsibilities ?? ""), ...(r.org_manager_person ? { managerPerson: String(r.org_manager_person) } : {}) } });
   const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "agent";
   const uniqueId = (table: "agents" | "conversations", base: string, prefix = "") => {
     for (let n = 1; ; n++) {
@@ -286,6 +286,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       if (org?.team !== undefined) cols.push(["org_team", org.team]);
       if (org?.manager !== undefined) cols.push(["org_manager", org.manager]);
       if (org?.responsibilities !== undefined) cols.push(["org_responsibilities", org.responsibilities]);
+      if (org?.managerPerson !== undefined) cols.push(["org_manager_person", org.managerPerson]); // D125: exclusive with org_manager (the handler clears the other)
       if (!q("SELECT 1 FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId)) return undefined;
       if (cols.length) q(`UPDATE agents SET ${cols.map(([c]) => `${c}=?`).join(", ")} WHERE workspace_id=? AND id=?`).run(...cols.map(([, v]) => v), workspaceId, agentId);
       return this.agent(agentId);
