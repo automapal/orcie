@@ -1,5 +1,5 @@
 import type { Clock, MemoryStore, ReminderStore, Store, ToolContext, ToolHandler } from "../ports.js";
-import { BROWSER_LIMITS, ROOM_PURPOSE_MAX, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
+import { BROWSER_LIMITS, cleanReportText, ROOM_PURPOSE_MAX, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
 import type { FileTools } from "./file-tools.js";
@@ -114,7 +114,7 @@ function roomByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
     if (ctx.tainted && ctx.relaxed !== true && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
@@ -243,6 +243,15 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["id"]);
         if (!reminders.endPromise(ctx.agentId, text(a["id"], "id", 40), name === "promise_done" ? "done" : "cancelled", clock.now())) throw new Error("no open promise of yours with that id");
         return name === "promise_done" ? "marked done" : "cancelled";
+      }
+      case "report_status": {
+        // D124: one line the owner sees next to the agent. Allowed in a tainted turn (it grants nothing and is shown as plain text).
+        if (!report) throw new Error("unknown tool");
+        const a = obj(args, ["text"]);
+        if (typeof a["text"] !== "string" || a["text"].length > 2000) throw new Error("text must be a string of at most 2000 characters");
+        const clean = cleanReportText(a["text"]);
+        if (clean === "") throw new Error("empty_report: the text is empty once control characters are removed");
+        return report(ctx, clean);
       }
       case "ask_owner":
       case "check_request":
