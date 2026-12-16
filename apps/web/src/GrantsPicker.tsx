@@ -2,6 +2,7 @@
 // room. D88: a room grant alone decides who an agent answers there, and a member may DM any agent, so there is no agent list. Used for approving a request and for an invite, so both ask the same way.
 import { useState } from "react";
 import type { ApproveBody } from "./contract";
+import { OrgTreeList, withPeople } from "./OrgTreeList";
 
 /** D115: "owner" makes a co-owner, offered only to the first owner on an invite or a single-use link. */
 export type GrantChoice = "viewer" | "member" | "owner";
@@ -9,12 +10,13 @@ type Named = { id: string; title?: string; name?: string };
 
 export interface GrantsState { choice: GrantChoice; rooms: ReadonlySet<string>; agents: ReadonlySet<string> }
 /** D116: the agents a member may DM. HR is never offered (the server refuses it). */
-export type GrantAgent = { id: string; name: string };
+/** `org` (the manager) puts it in the org tree; HR and host agents are never in the list, so one under them sits at the top. */
+export type GrantAgent = { id: string; name: string; org?: { manager?: unknown } | undefined };
 
 /** `initial` is what is ticked first: read only for an approval, "read and send" for an invite (the owner invites someone to talk). Rooms always start empty. */
 /** D116: the agents a member may be let DM: workers only, never HR or a host agent (D114: it runs as the owner on the Mac). */
-export const grantableAgents = (all: readonly { id: string; name: string; role?: string; providerId?: string; host?: unknown }[]): GrantAgent[] =>
-  all.filter((a) => a.role !== "hr" && a.providerId !== "host" && a.host === undefined).map((a) => ({ id: a.id, name: a.name }));
+export const grantableAgents = (all: readonly { id: string; name: string; role?: string; providerId?: string; host?: unknown; org?: { manager?: unknown } | undefined }[]): GrantAgent[] =>
+  all.filter((a) => a.role !== "hr" && a.providerId !== "host" && a.host === undefined).map((a) => ({ id: a.id, name: a.name, ...(a.org ? { org: { manager: a.org.manager } } : {}) }));
 
 export function useGrants(initial: GrantChoice = "viewer", from?: { choice: GrantChoice; rooms: readonly string[]; agents?: readonly string[] }, opts: { agents?: boolean } = {}): { state: GrantsState; set: (s: GrantsState) => void; body: () => ApproveBody } {
   const [state, set] = useState<GrantsState>({ choice: from?.choice ?? initial, rooms: new Set(from?.rooms ?? []), agents: new Set(from?.agents ?? []) });
@@ -56,9 +58,12 @@ export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false,
       {agents ? (
         <fieldset>
           <legend>Agents they can message</legend>
-          {agents.length === 0 ? <p className="admin-sub">No agents to share yet.</p> : agents.map((a) => (
-            <label key={a.id}><input type="checkbox" data-testid="access-agent" checked={state.agents.has(a.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, a.id) })} /> {a.name}</label>
-          ))}
+          {agents.length === 0 ? <p className="admin-sub">No agents to share yet.</p> : (
+            // Owner request: agents in the org chart's order, each one's reports indented under it, with a fold per manager.
+            <OrgTreeList items={withPeople(agents)} scope="grants" keepOpen={state.agents} renderItem={(it) => it.kind === "agent" ? (
+              <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
+            ) : <span>{it.name}</span>} />
+          )}
           {state.agents.size === 1 ? <p className="req-meta warn" data-testid="access-agent-note">This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.</p>
             : state.agents.size > 1 ? <p className="req-meta warn" data-testid="access-agent-note">These agents know your chats with them; people you let DM them can ask about them. You can read every chat they have with them.</p> : null}
         </fieldset>
