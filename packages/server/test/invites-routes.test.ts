@@ -91,6 +91,23 @@ describe("invite routes (D78 part (c))", () => {
     }
     expect(((await (await call("GET", "/api/invites")).json()) as any).invites).toHaveLength(0);
   });
+  it("GET lists the grants of open invites for the owner only: no session is 401, an approved member is refused and sees none", async () => {
+    const { call } = await owner();
+    const made = await call("POST", "/api/invites", { email: "g@x.org", role: "member", canSend: true, rooms: [], agents: [] });
+    expect(made.status).toBe(201);
+    expect(((await (await call("GET", "/api/invites")).json()) as any).invites[0].grants).toEqual({ role: "member", canSend: true, rooms: [], agents: [] });
+    expect((await fetch(`${srv!.url}/api/invites`)).status).toBe(401);
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const lr = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+    const mia = (lr.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const me = (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie: mia } })).json()) as { personId: string };
+    expect((await call("PATCH", `/api/people/${me.personId}`, { state: "approved" })).status).toBe(200);
+    expect((await call("PUT", `/api/people/${me.personId}/access`, { role: "member", canSend: true, rooms: [], agents: [] })).status).toBe(200);
+    const asMember = await fetch(`${srv!.url}/api/invites`, { headers: { cookie: mia } });
+    expect(asMember.status).toBeGreaterThanOrEqual(401);
+    expect(asMember.status).toBeLessThanOrEqual(404);
+    expect(await asMember.text()).not.toContain("g@x.org");
+  });
   it("needs the CSRF token and a session; nothing is created without them", async () => {
     const { call } = await owner();
     expect((await call("POST", "/api/invites", { email: "a@x.org" }, false)).status).toBe(403);
