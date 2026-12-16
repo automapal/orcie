@@ -81,17 +81,16 @@ export const DESKTOP_SERVER = "mcp__desktop";
 export const DESKTOP_TOOL_NAMES = ["desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_type",
   "desktop_key", "desktop_scroll", "desktop_wait"] as const;
 export type DesktopToolName = (typeof DESKTOP_TOOL_NAMES)[number];
-/** Reads: allowed while the owner holds control. The rest are refused then (`not_holding` for the agent: owner_has_control). */
-export const DESKTOP_READ_TOOLS: readonly DesktopToolName[] = ["desktop_screenshot", "desktop_wait"];
+/** While the owner holds control every tool is refused, screenshots too (`owner_has_control`): there is no read-only set. */
 /** The platform tool, like request_browser_help: allowed in a tainted turn, but then the reason is dropped everywhere. */
 export const DESKTOP_HELP_TOOL = "request_desktop_help";
 
 /** Tool errors the agent sees. `vault_locked`: a vault_get came earlier in the turn (or the desktop was used before it). */
 export type DesktopToolError = "desktop_off" | "desktop_down" | "owner_has_control" | "vault_locked" | "desktop_rate"
-  | "bad_args" | "out_of_screen" | "help_limit";
+  | "bad_args" | "out_of_screen" | "help_limit" | "no_image_input";
 /** Route refusals. */
 export type DesktopRefusal = "desktop_off" | "desktop_down" | "desktop_busy" | "not_holding" | "bad_body" | "bad_width"
-  | "needs_web";
+  | "needs_web" | "no_image_input";
 
 export const DESKTOP_LIVE_REPLACED = 4001;
 
