@@ -68,3 +68,19 @@ GAPS gets a line: on Docker Desktop, OrbStack, a Colima profile Orcie didn't cre
 
 - **Server side (orcie-backend-dev):** main already requires the cookie or the service token on `access: "local"` routes. QA asked for one test that lists every such route and checks it refuses a request with neither.
 - **Linux installs:** Docker runs on the host itself, so the gateway is the host. Blocking it there means a host firewall rule and root on the owner's machine. That's for a separate note.
+
+## A shared Colima VM: the per-container host block, not a bridge and a VM rule (proposal)
+
+Author: automapal-backend-dev-2. Status: design for QA and the lead, before code. GAPS row: "On a Colima VM Orcie didn't create".
+
+**The gap.** In a Colima VM Orcie didn't create (the owner's `default`, another profile), agent containers sit on Docker's default bridge and can reach this Mac's localhost through the VM's host address. The 2026-12-07 ruling was: an Orcie-owned bridge for agents, a `DOCKER-USER -i` rule to the host gateway, and a default-bridge agent refuses to start in a shared VM.
+
+**Proposal: reuse the D121 host block instead.** Docker Desktop already has what the ruling asks for, per container and with no change to the engine: a short-lived helper joins the agent's network namespace with `NET_ADMIN`, drops the host's addresses, probes Orcie's ports, and writes the ready stamp only when nothing answered (`host_block_failed` and `host_reachable` refuse the start). Run it in a shared Colima VM too:
+- **When:** on macOS, the host block is on unless `vm-hardening.json` says Orcie's own VM with the gateway rule `on`. That covers a shared Colima profile, a failed gateway rule, OrbStack and an engine that didn't answer. Linux and Windows are unchanged.
+- **Colima's host address:** add `host.lima.internal` (Colima's name for this Mac) and `192.168.5.2` (Lima's host address) to the helper's lookups and probe targets, beside `host.docker.internal`.
+- **Why not the bridge:** it needs root in someone else's VM (the 12-07 ruling allows only the browser profile there, with the owner's yes), a new network and a move of every running agent, and `-i br-<id>` names that Docker may change. The helper changes nothing in the VM, runs on every start, and fails closed.
+- **What it doesn't promise:** the probe tries only the addresses the helper knows. An engine whose host address is none of them still passes it; doctor keeps saying so. Own VM keeps the VM-wide rule, and no host block there.
+- **Tests:** `enginePlan` and the state rule as a table (own+gateway on: off; shared, failed, no state: on); the helper script carries the two Colima addresses; a start with the block on and a helper exit 3 is `host_reachable`, as on Docker Desktop. The real check is a Mac run in a shared profile, by the commander, which I can't do here.
+- **Not on the hook list:** `docker-runtime.ts` and `main.ts` only; nothing under `packages/agent`, the browser or the vault.
+
+**Decision for the lead:** this replaces the bridge plan of 2026-12-07. If you want the bridge as ruled, say so and I'll build that instead.
