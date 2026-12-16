@@ -19,23 +19,24 @@ export interface InviteClientOptions {
   signal?(): AbortSignal;
 }
 
-const CODES = new Set(["name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended", "rate_limited"]);
+const CODES = new Set(["name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended"]);
 
 /**
  * Maps the cloud's refusal to the owner-facing codes; anything else, including a dead connection, is `cloud_unreachable`.
- * `rate_limited` ("too many invites today") is only the cloud's daily cap: body `rate_limited` and no `retry-after`. The per-address
- * limit (always with `retry-after`) and a full mailbox are 429s too, but they are the cloud being busy, not the owner's daily count.
+ * `daily_cap` ("too many invites today") is the cloud's daily cap and the only 429 the owner sees as `rate_limited`. Every other 429
+ * (`rate_limited`, the per-instance or per-address limit; `mailbox_full`) is the cloud being busy: `cloud_unreachable`. The code
+ * decides, never the `retry-after` header.
  */
-export function refusal(status: number, body: unknown, retryAfter = false): PairingError {
+export function refusal(_status: number, body: unknown): PairingError {
   const e = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
-  if (e === "rate_limited") return new PairingError(retryAfter ? "cloud_unreachable" : "rate_limited");
+  if (e === "daily_cap") return new PairingError("rate_limited");
   if (typeof e === "string" && CODES.has(e)) return new PairingError(e as never);
   if (e === "gone" || e === "not_found" || e === "out_of_order" || e === "invite_exists") return new PairingError("invite_ended"); // the cloud already has or has ended this invite
   return new PairingError("cloud_unreachable");
 }
 
 export function createInviteClient(o: InviteClientOptions) {
-  async function call(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<{ status: number; json: unknown; retryAfter: boolean }> {
+  async function call(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<{ status: number; json: unknown }> {
     const id = o.instanceId();
     if (!id) throw new PairingError("no_name");
     const raw = body === undefined ? new Uint8Array() : new TextEncoder().encode(JSON.stringify(body));
@@ -52,9 +53,9 @@ export function createInviteClient(o: InviteClientOptions) {
     } catch { throw new PairingError("cloud_unreachable"); }
     let json: unknown = undefined;
     try { json = await res.json(); } catch { /* an empty or non-JSON answer */ }
-    return { status: res.status, json, retryAfter: res.headers?.get?.("retry-after") != null };
+    return { status: res.status, json };
   }
-  const ok = (r: { status: number; json: unknown; retryAfter: boolean }) => { if (r.status < 200 || r.status >= 300) throw refusal(r.status, r.json, r.retryAfter); };
+  const ok = (r: { status: number; json: unknown }) => { if (r.status < 200 || r.status >= 300) throw refusal(r.status, r.json); };
 
   return {
     async send(to: string, kind: FrameKind, inviteId: string, payload: Record<string, string>): Promise<void> {
