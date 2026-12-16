@@ -6,20 +6,24 @@
 //   member  = "M" | length (4 bytes BE) | header JSON {path, type: "file" | "dir", size, exec?} | `size` bytes (files)
 //   trailer = "E" | length (4 bytes BE) | manifest JSON {version: 1, members: [{path, type, size, sha256?}]}
 import { createHash } from "node:crypto";
-import { chmodSync, chownSync, closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { BundleError } from "./bundle-format.js";
 
 export interface PackMember { path: string; type: "file" | "dir"; exec?: boolean; data?: Buffer | AsyncIterable<Buffer>; size?: number }
 interface ManifestEntry { path: string; type: "file" | "dir"; size: number; sha256?: string }
 
-const SEGMENT = /^[A-Za-z0-9._@+=-]{1,255}$/;
+// QA on a5210763: any UTF-8 name an agent's /data can hold (spaces, umlauts, emoji), except "/", NUL and control
+// characters (C0, DEL, C1); "." and ".." are refused below. At most 255 bytes, as the file system allows.
+const BAD_CHAR = /[\u0000-\u001f\u007f-\u009f/]/;
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+const segmentOk = (s: string) => s.length > 0 && !BAD_CHAR.test(s) && !LONE_SURROGATE.test(s) && Buffer.byteLength(s, "utf8") <= 255 && s !== "." && s !== "..";
 const HEADER_MAX = 8192, MANIFEST_MAX = 64 * 1024 * 1024;
 
-/** A member path: relative, "/"-separated, every segment a plain name (no "", ".", "..", NUL, backslash or absolute start). */
+/** A member path: relative, "/"-separated, every segment a name (no "", ".", "..", NUL, control character or absolute start). */
 export function memberPathOk(p: unknown): p is string {
-  if (typeof p !== "string" || p.length === 0 || p.length > 4096) return false;
-  return p.split("/").every((s) => SEGMENT.test(s) && s !== "." && s !== "..");
+  if (typeof p !== "string" || p.length === 0 || Buffer.byteLength(p, "utf8") > 4096) return false;
+  return p.split("/").every(segmentOk);
 }
 
 const frame = (kind: "M" | "E", json: unknown) => {
@@ -61,8 +65,6 @@ class Reader {
 export interface UnpackOptions {
   /** Most bytes the files may add up to (UNPACKED_MAX_BYTES, or the free disk the caller measured). */
   maxTotal: number;
-  /** QA on f79adf80: restored files get the agent's own uid and gid, never the bundle's (only applied when given). */
-  owner?: { uid: number; gid: number };
 }
 
 const bad = (): never => { throw new BundleError("bad_entry"); };
@@ -71,6 +73,9 @@ const bad = (): never => { throw new BundleError("bad_entry"); };
  * Unpacks `src` into `root` (an empty folder the caller made, 0700). Every check fails the whole unpack with `bad_entry`
  * (or `too_large`); the caller then deletes `root`. Files are created new (O_EXCL, O_NOFOLLOW), so nothing already there is
  * followed or overwritten; modes are 0755 for folders and executables and 0644 otherwise, whatever the bundle says.
+ * Ownership (QA on a5210763): no chown, so no root. The files belong to the server process's uid and gid, which is the user
+ * every agent container runs as (main.ts passes `user: uid:gid`). An agent with its own disk image gets its /data restored
+ * inside a helper container as that same user, the way archiveDisk reads it (slice 2).
  */
 export async function unpack(src: AsyncIterable<Buffer>, root: string, o: UnpackOptions): Promise<{ files: number; bytes: number }> {
   const r = new Reader(src);
@@ -107,13 +112,13 @@ export async function unpack(src: AsyncIterable<Buffer>, root: string, o: Unpack
     for (const s of segs.slice(0, -1)) {
       dir = join(dir, s);
       const st = (() => { try { return lstatSync(dir); } catch { return undefined; } })();
-      if (!st) { mkdirSync(dir, { mode: 0o755 }); chmodSync(dir, 0o755); if (o.owner) chownSync(dir, o.owner.uid, o.owner.gid); }
+      if (!st) { mkdirSync(dir, { mode: 0o755 }); chmodSync(dir, 0o755); }
       else if (!st.isDirectory() || st.isSymbolicLink()) return bad();
     }
     const target = join(root, ...segs);
     if (type === "dir") {
       try { mkdirSync(target, { mode: 0o755 }); } catch { if (!lstatSync(target).isDirectory()) return bad(); }
-      chmodSync(target, 0o755); if (o.owner) chownSync(target, o.owner.uid, o.owner.gid);
+      chmodSync(target, 0o755);
       seen.set(path, { path, type: "dir", size: 0 });
       continue;
     }
@@ -131,7 +136,6 @@ export async function unpack(src: AsyncIterable<Buffer>, root: string, o: Unpack
       }
     } finally { closeSync(fd); }
     chmodSync(target, h["exec"] === true ? 0o755 : 0o644);
-    if (o.owner) chownSync(target, o.owner.uid, o.owner.gid);
     seen.set(path, { path, type: "file", size, sha256: hash.digest("hex") });
     files++;
   }

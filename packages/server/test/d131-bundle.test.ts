@@ -121,7 +121,7 @@ describe("D131 bundle archive: unpack checks", () => {
   });
 
   it("refuses ../, absolute paths, empty or dot segments, NUL, backslashes, and any member kind but file or dir (links, devices) (mutation: drop memberPathOk)", async () => {
-    for (const p of ["../x", "a/../../x", "/etc/passwd", "a//b", "./a", "a/.", "a\u0000b", "a\\b", "", "a/" + "b".repeat(256)]) {
+    for (const p of ["../x", "a/../../x", "/etc/passwd", "a//b", "./a", "a/.", "a\u0000b", "a\nb", "a\u001bb", "a\u007fb", "a\u0085b", "a\ud800b", "", "a/" + "b".repeat(256), "a/" + "\u00e9".repeat(128)]) {
       expect(memberPathOk(p), JSON.stringify(p)).toBe(false);
       const root = fresh();
       expect(await unpackCode(Buffer.concat([member({ path: p, type: "file", size: 1 }, Buffer.from("x")), trailer([{ path: p, type: "file", size: 1, sha256: sha(Buffer.from("x")) }])]), root), JSON.stringify(p)).toBe("bad_entry");
@@ -129,6 +129,14 @@ describe("D131 bundle archive: unpack checks", () => {
     for (const type of ["symlink", "link", "hardlink", "char", "fifo"]) {
       expect(await unpackCode(Buffer.concat([member({ path: "a", type, size: 0, target: "/etc" }), trailer([])])), type).toBe("bad_entry");
     }
+  });
+
+  it("QA on a5210763: names with a space, an umlaut, an emoji or a backslash pack and unpack (mutation: the old ASCII-only segment rule)", async () => {
+    const names = ["my notes.txt", "Gr\u00fc\u00dfe/\u00fcber.md", "\ud83d\ude80 launch.txt", "a\\b", "\u00e9".repeat(127)];
+    for (const n of names) expect(memberPathOk(n), n).toBe(true);
+    const root = fresh();
+    await unpack(chunks(await archive(names.map((n, i) => ({ path: n, type: "file" as const, data: Buffer.from(`f${i}`) })))), root, { maxTotal: 1000 });
+    names.forEach((n, i) => expect(readFileSync(join(root, ...n.split("/")), "utf8"), n).toBe(`f${i}`));
   });
 
   it("never follows or overwrites what is already there: a symlinked parent or an existing file is refused (mutation: drop O_EXCL|O_NOFOLLOW or the parent lstat)", async () => {

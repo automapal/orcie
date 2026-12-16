@@ -98,8 +98,9 @@ source. Linking needs both Orcies paired or on the cloud; the bundle itself carr
    Five wrong passphrases per uploaded bundle in 10 minutes, then `too_many_attempts`.
 2. Unpacking: regular files and folders only (no symlinks, hard links, devices or FIFOs), every path relative, normalised and
    inside its part (no `..`, no absolute path, no NUL), each size and the running total checked against the manifest and
-   `UNPACKED_MAX_BYTES`. The manifest's SHA-256 must match every member. Restored files get the agent's own uid and gid
-   (never the bundle's), modes masked to `0755`/`0644` (no setuid, setgid, sticky or world-write bits) (QA on `f79adf80`).
+   `UNPACKED_MAX_BYTES`. The manifest's SHA-256 must match every member. Restored files belong to the agent's own user, never
+   the bundle's: the server writes them as its own uid and gid, which every agent container runs as (no chown, no root;
+   QA on `a5210763`), and an agent with its own disk image gets `/data` restored inside a helper container as that user, modes masked to `0755`/`0644` (no setuid, setgid, sticky or world-write bits) (QA on `f79adf80`).
 3. Rows go through the same parsers and limits the routes use (agent names, profile fields, room titles, message sizes, file
    types); an unknown table or column is refused. Any failure refuses the whole import (`bad_entry`) and writes nothing.
 4. Taint: imported messages keep their `tainted` flags; every imported conversation's session starts tainted (it ends with
