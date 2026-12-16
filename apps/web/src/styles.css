@@ -947,6 +947,8 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .browser-panel.pip .bp-row input[type=text] { flex-basis: 100%; }
 .browser-panel.pip .bp-row button { flex: 1 1 0; padding: 0 8px; }
 .browser-panel.pip .bp-head { flex-wrap: nowrap; }
+/* D133: the floating view scrolls when it is taller than the window (the owner's controls); its top bar, the only drag handle, stays pinned at its top. */
+.browser-panel.pip .bp-head { position: sticky; top: 0; z-index: 2; background: var(--bg); }
 .browser-panel.pip .bp-page { display: none; } /* the page is in the picture; Expand shows its title */
 .browser-panel.pip .bp-holder { margin-right: auto; }
 /* The status names the agent, so it can be long: it may shrink and wrap to a second line, but is never cut off, and it never
@@ -1273,7 +1275,7 @@ a.vault-site { color: var(--accent); }
   .sidebar button.section-extra { opacity: 1; color: var(--side-title, inherit); font-weight: 600; min-height: 44px; padding-left: 38px; text-decoration: underline; text-underline-offset: 3px; }
 }
 /* The floating browser's resize corner (desktop): top left, since the view is anchored bottom right. */
-.bp-resize { position: absolute; top: 0; left: 0; z-index: 2; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
+.bp-resize { position: absolute; top: 0; left: 0; z-index: 3; width: 18px; height: 18px; padding: 0; border: 0; background: none; cursor: nwse-resize; touch-action: none; }
 .bp-resize::before { content: ""; position: absolute; top: 4px; left: 4px; width: 8px; height: 8px; border-top: 2px solid var(--muted); border-left: 2px solid var(--muted); border-top-left-radius: 3px; opacity: .7; }
 .bp-resize:hover::before, .bp-resize:focus-visible::before { opacity: 1; border-color: var(--accent); }
 .bp-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

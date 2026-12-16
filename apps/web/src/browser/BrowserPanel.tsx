@@ -48,10 +48,11 @@ export function resetPipSpot(): void { lastSpot = undefined; try { window.localS
 export function clampWidth(w: number, vw: number): number { return Math.round(Math.max(PIP_WIDTH.min, Math.min(w, PIP_WIDTH.max, vw - 2 * EDGE))); }
 const wideScreen = () => window.innerWidth > 640;
 
-/** Keeps the whole view on screen. */
+/** Keeps the whole view on screen, and its header above all: a view taller than the window is placed as if it were the window's
+ * height (CSS caps it there), so its top, where the header is, never goes above the window (D133). */
 export function clampSpot(s: PipSpot, w: number, h: number, vw: number, vh: number): PipSpot {
-  const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - w - EDGE));
-  const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - h - EDGE));
+  const right = Math.min(Math.max(EDGE, s.right), Math.max(EDGE, vw - Math.min(w, vw - 2 * EDGE) - EDGE));
+  const bottom = Math.min(Math.max(EDGE, s.bottom), Math.max(EDGE, vh - Math.min(h, vh - 2 * EDGE) - EDGE));
   return { right: Math.round(right), bottom: Math.round(bottom), ...(s.width !== undefined ? { width: s.width } : {}) };
 }
 
@@ -194,12 +195,26 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
     const el = box.current;
     const r = el?.getBoundingClientRect();
     const width = s.width !== undefined ? clampWidth(s.width, window.innerWidth) : undefined;
-    // A new width changes the height too (the picture keeps its shape): scale the measured height with it.
-    const h = r && width !== undefined && r.width > 0 ? r.height * (width / r.width) : r?.height ?? 0;
-    const next = clampSpot({ ...s, ...(width !== undefined ? { width } : {}) }, width ?? r?.width ?? 0, h, window.innerWidth, window.innerHeight);
+    // A new width changes the height too (the picture keeps its shape): scale the measured height with it. A phone keeps the
+    // saved width for the next wide window but doesn't show it (CSS sets the width), so it measures the view as shown (D133).
+    const shown = wideScreen() ? width : undefined;
+    const h = r && shown !== undefined && r.width > 0 ? r.height * (shown / r.width) : r?.height ?? 0;
+    const next = clampSpot({ ...s, ...(width !== undefined ? { width } : {}) }, shown ?? r?.width ?? 0, h, window.innerWidth, window.innerHeight);
     lastSpot = next; setSpot(next); writeSpot(next);
   }, []);
-  useLayoutEffect(() => { if (!spot && box.current) place(firstSpot(box.current)); }, [spot, place]);
+  // First open: the first place. A spot saved in another window size (or on another screen) is clamped to this one at once,
+  // not only on the next resize (D133).
+  useLayoutEffect(() => { if (box.current) place(spot ?? firstSpot(box.current)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The view grows when the owner takes control (more rows) or the picture loads; it is anchored at the bottom, so it grows
+  // upwards: place it again whenever its size changes, so the header can't end up above the window (D133).
+  useEffect(() => {
+    const el = box.current;
+    if (!el || expanded || typeof ResizeObserver === "undefined") return; // expanded fills the window: nothing to place
+    const ro = new ResizeObserver(() => { if (lastSpot) place(lastSpot); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [place, expanded, ended]);
+  const resetSpot = () => { resetPipSpot(); if (box.current) place(firstSpot(box.current)); };
   useEffect(() => {
     const onResize = () => { if (lastSpot) place(lastSpot); };
     window.addEventListener("resize", onResize);
@@ -273,6 +288,7 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
       {resizer}
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
+        {expanded ? null : <button type="button" className="bp-icon" data-testid="browser-reset-spot" onClick={resetSpot} aria-label="Reset position: put the browser view back at the bottom right" title="Reset position"><Icon name="home" /></button>}
         <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
         <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : "Starting…")}</span>
         <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
