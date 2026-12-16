@@ -84,6 +84,10 @@ describe("Invites: edit an open invite's choices (GAPS 148)", () => {
     const rows = await screen.findAllByTestId("invite-row");
     expect(within(rows[1]!).queryByTestId("invite-edit")).toBeNull(); // no current choices: an empty picker would wipe them
     expect(within(rows[2]!).queryByTestId("invite-edit")).toBeNull();
+    // Lead: an open invite without Edit… says why; one with Edit… and a used one say nothing.
+    expect(within(rows[1]!).getByTestId("invite-edit-why").textContent).toBe("Revoke and invite again to change it.");
+    expect(within(rows[0]!).queryByTestId("invite-edit-why")).toBeNull();
+    expect(within(rows[2]!).queryByTestId("invite-edit-why")).toBeNull();
     fireEvent.click(within(rows[0]!).getByTestId("invite-edit"));
     const form = screen.getByTestId("invite-edit-form");
     expect(within(form).getByTestId("access-role-viewer")).toBeChecked();
