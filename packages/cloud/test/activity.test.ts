@@ -168,3 +168,31 @@ describe("D135 the relay's report", () => {
     expect(count()).toBe(1); // the real instance; "ghost" is not one
   });
 });
+
+describe("D135 the summary masks every count of 1 to 4", () => {
+  it("active 1/7/30, new links, cohort active and size, linked and the client mix show null under 5 and the number from 5", () => {
+    const small = world(); const a = small.instance(), b = small.instance();
+    small.activity.note(a.id, "poll", { version: "0.1.94", os: "darwin" }); small.activity.note(b.id, "poll", { version: "0.1.94", os: "darwin" });
+    small.advance(DAY); small.activity.nightly(); small.advance(6 * DAY); small.activity.nightly(); // the day, then the first week, folded
+    const ds = small.activity.summary();
+    const fold = ds.days.find((d) => d.folded && d.active1 !== 0)!;
+    expect([fold.active1, fold.active7, fold.active30]).toEqual([null, null, null]);
+    expect(ds.cohorts).toEqual([{ linkWeek: "2026-12-07", weekOffset: 0, active: null, of: null }]);
+    expect(ds.clients).toEqual([{ version: "0.1.94", os: "darwin", dayCount: null }]);
+    expect(ds.days.find((d) => d.day === "2026-12-07")!.newLinks).toBeNull();
+    expect(ds.linked).toBeNull();
+    expect(ds.weeks.find((w) => w.week === "2026-12-07")!.newLinks).toBeNull();
+    expect(JSON.stringify(ds)).not.toContain(a.id);
+
+    const big = world(); const ids = Array.from({ length: 6 }, () => big.instance());
+    for (const i of ids) big.activity.note(i.id, "poll", { version: "0.1.94", os: "linux" });
+    big.advance(DAY); big.activity.nightly(); big.advance(6 * DAY); big.activity.nightly();
+    const db = big.activity.summary();
+    const f2 = db.days.find((d) => d.folded && d.active1 !== 0)!;
+    expect([f2.active1, f2.active7, f2.active30]).toEqual([6, 6, 6]);
+    expect(db.cohorts).toEqual([{ linkWeek: "2026-12-07", weekOffset: 0, active: 6, of: 6 }]);
+    expect(db.clients).toEqual([{ version: "0.1.94", os: "linux", dayCount: 6 }]);
+    expect(db.days.find((d) => d.day === "2026-12-07")!.newLinks).toBe(6);
+    expect(db.linked).toBe(6);
+  });
+});

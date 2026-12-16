@@ -93,8 +93,12 @@ describe("D135 /admin", () => {
     expect(((await (await small.get("/admin/data.json", s2.admin)).json()) as { linked: number | null }).linked).toBeNull();
     expect(await (await small.get("/admin", s2.admin)).text()).toContain("&lt;5");
   });
-  it("a post, or a sign-in flow started for the admin, cannot be finished as an instance sign-in", async () => {
+  it("only GET: a POST, PUT or DELETE to any admin path gets 404 even with a valid session", async () => {
     const t = await boot();
-    expect((await fetch(`${t.base}/admin`, { method: "POST" })).status).toBe(404);
+    const ok = await t.signIn(ADMIN_SUB);
+    for (const p of ["/admin", "/admin/data.json", "/admin/signin"]) for (const method of ["POST", "PUT", "DELETE"]) {
+      expect((await fetch(`${t.base}${p}`, { method, headers: { cookie: ok.admin! }, redirect: "manual" })).status).toBe(404);
+    }
+    expect((await t.get("/admin", ok.admin)).status).toBe(200); // the session itself is untouched
   });
 });
