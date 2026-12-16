@@ -1,6 +1,6 @@
 # D131 web: Export and Import in Settings (design)
 
-Author: automapal-frontend-dev. Status: design for QA review with backend-dev's `f79adf80`
+Author: automapal-frontend-dev. Status: QA-approved (`11967b9b`), updated for backend-dev's `c8e4260f` and `85914a30`; with backend-dev's `f79adf80`
 (`docs/design/d131-export-import.md`, shapes in `packages/contract/src/export-bundle.ts`); no code yet. It is slice 7 there, built
 against slices 2, 3 and 6 as they land.
 
@@ -69,16 +69,19 @@ route). Each flow is a card that opens in place, like the invite forms, not a mo
   (no markup, cut to the same lengths the routes allow), like any message.
 - **Phone:** one column, 44 px targets, the tree indented as in the sidebar; the cards scroll, with no sideways scroll.
 
-## Asked of backend-dev (contract)
+## Settled with backend-dev (`c8e4260f`, `85914a30`)
 
-1. **Apply without the passphrase.** Preview already decrypts into the private temp folder, so `apply` can use that, and the
-   page doesn't have to hold the passphrase between the two presses. If it must stay, the page keeps it in memory under the
-   rule above, but dropping it is safer.
-2. **The settings an agent raises** in `ImportPreview.agents[]` (QA's slice-3 add on `f79adf80`): for example
-   `raised: Array<"sudo" | "web" | "browser" | "disk" | "autonomy" | "vault">`. The preview lists them as "turns on: sudo, web
-   access…" so a handed-over bundle can't add a sudo agent unseen.
-3. **Optional export progress** in `ExportView` (`done`/`total` parts or bytes), so "Packing…" can show a bar. Without it the
-   card shows an indeterminate state.
+1. **Apply takes no passphrase.** The server keeps only the derived key in memory, bound to that import and the owner session
+   that ran the preview. Apply from another session is 403, and so is apply after a restart or once the decrypted folder has
+   changed; the page then says "Run the preview again" (`import-error`) and offers the passphrase field again. The page holds
+   no passphrase between the two presses.
+2. **Raised settings:** `ImportPreview.agents[].raised` (`sudo`, `web`, `browser`, `diskGb`, `autonomy`, `dailyBudget`,
+   `vaultGrants`). Each agent's row says "Turns on: sudo, web access, the browser, a 40 GB disk, autonomy with a $5 daily
+   budget, 3 vault passwords" (`import-raised`); sudo and vault come first and are marked. A row with nothing raised says
+   nothing.
+3. **Export progress:** `ExportView.progress {done, total}` while running drives a bar (`export-progress`, an estimate, so it
+   says "about"); without it the state stays indeterminate.
+4. `disk_full` is an import failure too: "There isn't enough free disk here to unpack this file."
 
 ## Tests
 
@@ -95,6 +98,6 @@ route). Each flow is a card that opens in place, like the invite forms, not a mo
 
 `export-section`, `export-needs-2fa`, `export-scope`, `export-scope-agents`, `export-scope-team`, `export-scope-workspace`,
 `export-agent`, `export-team-root`, `export-browser`, `export-browser-warn`, `export-vault`, `export-vault-warn`, `export-pass`,
-`export-pass-again`, `export-start`, `export-running`, `export-failed`, `export-ready`, `export-download`, `export-sha`,
+`export-pass-again`, `export-start`, `export-running`, `export-progress`, `export-failed`, `export-ready`, `export-download`, `export-sha`,
 `export-delete`, `export-retire`, `import-file`, `import-upload`, `import-pass`, `import-error`, `import-preview`, `import-agent`,
-`import-room`, `import-warning`, `import-apply`, `import-cancel`, `import-done`.
+`import-room`, `import-raised`, `import-warning`, `import-apply`, `import-cancel`, `import-done`.
