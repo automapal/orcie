@@ -2,6 +2,7 @@
 // the owner reads the request in HR's message box and sends it, and HR does the hiring as always (no second way to hire).
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
 import { ModelSelect } from "./ModelSelect";
+import { orgOptions } from "./OrgTreeList";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
 import { modelLabel } from "./ResourcesDialog";
@@ -86,7 +87,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   proposal?: HirePlanView | undefined;
   /** The onboarding window (legacy parity): the plan sits beside HR's chat and Send posts it to HR straight away. */
   side?: boolean;
-  agents: readonly { id: string; name: string }[];
+  /** `org` puts "Reports to" in the org chart's order, indented (owner request, 2026-12-16). */
+  agents: readonly { id: string; name: string; org?: { manager?: unknown } | undefined }[];
   takenNames: readonly string[];
   /** P0: GET /api/models. The provider step shows only when more than one provider is signed in. */
   loadProviders?: (() => Promise<readonly ProviderModels[]>) | undefined;
@@ -192,7 +194,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
         <label>Reports to
           <select data-testid="hire-manager" value={d.managerName} onChange={(e) => set("managerName", e.target.value)}>
             <option value="">You</option>
-            {agents.map((a) => <option key={a.id} value={a.name}>{a.name}</option>)}
+            {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.name}>{o.label}</option>)}
           </select>
         </label>
       </div>

@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { PromiseView, ReminderView } from "./contract";
+import { orgOptions } from "./OrgTreeList";
 
-export interface PlanAgent { readonly id: string; readonly name: string }
+/** `org` (the manager) puts the agent filter in the org chart's order, indented. */
+export interface PlanAgent { readonly id: string; readonly name: string; readonly org?: { readonly manager?: unknown } | undefined }
 
 /** "in 5 min", "in 3 h", "tomorrow 09:00", or a date; past times read "5 min ago". */
 export function when(iso: string, now: number = Date.now()): string {
@@ -73,7 +75,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
         <label>Agent
           <select data-testid="plans-agent" value={agentId ?? ""} onChange={(e) => onPickAgent(e.target.value || undefined)}>
             <option value="">All agents</option>
-            {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
         <label className="check"><input type="checkbox" data-testid="plans-all" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show finished ones too</label>
