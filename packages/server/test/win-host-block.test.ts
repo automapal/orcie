@@ -232,7 +232,7 @@ process.exit(2);
     for (const [from, to] of Object.entries(paths)) { expect(script, from).toContain(`"${from}"`); script = script.replaceAll(`"${from}"`, JSON.stringify(to)); }
     const fakeNet = probeNet(dir);
     expect(script).toContain('require("node:net")'); script = script.replace('require("node:net")', `require(${JSON.stringify(fakeNet.module)})`);
-    const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000`, ORCIE_HOSTBLOCK_PORTS: "8088", ORCIE_FAKE_NET: "EPERM" };
+    const env = { PATH: `${bin}:${process.env["PATH"]}`, ORCIE_HOSTBLOCK_STAMP: `${ns} 0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 5000`, ORCIE_HOSTBLOCK_PORTS: "8088", ORCIE_FAKE_NET: "EPERM", ORCIE_HOSTBLOCK_EXTRA: "10.9.8.7,not-an-ip,999.1.1.1" };
     execFileSync(process.execPath, ["-e", script], { env });
     const first = JSON.parse(readFileSync(log, "utf8")).length;
     execFileSync(process.execPath, ["-e", script], { env });
@@ -242,13 +242,20 @@ process.exit(2);
       expect(s.OUTPUT[0]).toBe(`-A OUTPUT -j ${HOST_BLOCK_CHAIN}`);
       expect((s.chain ?? []).some((r) => r.includes(DOCKER_DESKTOP_VM_RANGE) && r.endsWith("-j DROP"))).toBe(true);
       expect(s.chain).toContain(`-A ${HOST_BLOCK_CHAIN} -d 172.17.0.1/32 -j DROP`); // the default gateway, from the route table
+      // Mac run on edf55ef2: replies to a connection that came in (the server through the published port) go out before any drop
+      const ct = `-A ${HOST_BLOCK_CHAIN} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN`;
+      expect(s.chain).toContain(ct);
+      expect(s.chain!.indexOf(ct)).toBeLessThan(s.chain!.findIndex((r) => r.endsWith("-j DROP")));
       expect(s.chain).toContain(`-A ${HOST_BLOCK_CHAIN} -d 192.168.65.7 -p udp --dport 53 -j RETURN`); // DNS stays
+      // Colima: the fixed host addresses and the one this start\'s VM reported are dropped; a value that isn\'t an IPv4 address is ignored
+      for (const x of ["192.168.5.2", "192.168.106.1", "10.9.8.7"]) expect(s.chain).toContain(`-A ${HOST_BLOCK_CHAIN} -d ${x}/32 -j DROP`);
+      expect((s.chain ?? []).join("\n")).not.toMatch(/not-an-ip|999\.1\.1\.1/);
     }
     const last = states.at(-1)!;
     expect(last.OUTPUT.filter((r) => r.endsWith(HOST_BLOCK_CHAIN))).toHaveLength(1);
     expect(readFileSync(join(out, "ready"), "utf8").trim()).toBe(env.ORCIE_HOSTBLOCK_STAMP);
     // head 3: every probe was dropped, and it tried the gateway and the host-gateway address on Orcie's port
-    expect(fakeNet.tried().sort()).toEqual(expect.arrayContaining(["172.17.0.1:8088", "192.168.65.254:8088"]));
+    expect(fakeNet.tried().sort()).toEqual(expect.arrayContaining(["172.17.0.1:8088", "192.168.65.254:8088", "192.168.106.1:8088", "10.9.8.7:8088"]));
 
     // The probe gets through (a connection, or a refusal from the host itself): exit 3, no marker. Dropped or timed out: blocked.
     for (const [mode, code] of [["connect", HOST_REACHABLE_EXIT], ["ECONNREFUSED", HOST_REACHABLE_EXIT], ["ECONNRESET", HOST_REACHABLE_EXIT], ["timeout", 0], ["EHOSTUNREACH", 0]] as const) {
