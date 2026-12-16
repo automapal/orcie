@@ -9,6 +9,9 @@ import { INLINE_IMAGE_TYPES } from "./contract";
 import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
+import { Icon } from "./Icons";
+import { retriable } from "./contract";
+import { unsentReason } from "./unsent";
 import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 
@@ -39,7 +42,7 @@ async function toClipboard(text: string): Promise<boolean> {
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */
-export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName }: {
+export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenThread, calls, ownOrg, onNoticeAction, agentName, onDeliveryRetry, onDeliveryDelete }: {
   message: MessageView; showHeader: boolean; isOwner: boolean; focused: boolean; onOpenThread?: ((seq: number) => void) | undefined;
   /** D111: this Orcie's own label, beside one of our agents' posts in a room where another Orcie's agent has the same name. */
   ownOrg?: string | undefined;
@@ -48,6 +51,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   agentName?: ((agentId: string) => string | undefined) | undefined;
   /** Owner only (L3): the tool calls behind this reply. */
   calls?: readonly ActivityEntry[] | undefined;
+  /** D128, owner only: Retry and Delete on the owner's own failed post to a shared room. */
+  onDeliveryRetry?: ((m: MessageView) => Promise<void>) | undefined;
+  onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
 }) {
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
@@ -98,6 +104,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             {action && onNoticeAction ? <button type="button" className="link notice-action" data-testid="notice-action" data-kind={action.kind}
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
+        {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
         {!showHeader && isOwner && m.tainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
@@ -150,5 +157,31 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
         </div>
       ) : null}
     </li>
+  );
+}
+
+export const DELIVERY_DELETE_CONFIRM = "Delete this post? It goes from your copy of the room. If the host's Orcie got it after all, it keeps its copy.";
+
+/** D128: the owner's post to a shared room while the host hasn't stored it: a clock while pending; "Not sent", why, Retry, Delete. */
+export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetry?: ((m: MessageView) => Promise<void>) | undefined; onDelete?: ((m: MessageView) => Promise<void>) | undefined }) {
+  const [busy, setBusy] = useState<"retry" | "delete" | undefined>(undefined);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
+    if (kind === "delete" && !window.confirm(DELIVERY_DELETE_CONFIRM)) return;
+    setBusy(kind); setError(undefined);
+    f(m).catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : "That didn't work. Try again.")).finally(() => setBusy(undefined));
+  };
+  if (m.delivery === "pending") return (
+    <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>Sending to the host's Orcie…</span></div>
+  );
+  const why = m.deliveryFailure ? unsentReason(m.deliveryFailure) : "";
+  const canRetry = m.deliveryFailure !== undefined && retriable(m.deliveryFailure);
+  return (
+    <div className="post-delivery post-unsent" data-testid="delivery-failed" data-failure={m.deliveryFailure ?? ""}>
+      <span role="alert" className="pending-reason" data-testid="delivery-reason">{why ? `Not sent. ${why}` : "Not sent."}</span>
+      {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" disabled={busy !== undefined} onClick={() => act("retry", onRetry)}>{busy === "retry" ? "Sending…" : "Retry"}</button> : null}
+      {onDelete ? <button type="button" data-testid="delivery-delete" disabled={busy !== undefined} onClick={() => act("delete", onDelete)}>{busy === "delete" ? "Deleting…" : "Delete"}</button> : null}
+      {error ? <span className="error" role="alert" data-testid="delivery-error">{error}</span> : null}
+    </div>
   );
 }

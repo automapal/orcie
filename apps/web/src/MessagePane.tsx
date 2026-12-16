@@ -1,6 +1,8 @@
 import type { NoticeAction } from "./noticeActions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageItem } from "./MessageItem";
+import { unsentReason } from "./unsent";
+export { unsentReason } from "./unsent";
 import { buildTimeline } from "./timeline";
 import type { MessageView } from "./contract";
 import type { Pending } from "./outbox";
@@ -28,6 +30,9 @@ export interface MessagePaneProps {
   onLoadOlder?: (() => Promise<number>) | undefined;
   onRetry?: ((clientId: string) => void) | undefined;
   onDiscard?: ((clientId: string) => void) | undefined;
+  /** D128, owner only: Retry and Delete on the owner's own post to a shared room that the host hasn't stored. */
+  onDeliveryRetry?: ((m: MessageView) => Promise<void>) | undefined;
+  onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
   /** Owner only (L3): tool calls by the seq of the reply they led to. */
   callsByReply?: ReadonlyMap<number, readonly ActivityEntry[]> | undefined;
   /** Owner only: what a failed turn's notice offers (see noticeActions.ts), and agent names for its label. */
@@ -117,7 +122,7 @@ export function MessagePane(props: MessagePaneProps) {
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
             if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label="New messages"><span>New</span></li>;
-            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onNoticeAction={props.onNoticeAction} agentName={props.agentName} ownOrg={props.ownOrg?.(e.message)} />;
+            return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={props.onDeliveryRetry} onDeliveryDelete={props.onDeliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} ownOrg={props.ownOrg?.(e.message)} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
         </ol>
@@ -129,23 +134,6 @@ export function MessagePane(props: MessagePaneProps) {
       ) : null}
     </div>
   );
-}
-
-/** Why a send was refused, in words. The code is the server's stable one; anything else just says it wasn't sent. */
-export function unsentReason(error?: string): string {
-  switch (error) {
-    case "cannot_send": return "The owner hasn't let you post here.";
-    case "rate_limited": case "http_429": return "Too many messages. Wait a moment, then retry.";
-    case "mirror_ended": return "This shared room has ended.";
-    case "mirror_read_only": return "The host's Orcie doesn't take posts from you yet.";
-    case "room_post_rate": return "Too many messages to this shared room. Wait a minute, then retry.";
-    case "host_unreachable": case "peer_unreachable": return "The host's Orcie couldn't be reached. Retry when it's back.";
-    case "mirror_text_only": return "A shared room takes text only.";
-    case "not_shared": return "The host no longer shares this room with your Orcie.";
-    case "archived": case "http_409": return "This room is archived.";
-    case "http_403": return "You can't post here.";
-    default: return "";
-  }
 }
 
 /** A message the viewer sent that the server has not confirmed. A failed one stays until retried or deleted. */
