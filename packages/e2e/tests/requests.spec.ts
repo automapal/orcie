@@ -78,8 +78,11 @@ async function run(r: APIRequestContext, agent: Agent, calls: Call[]) {
     const ended = () => s.events.some((e) => e.type === "typing" && e["on"] === false && e["agentId"] === agent.id && e["conversationId"] === agent.dmId);
     await expect.poll(ended, { timeout: test.info().timeout, message: "the turn ended (typing off)" }).toBe(true);
   } finally { s.close(); }
-  const found = (await turns()).slice(before).find((t) => t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
-  expect(found, "the ended turn ran every scripted call").toBeDefined();
+  // Typing off can reach the stream before the turn is listed in /api/test/turns (release flake on 5d2ce6c, Mac at load ~44):
+  // poll the list until the ended turn is in it.
+  const lookup = async () => (await turns()).slice(before).find((t) => t.agentId === agent.id && (t.toolResults?.length ?? 0) === calls.length);
+  let found: Turn | undefined;
+  await expect.poll(async () => (found = await lookup()) !== undefined, { timeout: test.info().timeout, message: "the ended turn ran every scripted call" }).toBe(true);
   return found!.toolResults!;
 }
 const call = async (r: APIRequestContext, agent: Agent, name: string, args: Record<string, unknown>) => (await run(r, agent, [{ name, args }]))[0]!;
