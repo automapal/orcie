@@ -82,7 +82,7 @@ export function teamOf(rootId: string, agents: readonly { id: string; org?: { ma
 }
 
 const count = (v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
-const plain = (v: unknown, max: number): string => (typeof v === "string" ? [...v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁩﻿]/g, "")].slice(0, max).join("") : "");
+const plain = (v: unknown, max: number): string => (typeof v === "string" ? [...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")].slice(0, max).join("") : "");
 const date = (v: unknown): string | undefined => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
 const SHA = /^[0-9a-f]{64}$/;
 
