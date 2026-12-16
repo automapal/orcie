@@ -57,6 +57,11 @@ const ALL_TOOLS: readonly ToolDef[] = [
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 } }, required: ["id"], additionalProperties: false } },
   { name: "use_approval", description: "Use an approval the owner granted, just before you take the action. Give the exact action text you asked with. It works once, within 24 hours of the approval; do not take the action if this is refused.",
     inputSchema: { type: "object", properties: { id: { type: "integer", minimum: 1 }, action: str("The exact action text of the approved request.", 500) }, required: ["id", "action"], additionalProperties: false } },
+  { name: "report_status", description: "Tell the owner what you are doing, in one line: it shows next to your name. It needs no answer and does not wait. At most one a minute; keep it short and plain, with no secrets.",
+    inputSchema: { type: "object", properties: {
+      line: str("One line, at most 120 characters.", 120),
+      details: str("Optional details, at most 4000 characters.", 4000),
+    }, required: ["line"], additionalProperties: false } },
   { name: "fetch_file", description: "Save a file attached to a message into your storage, so you can open it. Give the id from its [file <id>: <name>, <size>] line. Returns the path it was saved to.",
     inputSchema: { type: "object", properties: { id: str("The file id, like f_ followed by 22 characters.", 40) }, required: ["id"], additionalProperties: false } },
   { name: "share_file", description: "Post a file from your storage into the current conversation, as an attachment people can download (at most 25 MB). Not available after you read untrusted content in this turn.",

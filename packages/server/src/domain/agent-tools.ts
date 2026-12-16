@@ -50,7 +50,7 @@ const oneLine = (s: string) => flatten(s).slice(0, 600);
 
 /** Requests for input and approvals (spec 05.2, G1): ask_owner, check_request, use_approval. Only use_approval is gated by taint (GATED). */
 export interface RequestTools {
-  call(ctx: ToolContext, name: "ask_owner" | "check_request" | "use_approval" | "vault_request", args: unknown): string;
+  call(ctx: ToolContext, name: "ask_owner" | "report_status" | "check_request" | "use_approval" | "vault_request", args: unknown): string;
 }
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
@@ -245,6 +245,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         return name === "promise_done" ? "marked done" : "cancelled";
       }
       case "ask_owner":
+      case "report_status": // D129: a one-line status the owner sees next to the agent; a fyi, like ask_owner's, so not gated
       case "check_request":
       case "use_approval":
       case "vault_request": // D122: a request, never a secret: handled with the requests
