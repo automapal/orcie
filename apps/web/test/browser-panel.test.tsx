@@ -276,6 +276,11 @@ describe("BrowserPanel picture in picture (owner's choice)", () => {
     const { clampSpot } = await import("../src/browser/BrowserPanel");
     expect(clampSpot({ right: -50, bottom: 5000 }, 380, 300, 1280, 800)).toEqual({ right: 8, bottom: 492 });
     expect(clampSpot({ right: 5000, bottom: -3 }, 380, 300, 1280, 800)).toEqual({ right: 892, bottom: 8 });
+    // D133: a view taller (or wider) than the window keeps its top, where the header is, inside the window.
+    const tall = clampSpot({ right: 16, bottom: 300 }, 380, 1200, 1280, 600);
+    expect(tall.bottom).toBe(8);
+    expect(600 - tall.bottom - Math.min(1200, 600 - 16)).toBeGreaterThanOrEqual(8); // the top as CSS caps the height
+    expect(clampSpot({ right: 5000, bottom: 8 }, 900, 300, 390, 844).right).toBe(8);
   });
   it("floats at a spot, moves with a drag of its top bar and with the arrow keys, and remembers the spot when reopened", async () => {
     const { resetPipSpot } = await import("../src/browser/BrowserPanel");
