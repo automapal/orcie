@@ -1642,7 +1642,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Cache-Control", "no-store");
   };
+  /** Audit gap (vault.refused): the short code of a refusal, kept on the response for the vault-write audit row. Never the text. */
+  const REFUSAL_CODES = new WeakMap<ServerResponse, string>();
   const send = (res: ServerResponse, status: number, body?: unknown) => {
+    if (status >= 400 && typeof body === "object" && body !== null) {
+      const b = body as { code?: unknown; error?: unknown };
+      const c = typeof b.code === "string" ? b.code : b.error;
+      if (typeof c === "string" && /^[a-z0-9_]{1,40}$/.test(c)) REFUSAL_CODES.set(res, c);
+    }
     if (body === undefined) { res.writeHead(status, { "Content-Length": 0 }); res.end(); return; }
     const data = JSON.stringify(body);
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
@@ -2017,6 +2024,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
       if (session && isCoOwner(session.person)) auditActor.enterWith({ id: session.person.id }); // D115: their actions are audited under their id
+      // Audit gap (vault.refused): every refused write to the vault (POST, PATCH, PUT, DELETE under /api/vault), whoever sent it and
+      // wherever it was refused (a member's 404, CSRF, two-step, a bad body, a grant rule). Method, route, status, the short code and
+      // who asked; never the body, a secret, a service name or the refusal's wording.
+      if (hit && method !== "GET" && (hit.policy.pattern === "/api/vault" || hit.policy.pattern.startsWith("/api/vault/"))) {
+        const pattern = hit.policy.pattern, entry = hit.params["id"], by = !session ? "signed out" : session.person.role === "owner" ? (session.person.id === OWNER_ID ? "owner" : `co-owner ${session.person.id}`) : `${session.person.state === "pending" ? "pending" : "member"} ${session.person.id}`;
+        res.once("finish", () => {
+          if (res.statusCode < 400) return;
+          const code = REFUSAL_CODES.get(res);
+          audit.record({ kind: "vault.refused", detail: `${method} ${pattern}${entry !== undefined && /^v_[A-Za-z0-9_-]{8,32}$/.test(entry) ? ` ${entry}` : ""}: ${res.statusCode}${code ? ` ${code}` : ""} (${by})` }, clock.now());
+        });
+      }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
