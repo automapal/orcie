@@ -14,7 +14,7 @@ import { MessageBox } from "./MessageBox";
 import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
-import { OrgChart } from "./OrgChart";
+import { OrgChart, type OrgPerson } from "./OrgChart";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
@@ -154,6 +154,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [conversations, setConversations] = useState<readonly ConversationView[]>([]);
   const [state, dispatch] = useReducer(reducer, undefined, initialState);
   const [location, setLocation] = useState(() => parseLocation(window.location.pathname));
+  // D125: the approved members, for the org chart's "Reports to" and its person cards (owner only, read when the chart opens).
+  const [orgPeople, setOrgPeople] = useState<readonly OrgPerson[]>([]);
+  const orgPeopleWanted = location.kind === "org" && isOwner;
+  useEffect(() => { if (orgPeopleWanted) void loadOrgPeople(); }, [orgPeopleWanted]); // eslint-disable-line react-hooks/exhaustive-deps
   const [, bump] = useState(0);
   const [panel, setPanel] = useState<"none" | "room" | "profile" | "hire">("none");
   // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
@@ -961,9 +965,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     window.history.pushState({}, "", formatLocation({ kind: "org" }));
     setLocation({ kind: "org" });
   }
-  async function saveOrg(agentId: string, org: Partial<AgentOrg>) {
+  async function loadOrgPeople() {
+    if (!isOwner) return;
+    try { setOrgPeople((await api.people()).filter((p) => p.role === "member" && p.state === "approved").map((p) => ({ id: p.id, name: p.displayName || "A member" }))); }
+    catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
+  }
+  async function saveOrg(agentId: string, org: Partial<AgentOrg>, confirmAgents?: readonly string[]) {
     try {
-      const updated = await api.updateAgent(agentId, { org });
+      const updated = await api.updateAgent(agentId, { org, ...(confirmAgents ? { confirmAgents } : {}) });
+      // D125: a person's reach changed, so People's "Manages" line and the chart's person cards are read again.
+      if (org.managerPerson !== undefined || org.manager !== undefined) void loadOrgPeople();
       setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
@@ -1147,7 +1158,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
-        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
+        {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
         {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}

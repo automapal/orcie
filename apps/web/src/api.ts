@@ -166,7 +166,9 @@ export class ApiError extends Error {
   /** A stable refusal code from the server, if it sent a well-formed one. Never the server's text. */
   constructor(readonly status: number, readonly code?: string, readonly field?: keyof AgentProfile, readonly retryAfter?: number,
     /** D119: with 409 `agent_agent_in_shared_rooms`, the shared rooms the agent is in (ids checked; titles shown as plain text). */
-    readonly rooms?: readonly SharedRoomRef[]) { super(`request failed (${status})`); }
+    readonly rooms?: readonly SharedRoomRef[],
+    /** D125: with 409 `manager_confirm`, what the owner confirms; with 403 `room_members_not_granted`, who would gain the agent. */
+    readonly extra?: { readonly confirm?: ManagerConfirmView; readonly members?: readonly string[] }) { super(`request failed (${status})`); }
 }
 
 /** The 2FA refusals, which the proto puts in `error` rather than `code`. */
@@ -207,9 +209,26 @@ const sharedRoomsOf = (v: unknown): SharedRoomRef[] | undefined => Array.isArray
   ? v.slice(0, 200).flatMap((r) => (r && typeof r === "object" && isValidId((r as { id?: unknown }).id) && typeof (r as { title?: unknown }).title === "string" ? [{ id: (r as { id: string }).id, title: (r as { title: string }).title.slice(0, 80) }] : []))
   : undefined;
 
-async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[] }> {
+/** D125: a checked 409 `manager_confirm` body. Names are shown as plain text, cut to 80 characters; ids are checked. */
+export interface ManagerConfirmView {
+  readonly agents: readonly { readonly id: string; readonly name: string }[];
+  readonly gains: readonly { readonly personId: string; readonly agents: readonly string[] }[];
+  readonly moves: readonly { readonly id: string; readonly from: string }[];
+}
+const idsOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 500).filter((x): x is string => isValidId(x)) : []);
+export function managerConfirmOf(b: Record<string, unknown>): ManagerConfirmView {
+  const rows = (v: unknown) => (Array.isArray(v) ? v.slice(0, 500).filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : []);
+  return {
+    agents: rows(b["agents"]).flatMap((r) => (isValidId(r["id"]) && typeof r["name"] === "string" ? [{ id: r["id"] as string, name: (r["name"] as string).slice(0, 80) }] : [])),
+    gains: rows(b["gains"]).flatMap((r) => (isValidId(r["personId"]) ? [{ personId: r["personId"] as string, agents: idsOf(r["agents"]) }] : [])),
+    moves: rows(b["moves"]).flatMap((r) => (isValidId(r["id"]) && isValidId(r["from"]) ? [{ id: r["id"] as string, from: r["from"] as string }] : [])),
+  };
+}
+const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 200).filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => x.slice(0, 80)) : []);
+
+async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[] } }> {
   try {
-    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown };
+    const body = (await res.json()) as { code?: unknown; error?: unknown; field?: unknown; retryAfter?: unknown; rooms?: unknown; members?: unknown };
     // Most refusals carry the code in `code`; the 2FA ones (proto TwoFactorRefusal, TooManyAttempts) carry it in `error`.
     const word = (v: unknown) => (typeof v === "string" && /^[a-z0-9_]{1,40}$/.test(v) ? v : undefined);
     const fromError = typeof body?.error === "string" && ([...TWO_FACTOR_CODES, ...MEMBER_SEND_CODES, ...INVITE_CODES] as readonly string[]).includes(body.error) ? body.error : undefined;
@@ -220,7 +239,9 @@ async function refusal(res: Response): Promise<{ code?: string; field?: keyof Ag
     const gate = body?.code === undefined && fromError !== undefined ? { gate: true as const } : {};
     const retryAfter = typeof body?.retryAfter === "number" && Number.isFinite(body.retryAfter) && body.retryAfter > 0 ? Math.min(body.retryAfter, 86_400) : undefined;
     const rooms = code === "agent_in_shared_rooms" ? sharedRoomsOf(body?.rooms) : undefined;
-    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...gate };
+    const extra = code === "manager_confirm" ? { confirm: managerConfirmOf(body as Record<string, unknown>) }
+      : code === "room_members_not_granted" ? { members: namesOf(body?.members) } : undefined;
+    return { ...(code ? { code } : {}), ...(field ? { field } : {}), ...(retryAfter !== undefined ? { retryAfter } : {}), ...(rooms ? { rooms } : {}), ...(extra ? { extra } : {}), ...gate };
   } catch { return {}; }
 }
 
@@ -229,6 +250,7 @@ function closedOrg(o: Partial<AgentOrg>): Partial<AgentOrg> {
   if (o.team !== undefined) { if (typeof o.team !== "string" || profileLength(o.team) > ORG_LIMITS.team) throw new Error("invalid org team"); out.team = o.team; }
   if (o.responsibilities !== undefined) { if (typeof o.responsibilities !== "string" || profileLength(o.responsibilities) > ORG_LIMITS.responsibilities) throw new Error("invalid org responsibilities"); out.responsibilities = o.responsibilities; }
   if (o.manager !== undefined) { if (o.manager !== "" && !isValidId(o.manager)) throw new Error("invalid org manager"); out.manager = o.manager; }
+  if (o.managerPerson !== undefined) { if (o.managerPerson !== "" && !isValidId(o.managerPerson)) throw new Error("invalid org manager person"); out.managerPerson = o.managerPerson; }
   return out;
 }
 
@@ -573,7 +595,8 @@ export function normalizeOrg(o: unknown): AgentOrg {
   const r = (o && typeof o === "object" ? o : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const m = str(r["manager"]);
-  return { team: str(r["team"]), manager: m !== "" && isValidId(m) ? m : "", responsibilities: str(r["responsibilities"]) };
+  const mp = str(r["managerPerson"]);
+  return { team: str(r["team"]), manager: m !== "" && isValidId(m) ? m : "", responsibilities: str(r["responsibilities"]), ...(mp !== "" && isValidId(mp) ? { managerPerson: mp } : {}) };
 }
 
 function closedProfile(p: Partial<AgentProfile>): Partial<AgentProfile> {
@@ -689,7 +712,7 @@ export class Api {
       // Only the global gate means the session itself needs 2FA (or approval): re-read it. A route's own 2fa_required
       // (browser, vault and provider writes for an owner without 2FA) is shown inline where it happened.
       if (res.status === 403 && r.gate && (r.code === "2fa_required" || r.code === "pending" || r.code === "denied")) for (const cb of [...this.secondFactorListeners]) cb();
-      throw new ApiError(res.status, r.code, r.field, r.retryAfter, r.rooms);
+      throw new ApiError(res.status, r.code, r.field, r.retryAfter, r.rooms, r.extra);
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
@@ -1121,13 +1144,15 @@ export class Api {
     return this.updateAgent(agentId, { profile });
   }
   /** Owner only: change the profile, org, web access and/or the browser. At least one must be given. */
-  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean }): Promise<AgentView> {
+  async updateAgent(agentId: string, change: { profile?: Partial<AgentProfile>; org?: Partial<AgentOrg>; web?: boolean; browser?: boolean; confirmAgents?: readonly string[] }): Promise<AgentView> {
     const body: Record<string, unknown> = {};
     if (change.profile !== undefined) { const p = closedProfile(change.profile); if (Object.keys(p).length > 0) body["profile"] = p; }
     if (change.org !== undefined) { const o = closedOrg(change.org); if (Object.keys(o).length > 0) body["org"] = o; }
     if (change.web !== undefined) { if (typeof change.web !== "boolean") throw new Error("invalid web"); body["web"] = change.web; }
     if (change.browser !== undefined) { if (typeof change.browser !== "boolean") throw new Error("invalid browser"); body["browser"] = change.browser; }
     if (Object.keys(body).length === 0) throw new Error("nothing to change");
+    // D125: the ids the owner confirmed from a 409 manager_confirm, sent with the same change.
+    if (change.confirmAgents !== undefined) body["confirmAgents"] = change.confirmAgents.filter((id) => isValidId(id));
     return normalizeAgent(await this.call<AgentView>("PATCH", `/api/agents/${Api.id(agentId)}`, body));
   }
   /**

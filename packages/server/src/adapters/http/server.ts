@@ -1896,6 +1896,24 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       sharesAgent: (aid) => people.grants(p.id).rooms.some((r) => { const c = store.conversation(r); return c?.kind === "room" && c.memberIds.includes(aid); }),
     };
   };
+  /** A room's readers who aren't owners, with the names members see: never the email; "Member", "Member 2", ... when unusable. */
+  const roomReaders = (cid: string): Array<{ p: Person; name: string }> => {
+    let generic = 0;
+    return people.list().filter((p) => p.role !== "owner" && canSee(p, cid)).map((p) => {
+      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
+      return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
+    });
+  };
+  /** After an agent joins a room (the owner's add or a manager's, D125): the trust rule, the room line and D111's name clash hint. */
+  const agentJoinedRoom = (roomId: string, agentId: string) => {
+    // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
+    if (store.agent(agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(roomId, "external_agent_added");
+    roomLine(roomId, `${store.agent(agentId)?.name ?? agentId} joined the room.`);
+    // D111: another Orcie's agent of the same name is already here: the hint names that Orcie (its text, so tainted).
+    const nm = store.agent(agentId)?.name;
+    const twin = nm !== undefined ? netRooms.members(roomId).find((x) => nameKey(x.name) === nameKey(nm)) : undefined;
+    if (twin && nm !== undefined) roomLine(roomId, clashNotice(nm, cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60)), true);
+  };
   /**
    * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
    * in the room answers a member who can send, so all of them come with their ids; a read-only member is answered by none.
@@ -1909,11 +1927,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       .map((a) => ({ name: a.name, answersYou: answers, id: a.id }));
     // The names members see never fall back to the email: a person with no usable display name is "Member", "Member 2", ... (the roster
     // block for agents may use the email's local part; other members may not).
-    let generic = 0;
-    const named = people.list().filter((p) => p.role !== "owner" && canSee(p, c.id)).map((p) => {
-      const name = sanitizeDisplayName(p.displayName, [...store.agents().map((a) => a.name), ...store.conversations().map((x) => x.title), ...people.list().filter((o) => o.id !== p.id).map((o) => o.displayName)]);
-      return { p, name: name === "Member" ? (++generic === 1 ? "Member" : `Member ${generic}`) : name };
-    });
+    const named = roomReaders(c.id);
     const folk = [...people.list().filter((p) => p.role === "owner").map((p) => ({ name: ownerName(p) })), ...named.map((n) => n.p.id === me.id ? { name: n.name, you: true as const } : { name: n.name })];
     return { ...base, memberIds: [...c.memberIds], people: folk, agents };
   };
@@ -2146,7 +2160,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // L2.3: an approved member reaches only the event stream and the conversation routes; each of those filters by grant itself.
           // GAPS 149: and reading a file (GET only; upload is an owner route), which answers 404 unless the file's room is granted.
           const memberOk = !!hit && ((method === "GET" && (pat === "/api/org" || pat === "/api/events" || pat === "/api/conversations" || pat === "/api/conversations/:id" || pat === "/api/conversations/:id/messages" || pat === "/api/conversations/:id/threads/:seq" || pat === "/api/search" || pat === "/api/files/:id"))
-            || (method === "POST" && pat === "/api/conversations/:id/messages"));
+            || (method === "POST" && (pat === "/api/conversations/:id/messages" || pat === "/api/rooms/:id/agents")));
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
@@ -4459,15 +4473,38 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (r !== "ok") return notFound(res);
           if (!wasMember) {
             audit.record({ kind: "room.member_added", agentId: parsed.value.agentId, detail: id! }, clock.now());
-            // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
-            if (store.agent(parsed.value.agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(id!, "external_agent_added");
-            roomLine(id!, `${store.agent(parsed.value.agentId)?.name ?? parsed.value.agentId} joined the room.`);
-            // D111: another Orcie's agent of the same name is already here: the hint names that Orcie (its text, so tainted).
-            const nm = store.agent(parsed.value.agentId)?.name;
-            const twin = nm !== undefined ? netRooms.members(id!).find((x) => nameKey(x.name) === nameKey(nm)) : undefined;
-            if (twin && nm !== undefined) roomLine(id!, clashNotice(nm, cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60)), true);
+            agentJoinedRoom(id!, parsed.value.agentId);
           }
           return send(res, 200, store.conversation(id!));
+        }
+        // D125 slice 2: a manager adds one of their managed agents to a room they are granted, with "can send". One 404 for a room
+        // not granted to them and an agent they don't manage, so the route never tells which rooms or agents exist. Then 403
+        // cannot_send, 409 archived, 409 room_shared (another Orcie's room, or one shared with another Orcie). Removing stays owner-only.
+        case "POST /api/rooms/:id/agents": {
+          const me = session!.person;
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as Record<string, unknown>;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "agentId" || !isValidId(b["agentId"])) return send(res, 400, { error: "send {agentId}" });
+          const agentId = b["agentId"] as string;
+          const room = store.conversation(id!);
+          if (!room || room.kind !== "room" || !canSee(me, room.id) || !managedBy(me.id).includes(agentId)) return notFound(res);
+          if (!canPost(me)) return send(res, 403, { error: "you can read this room but not post in it", code: "cannot_send" });
+          if (room.archived) return send(res, 409, { error: "the room is archived", code: "archived" });
+          if (mirrors.byConversation(room.id) || roomIsShared(room.id)) return send(res, 409, { error: "the room is shared with another Orcie", code: "room_shared" });
+          // D125 (08cee766, QA on 13ac9ff7): under D93 the agent carries the owner's context, so everyone who reads the room would
+          // reach it. Only a room whose every human reader may already DM that agent: owners, the agent's managers, a D116 grant. A
+          // viewer never may. The refusal names who would gain it, by the names the manager already sees in the room.
+          const gainers = room.memberIds.includes(agentId) ? [] : roomReaders(room.id).filter((x) => x.p.id !== me.id && !memberDmGranted(x.p, agentId));
+          if (gainers.length) return send(res, 403, { error: "some people in this room can't already talk to this agent; ask an owner to add it", code: "room_members_not_granted", members: gainers.map((x) => x.name) });
+          if (!room.memberIds.includes(agentId)) {
+            if (store.addRoomMember(room.id, agentId) !== "ok") return notFound(res);
+            audit.record({ kind: "room.agent_added_by_manager", agentId, detail: `${room.id} ${agentId} (manager ${me.id})` }, clock.now());
+            // QA on 13ac9ff7: a trusted room (#87) would let the agent take member text untainted; a manager's add is not the owner's choice.
+            clearTrust(room.id, "manager_added_agent");
+            agentJoinedRoom(room.id, agentId);
+          }
+          return send(res, 201, memberRoomView(me, store.conversation(room.id)!));
         }
         // Trust (owner's request #87, option C). Owner only, CSRF (every non-GET). A DM, an agent chat, a mirror or an unknown id is a 404.
         case "PUT /api/rooms/:id/trust":
