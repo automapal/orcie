@@ -24,6 +24,8 @@ export interface CloudServerOptions {
   readonly invites?: Invites;
   /** D135: where the relay's signed report of open tunnels is counted. Unset: the route is closed (404). */
   readonly activity?: Activity;
+  /** D135: the owner's Google `sub` for /admin (growth page). Unset: /admin does not exist. */
+  readonly adminSub?: string;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
   readonly publicOrigin?: string;
   readonly nowMs?: () => number;
@@ -113,7 +115,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}) }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ ...(o.adminSub && o.activity ? { admin: { sub: o.adminSub, summary: () => o.activity!.summary() } } : {}), google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {

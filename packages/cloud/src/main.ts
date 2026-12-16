@@ -54,12 +54,14 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   }
   const activity = new Activity({ dbPath: `${cfg.dataDir}/cloud.db` });
   const activityTimer = setInterval(() => { try { activity.nightly(); } catch { /* tried again next hour */ } }, 3_600_000); activityTimer.unref();
+  const adminSub = process.env["ORCIE_CLOUD_ADMIN_SUB"]; // D135: the owner's Google `sub`; unset: no /admin
+  if (adminSub !== undefined && !/^\d{5,40}$/.test(adminSub)) throw new ConfigError("admin_sub_invalid");
   const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names, activity });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
 }

@@ -105,4 +105,40 @@ export class Activity {
       this.setFold("week", w);
     }
   }
+
+  /**
+   * What the owner's page shows, from counts only. A count of 1 to 4 is reported as `null` ("fewer than 5"), so one Orcie cannot be
+   * picked out by a filter; 0 stays 0. No instance id, name or address is in any result.
+   */
+  summary(): AdminSummary {
+    const today = dayOf(this.nowMs());
+    const mask = (n: number): number | null => (n > 0 && n < MASK_BELOW ? null : n);
+    const created = (this.db.prepare("SELECT created FROM instances WHERE revoked = 0").all() as Array<{ created: number }>).map((r) => dayOf(r.created * 1000));
+    const perDay = new Map<string, number>(), perWeek = new Map<string, number>();
+    for (const d of created) { perDay.set(d, (perDay.get(d) ?? 0) + 1); perWeek.set(weekOf(d), (perWeek.get(weekOf(d)) ?? 0) + 1); }
+    const days: AdminSummary["days"] = [];
+    for (let i = 59; i >= 0; i--) {
+      const d = addDays(today, -i);
+      const a = this.db.prepare("SELECT d1, d7, d30 FROM active_counts WHERE day = ?").get(d) as { d1: number; d7: number; d30: number } | undefined;
+      days.push({ day: d, newLinks: mask(perDay.get(d) ?? 0), active1: a ? mask(a.d1) : null, active7: a ? mask(a.d7) : null, active30: a ? mask(a.d30) : null, folded: a !== undefined });
+    }
+    const weeks: AdminSummary["weeks"] = [];
+    for (let i = 25; i >= 0; i--) { const w = addDays(weekOf(today), -7 * i); weeks.push({ week: w, newLinks: mask(perWeek.get(w) ?? 0) }); }
+    const sizes = new Map<string, number>(); for (const d of created) sizes.set(weekOf(d), (sizes.get(weekOf(d)) ?? 0) + 1);
+    const cohorts = (this.db.prepare("SELECT link_week, week_offset, n FROM cohort_counts ORDER BY link_week, week_offset").all() as Array<{ link_week: string; week_offset: number; n: number }>)
+      .map((r) => ({ linkWeek: r.link_week, weekOffset: r.week_offset, active: mask(r.n), of: mask(sizes.get(r.link_week) ?? 0) }));
+    const mix = this.db.prepare("SELECT version, os, SUM(n) AS n FROM client_counts WHERE day >= ? GROUP BY version, os ORDER BY n DESC LIMIT 50").all(addDays(today, -7)) as Array<{ version: string; os: string; n: number }>;
+    return { generatedFor: today, linked: mask(created.length), days, weeks, cohorts, clients: mix.map((m) => ({ version: m.version || "unknown", os: m.os || "unknown", dayCount: mask(m.n) })) };
+  }
+}
+
+export const MASK_BELOW = 5;
+export interface AdminSummary {
+  generatedFor: string;
+  linked: number | null;
+  days: Array<{ day: string; newLinks: number | null; active1: number | null; active7: number | null; active30: number | null; folded: boolean }>;
+  weeks: Array<{ week: string; newLinks: number | null }>;
+  cohorts: Array<{ linkWeek: string; weekOffset: number; active: number | null; of: number | null }>;
+  /** Orcie-days over the last 7 days per version and OS (an Orcie seen on three days counts three). */
+  clients: Array<{ version: string; os: string; dayCount: number | null }>;
 }
