@@ -38,7 +38,7 @@ export const HOST_TOOLS: readonly string[] = [
   "mcp__orcie__remind_me", "mcp__orcie__still_working", "mcp__orcie__task_next", "mcp__orcie__task_add", "mcp__orcie__task_finish",
   "mcp__orcie__list_reminders", "mcp__orcie__cancel_reminder",
   "mcp__orcie__promise_add", "mcp__orcie__promise_list", "mcp__orcie__promise_done", "mcp__orcie__promise_cancel",
-  "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval", "mcp__orcie__report_status",
+  "mcp__orcie__ask_owner", "mcp__orcie__check_request", "mcp__orcie__use_approval",
 ];
 
 /** The running turn of each host agent: its decision, from the router (taint, guests, the vault lockdown). */

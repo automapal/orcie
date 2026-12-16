@@ -123,7 +123,7 @@ import { openSqliteReminders } from "../sqlite-reminders.js";
 import { openSqliteTasks } from "../sqlite-tasks.js";
 import { createTaskTools } from "../../domain/task-tools.js";
 import { openSqliteRequests } from "../sqlite-requests.js";
-import { answerMessage, type Ask, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
+import { answerMessage, parseAnswer, parseAsk, parseSnooze, parseVaultRequest, siteOrigin } from "../../domain/requests.js";
 import type { RequestTools } from "../../domain/agent-tools.js";
 import { openSqliteControl } from "../sqlite-control.js";
 import { openSqliteActivity } from "../sqlite-activity.js";
@@ -1301,17 +1301,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     call(ctx, name, args) {
       refreshRequests();
       const now = clock.now();
-      if (name === "ask_owner" || name === "report_status") {
-        let a: Ask | string;
-        if (name === "report_status") {
-          // D129: a one-line status the owner sees next to the agent. It is a fyi (once a minute, the last 20 kept, 7 days).
-          if (typeof args !== "object" || args === null || Array.isArray(args)) throw new Error("arguments must be an object");
-          const o = args as Record<string, unknown>;
-          const bad = Object.keys(o).find((k) => k !== "line" && k !== "details");
-          if (bad !== undefined) throw new Error(`unexpected argument: ${bad.slice(0, 40)}`);
-          a = parseAsk({ kind: "fyi", title: o["line"], ...(o["details"] !== undefined ? { body: o["details"] } : {}) });
-          if (typeof a === "string") a = a.replace(/^title/, "line").replace(/^body/, "details");
-        } else a = parseAsk(args);
+      if (name === "ask_owner") {
+        const a = parseAsk(args);
         if (typeof a === "string") throw new Error(a);
         const agent = store.agent(ctx.agentId);
         if (!agent) throw new Error("unknown agent");
@@ -1443,10 +1434,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const used = disk ? diskUsedNow(a.id) : undefined;
     const resources = disk ? { ...view.resources, ...disk, ...(used !== undefined ? { diskUsedGb: used } : {}) } : view.resources;
     const sw = providerSwitches.get(a.id);
-    // D129: the agent's latest report_status line, if it is under 7 days old (status reports expire after 7 days).
-    const note = requests.list("fyi", a.id)[0];
-    const statusNote = note && Date.parse(note.createdAt) > clock.now().getTime() - 7 * 24 * 3600_000 ? { line: note.title, at: note.createdAt } : undefined;
-    return { ...view, resources, ...(statusNote ? { statusNote } : {}), ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
+    return { ...view, resources, ...(bs ? { browserStatus: bs } : {}), ...(level !== "off" ? { autonomy: level } : {}), ...(sw ? { providerSwitch: sw } : {}),
       ...(stop === "paused" ? { paused: true as const } : stop ? { overLimit: stop } : {}),
       ...(a.providerId === EXTERNAL_PROVIDER && external.lastSeen(a.id) ? { lastSeenAt: external.lastSeen(a.id)! } : {}) };
   };

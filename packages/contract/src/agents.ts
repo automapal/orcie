@@ -91,7 +91,7 @@ export interface AgentReport {
 /**
  * D124: the one rule for report text, used by the server on write. Tab, newline, carriage return and U+2028/2029 become a space
  * (runs collapsed, ends trimmed); every other control character (C0, DEL, C1) is removed; longer than textMax code points is cut
- * to textMax - 1 plus "…". Returns "" when nothing is left (the server refuses that as 400 `empty_report`).
+ * to textMax - 1 plus "…". Returns "" when nothing is left (the report_status tool refuses that as a tool error `empty_report`).
  */
 export function cleanReportText(raw: string): string {
   const t = raw.replace(/[\t\n\r\u2028\u2029]+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/ {2,}/g, " ").trim();
@@ -110,8 +110,6 @@ export interface AgentView {
   readonly workingIn: readonly string[];
   /** D100: a provider switch the owner started and that hasn't ended; absent otherwise. Live state, lost on a restart. */
   readonly providerSwitch?: ProviderSwitchView;
-  /** D129: the agent's latest report_status line (at most 7 days old); absent when it has none. Plain text, one line. */
-  readonly statusNote?: { readonly line: string; readonly at: string };
   /** When the agent last posted a message; absent if never (missing means null, D28 wire rule). */
   readonly lastReplyAt?: string;
   readonly role: AgentRole;
