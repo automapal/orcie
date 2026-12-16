@@ -26,7 +26,7 @@ describe("D122 Settings: addresses", () => {
 });
 
 describe("D122 Settings: the sub-nav", () => {
-  it("lists the seven sections in order, marks the shown one, and shows only its content", () => {
+  it("lists the seven sections in order (Export and import only when served, D131), marks the shown one, and shows only its content", () => {
     render(<SettingsPage api={api()} section="system" version={{ version: "0.1.0", build: "abc1234" }} onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
     const nav = screen.getByTestId("settings-nav");
     expect([...nav.querySelectorAll("button")].map((b) => b.querySelector(".settings-nav-label")!.textContent))
