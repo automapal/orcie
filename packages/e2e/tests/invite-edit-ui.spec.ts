@@ -44,10 +44,12 @@ for (const w of [1280, 390]) {
       await expect(page.getByTestId("invite-row").filter({ hasText: `sam${w}@` }).getByTestId("invite-edit-why")).toHaveCount(0);
       if (w >= 700) { // Revoke… and its hint end at the row's right edge, like the other rows' buttons
         const kit = page.getByTestId("invite-row").filter({ hasText: `kit${w}@` });
-        const edge = (await kit.boundingBox())!, rv = (await kit.getByTestId("invite-revoke").boundingBox())!, why = (await kit.getByTestId("invite-edit-why").boundingBox())!;
+        const edge = (await kit.boundingBox())!, rv = (await kit.getByTestId("invite-revoke").boundingBox())!;
+        // The hint's box always fills the line, so measure where its text ends (QA on 513c269e).
+        const whyText = await kit.getByTestId("invite-edit-why").evaluate((el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().right; });
         const right = edge.x + edge.width - 12; // the row's padding
         expect(Math.abs(rv.x + rv.width - right)).toBeLessThan(3);
-        expect(Math.abs(why.x + why.width - right)).toBeLessThan(3);
+        expect(Math.abs(whyText - right)).toBeLessThan(3);
         await kit.screenshot({ path: test.info().outputPath(`invite-edit-why-${w}.png`) });
       }
       const row = page.getByTestId("invite-row").filter({ hasText: `sam${w}@` });
