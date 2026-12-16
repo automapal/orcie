@@ -3,6 +3,7 @@ import { ORG_LIMITS, type AgentProfile } from "./contract";
 import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
 import { ApiError } from "./api";
+import { reportedWhen, type AgentReport } from "./reportStatus";
 
 export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: string }; web?: boolean; browser?: boolean }
 
@@ -14,15 +15,21 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
 /** D106 part 4: a room the agent is a member of, as the conversation list already has it. */
 export interface ProfileRoom { readonly id: string; readonly title: string }
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, onSave, onCancel }: {
   name: string; profile: AgentProfile; team?: string; web?: boolean; browser?: boolean; browserAllowed?: boolean;
   /** D114: a host agent has no container, so no web access or browser to switch (the server refuses them). */
   hostAgent?: boolean;
   /** D106 part 4: its rooms; undefined hides the section (a member's view, or no list yet). */
+  /** report_status: the status it last reported (plain text, the agent's own words). */
+  report?: AgentReport | undefined;
+  /** D124: the owner clears it (DELETE /api/agents/:id/report). */
+  onClearReport?: (() => Promise<void>) | undefined;
   rooms?: readonly ProfileRoom[] | undefined; onOpenRoom?: ((id: string) => void) | undefined;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<ProfileDraft>(draftOf(profile));
+  const [clearing, setClearing] = useState(false);
+  const [clearError, setClearError] = useState<string | undefined>(undefined);
   const [teamDraft, setTeamDraft] = useState(team);
   const teamChanged = teamDraft.trim() !== team.trim();
   const teamTooLong = [...teamDraft].length > ORG_LIMITS.team;
@@ -62,6 +69,16 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
     <form className="create-form profile-form" data-testid="profile-form" onSubmit={(e) => void submit(e)} aria-label={`Profile of ${name}`}>
       <h1><button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back to the chat">‹</button>{name}'s profile</h1>
       <p className="hint">Everything here is optional. HR fills it in when it hires, so change it only if {name} should be described or work differently. {name} reads it from its next message on.</p>
+      {report ? (
+        <section className="profile-report" data-testid="profile-report" aria-label="Latest status">
+          <h2 className="form-section">Latest status</h2>
+          <p className="profile-report-text" data-testid="profile-report-text">{report.text}</p>
+          <p className="hint" data-testid="profile-report-when">{reportedWhen(report)} by {name}. It sets this itself; it isn't checked by you.</p>
+          {onClearReport ? <button type="button" className="link" data-testid="profile-report-clear" disabled={clearing}
+            onClick={() => { setClearing(true); setClearError(undefined); onClearReport().catch(() => setClearError("That didn't work. Try again.")).finally(() => setClearing(false)); }}>{clearing ? "Clearing…" : "Clear it"}</button> : null}
+          {clearError ? <p className="error" role="alert" data-testid="profile-report-clear-error">{clearError}</p> : null}
+        </section>
+      ) : null}
       <h2 className="form-section">The job</h2>
       <ProfileFields value={draft} onChange={setDraft} errorField={error?.field} collapseInstructions />
       <label className="profile-field">

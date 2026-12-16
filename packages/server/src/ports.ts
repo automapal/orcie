@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
+import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -181,6 +181,11 @@ export interface ControlStore {
   autonomy(agentId: string): AutonomyLevel;
   /** Returns the level before. */
   setAutonomy(agentId: string, level: AutonomyLevel): AutonomyLevel;
+  /** D124: the agent's one stored report, or undefined. Never an expiry: the next report replaces it. */
+  report(agentId: string): AgentReport | undefined;
+  setReport(agentId: string, r: AgentReport): void;
+  /** Deletes the report; returns what was stored (so the caller can audit its time), undefined when there was none. */
+  clearReport(agentId: string): AgentReport | undefined;
   /** Per-agent pause (spec 06.2): when it was paused, or undefined. Stored, so it survives a restart. */
   agentPausedSince(agentId: string): string | undefined;
   /** True when it changed. */
