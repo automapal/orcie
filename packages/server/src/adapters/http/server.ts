@@ -110,7 +110,7 @@ import { agentShareable } from "../../domain/shareable.js";
 import { agentNameKey, isReservedAgentName, parseAddMember, parseCreateAgent, parseCreateRoom, parseUpdateAgent, parseUpdateRoom } from "../../domain/agents.js";
 import { agentPairResolver, createToolHandlers, type BrowserHelp } from "../../domain/agent-tools.js";
 import { createHiring, hireCapHit, MANAGER_HIRE_CAP, type HireCaps } from "../../domain/hiring.js";
-import { createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
+import { BROWSER_CALLS_MS, createRouter, EXTERNAL_PROVIDER } from "../../domain/conversation-router.js";
 import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
@@ -1541,7 +1541,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
-  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false, relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, activity, turns, providerSignedOut,
+  } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false,
+    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });

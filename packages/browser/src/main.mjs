@@ -320,6 +320,17 @@ export function bridgeLine(line, hosts) {
   return v.allow ? { forward: true } : { reply: { jsonrpc: "2.0", id: j.id ?? null, error: { code: -32600, message: v.reason } } };
 }
 
+/**
+ * D129 rule 4: every tools/call line the bridge is sent (allowed or refused) adds one; never reset while the sidecar runs. The
+ * server reads it (`calls`) against each turn's baseline, so a browser call taints the turn whatever the runtime reports.
+ * A batch or unparsed line closes the connection (bridgeLine) and runs nothing, so it is not counted.
+ */
+export const browserCalls = { n: 0 };
+export function countCall(line) {
+  let j; try { j = JSON.parse(line); } catch { return; }
+  if (j !== null && typeof j === "object" && !Array.isArray(j) && j.method === "tools/call") browserCalls.n++;
+}
+
 // ---- the MCP server, one process per connection on the shared socket ----
 function startMcpBridge() {
   let open = 0;
@@ -335,6 +346,7 @@ function startMcpBridge() {
     let chain = Promise.resolve();
     const scriptCalls = new Map(); // JSON-RPC id -> tool name, for the guard's look after a page script
     const handleLine = async (line) => {
+      countCall(line);
       const v = bridgeLine(line, hold.hosts);
       if (v.close) { sock.destroy(); return; }
       if (v.reply) { sock.write(`${JSON.stringify(v.reply)}\n`); return; }
@@ -398,6 +410,7 @@ async function command(c) {
     case "take": startIfIdle(); Object.assign(control, { holder: "human", since: Date.now(), pending: false }); return view();
     case "release": Object.assign(control, { holder: "agent", since: Date.now(), pending: false, note: String(c.note ?? "").slice(0, 1000) || null }); settle(); return view();
     case "hold": { const h = holdHosts(c.hosts); if (!h) return { error: "bad hosts" }; hold.hosts = h; await cacheHold.on(); return { held: true }; }
+    case "calls": return { calls: browserCalls.n }; // D129: read by the server before gated tools and at turn end
     case "unhold": hold.hosts = null; await cacheHold.off(); return { held: false };
     case "cancel": Object.assign(control, { pending: false, reason: null }); settle(); return view();
     case "type": {

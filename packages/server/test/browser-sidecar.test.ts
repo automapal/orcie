@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 // The sidecar's pure rules (packages/browser/src/main.mjs, agent-browser B2): what the browser may connect to, and what the
 // agent may still do while the owner holds control. main() does not run on import.
 // @ts-expect-error plain JS module without types
-import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk } from "../../browser/src/main.mjs";
+import { BROWSER_TOOLS, blocked, bridgeLine, clientVerdict, profileOk, publicAddress, REQUIRED_PROFILE, statusOk, browserCalls, countCall } from "../../browser/src/main.mjs";
 // @ts-expect-error plain JS module without types
 import { portAllowed } from "../../browser/src/egress.mjs";
 import { BROWSER_DENIED, BROWSER_TOOLS as AGENT_BROWSER_TOOLS } from "../../agent/src/claude.js";
@@ -139,6 +139,18 @@ describe("D69 hold in the sidecar's MCP bridge", () => {
   });
   it("the sidecar's list is the server's list", () => {
     expect([...SAFE_AFTER_GET].sort()).toEqual([...BROWSER_SAFE_AFTER_GET].sort());
+  });
+});
+
+// D129 rule 4: the bridge's tools/call counter, read by the server against each turn's baseline.
+describe("D129 the bridge's browser call counter", () => {
+  it("counts every tools/call line (allowed or refused), never tools/list, a batch or an unparsed line; it only goes up", () => {
+    const start = browserCalls.n;
+    const call = (name: string) => JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } });
+    countCall(call("browser_snapshot")); countCall(call("browser_evaluate")); countCall(call("not_a_tool"));
+    expect(browserCalls.n).toBe(start + 3);
+    for (const l of [JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), `[${call("browser_snapshot")}]`, "not json", "null", JSON.stringify({ method: "initialize" })]) countCall(l);
+    expect(browserCalls.n).toBe(start + 3);
   });
 });
 

@@ -18,6 +18,8 @@ import { createScheduler, type Scheduler } from "./scheduler.js";
 import { buildTurnPrompt, capWake, WAKE_MAX_MESSAGES, RESTRICTED_NOTE, MEMBER_DM_NOTE, RESTRICTED_UNSUPPORTED, replyToPost, rosterBlock, roomsBlock, TURN_IMAGE_BYTES, turnImages, wakeNote, type RosterEntry } from "./turns.js";
 import { createRedactor, redactDeep, type RedactSecret } from "./redact.js";
 
+/** D129: how long a read of the sidecar's browser call counter may take before the turn is tainted instead (docker exec). */
+export const BROWSER_CALLS_MS = 5000;
 /** The provider id of external agents (spec 07.5): no container and no provider; a remote client drives them. */
 export const EXTERNAL_PROVIDER = "external";
 /** D114: the provider of host agents (adapters/host-provider.ts HOST_PROVIDER); they have no container. */
@@ -99,10 +101,16 @@ export interface RouterDeps {
    */
   browserLease?: ((agentId: string) => Promise<{ ok: boolean; release: () => void }>) | undefined;
   /**
-   * D100: whether the agent's provider can have a browser at all (only Claude: the browser's vault guard is Claude Code hooks).
+   * D100/D129: whether the agent's provider can have a browser at all (Claude, Codex; others only in relaxed mode).
    * False: no browser note and no lease; the agent is told instead that its browser is off on this provider. Absent: true.
    */
   browserForProvider?: ((agentId: string) => boolean) | undefined;
+  /**
+   * D129 rule 4: the sidecar bridge's tools/call counter for the agent (one per sidecar, never reset while it runs). Read for a
+   * turn with a browser on a runner that isn't Claude Code: at the start (the baseline), before each platform tool call and at
+   * the end. A value other than the baseline taints the turn; so does a read that fails, is late or is not a whole number.
+   */
+  browserCalls?: ((agentId: string) => Promise<unknown>) | undefined;
   /** D102: relaxed mode is on (the owner's switch); read when each turn starts. Absent: off. */
   relaxed?: ((conversationId: string, agentId: string) => boolean) | undefined;
   /** P0: true while the agent's AI provider isn't signed in (the server keeps this current); shown as `provider_signed_out`. */
@@ -588,6 +596,23 @@ export function createRouter(d: RouterDeps): Router {
       };
       ctx.pulledIn = (lines) => pulledIn(lines);
       pulledIn(blockSources);
+      // D129 rule 4: the sidecar counts every browser call, so taint does not rest on the runtime's own events (Codex's
+      // mcp_tool_call). One counter serves all of the agent's turns: any call during this turn's window taints it, whichever turn
+      // made it (QA c). Fail closed: no baseline, a failed or late read, or a counter that moved either way taints (QA b).
+      const counted = browserNow && agent.providerId !== "claude" && d.browserCalls !== undefined;
+      const readCalls = async (): Promise<number | undefined> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const n = await Promise.race([d.browserCalls!(agentId), new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), BROWSER_CALLS_MS); })]);
+          return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+        } catch { return undefined; } finally { clearTimeout(timer); }
+      };
+      const baseline = counted ? await readCalls() : undefined;
+      if (counted && baseline === undefined) taintNow();
+      const checkCalls = async () => {
+        if (!counted || ctx.tainted) return;
+        if ((await readCalls()) !== baseline) taintNow();
+      };
       const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });
@@ -613,6 +638,7 @@ export function createRouter(d: RouterDeps): Router {
           ...(d.codeHost ? { codeHost: (host: string) => d.codeHost!(ctx, host) } : {}),
           ...(handler ? {
             onToolCall: async (n: string, raw: unknown, io?: FileIO) => {
+              await checkCalls(); // D129 (QA a): a page read earlier in the turn taints this call before it is decided
               const a = redactDeep(redactor, raw);
               usedTools = true;
               const dec = decide(n, a);
@@ -684,6 +710,7 @@ export function createRouter(d: RouterDeps): Router {
         // The image can't run a restricted turn: not an error to retry, and never run as a normal turn (checked before any /turn).
         if (rt !== undefined && e instanceof Error && e.message === RESTRICTED_UNSUPPORTED) refusedRestricted = true; else throw e;
       } finally {
+        await checkCalls(); // D129: before the reply is posted, however the turn ended
         const tail = replyStream.flush(); // every way out: done, stopped, failed or timed out
         if (tail) { text += tail; if (blocks.length) blocks[blocks.length - 1] += tail; else blocks.push(tail); }
         const hits = redactor.counts();
