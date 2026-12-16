@@ -5002,6 +5002,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       name, instanceId: cloud.instanceId()!, key: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem),
       target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name), passthrough: c1Cert, limits: c1Limits,
       onState: (st) => {
+        if (c1Stopped) return; // a state change arriving after stop() must not write to a closed audit database
         if (st.kind === "ready") { c1Tunnel_state = "ready"; c1Backoff = 1000; c1Why = ""; audit.record({ kind: "cloud.tunnel_up", detail: name }, clock.now()); }
         if (st.kind === "refused") { c1Tunnel_state = "refused"; c1Why = st.why.slice(0, 40); }
       },
