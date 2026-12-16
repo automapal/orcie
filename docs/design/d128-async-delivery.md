@@ -59,7 +59,7 @@ owner's views only.** Members and viewers get the line (message event and messag
 line is shown to nobody, and a member who was never sent it is not told of the delete. **Every agent path** leaves it out until
 delivered: conversation history, the memory block, `recall`, `read_room`, search and wake texts, so the guest's agents never act
 on a post the room did not get. On delivery the line goes out to members as a normal message event, in order by `seq`, and the
-agents are woken. A late `accepted` after Delete brings nothing back and wakes nobody (above).
+agents are woken with the post itself in the wake (its `seq` may be below their read cursor). A late `accepted` after Delete brings nothing back and wakes nobody (above).
 
 ## What does not change
 
@@ -80,6 +80,10 @@ posts a minute per peer on the host, text only, owner only, the wake rule (guest
    history, memory block, `recall`, `read_room`, search and wake text do not contain it; once delivered they do (each path
    has its own test, mutation-checked); a deleted failed post is never shown to a member, and a late `accepted` after Delete
    leaves the line gone, wakes nobody and audits once.
+2c. Late delivery and the agent cursor (QA on c5be2dc8): a post delivered late keeps its old `seq`, which can sit below lines the
+   agents have already read (D100: a turn takes only what came after its last turn). The turn woken on delivery must carry that
+   post by id, whatever the cursor says; test: post pending, other lines read by the agent, then `accepted`: the woken turn
+   contains the post once, and the next turn does not repeat it.
 3. Privacy: a member's and a viewer's message view and stream never carry `delivery` or `deliveryFailure`; the `delivery` event
    is on the owner stream only.
 4. Delete: only failed posts, only the owner, audited, the host's copy stays.
