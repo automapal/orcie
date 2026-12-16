@@ -24,7 +24,7 @@ Taint carries over (QA on 7c1ab003): `tainted` is stored with the entry (taint a
 Guards: wake only if the agent still belongs to the conversation and is not paused, held or signed out (`wakeIn` already refuses these; the test checks it). The entry is dropped if the agent is removed. In memory only: after a server restart the entry is lost and no wake happens (the pending state in the sidecar survives; the next `request_browser_help` call reopens it). Stated limit, not a bug.
 
 ## Files
-`domain/browser-state.ts` (maps, `resume`), `adapters/http/server.ts` (route and `noteBrowserState` call it; wires `append` + `wakeIn`), test file `test/browser-help-resume.test.ts`. Touches the router only through the existing `wakeIn`; no change to `agent-tools`.
+`domain/browser-state.ts` (maps, `resume`), `adapters/http/server.ts` (route and `noteBrowserState` call it; wires `append` + `wakeIn`), test file `test/browser-help-resume.test.ts`. Router: one new method `resumeWith(agentId, conversationId, text, tainted)` (a conversation-router change: hook list, the commander's Mac run). The line is a system line with its own sender id `help-resume`, which `sqlite-delivery` lists as visible to a turn like `reminder` and `wake` (it is not counted as a wake in the wake caps). No change to `agent-tools`.
 
 ## Tests
 1. Turn ended, release: one system line, one wake, request text in line.

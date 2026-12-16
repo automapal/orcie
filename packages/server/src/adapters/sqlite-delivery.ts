@@ -106,12 +106,12 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     unseen(a, c, limit) {
       const pos = this.position(a, c);
       const org = cols().has("sender_org") ? ", sender_org" : ""; // D120: who a guest's line counts to
-      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake')) ORDER BY seq LIMIT ?`)
+      return (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume')) ORDER BY seq LIMIT ?`)
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view);
     },
     unseenTail(a, c, limit) {
       const pos = this.position(a, c);
-      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake'))";
+      const where = "WHERE workspace_id=? AND conversation_id=? AND seq>? AND sender_id != ? AND (sender_role != 'system' OR sender_id IN ('reminder','wake','help-resume'))";
       const org = cols().has("sender_org") ? ", sender_org" : "";
       const rows = (q(`SELECT conversation_id, seq, sender_id, sender_name, sender_role, text, created_at, tainted, parent_seq${org} FROM messages_visible ${where} ORDER BY seq DESC LIMIT ?`)
         .all(workspaceId, c, pos, a, Math.max(1, limit)) as M[]).map(view).reverse();
