@@ -1,0 +1,133 @@
+// D135: the activity rollup, the 35-day rule, the nightly fold. Author: automapal-backend-dev-2.
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { inviteRequestHeaders, inviteRequestMessage } from "@orcie/contract";
+import { Activity, ACTIVITY_KEEP_DAYS, cleanClient, dayOf, weekOf } from "../src/activity.js";
+import { Invites } from "../src/invites.js";
+import { Names } from "../src/names.js";
+import { Registry } from "../src/registry.js";
+import { makeCloud, rawX } from "./helpers.js";
+
+const closers: (() => void)[] = [];
+afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
+const DAY = 86_400_000;
+const START = Date.UTC(2026, 11, 7, 10, 0, 0); // a Monday
+
+function world() {
+  const c = makeCloud();
+  let now = START;
+  const db = join(c.dir, "cloud.db");
+  const registry = new Registry({ dbPath: db, nowMs: () => now });
+  const names = new Names({ dbPath: db, registry, nowMs: () => now });
+  const activity = new Activity({ dbPath: db, nowMs: () => now });
+  const invites = new Invites({ dbPath: db, registry, names, activity, nowMs: () => now });
+  const raw = new DatabaseSync(db);
+  closers.push(() => { raw.close(); invites.close(); activity.close(); names.close(); registry.close(); c.store.close(); rmSync(c.dir, { recursive: true, force: true }); });
+  const instance = () => {
+    const k = generateKeyPairSync("ed25519");
+    const s = registry.start(rawX(k.publicKey), "t");
+    if (!s.ok) throw new Error("start");
+    const a = registry.approve(s.requestId, `google:${randomBytes(4).toString("hex")}`);
+    if (!a.ok) throw new Error("approve");
+    return { id: a.instanceId, key: k.privateKey };
+  };
+  const rows = <T,>(sql: string) => raw.prepare(sql).all() as T[];
+  return { activity, registry, invites, instance, rows, raw, advance: (ms: number) => { now += ms; }, now: () => now };
+}
+
+describe("D135 activity rollup", () => {
+  it("a thousand check-ins in a day are one row; the same Orcie by tunnel is a second row", () => {
+    const w = world(); const a = w.instance();
+    for (let i = 0; i < 1000; i++) w.activity.note(a.id, "poll");
+    w.activity.note(a.id, "tunnel");
+    expect(w.rows("SELECT day, via FROM activity_days ORDER BY via")).toEqual([{ day: "2026-12-07", via: "poll" }, { day: "2026-12-07", via: "tunnel" }]);
+  });
+  it("an id that is not a live instance writes nothing (a forged relay report, a revoked Orcie)", () => {
+    const w = world(); const a = w.instance();
+    w.activity.note("nobody", "tunnel");
+    w.registry.revoke(a.id); w.activity.note(a.id, "poll");
+    expect(w.rows("SELECT * FROM activity_days")).toEqual([]);
+  });
+  it("a signed mailbox call counts; an unsigned one does not", () => {
+    const w = world(); const a = w.instance();
+    const call = (key = a.key) => {
+      const body = Buffer.alloc(0), parts = { iat: Math.floor(w.now() / 1000), nonce: randomBytes(16).toString("base64url") };
+      const sig = sign(null, inviteRequestMessage({ method: "GET", path: "/api/v1/mailbox", ...parts, body }), key).toString("base64url");
+      return w.invites.handle({ method: "GET", path: "/api/v1/mailbox", raw: body, headers: { ...inviteRequestHeaders(a.id, parts, sig), "orcie-version": "0.1.94", "orcie-os": "darwin" } });
+    };
+    expect(call(generateKeyPairSync("ed25519").privateKey).status).toBe(401);
+    expect(w.rows("SELECT * FROM activity_days")).toEqual([]);
+    expect(call().status).toBe(200);
+    expect(w.rows("SELECT via, version, os FROM activity_days")).toEqual([{ via: "poll", version: "0.1.94", os: "darwin" }]);
+  });
+  it("version and OS are kept only if they look like one; anything else is unknown", () => {
+    expect(cleanClient("0.1.94", "darwin")).toEqual({ version: "0.1.94", os: "darwin" });
+    expect(cleanClient("0.1.94-rc.1", "win32")).toEqual({ version: "0.1.94-rc.1", os: "win32" });
+    expect(cleanClient("<script>", "plan9")).toEqual({ version: "", os: "" });
+    expect(cleanClient(["0.1.94"], 5)).toEqual({ version: "", os: "" });
+  });
+  it("a changed version the same day updates the row; an unknown one never overwrites a known one", () => {
+    const w = world(); const a = w.instance();
+    w.activity.note(a.id, "poll", { version: "0.1.93", os: "linux" });
+    w.activity.note(a.id, "poll", { version: "0.1.94", os: "linux" });
+    w.activity.note(a.id, "poll", {});
+    expect(w.rows("SELECT version FROM activity_days")).toEqual([{ version: "0.1.94" }]);
+  });
+  it("the schema is locked: activity_days holds a day, an id, a channel, a version and an OS, and nothing else", () => {
+    const w = world();
+    const cols = (t: string) => w.rows<{ name: string }>(`PRAGMA table_info(${t})`).map((c) => c.name);
+    expect(cols("activity_days")).toEqual(["day", "instance_id", "via", "version", "os"]);
+    for (const t of ["active_counts", "cohort_counts", "client_counts"]) expect(cols(t).join()).not.toMatch(/instance|id\b|name|email|addr|ip/);
+  });
+});
+
+describe("D135 the nightly fold and the 35-day rule", () => {
+  it("counts a finished day, its 7 and 30 day windows; a rerun and a second night change nothing already written", () => {
+    const w = world(); const a = w.instance(), b = w.instance();
+    w.activity.note(a.id, "poll", { version: "0.1.94", os: "darwin" }); w.activity.note(b.id, "tunnel");
+    w.advance(DAY); w.activity.note(a.id, "poll");
+    w.activity.nightly(); w.activity.nightly();
+    expect(w.rows("SELECT * FROM active_counts ORDER BY day")).toEqual([{ day: "2026-12-07", d1: 2, d7: 2, d30: 2 }]);
+    expect(w.rows("SELECT * FROM client_counts")).toEqual([{ day: "2026-12-07", version: "0.1.94", os: "darwin", n: 1 }]);
+    w.advance(DAY); w.activity.nightly();
+    expect(w.rows("SELECT * FROM active_counts ORDER BY day")).toEqual([{ day: "2026-12-07", d1: 2, d7: 2, d30: 2 }, { day: "2026-12-08", d1: 1, d7: 2, d30: 2 }]);
+  });
+  it("NO instance id older than 35 days survives in any table", () => {
+    const w = world(); const a = w.instance();
+    w.activity.note(a.id, "poll", { version: "0.1.94", os: "linux" });
+    for (let i = 0; i < 38; i++) { w.advance(DAY); w.activity.note(a.id, "poll"); w.activity.nightly(); }
+    const cutoff = dayOf(w.now() - 35 * DAY);
+    expect(w.rows<{ day: string }>("SELECT day FROM activity_days").every((r) => r.day >= cutoff)).toBe(true);
+    expect(w.rows<{ n: number }>("SELECT COUNT(*) AS n FROM activity_days WHERE day < ?".replace("?", `'${cutoff}'`))[0]!.n).toBe(0);
+    expect(w.rows("SELECT * FROM active_counts").length).toBeGreaterThan(25); // the counts outlive the ids
+  });
+  it("a revoked Orcie's rows go at the next sweep", () => {
+    const w = world(); const a = w.instance(); w.activity.note(a.id, "poll");
+    w.registry.revoke(a.id); w.activity.nightly();
+    expect(w.rows("SELECT * FROM activity_days")).toEqual([]);
+  });
+  it("cohorts: only a completed week is folded, once, by the week the Orcie first linked", () => {
+    const w = world(); const a = w.instance(); // linked Mon 2026-12-07
+    w.activity.note(a.id, "poll");
+    w.advance(3 * DAY); w.activity.nightly(); // Thu: the week is not over
+    expect(w.rows("SELECT * FROM cohort_counts")).toEqual([]);
+    w.advance(5 * DAY); // Tue 12-15: week 12-07 is over
+    w.activity.note(a.id, "poll"); w.activity.nightly(); w.activity.nightly();
+    expect(w.rows("SELECT * FROM cohort_counts")).toEqual([{ link_week: "2026-12-07", week_offset: 0, n: 1 }]);
+    w.advance(7 * DAY); w.activity.nightly(); // week 12-14 over: seen on 12-15
+    expect(w.rows("SELECT * FROM cohort_counts ORDER BY week_offset")).toEqual([{ link_week: "2026-12-07", week_offset: 0, n: 1 }, { link_week: "2026-12-07", week_offset: 1, n: 1 }]);
+  });
+  it("weekOf is the UTC Monday", () => { expect(weekOf("2026-12-13")).toBe("2026-12-07"); expect(weekOf("2026-12-07")).toBe("2026-12-07"); expect(weekOf("2026-12-14")).toBe("2026-12-14"); });
+});
+
+describe("D135 the privacy page tells what is recorded", () => {
+  it("says the check-in day, the 35 days, the anonymous totals, and the version and OS", async () => {
+    const { readFileSync } = await import("node:fs");
+    const text = readFileSync(new URL("../../../site/privacy.html", import.meta.url), "utf8").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("the cloud records the day each linked Orcie checks in, with its random ID only, for up to 35 days; older data is kept only as anonymous totals");
+    expect(text).toMatch(/Orcie version and operating system/);
+  });
+});

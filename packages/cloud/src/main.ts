@@ -10,6 +10,7 @@ import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
 import { createGoogleClient } from "./google.js";
 import { KeyStore } from "./keystore.js";
 import { Names } from "./names.js";
+import { Activity } from "./activity.js";
 import { Invites } from "./invites.js";
 import { Registry } from "./registry.js";
 import { newWrappingKey } from "./seal.js";
@@ -51,14 +52,16 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
     registry.onRevoke = (id) => names.instanceRevoked(id);
     revokeTimer = setInterval(() => { void certs?.retryRevokes(); }, 10 * 60_000); revokeTimer.unref();
   }
-  const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names });
+  const activity = new Activity({ dbPath: `${cfg.dataDir}/cloud.db` });
+  const activityTimer = setInterval(() => { try { activity.nightly(); } catch { /* tried again next hour */ } }, 3_600_000); activityTimer.unref();
+  const invites = new Invites({ dbPath: `${cfg.dataDir}/cloud.db`, registry, names, activity });
   // The Google client secret is read once into memory and only ever sent to Google's token endpoint.
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
   const { server } = createCloudServer({ store, registry, names, invites, ...(certs ? { certs } : {}), google, subSecret: subSecret(cfg.dataDir), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}) });
   server.listen(cfg.port, cfg.host);
-  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); clearTimeout(revokeTimer); certs?.close(); } };
+  return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -859,7 +859,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const nowS = () => Math.floor(cloudMs() / 1000);
     const p = createPairingStore({
       record: pairingRecord,
-      client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url") }),
+      client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url"), client: { version: (process.env["ORCIE_VERSION"] ?? "").split("+")[0]!, os: process.platform } }),
       myName: () => cloudStore.nameState().active,
       myKey: () => peerId.publicKey,
       sign: (m) => edSign(null, m, key),
