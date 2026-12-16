@@ -340,6 +340,34 @@ describe("Needs you end to end (spec 05)", () => {
     expect(notes).toEqual(["The owner dismissed request #1."]);
   });
 
+  it("D129 report_status: a one-line status shows next to the agent; once a minute, plain text, no extra arguments; none after 7 days", async () => {
+    const s = await login();
+    const status = async () => (await get(s, "/api/agents")).agents.find((a: any) => a.id === "echo").statusNote;
+    expect(await status()).toBeUndefined();
+    const r1 = await turn(s, "echo", [{ name: "report_status", args: { line: "Reading the spec", details: "page 3 of 9" } }], "r1");
+    expect(r1[0]).toMatchObject({ name: "report_status", ok: true });
+    expect(await status()).toMatchObject({ line: "Reading the spec" });
+    // a second one within a minute is refused and the first stays
+    const r2 = await turn(s, "echo", [{ name: "report_status", args: { line: "Too soon" } }], "r2");
+    expect(r2[0]).toMatchObject({ ok: false });
+    expect(r2[0]!.out).toContain("at most once a minute");
+    expect((await status()).line).toBe("Reading the spec");
+    // bad input: two lines, too long, an unknown argument, no line
+    await ctl("POST", "/api/test/clock", { advanceMs: 61_000 });
+    for (const args of [{ line: "two\nlines" }, { line: "x".repeat(121) }, { line: "ok", kind: "input" }, {}, { line: "ok", details: "d".repeat(4001) }]) {
+      const r = await turn(s, "echo", [{ name: "report_status", args }], `bad${JSON.stringify(args).length}`);
+      expect(r[0], JSON.stringify(args).slice(0, 60)).toMatchObject({ ok: false });
+    }
+    expect((await status()).line).toBe("Reading the spec");
+    const r3 = await turn(s, "echo", [{ name: "report_status", args: { line: "Writing the tests" } }], "r3");
+    expect(r3[0]).toMatchObject({ ok: true });
+    expect((await status()).line).toBe("Writing the tests");
+    // it never counts as a request needing the owner
+    expect((await get(s, "/api/requests")).openCount).toBe(0);
+    await ctl("POST", "/api/test/clock", { advanceMs: 8 * 24 * 3600_000 });
+    expect(await status()).toBeUndefined();
+  });
+
   it("a request asked in a tainted turn stays tainted to the page, and so does its answer; approving clears no taint", async () => {
     const s = await login();
     // Untrusted input in the turn: a member's message delivered after the owner's (D30; D91: one before it would be reviewed).
