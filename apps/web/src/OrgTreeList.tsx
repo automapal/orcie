@@ -91,3 +91,11 @@ export function OrgTreeList<A extends OrgAgent>({ items, scope, renderItem, filt
     </ul>
   );
 }
+
+/**
+ * A <select> can't hold a tree or a fold, so its options come in the tree's order with each one indented by depth (non-breaking
+ * spaces, as plain text): the same order and nesting as everywhere else.
+ */
+export function orgOptions<A extends OrgAgent>(agents: readonly A[]): { readonly agent: A; readonly depth: number; readonly label: string }[] {
+  return sidebarTree(agents).map((r) => ({ agent: r.agent, depth: r.depth, label: `${"\u00a0\u00a0\u00a0".repeat(Math.min(r.depth, 6))}${r.agent.name}` }));
+}

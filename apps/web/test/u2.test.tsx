@@ -84,11 +84,14 @@ describe("room api", () => {
 
 describe("agent checklists (U2 follow-up)", () => {
   const many = Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, name: `agent${i}`, status: "idle", role: i === 7 ? "Critic" : "" }));
-  it("lists room members first, shows roles, and filters by name or role once the list is long", () => {
+  it("lists agents in the org chart's order with members ticked, shows roles, and filters by name or role once the list is long", () => {
+    // Owner request (2026-12-16, D126): every agent list follows the org chart, names sorted within a level, so room members
+    // are no longer moved to the top; they show ticked in their place, and a fold never hides one.
     render(<RoomControls title="r" memberIds={["a9"]} agents={many} onAdd={vi.fn()} onRemove={vi.fn()} onUpdate={vi.fn()} />);
     fireEvent.click(screen.getByTestId("room-agents"));
     const rows = screen.getAllByTestId("room-agent-toggle");
-    expect(rows[0]).toHaveAttribute("aria-label", "agent9");
+    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([...many].map((a) => a.name).sort((x, y) => x.localeCompare(y, undefined, { sensitivity: "base" })));
+    expect(rows.find((r) => r.getAttribute("aria-label") === "agent9")).toBeChecked();
     expect(screen.getByText("Critic")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("room-agents-filter"), { target: { value: "crit" } });
     expect(screen.getAllByTestId("room-agent-toggle").map((r) => r.getAttribute("aria-label"))).toEqual(["agent7"]);

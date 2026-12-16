@@ -121,13 +121,13 @@ const MEMBER_GONE = "The owner no longer shares this room with you.";
  *  and a long name is cut elsewhere so it stays on one line. */
 /** The owner's agent checklist for a room: every agent, plus any room member the agent list no longer has (laid off), so the
  * owner can still untick it. Such a member shows by its name with "(laid off)", or by its id if the name is gone. */
-export function roomPickable(room: { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] } | object, agents: readonly { id: string; name: string; status: string; profile?: { role?: string } }[], retired: Readonly<Record<string, string>> = {}): { id: string; name: string; status: string; role?: string }[] {
+export function roomPickable(room: { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] } | object, agents: readonly { id: string; name: string; status: string; profile?: { role?: string }; org?: { manager?: unknown } }[], retired: Readonly<Record<string, string>> = {}): { id: string; name: string; status: string; role?: string; org?: { manager?: unknown } }[] {
   const r = room as { memberIds?: readonly string[]; agents?: readonly { id?: string; agentId?: string; name: string }[] };
   const known = new Set(agents.map((a) => a.id));
   const named = new Map((r.agents ?? []).map((a) => [a.id ?? a.agentId ?? "", a.name]));
   // Named by the laid-off agent's own name (commander, Dec 8); the id only if the name can't be found.
   const orphans = (r.memberIds ?? []).filter((id) => !known.has(id)).map((id) => ({ id, name: retired[id] ?? named.get(id) ?? `Laid-off agent (${id})`, status: "stopped", role: "(laid off)" }));
-  return [...agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role })), ...orphans];
+  return [...agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role, ...(a.org ? { org: a.org } : {}) })), ...orphans];
 }
 
 export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
@@ -1134,17 +1134,17 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           </section>
         ) : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
-        {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} agentId={location.agentId}
+        {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
+        {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
+        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
           <p className="admin-sub" data-testid="needs-off">Requests aren't on this Orcie yet.</p></section> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
-          toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
+          toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
             isWorking={(aid, cid) => { const a = agentsLive.find((x) => x.id === aid); return a ? workingPlaces(a as StatusAgent).includes(cid) : false; }}
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
@@ -1240,7 +1240,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         ) : null}
       </main>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan" hidden={planHidden}>
-        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name }))} takenNames={allAgents.map((a) => a.name)}
+        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
@@ -1258,7 +1258,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         />
       ) : null}
       {externalOpen ? (
-        <AddExternalDialog agents={allAgents.map((a) => ({ id: a.id, name: a.name }))}
+        <AddExternalDialog agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))}
           onCreate={async (name, deny) => {
             const r = await api.createExternalAgent(name, deny);
             void loadAgents();

@@ -55,5 +55,20 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.getByTestId(`vault-open-${svc}`).click();
     await expect.poll(mine).toEqual([`0:Lead${w}`]); // kept in this browser
     await page.screenshot({ path: test.info().outputPath(`org-tree-passwords-folded-${w}.png`), fullPage: true });
+
+    // The same tree in Settings → Agents (sudo) and in Create a room's agent picker.
+    const tree = (root: ReturnType<Page["getByTestId"]>, inner: string) => async () => (await root.locator("li.tree-li").evaluateAll((lis, sel) =>
+      lis.map((li) => `${(li as HTMLElement).dataset["depth"]}:${(li.querySelector(sel) ?? li.querySelector(".tree-item"))!.textContent!.trim()}`), inner)).filter((t) => t.endsWith(String(w)));
+    await page.goto(`${srv.base()}/settings/agents`);
+    const sudo = page.getByTestId("sudo-agents");
+    await expect.poll(tree(sudo, ".sudo-text strong")).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
+    expect(await noOverflow(page)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`org-tree-sudo-${w}.png`), fullPage: true });
+    await page.goto(`${srv.base()}/`);
+    await page.getByRole("button", { name: "Create a room" }).first().click();
+    const pick = page.locator(".pick-agents");
+    await expect.poll(tree(pick, ".grow")).toEqual([`0:Lead${w}`, `1:Ann${w}`, `2:Kit${w}`, `1:Bo${w}`]);
+    expect(await noOverflow(page)).toBe(0);
+    await page.screenshot({ path: test.info().outputPath(`org-tree-room-${w}.png`), fullPage: true });
   });
 }
