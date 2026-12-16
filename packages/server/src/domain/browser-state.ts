@@ -74,6 +74,40 @@ export function thumbnailOf(raw: unknown): Buffer | undefined {
  * BROWSER_HELP_WAIT_S for the owner to hand back. If the owner has not, the agent is told to call again; the owner is not told
  * twice. The result is the owner's note, the owner's own words.
  */
+/**
+ * D130: what to do when the owner hands the browser back after the turn that asked for help has ended. Remembers the open request
+ * (conversation, the reason only if the request was untainted, and whether it was tainted); counts `request_browser_help` waits in
+ * flight. Only the owner's own release wakes the agent, and only when no wait is in flight (that call returns the owner's note).
+ * A sidecar clearing the pending state by itself drops the entry without a word.
+ */
+export function createHelpResume(d: {
+  /** Appends the server line to the conversation and wakes the agent there; `tainted` starts the woken turn tainted. */
+  resume(agentId: string, conversationId: string, text: string, tainted: boolean): void;
+}) {
+  const open = new Map<string, { conversationId: string; why?: string; tainted: boolean }>();
+  const waiting = new Map<string, number>();
+  const releasing = new Set<string>();
+  return {
+    opened(agentId: string, e: { conversationId: string; why?: string; tainted: boolean }) { open.set(agentId, e); },
+    waitStart(agentId: string) { waiting.set(agentId, (waiting.get(agentId) ?? 0) + 1); },
+    waitEnd(agentId: string) { const n = (waiting.get(agentId) ?? 1) - 1; if (n > 0) waiting.set(agentId, n); else waiting.delete(agentId); },
+    /** The owner's release is about to run (so a poll seeing the pending state clear meanwhile is not read as the sidecar's own). */
+    releasing(agentId: string, on: boolean) { if (on) releasing.add(agentId); else releasing.delete(agentId); },
+    /** The owner released and the sidecar confirmed. */
+    ownerReleased(agentId: string, note?: string) {
+      const e = open.get(agentId);
+      if (!e) return;
+      open.delete(agentId);
+      if ((waiting.get(agentId) ?? 0) > 0) return;
+      const n = note ? [...note].slice(0, BROWSER_LIMITS.noteMax).join("") : "";
+      const task = e.why ? `: ${e.why}` : " what you were doing";
+      d.resume(agentId, e.conversationId, `The owner handed your browser back; carry on with${task}${n ? `\nTheir note: ${n}` : ""}`, e.tainted);
+    },
+    /** A poll saw the pending state gone with no owner release under way (a crash, a timeout, a restart). */
+    clearedBySidecar(agentId: string) { if (!releasing.has(agentId)) open.delete(agentId); },
+  };
+}
+
 export function createBrowserHelp(d: {
   hasBrowser(agentId: string): boolean;
   agentName(agentId: string): string;
@@ -85,6 +119,8 @@ export function createBrowserHelp(d: {
   tellOwner(agentId: string, conversationId: string, text: string): void;
   audit(agentId: string, tainted: boolean): void;
   noteState(agentId: string, st: BrowserState & { running: boolean }): void;
+  /** D130: see createHelpResume. */
+  track?: Pick<ReturnType<typeof createHelpResume>, "opened" | "waitStart" | "waitEnd">;
 }) {
   const sent = new Map<string, { day: string; n: number }>();
   return async (ctx: ToolContext, reason: string): Promise<string> => {
@@ -108,10 +144,12 @@ export function createBrowserHelp(d: {
       const line = `${name} needs help in its browser${st.host ? ` on ${st.host}` : ""}.`;
       d.tellOwner(ctx.agentId, ctx.conversationId, `${line}${why ? `\nIts reason: ${why}` : ""}\nOpen its browser and take control, then hand it back when you're done.`);
       d.audit(ctx.agentId, tainted);
+      d.track?.opened(ctx.agentId, { conversationId: ctx.conversationId, ...(why ? { why } : {}), tainted });
       const after = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
       if (after) d.noteState(ctx.agentId, after);
     }
-    const w = await d.control(ctx.agentId, { cmd: "wait", timeout: BROWSER_HELP_WAIT_S }, (BROWSER_HELP_WAIT_S + 5) * 1000);
+    d.track?.waitStart(ctx.agentId);
+    const w = await d.control(ctx.agentId, { cmd: "wait", timeout: BROWSER_HELP_WAIT_S }, (BROWSER_HELP_WAIT_S + 5) * 1000).finally(() => d.track?.waitEnd(ctx.agentId));
     const holder = w?.["holder"], pending = w?.["pending"];
     if (!w || holder !== "agent" || pending === true) {
       return holder === "human"

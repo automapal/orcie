@@ -4,7 +4,7 @@ import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
 import type { Duplex } from "node:stream";
-import { browserStateOf, createBrowserHelp, screenshotOf, thumbnailOf, thumbWidthOf } from "../../domain/browser-state.js";
+import { browserStateOf, createBrowserHelp, createHelpResume, screenshotOf, thumbnailOf, thumbWidthOf } from "../../domain/browser-state.js";
 import { execFile } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { openPeerRelay } from "../peer-relay-open.js";
@@ -1212,7 +1212,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // B4: request_browser_help. Refused in a tainted turn (GATED) and for an agent without its browser. The first call marks help
   // pending in the sidecar and tells the owner in the turn's conversation; every call then waits up to BROWSER_HELP_WAIT_S for
   // the owner to hand back. If the owner has not, the agent is told to call again (the owner is not told twice).
+  const helpResume = createHelpResume({ resume: (agentId, conversationId, text, tainted) => router.resumeWith(agentId, conversationId, text, tainted) });
   const browserHelp: BrowserHelp = createBrowserHelp({
+    track: helpResume,
     hasBrowser: (agentId) => browserAvailable && !!opts.containers && store.agent(agentId)?.browser === true,
     agentName: (agentId) => store.agent(agentId)?.name ?? agentId,
     agentTainted: (agentId) => router.agentTainted(agentId),
@@ -1638,6 +1640,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const { running, ...state } = st;
     if ((browserRunning.get(agentId) ?? false) !== running) { browserRunning.set(agentId, running); publishBrowserStatus(agentId); }
     setHolder(agentId, state.holder);
+    if (browserHelpOpen.get(agentId) === true && state.helpPending !== true) helpResume.clearedBySidecar(agentId);
     browserHelpOpen.set(agentId, state.helpPending === true);
     const j = JSON.stringify(state);
     if (lastBrowser.get(agentId) === j) return;
@@ -4443,9 +4446,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const note = body["note"];
               if (!only(["note"]) || (note !== undefined && (typeof note !== "string" || [...note].length > BROWSER_LIMITS.noteMax))) return send(res, 400, { error: `note: plain text, at most ${BROWSER_LIMITS.noteMax} characters`, code: "bad_body" });
               dropThumbs(a.id);
-              const released = await ctl({ cmd: "release", ...(note ? { note } : {}) });
+              helpResume.releasing(a.id, true);
+              const released = await ctl({ cmd: "release", ...(note ? { note } : {}) }).finally(() => helpResume.releasing(a.id, false));
               dropThumbs(a.id);
               if (!released) return down();
+              helpResume.ownerReleased(a.id, note || undefined);
               audit.record({ kind: "browser.release", agentId: a.id, detail: note ? "with a note" : "" }, clock.now());
               const v = await viewNow(); return v ? send(res, 200, v) : down();
             }

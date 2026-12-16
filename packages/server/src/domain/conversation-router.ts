@@ -182,6 +182,8 @@ export interface Router {
    * the turn is whatever `restricted` makes it (a mirror's: no tools, tainted). Others are ignored.
    */
   wakeIn(conversationId: string, agentIds: readonly string[]): void;
+  /** D130: a server line in the conversation, then a wake for the agent there. `tainted` marks the line, so the woken turn starts tainted. */
+  resumeWith(agentId: string, conversationId: string, text: string, tainted: boolean): void;
   /** Wakes agents a limit stopped once the limit no longer applies (a new UTC day). Call on a timer. */
   tick(): void;
   /** Idle wake: the agent asked (still_working) to be woken in `minutes`; the caller has checked the turn is clean and in the owner DM. */
@@ -1001,6 +1003,12 @@ export function createRouter(d: RouterDeps): Router {
       if (d.control?.paused()) return;
       const members = new Set(d.delivery.members(conversationId).map((m) => m.id));
       for (const id of new Set(agentIds)) if (members.has(id)) scheduler.wake(id, conversationId, true);
+    },
+    resumeWith(agentId, conversationId, text, tainted) {
+      if (d.control?.paused() || held.has(agentId)) return;
+      if (!d.delivery.members(conversationId).some((m) => m.id === agentId)) return;
+      d.store.append({ conversationId, senderId: "help-resume", senderName: "System", senderRole: "system", text, ...(tainted ? { tainted: true } : {}) });
+      scheduler.wake(agentId, conversationId, true);
     },
     wakeAgent(agentId) {
       if (d.control?.paused() || held.has(agentId)) return;
