@@ -49,6 +49,53 @@ describe("prerequisites", () => {
   });
 });
 
+describe("setup: DeepSeek when Claude can't be reached (D138c)", () => {
+  const DS = "sk-" + "a".repeat(32);
+  const offerQ = (q: string) => q.startsWith("Use DeepSeek instead?");
+  it("a failed Claude sign-in offers DeepSeek (default yes); with a key saved, setup finishes and says nothing about a missing sign-in", async () => {
+    const defaults: boolean[] = [];
+    const w = world({
+      confirm: async (q, f) => { if (offerQ(q)) defaults.push(f); return f; },
+      signInClaude: async () => { throw new Error("cannot reach claude.ai"); },
+      signInDeepSeek: async () => { w.deps.credentials.put("provider", "deepseek", DS); },
+    });
+    expect(await setup(w.deps)).toBe(0);
+    expect(defaults).toEqual([true]);
+    expect(w.deps.credentials.get("provider", "deepseek")).toBe(DS);
+    const out = w.logs.join("\n");
+    expect(out).toMatch(/DeepSeek is signed in/);
+    expect(out).not.toMatch(/Claude is not signed in yet/);
+  });
+  it("declining Claude without a failure offers it with default no; a key that is refused doesn't stop setup", async () => {
+    const defaults: boolean[] = [];
+    const w = world({
+      confirm: async (q, f) => { if (offerQ(q)) { defaults.push(f); return true; } return q.startsWith("Sign in to Claude") ? false : f; },
+      signInDeepSeek: async () => { throw new Error("that is not a DeepSeek key; nothing was saved"); },
+    });
+    expect(await setup(w.deps)).toBe(0);
+    expect(defaults).toEqual([false]);
+    expect(w.logs.join("\n")).toMatch(/DeepSeek sign-in failed: that is not a DeepSeek key/);
+    expect(w.deps.credentials.get("provider", "deepseek")).toBeUndefined();
+  });
+  const never = (over: Partial<Deps> = {}) => { const o = { offered: 0 }; return { o, w: world({ confirm: async (q, f) => { if (offerQ(q)) o.offered++; return f; }, signInDeepSeek: async () => { o.offered += 10; }, ...over }) }; };
+  it("is not offered with --yes", async () => {
+    const { o, w } = never();
+    expect(await setup(w.deps, { yes: true })).toBe(0);
+    expect(o.offered).toBe(0);
+  });
+  it("is not offered when Claude gets signed in", async () => {
+    const { o, w } = never();
+    expect(await setup(w.deps)).toBe(0); // the default answer signs Claude in
+    expect(o.offered).toBe(0);
+  });
+  it("is not offered when DeepSeek already has a key", async () => {
+    const { o, w } = never({ confirm: async (q, f) => { if (offerQ(q)) o.offered++; return q.startsWith("Sign in to Claude") ? false : f; } });
+    w.deps.credentials.put("provider", "deepseek", DS);
+    expect(await setup(w.deps)).toBe(0);
+    expect(o.offered).toBe(0);
+  });
+});
+
 describe("setup", () => {
   it("fake mode: builds, writes settings (mode 600), starts the server on loopback and prints the address and a sign-in link", async () => {
     const w = world();
