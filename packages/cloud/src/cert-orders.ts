@@ -18,7 +18,9 @@ export class AcmeError extends Error { constructor(readonly type: string) { supe
 
 export const ORDER_TIMEOUT_MS = 15 * 60_000;
 export const PER_INSTANCE_PER_DAY = 3;
-export const NEW_NAMES_PER_WEEK = 30;
+/** First certificates a week across the fleet, public and (D144) home-network names together: every name sits under
+ *  automapal.com, so one CA limit covers them all (Let's Encrypt: about 50 a week). A log line at NEW_NAMES_ALERT. */
+export const NEW_NAMES_PER_WEEK = 40, NEW_NAMES_ALERT = 35;
 const DAY = 86_400_000, WEEK = 7 * DAY;
 
 export type OrderState = { id: string; instanceId: string; name: string; status: "pending" | "done" | "error"; chain?: string; error?: "acme_failed" | "acme_timeout" | "name_gone"; acmeType?: string; startedAt: number };
@@ -34,7 +36,7 @@ export class CertOrders {
   private cancelled = new Set<string>();             // order ids whose name went while they ran
   private db?: DatabaseSync;
   /** `dbPath`: keeps the issued chains (so a restart can still revoke them) and the order starts (so a restart doesn't reset the limits). No private key is ever here. */
-  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string }) {
+  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string; log?: (line: string) => void }) {
     if (!o.dbPath) return;
     const db = this.db = new DatabaseSync(o.dbPath);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
@@ -67,7 +69,10 @@ export class CertOrders {
     this.newNames = this.newNames.filter((x) => t - x < WEEK);
     if (isNew && this.newNames.length >= NEW_NAMES_PER_WEEK) return { ok: false, why: "rate_limited", retryAfter: Math.ceil((this.newNames[0]! + WEEK - t) / 1000) };
     mine.push(t); this.starts.set(instanceId, mine);
-    if (isNew) this.newNames.push(t);
+    if (isNew) {
+      this.newNames.push(t);
+      if (this.newNames.length === NEW_NAMES_ALERT) (this.o.log ?? ((l: string) => process.stderr.write(`${l}\n`)))(`orcie-cloud: ${NEW_NAMES_ALERT} first certificates in 7 days (cap ${NEW_NAMES_PER_WEEK}); ask the CA for a higher limit`);
+    }
     this.db?.prepare("INSERT INTO cert_starts (instance_id, at, is_new) VALUES (?, ?, ?)").run(instanceId, t, isNew ? 1 : 0);
     const st: OrderState = { id: randomUUID(), instanceId, name, status: "pending", startedAt: t };
     this.orders.set(st.id, st);

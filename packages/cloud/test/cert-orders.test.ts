@@ -64,9 +64,12 @@ describe("CertOrders", () => {
     expect(r).toMatchObject({ ok: false, why: "rate_limited" }); expect(r.ok === false && r.retryAfter).toBeGreaterThan(80_000);
     t += 86_400_000; expect(o.start("i1", N("ann"), "c").ok).toBe(true);
   });
-  it("30 new names a week globally; renewals don't count; a first order after a rename does", async () => {
-    const f = fakes(); let t = 0; const o = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t });
-    for (let i = 0; i < 30; i++) { expect(o.start(`i${i}`, N(`n${i}`), "c").ok, String(i)).toBe(true); await tick(); }
+  it("40 new names a week globally (D144: public and home-network together), one alert line at 35; renewals don't count; a first order after a rename does", async () => {
+    const f = fakes(); let t = 0; const logs: string[] = []; const o = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t, log: (l) => logs.push(l) });
+    for (let i = 0; i < 40; i++) {
+      if (i === 34) expect(logs).toEqual([]);
+      if (i === 35) expect(logs).toHaveLength(1); expect(o.start(`i${i}`, N(`n${i}`), "c").ok, String(i)).toBe(true); await tick(); }
+    expect(logs).toHaveLength(1); expect(logs[0]).toContain("35 first certificates"); expect(logs[0]).toContain("cap 40");
     expect(o.start("late", N("late"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
     expect(o.start("i0", N("n0"), "c").ok).toBe(true); // renewal of an issued name
     await tick();

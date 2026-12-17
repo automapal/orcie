@@ -39,4 +39,27 @@ describe("cloudflareDns", () => {
     const f = await fake(() => ({ status: 200, body: { success: true, result: {} } }));
     try { await expect(cloudflareDns({ token: "t", zoneId: "z", base: f.base }).addTxt("x", "y")).rejects.toThrow("no record id"); } finally { f.close(); }
   });
+  // D144: the home-network A records. Author: automapal-backend-dev.
+  it("lists only A records for exactly that name, adds an unproxied A with TTL 300", async () => {
+    const FQ = "ann.lan.orcie.automapal.com";
+    const f = await fake((m) => m === "GET"
+      ? { status: 200, body: { success: true, result: [
+        { id: "r1", type: "A", name: FQ, content: "192.168.1.20" },
+        { id: "r2", type: "TXT", name: FQ, content: "v" },
+        { id: "r3", type: "A", name: `x.${FQ}`, content: "10.0.0.1" },
+        { id: "../r4", type: "A", name: FQ, content: "10.0.0.2" },
+      ] } }
+      : { status: 200, body: { success: true, result: { id: "r9" } } });
+    try {
+      const d = cloudflareDns({ token: "tok-secret", zoneId: "zone1", base: f.base });
+      expect(await d.listA(FQ)).toEqual([{ id: "r1", ip: "192.168.1.20" }]);
+      expect(await d.addA(FQ, "10.0.0.5")).toBe("r9");
+      expect(f.seen.map((s) => `${s.m} ${s.url}`)).toEqual([`GET /client/v4/zones/zone1/dns_records?type=A&name=${encodeURIComponent(FQ)}&per_page=50`, "POST /client/v4/zones/zone1/dns_records"]);
+      expect(JSON.parse(f.seen[1]!.body)).toEqual({ type: "A", name: FQ, content: "10.0.0.5", ttl: 300, proxied: false });
+    } finally { f.close(); }
+  });
+  it("a list answer that isn't a success with a list is an error", async () => {
+    const f = await fake(() => ({ status: 200, body: { success: false, result: [] } }));
+    try { await expect(cloudflareDns({ token: "t", zoneId: "z", base: f.base }).listA("x")).rejects.toThrow("no record list"); } finally { f.close(); }
+  });
 });
