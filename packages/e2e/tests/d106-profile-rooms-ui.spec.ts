@@ -10,6 +10,8 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     const made = await page.request.post("/api/rooms", { data: { title, agentIds: ["echo"] }, headers: { [CSRF]: session.csrfToken } });
     expect(made.status()).toBe(201);
     const room = await made.json() as { id: string };
+    const purpose = "Plan the spring launch with the whole team, step by step, until every open item is closed";
+    expect((await page.request.patch(`/api/rooms/${room.id}`, { data: { purpose }, headers: { [CSRF]: session.csrfToken } })).status()).toBe(200);
     const echo = ((await (await page.request.get("/api/agents")).json()) as { agents: { id: string; dmId: string }[] }).agents.find((a) => a.id === "echo")!;
     await page.goto(`/c/${echo.dmId}`);
     await page.getByTestId("edit-profile").click();
@@ -17,6 +19,12 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     const row = rooms.locator(`[data-testid=profile-room][data-id="${room.id}"]`);
     await expect(row).toHaveText(`# ${title}`);
     await row.scrollIntoViewIfNeeded();
+    const line = rooms.locator(`li:has([data-id="${room.id}"]) [data-testid=profile-room-purpose]`);
+    await expect(line).toHaveText(purpose);
+    await expect(line).toHaveAttribute("title", purpose);
+    const lb = (await line.boundingBox())!;
+    expect(lb.x + lb.width).toBeLessThanOrEqual(width);
+    expect(lb.height).toBeLessThan(30);
     const box = await row.boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(width < 700 ? 44 : 32);
     // Rows don't overlap: each starts at or below the previous one's bottom.
