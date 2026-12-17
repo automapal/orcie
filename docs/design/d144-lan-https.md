@@ -22,7 +22,7 @@ address (a router or resolver that blocks DNS rebinding) or no certificate could
 
 ## 3. Address reports
 
-- `POST /instance/lan-address` (the instance's existing signed-request scheme; the signature covers the body and a timestamp, so a
+- `POST /api/v1/names/lan-address` (backend-dev's cloud slice; the instance's existing signed-request scheme; the signature covers the body and a timestamp, so a
   report is for that instance's name and nobody else's). Body: `{ addresses: ["192.168.1.20", ...] }`.
 - Accepted only for IPv4 in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. Refused: public, loopback, link-local (169.254/16),
   multicast, unspecified, and `100.64.0.0/10` (carrier-grade NAT and Tailscale: not a home LAN, and Tailscale has its own name, D107).
@@ -34,11 +34,11 @@ address (a router or resolver that blocks DNS rebinding) or no certificate could
 
 ## 4. The certificate
 
-- The server makes its own ECDSA P-256 key (`<data>/lan-tls.key`, mode 600, never leaves the server) and a CSR whose only name is
+- The server makes its own ECDSA P-256 key (`<data>/lan-tls/key.pem`, mode 0600, owned by the service user, never leaves the server; the loader refuses any other mode or owner, a symlink, and a certificate that is not for this name, expired or not this key's: `domain/lan-tls-creds.ts`) and a CSR whose only name is
   `<name>.lan.orcie.automapal.com`.
-- `POST /instance/lan-cert` (signed): `{ csr }`. The cloud checks that the CSR has exactly that one SAN, an allowed key type and
+- Reusing D97(a)'s signed, asynchronous certificate orders (`POST /api/v1/certs` with `lan: true`, no second ACME path): `{ csr }`. The cloud checks that the CSR has exactly that one SAN, an allowed key type and
   size, a valid self-signature, and that the instance has an active record. Then ACME DNS-01 (`_acme-challenge.<name>.lan`) with the
-  cloud's DNS credential, and it returns only the certificate chain. The cloud never holds the key.
+  cloud's DNS credential, and it returns only the certificate chain (`<data>/lan-tls/chain.pem`). The cloud never holds the key.
 - Orders are asynchronous: the request returns a ticket and the instance polls (signed) every few seconds, up to 90 s during setup,
   then continues in the background. Setup never fails because of it: past 90 s it prints the plain-http link and says HTTPS will
   appear in `orcie lan status` when ready.
@@ -71,9 +71,9 @@ plan is assumed.
 - **HSTS** on every `lan-tls` response (`Strict-Transport-Security: max-age=31536000`), so a browser that has seen the https name
   never falls back to http for it.
 - Route policy on `lan-tls`: the same as the public address (`publicRouteAllowed`), because it is encrypted: SECRET and owner-power
-  routes are allowed for the owner, local-only routes stay 404. Two-step: **required** on `lan-tls` and enrolled inside setup, as
-  the lead ruled at 6c408d00, until the owner answers whether to skip it on the LAN https address (the cloud account already signs
-  in). The code is one setting, `lan.tls.twoStep` (`required` default, `skip`); the owner's answer flips only the default.
+  routes are allowed for the owner, local-only routes stay 404. Two-step: **not forced** on `lan-tls`
+  (owner's answer on D144: the cloud account already signs in). While it isn't enrolled the one-time link alone signs in; once it is
+  enrolled (Settings or `orcie 2fa enroll`, at any time) the code is asked as everywhere. One setting, `lan.tls.twoStep` (`skip` default, `required`).
 - The one printed link is the existing one-time LAN sign-in (`/api/lan-signin?token=`, 10 minutes, once), minted over the https name.
 - The Host check accepts `<name>.lan.orcie.automapal.com:<lanPort>` as well as the bound IPs; Origin must equal it on writes.
 
@@ -105,6 +105,19 @@ setup prints the queued line after 90 s; a session made on plain-http LAN is ref
 
 ## 9. Questions for the owner and lead
 
-- Skip the forced two-step on the LAN https address? (Section 6; one setting; built as "required" until the owner answers.)
+- Skip the forced two-step on the LAN https address? (Section 6; one setting; owner answered: not forced, default `skip`.)
 - Fleet cap: settled by the commander: 50 a week at Let's Encrypt, queue past 40, alert at 35, free increase request, second free CA.
   I still ask before filing any request or buying a domain.
+
+## 10. Build notes (slice 1, instance side: automapal-backend-dev-2)
+
+- `lan-manager.ts`: with a certificate the same listeners serve TLS on the same port; `reloadTls()` (every minute) swaps a renewed
+  certificate in with `setSecureContext`, and reopens the listeners only when plain turns into TLS or back.
+- `server.ts`: a TLS request is a LAN request (same Host check, source check and Origin rule, Origin `https://<host>`) tagged
+  `lan-tls`: cookie `orcie_lan_tls_sid` (Secure), session host `\u0001lan-tls`, HSTS, the public address's route policy (no
+  `lanRefusal`), `via: "public"` in `GET /api/session` so the page treats the encrypted address like the public one. The one-time
+  link records its class; a link of the other class gets 401 and is not spent. `?lan=1` mints `https://<name>:<port>/...` when TLS is on.
+- Two-step: not forced; `lan.tls.twoStep: "required"` (env `ORCIE_LAN_TLS_TWOSTEP=required`) asks for it as the public address does.
+  Env `ORCIE_LAN_TLS_NAME` turns the TLS listener on.
+- Not in this slice: the CSR, ordering and address report (the one function `setup` calls after the device link), and
+  `orcie lan status` wording.
