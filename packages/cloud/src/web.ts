@@ -310,11 +310,34 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     return { ok: true, html: pageParts.name(lang(res), { instanceId: r.instanceId, key: inst.publicKey.slice(0, 8), name: r.name, nameDomain: o.nameDomain }) };
   };
 
+  /** After the sign-in of an approve flow (Google's callback, or D143's email path): the approve page, or D94's direct register. */
+  const approveStep = (res: ServerResponse, cur: { id: string; f: Held & { kind: "approve" } }, who: Who, clear: Record<string, string>): void => {
+    const f = cur.f;
+    const d = describe(res, f, who);
+    if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(L(res, d.text))}</p>`, clear); return; }
+    // D94: the web Connect's signed request (opened by its own one-time link, not a typed code) is registered right after
+    // Google, with no approve page. The stranger check is the instance's: the token carries the nonce only the local owner
+    // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
+    if (f.what === "register" && f.via !== "link" && o.registry.nonceOf(f.request)) {
+      flows.delete(cur.id);
+      approveRegister(res, f.request, ownerOf(who), who.idToken, clear, "Your Orcie is connected. You can close this page and go back to it.");
+      return;
+    }
+    // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
+    cur.f.who = who;
+    cur.f.csrf = rand(32);
+    // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
+    const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
+    const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
+      + (d84 ? `<button name="decision" value="deny" autofocus>${L(res, "Cancel")}</button><button name="decision" value="approve">${L(res, "Approve")}</button></form>`
+        : `<button name="decision" value="approve">${L(res, "Approve")}</button><button name="decision" value="deny">${L(res, "Deny")}</button></form>`);
+    page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
+  };
   /** The code form; its CSRF value is also in a short cookie for this path (double submit) and posts must be same-origin. */
-  const linkForm = (res: ServerResponse, status: number, note = ""): void => {
+  const linkForm = (res: ServerResponse, status: number, note = "", at = "/link"): void => {
     const csrf = rand(32);
     page(res, status, "Connect your Orcie",
-      `${note}<p>${L(res, "Enter the code your terminal shows.")}</p><form method="post" action="/link"><input type="hidden" name="csrf" value="${csrf}">`
+      `${note}<p>${L(res, "Enter the code your terminal shows.")}</p><form method="post" action="${at}"><input type="hidden" name="csrf" value="${csrf}">`
       + `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus> <button>${L(res, "Continue")}</button></form>`,
       { "set-cookie": `${LINK_COOKIE}=${csrf}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600` });
   };
@@ -347,11 +370,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       // the token is not in the address bar, history or any Referer (this response says no-referrer).
       const f = url.searchParams.get("f");
       if (f !== null) {
-        const hdr: Record<string, string> = { location: "/link", "content-length": "0", "cache-control": "no-store", "referrer-policy": "no-referrer" };
+        const hdr: Record<string, string> = { location: url.pathname, "content-length": "0", "cache-control": "no-store", "referrer-policy": "no-referrer" };
         if (FLOW_TOKEN.test(f)) hdr["set-cookie"] = `${LINK_FLOW_COOKIE}=${f}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`;
         res.writeHead(302, hdr); res.end(); return true;
       }
-      linkForm(res, 200); return true;
+      linkForm(res, 200, "", url.pathname); return true;
     }
     if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
     const origin = req.headers.origin;
@@ -359,7 +382,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const raw = await h.readBody(req, 1024);
     const form = new URLSearchParams(raw?.toString("utf8") ?? "");
     const csrf = form.get("csrf") ?? "", cookie = cookieOf(req, LINK_COOKIE) ?? "";
-    if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, `<p>${L(res, "This page has expired. Enter the code again.")}</p>`); return true; }
+    if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, `<p>${L(res, "This page has expired. Enter the code again.")}</p>`, url.pathname); return true; }
     // D86: a code entered with its own sign-in's flow token is checked against that sign-in only, with its own small wrong-try limit
     // (the token ends at the fifth wrong code), so a flood of junk codes from elsewhere cannot lock the owner out. An unknown, used,
     // ended or expired token is treated as no token at all, so it learns nothing and gets today's limits.
@@ -375,14 +398,17 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const addr = h.address(req);
     if (wrongFrom(addr).length >= LINK_WRONG_PER_ADDR) { refuse(res, 429, "Too many wrong codes from here. Wait 10 minutes and try again."); return true; }
     const request = o.registry.takeUserCode(form.get("code") ?? "");
-    if (!request) { countWrong(addr); linkForm(res, 400, `<p>${L(res, "That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.")}</p>`); return true; }
+    if (!request) { countWrong(addr); linkForm(res, 400, `<p>${L(res, "That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.")}</p>`, url.pathname); return true; }
     return approveRequest(req, res, request);
   };
   const approveRequest = (req: IncomingMessage, res: ServerResponse, request: string): boolean => {
     const f = { kind: "approve" as const, what: "register" as const, request, via: "link" as const };
     const d = describe(res, f, undefined);
     if (!d.ok) { refuse(res, 404, d.text); return true; }
-    toGoogle(req, res, f);
+    if (!o.idp) { toGoogle(req, res, f); return true; }
+    // D143: email sign-in is on, so the owner picks, as at /signin; both choices continue this flow.
+    const { id } = newFlow(req, f);
+    page(res, 200, "Sign in", `<p><a href="/signin/google">${L(res, "Continue with Google")}</a></p><p><a href="/signin/email">${L(res, "Sign in with email")}</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
     return true;
   };
 
@@ -448,13 +474,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!o.idp) { h.json(res, 404, { error: "not_found" }); return true; }
         if (path === "/signin/google") {
           if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
-          if (!cur || cur.f.kind !== "signin" || cur.f.who) { refuse(res, 400, expired); return true; }
+          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who) { refuse(res, 400, expired); return true; }
           googleFor(res, cur.f);
           return true;
         }
         if (path === "/signin/email") {
           if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
-          if (!cur || cur.f.kind !== "signin" || cur.f.who) { refuse(res, 400, expired); return true; }
+          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who) { refuse(res, 400, expired); return true; }
           cur.f.csrf = rand(32);
           page(res, 200, "Sign in with email",
             `<form id="f" data-csrf="${cur.f.csrf}">`
@@ -473,7 +499,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         let b: Record<string, unknown> | undefined;
         try { const v: unknown = JSON.parse(raw?.toString("utf8") ?? ""); b = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { b = undefined; }
         const csrf = b?.["csrf"], action = b?.["action"], email = b?.["email"], password = b?.["password"];
-        if (!cur || cur.f.kind !== "signin" || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
+        if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
         if ((action !== "signin" && action !== "create" && action !== "reset") || !emailOk(email) || (action !== "reset" && !passwordOk(password))) { h.json(res, 400, { error: "invalid" }); return true; }
         // Both limits count every try, so neither a spread of accounts nor a spread of addresses gets unlimited guesses.
         const okAddr = emailByAddr.take(h.address(req)), okAccount = emailByAccount.take(email.toLowerCase());
@@ -495,9 +521,16 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           // Any other refusal looks the same as a wrong password.
           h.json(res, 401, { error: "refused" }); return true;
         }
+        // D143: the token goes with the identity, so the instance can check it itself (registration and the signin exchange).
+        const who: Who = { sub: got.uid, email: got.email, name: got.name ?? got.email.split("@")[0]!, idp: true, idToken };
+        if (cur.f.kind === "approve") {
+          // The typed-code path: the same approve page as after Google, at GET /approve/continue.
+          cur.f.who = who;
+          h.json(res, 200, { next: "/approve/continue" });
+          return true;
+        }
         const f = cur.f as Held & { kind: "signin" };
         if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { flows.delete(cur.id); h.json(res, 400, { error: "expired" }); return true; }
-        const who: Who = { sub: got.uid, email: got.email, name: got.name ?? got.email.split("@")[0]!, idp: true };
         if (isLoopback(f.redirectUri)) { flows.delete(cur.id); h.json(res, 200, { next: codeUrl(f, who) }, { "set-cookie": setCookie("", 0) }); return true; }
         // A public name: the same confirmation page as after Google, at GET /signin/confirm.
         f.who = who;
@@ -586,25 +619,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           confirmPage(res, { f: cur.f as Held & { kind: "signin" } }, who);
           return true;
         }
-        const d = describe(res, f, who);
-        if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(L(res, d.text))}</p>`, clear); return true; }
-        // D94: the web Connect's signed request (opened by its own one-time link, not a typed code) is registered right after
-        // Google, with no approve page. The stranger check is the instance's: the token carries the nonce only the local owner
-        // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
-        if (f.what === "register" && f.via !== "link" && o.registry.nonceOf(f.request)) {
-          flows.delete(cur.id);
-          approveRegister(res, f.request, ownerOf(who), who.idToken, clear, "Your Orcie is connected. You can close this page and go back to it.");
-          return true;
-        }
-        // Signed in: the owner now answers with a form that carries this flow's CSRF token; the cookie stays for that post.
-        cur.f.who = who;
-        cur.f.csrf = rand(32);
-        // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
-        const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
-        const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-          + (d84 ? `<button name="decision" value="deny" autofocus>${L(res, "Cancel")}</button><button name="decision" value="approve">${L(res, "Approve")}</button></form>`
-            : `<button name="decision" value="approve">${L(res, "Approve")}</button><button name="decision" value="deny">${L(res, "Deny")}</button></form>`);
-        page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
+        approveStep(res, { id: cur.id, f: cur.f as Held & { kind: "approve" } }, who, clear);
         return true;
       }
 
@@ -640,9 +655,18 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         page(res, 200, "Approved", pageParts.nameApproved(lang(res), r.name, o.nameDomain), clear);
         return true;
       }
+      if (path === "/approve/continue") {
+        // D143: after the email sign-in of a typed-code flow, the browser comes here for the approve page Google's callback shows.
+        if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
+        const cur = held(req);
+        if (!cur || cur.f.kind !== "approve" || !cur.f.who?.idp) { refuse(res, 400, "This approval has expired. Start again from your Orcie."); return true; }
+        approveStep(res, { id: cur.id, f: cur.f as Held & { kind: "approve" } }, cur.f.who, { "set-cookie": setCookie("", 0) });
+        return true;
+      }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
 
-      if (path === "/link") return link(req, res, m, url);
+      // D143: /device is the same page under the address the owner's setup prints; one handler, so one set of counters.
+      if (path === "/link" || path === "/device") return link(req, res, m, url);
 
       if (path === "/signin/confirm") {
         if (m === "GET" && o.idp) {

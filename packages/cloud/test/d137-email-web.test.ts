@@ -11,7 +11,7 @@ import { createGoogleClient } from "../src/google.js";
 import { createIdpChecker, IDP_KEYS_URL } from "../src/idp.js";
 import { createIdpApi, IDP_API } from "../src/idp-api.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
-import { Registry } from "../src/registry.js";
+import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { pageParts, EMAIL_ACCOUNT_MAX, EMAIL_ADDR_MAX, EMAIL_CSP, EMAIL_SCRIPT, EMAIL_SCRIPT_HASH, FLOW_COOKIE, instanceSub, ownerOf, SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
@@ -245,7 +245,10 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
     expect(next.searchParams.get("state")).toBe("s".repeat(32));
     const x = await exchange(t, inst, next.searchParams.get("code")!);
     expect(x.status).toBe(200);
-    const c = claimsOf(((await x.json()) as { assertion: string }).assertion);
+    const xj = (await x.json()) as { assertion: string; id_token?: string };
+    // D143: Identity Platform's own token comes with the assertion (as Google's does, D94), so the Orcie can check its owner itself.
+    expect(xj.id_token && claimsOf(xj.id_token)).toMatchObject({ iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, sub: "uid-1", email_verified: true });
+    const c = claimsOf(xj.assertion);
     expect(c).toMatchObject({ email: "person@example.com", email_verified: true, idp: "password", sub: instanceSub(t.subSecret, "idp:uid-1", inst.id) });
     expect(c["sub"]).not.toBe(instanceSub(t.subSecret, "uid-1", inst.id)); // a Google account with sub "uid-1" is someone else
     expect(t.logs.join("\n")).not.toContain(PW); // the password is never logged
@@ -542,4 +545,92 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
       }
     });
   });
+
 });
+
+describe("D143: a server links by its terminal's code, with an email account", () => {
+  /** A D84/D86 signed register, as `orcie setup` starts it: the code it prints, and its signed poll. */
+  async function setupStart(t: T, name = "gamma") {
+    const k = generateKeyPairSync("ed25519");
+    const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
+    const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${n}\n${now}`), k.privateKey).toString("base64url");
+    const r = await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: pk, name, nonce: n, iat: now, sig }) });
+    expect(r.status).toBe(200);
+    const a = await r.json() as { request_id: string; challenge: string; user_code: string; link_url: string };
+    const poll = (key = k.privateKey) => fetch(`${t.base}/api/v1/instances/${a.request_id}/complete`, { method: "POST", body: JSON.stringify({ signature: sign(null, Buffer.from(SIGN_REGISTER + a.challenge), key).toString("base64url") }) });
+    return { pk, ...a, poll };
+  }
+  /** Types the code at `at` (/device or /link) from an address. */
+  async function typeCode(t: T, at: string, code: string, ip = "198.51.100.7") {
+    const form = await fetch(`${t.base}${at}`, { headers: { "orcie-client-ip": ip } });
+    const html = await form.text();
+    expect(html).toContain(`action="${at}"`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+    const c = /__Host-orcie-link=([^;]+)/.exec(form.headers.get("set-cookie")!)![1]!;
+    return fetch(`${t.base}${at}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `__Host-orcie-link=${c}`, origin: ORIGIN, "orcie-client-ip": ip }, body: new URLSearchParams({ csrf, code }).toString() });
+  }
+
+  it("the code at /device, then email: the approve page, the owner idp:<uid>, and Identity Platform's token handed to the signed poll once", async () => {
+    const t = await boot();
+    t.tk.add("owner@example.com", PW);
+    const a = await setupStart(t);
+    expect(a.link_url).toMatch(new RegExp(`^${ORIGIN}/device\\?f=`));
+    const r = await typeCode(t, "/device", a.user_code);
+    // With email sign-in on, a right code offers both, as /signin does (no redirect straight to Google).
+    expect(r.status).toBe(200);
+    const choose = await r.text();
+    expect(choose).toContain('href="/signin/google"');
+    expect(choose).toContain('href="/signin/email"');
+    const cookie = cookieFrom(r)!;
+    const html = await (await get(t, "/signin/email", cookie)).text();
+    const csrf = /data-csrf="([^"]+)"/.exec(html)![1]!;
+    expect((await (await post(t, cookie, { action: "signin", email: "owner@example.com", password: "wrong one", csrf })).json())).toEqual({ error: "refused" });
+    const ok = await signIn(t, { cookie, csrf }, "owner@example.com");
+    expect(await answer(ok)).toEqual([200, { next: "/approve/continue" }]);
+    expect((await a.poll()).status).toBe(202); // nothing approved yet
+    const page = await (await get(t, "/approve/continue", cookie)).text();
+    expect(page).toContain("Only continue if you just ran <code>orcie setup</code> yourself.");
+    expect(page).toContain(a.pk.slice(0, 8));
+    expect(page).toContain("<b>owner@example.com</b>");
+    expect(page.indexOf('value="deny"')).toBeLessThan(page.indexOf('value="approve"')); // Cancel first
+    const formCsrf = /name="csrf" value="([^"]+)"/.exec(page)![1]!;
+    const done = await fetch(`${t.base}/approve`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `${FLOW_COOKIE}=${cookie}`, origin: ORIGIN }, body: new URLSearchParams({ csrf: formCsrf, decision: "approve" }).toString() });
+    expect(done.status).toBe(200);
+    // Another key's poll gets nothing; the starting key gets the instance, its name and Identity Platform's token, once.
+    expect((await a.poll(generateKeyPairSync("ed25519").privateKey)).status).toBe(404);
+    const fin = await a.poll();
+    expect(fin.status).toBe(200);
+    const body = await fin.json() as { instance_id: string; name: string; id_token: string };
+    expect(body.name).toBe("gamma");
+    expect(claimsOf(body.id_token)).toMatchObject({ iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, sub: "uid-1", email: "owner@example.com", email_verified: true, firebase: { sign_in_provider: "password" } });
+    expect(t.registry.instance(body.instance_id)?.owner).toBe("idp:uid-1"); // never the email, never a google: owner
+    expect((await a.poll()).status).toBe(404); // handed over once: any later poll gets the bare 404 (D86)
+  });
+
+  it("an unverified address can't approve; /approve/continue needs an email sign-in on this flow", async () => {
+    const t = await boot();
+    const a = await setupStart(t);
+    const r = await typeCode(t, "/device", a.user_code);
+    const cookie = cookieFrom(r)!;
+    const csrf = /data-csrf="([^"]+)"/.exec(await (await get(t, "/signin/email", cookie)).text())![1]!;
+    expect((await post(t, cookie, { action: "create", email: "new@example.com", password: PW, csrf })).status).toBe(200);
+    expect(await answer(await signIn(t, { cookie, csrf }, "new@example.com"))).toEqual([403, { error: "unverified" }]);
+    expect((await get(t, "/approve/continue", cookie)).status).toBe(400);
+    expect((await get(t, "/approve/continue")).status).toBe(400);
+    expect((await a.poll()).status).toBe(202);
+  });
+
+  it("/device and /link share one set of wrong-code counters", async () => {
+    const t = await boot();
+    const a = await setupStart(t);
+    for (const at of ["/link", "/device", "/link", "/device", "/link"]) expect((await typeCode(t, at, "BCDF-GHJK")).status).toBe(400);
+    // The sixth entry from that address is refused at either address, even with the right code.
+    for (const at of ["/device", "/link"]) {
+      const r = await typeCode(t, at, a.user_code);
+      expect(r.status).toBe(429);
+      expect(await r.text()).toContain("Too many wrong codes from here");
+    }
+    expect((await typeCode(t, "/device", a.user_code, "203.0.113.5")).status).toBe(200); // another address still can
+  });
+});
+
