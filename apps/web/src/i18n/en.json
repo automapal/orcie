@@ -1282,5 +1282,40 @@
  "twostep.first.how": "Or run {signin} ({sudoSignin} on a server install), open the link it prints in a browser there, and choose Set up two-factor in the sidebar.",
  "twostep.first.ssh": "On a server without a screen, you can also forward its port over SSH from your own computer ({ssh}, with the port from the link) and open the link there.",
  "twostep.first.retry": "Try again",
- "twostep.first.signOut": "Sign out"
+ "twostep.first.signOut": "Sign out",
+ "grants.legend.role": "What they can do",
+ "grants.role.viewer": "Read only",
+ "grants.role.member": "Read and send messages",
+ "grants.role.owner": "Co-owner: runs this Orcie with you (not your vault, cloud name, relaxed mode, host agents or other owners)",
+ "grants.ownerNote": "A co-owner sees every room, hires and lays off agents, and answers approvals. They must set up an authenticator before they get in, on every address. Only invite someone you trust with this Orcie.",
+ "grants.legend.rooms": "Rooms they can see",
+ "grants.noRooms": "No rooms yet.",
+ "grants.legend.agents": "Agents they can message",
+ "grants.noAgents": "No agents to share yet.",
+ "grants.nothing": "Nothing is ticked, so they can sign in but see nothing.",
+ "orgtree.hide": {
+  "one": "Hide the {count} agent under {name}",
+  "other": "Hide the {count} agents under {name}"
+ },
+ "orgtree.show": {
+  "one": "Show the {count} agent under {name}",
+  "other": "Show the {count} agents under {name}"
+ },
+ "orgtree.hideTitle": "Hide its reports",
+ "orgtree.showTitle": {
+  "one": "Show its {count} report",
+  "other": "Show its {count} reports"
+ },
+ "cloud.connectError.request_expired": "The approval took too long. Press Connect again.",
+ "cloud.connectError.refused": "The cloud refused the connection. Press Connect to try again.",
+ "cloud.connectError.name_taken": "That name was taken while you were approving. Pick another name and press Connect.",
+ "cloud.connectError.token_stale": "Google's sign-in came back too late, or this computer's clock is off. Check the clock and press Connect again.",
+ "cloud.connectError.token_invalid": "Google's sign-in didn't check out. Press Connect again.",
+ "cloud.connectError.email_unverified": "That Google account's email isn't verified. Verify it with Google, or use another account.",
+ "cloud.connectError.owner_linked_elsewhere": "This Orcie is already linked to a different Google account. Approve with that account, or unlink it first in Settings.",
+ "cloud.connectError.google_account_is_member": "That Google account is a member of this Orcie. Remove it in People first, or approve with another account.",
+ "cloud.connectError.google_account_disabled": "That Google account is blocked on this Orcie. Remove it in People first, or approve with another account.",
+ "cloud.connectError.other": "Connecting didn't finish. Press Connect to try again.",
+ "grants.agentNote.one": "This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.",
+ "grants.agentNote.many": "These agents know your chats with them; people you let DM them can ask about them. You can read every chat they have with them."
 }

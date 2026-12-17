@@ -43,6 +43,8 @@ export interface RouterDeps {
   readonly roster?: (conversationId: string) => readonly RosterEntry[];
   /** D125: the cleaned name of a member who wrote part of an agent's profile, for the quoted block's label. */
   readonly memberName?: (personId: string) => string;
+  /** D140d: the language a person chose ("en" or "zh-CN"), if any; the turn asks the agent to answer in it. */
+  readonly personLocale?: (personId: string) => string | undefined;
   /** D37: the egress rules after a vault get, asked before every tool call. Absent: no vault, nothing to decide. */
   egress?: VaultEgress | undefined;
   store: Store; delivery: DeliveryStore; memory: MemoryStore; sessions: SessionStore; providers: ProviderRegistry; clock: Clock;
@@ -485,7 +487,10 @@ export function createRouter(d: RouterDeps): Router {
       const earlier = retry ? (d.activity?.calls(turnKey, agentId, conversationId) ?? []) : [];
       // A turn woken by a reply in a thread answers in that thread: the thread of the last message that isn't a notice.
       const threadSeq = [...unseen].reverse().find((m) => m.senderRole !== "system")?.parentSeq;
-      const prompt = memberTurn ? buildTurnPrompt({ note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []), ...(tainted ? {} : { rooms: roomsBlock(roomLines(d.memory.rooms(agentId, conversationId))) }) });
+      // D140d: the language of the person who wrote last in this batch (an agent's or the system's line never decides it).
+      const lastPerson = [...unseen].reverse().find((m) => m.senderRole === "owner" || m.senderRole === "member");
+      const language = lastPerson ? d.personLocale?.(lastPerson.senderId) : undefined;
+      const prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []), ...(tainted ? {} : { rooms: roomsBlock(roomLines(d.memory.rooms(agentId, conversationId))) }) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
