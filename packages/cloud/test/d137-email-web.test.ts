@@ -353,7 +353,7 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
     expect((await save({ oobCode: code, password: "a new long password" }, "https://evil.example")).status).toBe(403);
     expect((await save({ oobCode: code, password: "short" })).status).toBe(400);
     // A code of the wrong shape (QA-2 on 90b0c341) or an unknown mode: 400, and Google is never asked.
-    for (const bad of [{ oobCode: "bad code!" }, { oobCode: "a".repeat(513) }, { oobCode: "" }, { mode: "recoverEmail" }]) {
+    for (const bad of [{ oobCode: "bad code!" }, { oobCode: "a".repeat(513) }, { oobCode: "" }, { mode: "recoverEmail" }] as Record<string, string>[]) {
       expect((await save({ oobCode: code, password: "a new long password", ...bad })).status).toBe(400);
     }
     expect(t.tk.calls.filter((c) => c.op === "resetPassword" || c.op === "update")).toEqual([]);
