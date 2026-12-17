@@ -1674,7 +1674,8 @@ select:disabled { opacity: .55; cursor: default; }
   .profile-form :is(input, textarea, select, button, summary, [data-testid="profile-room"]) { scroll-margin-bottom: 84px; }
 }
 /* D106 part 4: the agent's rooms on its Profile. */
-.profile-rooms ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 2px; }
+.profile-rooms .profile-room-purpose { display: block; min-height: 0; margin: 0 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.profile-rooms ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .profile-rooms li > * { display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; text-align: left; }
 @media (max-width: 640px) { .profile-rooms li > *, .profile-rooms li button.link { display: flex; min-height: 44px; padding-block: 0; margin-block: 0; } }
 /* D106 purpose line under the room name: one line, the full text on hover. */

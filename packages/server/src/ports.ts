@@ -182,7 +182,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "resync"; [k: string]: unknown }): void;
   close(): void;
 }
 

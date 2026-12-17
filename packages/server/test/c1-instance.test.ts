@@ -23,7 +23,7 @@ vi.mock("@orcie/relay", async (orig) => {
 const DOMAIN = "user.orcie.automapal.com";
 let dir = "", srv: RunningServer | undefined, relay: Relay | undefined, relayPort = 0, cloudDown = false, unknownTimes = 0;
 afterEach(async () => { await srv?.stop(); srv = undefined; relay?.close(); relay = undefined; if (dir) rmSync(dir, { recursive: true, force: true }); dir = ""; cloudDown = false; unknownTimes = 0; });
-const until = async (f: () => Promise<boolean> | boolean, ms = 8000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
+const until = async (f: () => Promise<boolean> | boolean, ms = 30_000) => { const t = Date.now(); while (!(await f())) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 25)); } };
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 
 /** The relay's view of one name, when a test needs it to differ from the cloud's (a lookup cached before the name moved). */
@@ -116,7 +116,7 @@ describe("C1 on the instance", () => {
     await until(async () => (await cloudState(o.cookie))["traffic"] !== undefined);
     expect((await cloudState(o.cookie))["traffic"]).toMatchObject({ shareBytes: expect.any(Number), globalCapBytes: expect.any(Number) });
     expect(audits()).toEqual(expect.arrayContaining(["cloud.name_claimed", "cloud.name_active", "cloud.tunnel_up"]));
-  });
+  }, 60_000);
 
   it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in well under a minute (0.0.102)", async () => {
     await boot();

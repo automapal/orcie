@@ -2018,7 +2018,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const md = store.memberDmOf(cid); // D116: a member's DM is theirs alone, while the grant stands and the agent is still one the owner can share
     if (md !== undefined) return md.personId === p.id && memberDmGranted(p, md.agentId);
     if (!people.grants(p.id).rooms.includes(cid)) return false;
-    return store.conversation(cid)?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
+    const conv = store.conversation(cid);
+    if (conv?.archived) return false; // an archived room is out of sight for members: lists, reads, stream, search (owner rule, 2026-12-17)
+    return conv?.kind === "room" && !mirrors.byConversation(cid); // C4: another Orcie's room is the owner's to read only
   };
   /** L2.4: who can read a conversation, with cleaned names, for the roster block (read fresh: a revoked grant drops out at once). */
   const rosterOf = (cid: string): RosterEntry[] => [
@@ -5058,6 +5060,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
           if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
+          if (parsed.value.archived !== undefined) store.publishEvent({ type: "resync" }); // members' clients refetch: the room leaves their list, or comes back
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
           return send(res, 200, withC4(room));
@@ -5361,7 +5364,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return send(res, 400, { error: "bad_query" });
           const only = url.searchParams.get("conversationId") ?? undefined;
           const v = reqViewer();
-          const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) : v.canSeeConversation(cid);
+          const canSee = (cid: string) => v.role === "owner" ? !v.hides?.(cid) && (cid === only || !store.conversation(cid)?.archived) : v.canSeeConversation(cid); // the owner finds an archived room's text only by opening that room
           if (only !== undefined && !canSee(only)) return send(res, 200, { results: [] });
           return send(res, 200, store.search(qtext, { limit, ...(before !== undefined ? { before } : {}), ...(only !== undefined ? { conversationId: only } : {}), showTaint: v.role === "owner", canSee }));
         }
