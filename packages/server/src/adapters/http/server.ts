@@ -2508,7 +2508,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (url.searchParams.get("lan-tls") === "1") {
             // D144: how the HTTPS name is coming along, for `orcie lan status` and setup (a read: nothing is minted). It also starts a step.
             lanTlsEnsure();
-            return send(res, 200, { on: !!lanManager, https: !!lanManager?.status().tls, tls: lanTlsOrderer?.state() ?? { state: "none" }, ...(lanManager ? { port: lanPort } : {}) });
+            return send(res, 200, { on: !!lanManager, https: !!lanManager?.status().tls, tls: lanTlsOrderer?.state() ?? { state: "none" }, linked: !!cloud?.instanceId(), ...(lanManager ? { port: lanPort } : {}) });
           }
           if (url.searchParams.get("lan") === "1") {
             const link = mintLanSignInLink();

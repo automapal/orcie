@@ -158,6 +158,7 @@ describe("D144 the local reads setup and `orcie lan` use", () => {
     const st = await (await local("lan-tls=1")).json() as { on: boolean; https: boolean; port: number; tls: { state: string } };
     expect([st.on, st.https, st.port, st.tls.state]).toEqual([true, true, port, "none"]); // no cloud in this test: nothing to order
     expect(JSON.stringify(st)).not.toContain("token=");
+    expect((st as unknown as { linked: boolean }).linked).toBe(false); // no cloud registration here: the CLI says "needs linking" at once
     expect(((await (await local("lan=1")).json()) as { https: boolean }).https).toBe(true);
     expect((await local("lan-tls=1")).status).toBe(200);
     expect((await fetch(`${srv!.url}/api/local-signin/new?lan-tls=1`, { method: "POST" })).status).toBe(401); // the service token is needed

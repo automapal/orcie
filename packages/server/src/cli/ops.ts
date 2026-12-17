@@ -1142,7 +1142,7 @@ async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", wa
 }
 
 /** D144: what the server says about the HTTPS name of the home network (a read; it also starts a step of the order). */
-async function lanTlsState(d: Deps, s: { port: number }): Promise<{ on: boolean; https: boolean; port?: number; tls: { state: string; name?: string; readyBy?: number; error?: string; notAfter?: string } } | undefined> {
+async function lanTlsState(d: Deps, s: { port: number }): Promise<{ on: boolean; https: boolean; port?: number; tls: { state: string; name?: string; readyBy?: number; error?: string; notAfter?: string }; linked?: boolean } | undefined> {
   let token = "";
   try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return undefined; }
   const r = await d.post(`${url(s.port)}/api/local-signin/new?lan-tls=1`, { authorization: `Bearer ${token}` });
@@ -1168,7 +1168,8 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Prom
     if (st?.tls.state === "active" && waited < (o.timeoutS ?? 90)) { await d.sleep(3000); continue; }
     if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
     // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
-    if (st?.tls.state === "none" && waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    // A box that is not linked at all says so at once (older servers send no `linked`: they get the wait).
+    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }
