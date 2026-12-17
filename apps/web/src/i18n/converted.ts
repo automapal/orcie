@@ -16,4 +16,8 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/Sidebar.tsx": ["Sidebar", "Row", "Section", "NavRow", "AccountMenu"],
   "src/PauseControls.tsx": ["PauseBanner", "PauseButton"],
   "src/Doctor.tsx": ["CheckRow", "DoctorHomeBanner", "DoctorSection"],
+  "src/PeoplePage.tsx": ["ResetLink", "EditAccess", "PeoplePage"],
+  "src/Invites.tsx": ["Invites", "EditInvite"],
+  "src/InviteLinks.tsx": ["InviteLinks"],
+  "src/PasswordsPage.tsx": ["PasswordsPage", "FitName", "VaultForm", "GrantToggles", "CodeHostForm", "CodeHostShareForm"],
 };

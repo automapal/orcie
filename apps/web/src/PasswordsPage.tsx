@@ -10,32 +10,36 @@ import { Icon } from "./Icons";
 import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password; it can be given a code-host token (owner, #59), with a warning. */
 export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }
 
 const ACCOUNT_MAX = 512;
+/** Examples typed into empty fields: the same in every language (D140 keeps them out of the catalogs). */
+const EXAMPLE = { service: "github", account: "you@example.com", url: "https://github.com/login", host: "github.com", grantPrefixes: "dev-, build-", excludePrefixes: "intern-" } as const;
 
 export function vaultErrorText(e: unknown, service?: string): string {
   if (e instanceof ApiError) {
-    if (e.code === "duplicate_service") return `You already keep a password called “${service ?? "that"}”. Change that one instead, or pick another name.`;
-    if (e.code === "secret_too_short") return `Agents can only be given passwords of ${VAULT_MIN_GRANTABLE} characters or more. Use a longer one, or stop sharing this one first.`;
-    if (e.code === "not_found") return "That password isn't there any more. It may have been removed in another tab.";
-    if (e.code === "vault_unavailable") return "The password vault can't be opened right now. The Orcie log on the computer running Orcie says why.";
-    if (e.code === "grant_not_container") return "Agents that run on other computers can't be given passwords.";
-    if (e.code === "not_a_token") return GITHUB_NEEDS_TOKEN;
-    if (e.code === "token_scope") return "An agent with sudo can only be given a GitHub fine-grained token (it starts with github_pat_), limited to one repository. As root it could read the token, and a classic token reaches every repository of the account. When you create it on GitHub, under Repository access choose \u201cOnly select repositories\u201d and pick just the one it needs: a github_pat_ token can still be set to all repositories.";
-    if (e.code === "grant_not_eligible") return "The HR agent and agents that run on other computers can't be given a code-host token.";
-    if (e.code === "site_required") return "Enter the sign-in site: the page where you type this password, starting with https://. A saved site can be changed but not removed.";
-    if (e.code === "grant_sudo") return "Not available to agents with sudo: an agent with sudo can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.";
-    if (e.code === "bad_request") return "Orcie didn't accept that. Check the name, the account and the site (it must start with https://), then try again.";
+    if (e.code === "duplicate_service") return t("passwords.err.duplicate", { service: service ?? t("passwords.that") });
+    if (e.code === "secret_too_short") return t("passwords.err.tooShort", { min: VAULT_MIN_GRANTABLE });
+    if (e.code === "not_found") return t("passwords.err.notFound");
+    if (e.code === "vault_unavailable") return t("passwords.err.unavailable");
+    if (e.code === "grant_not_container") return t("passwords.external");
+    if (e.code === "not_a_token") return githubNeedsToken();
+    if (e.code === "token_scope") return t("passwords.err.tokenScope");
+    if (e.code === "grant_not_eligible") return t("passwords.err.notEligible");
+    if (e.code === "site_required") return t("passwords.err.siteRequired");
+    if (e.code === "grant_sudo") return t("passwords.err.sudo");
+    if (e.code === "bad_request") return t("passwords.err.badRequest");
     if (e.status === 403) return forbiddenText(e);
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 /** D66: GitHub refuses the account password for git over https. */
-export const GITHUB_NEEDS_TOKEN = "GitHub needs a fine-grained personal access token here (it starts with github_pat_), not the account password. Git can't sign in with a password.";
+export const githubNeedsToken = (): string => t("passwords.githubNeedsToken");
 
 /** Google accounts sign in at accounts.google.com (not mail.google.com): suggest it for a Gmail account or a Google-named entry. */
 export const GOOGLE_SIGNIN = "https://accounts.google.com";
@@ -79,7 +83,7 @@ export function lastUsedText(e: VaultRow, nameOf: (id: string) => string | undef
   const when = ago(e.lastUsedAt, now);
   if (when === "") return undefined;
   const by = e.lastUsedBy ? nameOf(e.lastUsedBy) : undefined;
-  return `Last used ${when}${by ? ` by ${by}` : ""}`;
+  return by ? t("passwords.lastUsedBy", { when, name: by }) : t("passwords.lastUsed", { when });
 }
 
 /** D122 vault_request: what a Needs-you card hands to this page. The site is a bare https origin the agent asked for. */
@@ -93,6 +97,7 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   /** D122: opened from an agent's password request: the login for exactly that site opens, or Add opens prefilled with it. */
   ask?: PasswordAsk | undefined; onAskDone?: (() => void) | undefined;
 }) {
+  const tr = useT();
   const [entries, setEntries] = useState<readonly VaultRow[] | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -116,12 +121,12 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
     setNote(undefined);
     setMode(askMatch ? { kind: "open", id: askMatch.id, view: "details" } : { kind: "add" });
   }, [ask, entries, askMatch]);
-  const askName = askAgent?.name ?? "an agent";
+  const askName = askAgent?.name ?? tr("passwords.anAgent");
   const askLine = ask ? (
     <div className="admin-note vault-ask" role="status" data-testid="vault-ask">
-      <p><b>{askName}</b> asked for a login on this site (request #{ask.requestId}):</p>
+      <p>{rich(tr("passwords.ask.line", { id: ask.requestId }), { name: <b>{askName}</b> })}</p>
       <code className="vault-ask-site" data-testid="vault-ask-site">{ask.site}</code>
-      <p className="admin-sub">The agent chose this address. Check it is the real sign-in site before you type a password.{askAgent && !grantable(askAgent) ? ` ${askName} can't be given passwords${askAgent.sudo ? " while it has sudo" : ""}.` : ""}</p>
+      <p className="admin-sub">{tr("passwords.ask.check")}{askAgent && !grantable(askAgent) ? ` ${tr(askAgent.sudo ? "passwords.ask.cantSudo" : "passwords.ask.cant", { name: askName })}` : ""}</p>
     </div>
   ) : null;
 
@@ -148,17 +153,17 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
   const open = (m: Mode) => { setNote(undefined); setMode(m); };
   const toggleOpen = (id: string) => open(mode.kind === "open" && mode.id === id ? { kind: "list" } : { kind: "open", id, view: "details" });
   const list = entries ?? [];
-  const whoOf = (e: VaultEntryView) => e.grantedTo.map((id) => nameOf(id) ?? "a former agent");
+  const whoOf = (e: VaultEntryView) => e.grantedTo.map((id) => nameOf(id) ?? tr("passwords.formerAgent"));
   const shown = list.filter((e) => matchesSearch(e, query, whoOf(e)));
   const adding = mode.kind === "add" || mode.kind === "addCode";
 
   return (
-    <section className="admin passwords-page" data-testid="passwords-page" aria-label="Passwords">
-      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back">‹</button> : null}Passwords</h1>
-      <p className="admin-sub page-lead">Logins your agents may use for you. You choose which agents can use each one. Nobody can read a password back here once it is saved, not even you.</p>
-      {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">Agents can't use passwords yet. They will once the vault is switched on. You can still add them and choose who gets each one.</p> : null}
+    <section className="admin passwords-page" data-testid="passwords-page" aria-label={tr("side.passwords")}>
+      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("passwords.back")}>‹</button> : null}{tr("side.passwords")}</h1>
+      <p className="admin-sub page-lead">{tr("passwords.lead")}</p>
+      {!agentsUse ? <p className="admin-note vault-off" role="status" data-testid="vault-off">{tr("passwords.off")}</p> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vault-note">{note.text}</p> : null}
-      {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>Try again</button></p> : null}
+      {loadError ? <p className="error" role="alert" data-testid="vault-load-error">{loadError} <button type="button" className="link" onClick={() => void load()}>{tr("passwords.tryAgain")}</button></p> : null}
 
       {mode.kind === "add" ? (
         <VaultForm key={ask && !askMatch ? `add-ask-${ask.requestId}` : "add"} busy={busy} onCancel={() => { if (ask && !askMatch) onAskDone?.(); open({ kind: "list" }); }}
@@ -171,41 +176,41 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
             if (v.grantAsker && ask && grantable(askAgent)) {
               replace(await api.vaultSetGrants(e.id, [ask.agentId]));
               onAskDone?.();
-              return `Saved the password for ${e.service}, and ${askName} can use it.`;
+              return t("passwords.saved.granted", { service: e.service, name: askName });
             }
             replace(e);
             if (ask) onAskDone?.();
-            return `Saved the password for ${e.service}. Choose which agents can use it below.`;
+            return t("passwords.saved.choose", { service: e.service });
           }, v.service)} />
       ) : mode.kind === "addCode" ? (
         <CodeHostForm key="add-code" busy={busy} onCancel={() => open({ kind: "list" })}
-          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return `Saved the code-host token ${e.service}. Choose which agents get it with Agents.`; }, v.service)} />
+          onSave={(v) => write(async () => { const e = await api.vaultCreateCodeHost(v); replace(e); return t("passwords.saved.code", { service: e.service }); }, v.service)} />
       ) : entries !== undefined && list.length > 0 ? (
         <div className="vault-toolbar">
-          <input className="vault-search" type="search" data-testid="vault-search" aria-label="Search passwords" placeholder="Search by site, account or agent" value={query}
+          <input className="vault-search" type="search" data-testid="vault-search" aria-label={tr("passwords.search.aria")} placeholder={tr("passwords.search.ph")} value={query}
             autoComplete="off" spellCheck={false} autoCapitalize="off" onChange={(e) => setQuery(e.target.value)} />
-          <button type="button" className="gs-action primary" data-testid="vault-add" onClick={() => open({ kind: "add" })}>Add password</button>
-          <button type="button" className="gs-action" data-testid="vault-add-codehost" onClick={() => open({ kind: "addCode" })}>Add a code-host token</button>
+          <button type="button" className="gs-action primary" data-testid="vault-add" onClick={() => open({ kind: "add" })}>{tr("passwords.add")}</button>
+          <button type="button" className="gs-action" data-testid="vault-add-codehost" onClick={() => open({ kind: "addCode" })}>{tr("passwords.addCode")}</button>
         </div>
       ) : null}
 
-      {entries === undefined && !loadError ? <p>Loading…</p> : null}
+      {entries === undefined && !loadError ? <p>{tr("common.loading")}</p> : null}
       {entries !== undefined && list.length === 0 && !adding ? (
         <div className="admin-note vault-empty" data-testid="vault-empty">
-          <h2>No passwords yet</h2>
-          <p>Save a login here when an agent needs to sign in somewhere for you: a supplier's portal, a test account, a dashboard.</p>
+          <h2>{tr("passwords.empty.title")}</h2>
+          <p>{tr("passwords.empty.lead")}</p>
           <ul>
-            <li>You choose which agents can use each one. Others never see it.</li>
-            <li>An agent uses it only on the site you saved with it.</li>
-            <li>Nobody can read a password back once it's saved, not even you. You can replace it.</li>
+            <li>{tr("passwords.empty.p1")}</li>
+            <li>{tr("passwords.empty.p2")}</li>
+            <li>{tr("passwords.empty.p3")}</li>
           </ul>
           <div className="row">
-            <button type="button" className="gs-action primary" data-testid="vault-add" onClick={() => open({ kind: "add" })}>Add password</button>
-            <button type="button" className="gs-action" data-testid="vault-add-codehost" onClick={() => open({ kind: "addCode" })}>Add a code-host token</button>
+            <button type="button" className="gs-action primary" data-testid="vault-add" onClick={() => open({ kind: "add" })}>{tr("passwords.add")}</button>
+            <button type="button" className="gs-action" data-testid="vault-add-codehost" onClick={() => open({ kind: "addCode" })}>{tr("passwords.addCode")}</button>
           </div>
         </div>
       ) : null}
-      {list.length > 0 && shown.length === 0 ? <p className="admin-sub" data-testid="vault-no-match">No password matches “{query.trim()}”.</p> : null}
+      {list.length > 0 && shown.length === 0 ? <p className="admin-sub" data-testid="vault-no-match">{tr("passwords.noMatch", { q: query.trim() })}</p> : null}
       {shown.length > 0 ? (
         <ul className="vault-list" data-testid="vault-list">
           {shown.map((e) => {
@@ -224,22 +229,22 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                   </span>
                   <span className="vault-meta">
                     <span className="vault-who" data-testid={`vault-who-${e.service}`}>
-                      {e.short ? `Shorter than ${VAULT_MIN_GRANTABLE} characters, so no agent can be given it. ` : null}
-                      {code ? codeHostWho(e, who) : who.length === 0 ? "No agent can use it." : `Used by ${who.join(", ")}.`}
+                      {e.short ? `${tr("passwords.shortRow", { min: VAULT_MIN_GRANTABLE })} ` : null}
+                      {code ? codeHostWho(e, who) : who.length === 0 ? tr("passwords.noAgent") : tr("passwords.usedBy", { names: who.join(tr("people.listSep")) })}
                     </span>
                     {used ? <span className="admin-sub vault-used" data-testid={`vault-used-${e.service}`}>{used}</span> : null}
                   </span>
-                  <span className="vault-chevron" aria-hidden="true">{isOpen ? "Close" : "Open"}<Icon name="caret" /></span>
+                  <span className="vault-chevron" aria-hidden="true">{tr(isOpen ? "passwords.close" : "passwords.open")}<Icon name="caret" /></span>
                 </button>
                 {isOpen ? (
                   <div className="vault-panel" id={panelId} data-testid={`vault-panel-${e.service}`}>
-                    {code ? <p className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>Code-host token for git on {e.host}, {e.access === "write" ? "read and write" : "read only"}</p> : null}
+                    {code ? <p className="admin-sub vault-site" data-testid={`vault-codehost-${e.service}`}>{tr("passwords.codehost.line", { host: e.host ?? "", access: tr(e.access === "write" ? "passwords.access.write" : "passwords.access.read") })}</p> : null}
                     {!code && e.url && hostOf(e.url).toLowerCase() === "github.com" ? (
-                      <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>This password is for signing in on the web page. Git can't use it: for git, add a code-host token (a fine-grained token, not this password).</p>
+                      <p className="admin-sub" data-testid={`vault-git-hint-${e.service}`}>{tr("passwords.gitHint")}</p>
                     ) : null}
-                    {code ? null : e.url ? <p className="admin-sub">Sign-in site: <a className="vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{e.url}</a></p> : (
-                      <p className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>No sign-in site, so agents can't use it.{" "}
-                        {mode.view === "edit" ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit", site: true })}>Set the sign-in site</button>}</p>
+                    {code ? null : e.url ? <p className="admin-sub">{rich(tr("passwords.site"), { url: <a className="vault-site" href={e.url} target="_blank" rel="noopener noreferrer">{e.url}</a> })}</p> : (
+                      <p className="admin-sub vault-site vault-no-site" data-testid={`vault-no-site-${e.service}`}>{tr("passwords.noSite")}{" "}
+                        {mode.view === "edit" ? null : <button type="button" className="link" data-testid={`vault-set-site-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit", site: true })}>{tr("passwords.setSite")}</button>}</p>
                     )}
                     {mode.view === "details" && !code && ask && askMatch?.id === e.id ? (
                       <div className="vault-ask-panel">
@@ -247,21 +252,21 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                         {grantable(askAgent) && !e.grantedTo.includes(ask.agentId) && !e.short ? (
                           <div className="row">
                             <button type="button" className="primary" data-testid="vault-ask-grant" disabled={busy}
-                              onClick={() => void write(async () => { replace(await api.vaultSetGrants(e.id, [...e.grantedTo, ask.agentId])); onAskDone?.(); return `${askName} can use ${e.service} now.`; }, e.service, { kind: "open", id: e.id, view: "details" })}>Give {askName} this login</button>
-                            <button type="button" data-testid="vault-ask-dismiss" disabled={busy} onClick={() => onAskDone?.()}>Not now</button>
+                              onClick={() => void write(async () => { replace(await api.vaultSetGrants(e.id, [...e.grantedTo, ask.agentId])); onAskDone?.(); return t("passwords.ask.granted", { name: askName, service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" })}>{tr("passwords.ask.grant", { name: askName })}</button>
+                            <button type="button" data-testid="vault-ask-dismiss" disabled={busy} onClick={() => onAskDone?.()}>{tr("passwords.ask.notNow")}</button>
                           </div>
-                        ) : e.grantedTo.includes(ask.agentId) ? <p className="admin-sub" data-testid="vault-ask-already">{askName} can already use it.</p> : null}
+                        ) : e.grantedTo.includes(ask.agentId) ? <p className="admin-sub" data-testid="vault-ask-already">{tr("passwords.ask.already", { name: askName })}</p> : null}
                       </div>
                     ) : null}
                     {mode.view === "details" && !code ? (
                       <GrantToggles entry={e} agents={agents} busy={busy}
-                        onSet={(ids) => write(async () => { const n = await api.vaultSetGrants(e.id, ids); replace(n); return n.grantedTo.length === 0 ? `No agent can use ${e.service} now.` : `Saved who can use ${e.service}.`; }, e.service, { kind: "open", id: e.id, view: "details" })} />
+                        onSet={(ids) => write(async () => { const n = await api.vaultSetGrants(e.id, ids); replace(n); return t(n.grantedTo.length === 0 ? "passwords.grants.none" : "passwords.grants.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" })} />
                     ) : null}
                     {mode.view === "details" ? (
                       <div className="admin-actions vault-actions">
-                        {code ? <button type="button" data-testid={`vault-share-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "share" })}>Agents</button> : null}
-                        <button type="button" data-testid={`vault-edit-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit" })}>Edit</button>
-                        <button type="button" className="danger" data-testid={`vault-remove-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "remove" })}>Delete</button>
+                        {code ? <button type="button" data-testid={`vault-share-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "share" })}>{tr("passwords.agents")}</button> : null}
+                        <button type="button" data-testid={`vault-edit-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "edit" })}>{tr("passwords.edit")}</button>
+                        <button type="button" className="danger" data-testid={`vault-remove-${e.service}`} onClick={() => open({ kind: "open", id: e.id, view: "remove" })}>{tr("common.delete")}</button>
                       </div>
                     ) : null}
                     {mode.view === "edit" && code ? (
@@ -290,15 +295,15 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                     ) : null}
                     {mode.view === "share" && code ? (
                       <CodeHostShareForm entry={e} agents={agents} busy={busy} onCancel={() => open({ kind: "open", id: e.id, view: "details" })}
-                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return `Saved who gets ${e.service}.`; }, e.service, { kind: "open", id: e.id, view: "details" })} />
+                        onSave={(ids, prefixes) => write(async () => { const n = await api.vaultSetGrants(e.id, ids, prefixes); replace(n); return t("passwords.share.saved", { service: e.service }); }, e.service, { kind: "open", id: e.id, view: "details" })} />
                     ) : null}
                     {mode.view === "remove" ? (
-                      <div className="provider-confirm" role="alertdialog" aria-label={`Delete ${e.service}?`} data-testid={`vault-remove-ask-${e.service}`}>
-                        <p>Delete the password for {e.service}? {e.grantedTo.length > 0 ? "The agents using it lose it too. " : ""}This can't be undone.</p>
+                      <div className="provider-confirm" role="alertdialog" aria-label={tr("passwords.remove.aria", { service: e.service })} data-testid={`vault-remove-ask-${e.service}`}>
+                        <p>{tr(e.grantedTo.length > 0 ? "passwords.remove.askGranted" : "passwords.remove.ask", { service: e.service })}</p>
                         <div className="row">
                           <button type="button" className="danger" data-testid={`vault-remove-confirm-${e.service}`} disabled={busy} autoFocus
-                            onClick={() => void write(async () => { await api.vaultRemove(e.id); setEntries((l) => (l ?? []).filter((x) => x.id !== e.id)); return `Deleted the password for ${e.service}.`; }, e.service)}>Delete</button>
-                          <button type="button" data-testid={`vault-remove-cancel-${e.service}`} disabled={busy} onClick={() => open({ kind: "open", id: e.id, view: "details" })}>Cancel</button>
+                            onClick={() => void write(async () => { await api.vaultRemove(e.id); setEntries((l) => (l ?? []).filter((x) => x.id !== e.id)); return t("passwords.deleted", { service: e.service }); }, e.service)}>{tr("common.delete")}</button>
+                          <button type="button" data-testid={`vault-remove-cancel-${e.service}`} disabled={busy} onClick={() => open({ kind: "open", id: e.id, view: "details" })}>{tr("common.cancel")}</button>
                         </div>
                       </div>
                     ) : null}
@@ -322,6 +327,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
   prefill?: { service: string; url: string } | undefined; askLine?: ReactNode; askGrant?: { name: string } | undefined;
   onSave: (v: { service: string; account: string; secret: string; url?: string | undefined; grantAsker?: boolean }) => Promise<boolean>; onCancel: () => void;
 }) {
+  const tr = useT();
   const [grantAsker, setGrantAsker] = useState(true);
   const [service, setService] = useState(entry?.service ?? prefill?.service ?? "");
   const [account, setAccount] = useState(entry?.account ?? "");
@@ -341,16 +347,16 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
     wipe(); // cleared on save, whatever the answer
     setProblem(undefined);
     const s = service.trim(), a = account.trim(), u = url.trim();
-    if (adding && !isVaultService(s)) { setProblem("Give it a name of letters and digits (spaces and . _ @ + - are fine too), up to 64 characters."); return; }
-    if (a === "" || a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem("Enter the account: the user name or email you sign in with."); return; }
+    if (adding && !isVaultService(s)) { setProblem(t("passwords.err.name")); return; }
+    if (a === "" || a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem(t("passwords.err.account")); return; }
     // Agents can use a password only on its sign-in site (vault_get refuses one with none), so a new one needs it, and a
     // saved site can be changed but not removed.
-    if (u === "" && (adding || entry.url)) { setProblem("Enter the sign-in site: the page where you type this password, starting with https://."); return; }
-    if (u !== "" && !isVaultUrl(u)) { setProblem("The site must start with https://, for example https://github.com/login."); return; }
-    if (adding && typed === "") { setProblem("Enter the password."); return; }
-    if (typed.length > VAULT_SECRET_MAX) { setProblem(`That password is longer than ${VAULT_SECRET_MAX} characters.`); return; }
+    if (u === "" && (adding || entry.url)) { setProblem(t("passwords.err.site")); return; }
+    if (u !== "" && !isVaultUrl(u)) { setProblem(t("passwords.err.https")); return; }
+    if (adding && typed === "") { setProblem(t("passwords.err.password")); return; }
+    if (typed.length > VAULT_SECRET_MAX) { setProblem(t("passwords.err.long", { max: VAULT_SECRET_MAX })); return; }
     if (!adding && typed !== "" && typed.length < VAULT_MIN_GRANTABLE && entry.grantedTo.length > 0) {
-      setProblem(`Agents use this one, and they can only be given passwords of ${VAULT_MIN_GRANTABLE} characters or more. Use a longer one, or stop sharing it first.`); return;
+      setProblem(t("passwords.err.inUse", { min: VAULT_MIN_GRANTABLE })); return;
     }
     await onSave({ service: adding ? s : entry.service, account: a, secret: typed, url: u === "" ? undefined : u, ...(askGrant ? { grantAsker } : {}) });
   }
@@ -359,36 +365,36 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
     <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "vault-form-new" : `vault-form-${entry.service}`}>
       {askLine}
       {adding ? (
-        <label className="vault-field">Name
-          <input data-testid="vault-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="github" autoFocus
+        <label className="vault-field">{tr("passwords.field.name")}
+          <input data-testid="vault-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.service} autoFocus
             disabled={busy} onChange={(e) => setService(e.target.value)} />
         </label>
       ) : null}
-      <label className="vault-field">Account
-        <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="you@example.com"
+      <label className="vault-field">{tr("passwords.field.account")}
+        <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.account}
           data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={busy} onChange={(e) => setAccount(e.target.value)} />
       </label>
-      <label className="vault-field"><span>Sign-in site{adding || entry.url ? <span className="req"> (required)</span> : null}</span>
-        <input data-testid={`${id}-url`} value={url} type="url" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="https://github.com/login"
+      <label className="vault-field"><span>{tr("passwords.field.site")}{adding || entry.url ? <span className="req"> {tr("passwords.required")}</span> : null}</span>
+        <input data-testid={`${id}-url`} value={url} type="url" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.url}
           disabled={busy} autoFocus={focusSite} onChange={(e) => setUrl(e.target.value)} />
       </label>
       {suggestion && url.trim() !== suggestion ? (
-        <p className="admin-sub" data-testid={`${id}-url-suggest`}>Google accounts sign in at {suggestion}. <button type="button" className="link" disabled={busy} data-testid={`${id}-url-use`} onClick={() => setUrl(suggestion)}>Use it</button></p>
+        <p className="admin-sub" data-testid={`${id}-url-suggest`}>{tr("passwords.googleSite", { site: suggestion })} <button type="button" className="link" disabled={busy} data-testid={`${id}-url-use`} onClick={() => setUrl(suggestion)}>{tr("passwords.useIt")}</button></p>
       ) : null}
-      <p className="admin-sub">The page where you type this password. After an agent takes it, it can reach only this site for the rest of that turn.</p>
-      <div className="vault-field">{adding ? "Password" : "New password"}
-        <SecretInput testId={`${id}-secret`} label={adding ? "Password" : "New password"} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+      <p className="admin-sub">{tr("passwords.siteHint")}</p>
+      <div className="vault-field">{tr(adding ? "password.field.password" : "passwords.newPassword")}
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "password.field.password" : "passwords.newPassword")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
-      <p className="admin-sub" data-testid={`${id}-secret-hint`}>{adding ? `Agents can only be given passwords of ${VAULT_MIN_GRANTABLE} characters or more.` : "Leave it empty to keep the saved password."}</p>
+      <p className="admin-sub" data-testid={`${id}-secret-hint`}>{adding ? tr("passwords.minHint", { min: VAULT_MIN_GRANTABLE }) : tr("passwords.keepHint")}</p>
       {askGrant ? (
         <label className="vault-agent" data-testid="vault-ask-grant-row">
-          <input type="checkbox" data-testid="vault-ask-grant-new" checked={grantAsker} disabled={busy} onChange={(e) => setGrantAsker(e.target.checked)} /> Let {askGrant.name} use it
+          <input type="checkbox" data-testid="vault-ask-grant-new" checked={grantAsker} disabled={busy} onChange={(e) => setGrantAsker(e.target.checked)} /> {tr("passwords.letUse", { name: askGrant.name })}
         </label>
       ) : null}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>Cancel</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -401,6 +407,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
 function GrantToggles({ entry, agents, busy, onSet }: {
   entry: VaultEntryView; agents: readonly VaultAgent[]; busy: boolean; onSet: (ids: readonly string[]) => Promise<boolean>;
 }) {
+  const tr = useT();
   const offered = agents.filter((a) => !a.external);
   const external = agents.length - offered.length;
   const saved = entry.grantedTo.filter((id) => offered.some((a) => a.id === id));
@@ -414,11 +421,11 @@ function GrantToggles({ entry, agents, busy, onSet }: {
   };
   return (
     <div className="vault-share" data-testid={`vault-grants-${entry.service}`}>
-      <h3 className="vault-grants-title">Agents that can use it</h3>
-      {entry.short ? <p className="admin-sub" data-testid={`vault-share-short-${entry.service}`}>This password is shorter than {VAULT_MIN_GRANTABLE} characters, so no agent can be given it. Change it to a longer one first.</p> : null}
-      {offered.length === 0 ? <p className="admin-sub">No agents to choose from yet.</p> : (
+      <h3 className="vault-grants-title">{tr("passwords.grants.title")}</h3>
+      {entry.short ? <p className="admin-sub" data-testid={`vault-share-short-${entry.service}`}>{tr("passwords.shortShare", { min: VAULT_MIN_GRANTABLE })}</p> : null}
+      {offered.length === 0 ? <p className="admin-sub">{tr("passwords.noAgents")}</p> : (
         <fieldset className="vault-agents" disabled={busy || entry.short}>
-          <legend className="sr-only">Agents that may use {entry.service}</legend>
+          <legend className="sr-only">{tr("passwords.grants.legend", { service: entry.service })}</legend>
           {/* Owner request: the org chart's order, reports indented under their manager, a fold per manager; a granted agent always shows. */}
           <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={new Set(current)} renderItem={(it) => {
             if (it.kind !== "agent") return <span>{it.name}</span>;
@@ -428,13 +435,13 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             return (
               <label className="vault-agent">
                 <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} disabled={blocked} onChange={() => flip(a.id)} /> <FitName name={a.name} />
-                {a.sudo ? <span className="admin-sub" data-testid={`vault-grant-sudo-${entry.service}-${a.name}`}> (Not available to agents with sudo{blocked ? "" : ": this grant doesn't work while it has sudo"})</span> : null}
+                {a.sudo ? <span className="admin-sub" data-testid={`vault-grant-sudo-${entry.service}-${a.name}`}> {tr(blocked ? "passwords.sudo.blocked" : "passwords.sudo.on")}</span> : null}
               </label>
             );
           }} />
         </fieldset>
       )}
-      {external > 0 ? <p className="admin-sub">Agents that run on other computers can't be given passwords.</p> : null}
+      {external > 0 ? <p className="admin-sub">{tr("passwords.external")}</p> : null}
     </div>
   );
 }
@@ -442,10 +449,11 @@ function GrantToggles({ entry, agents, busy, onSet }: {
 /** Who gets a code-host token, in words: the named agents, the name prefixes, and the exclusions (D66). */
 export function codeHostWho(e: VaultEntryView, names: readonly string[]): string {
   const parts: string[] = [];
-  if (names.length > 0) parts.push(names.join(", "));
-  if (e.grantPrefixes.length > 0) parts.push(`agents whose names start with ${e.grantPrefixes.map((p) => `“${p}”`).join(" or ")}`);
-  const base = parts.length === 0 ? "No agent gets it." : `Given to ${parts.join(" and ")}.`;
-  return e.excludePrefixes.length > 0 ? `${base} Never to agents whose names start with ${e.excludePrefixes.map((p) => `“${p}”`).join(" or ")}.` : base;
+  const quoted = (ps: readonly string[]) => ps.map((p) => `“${p}”`).join(t("passwords.or"));
+  if (names.length > 0) parts.push(names.join(t("people.listSep")));
+  if (e.grantPrefixes.length > 0) parts.push(t("passwords.who.prefixes", { list: quoted(e.grantPrefixes) }));
+  const base = parts.length === 0 ? t("passwords.who.none") : t("passwords.who.given", { list: parts.join(t("passwords.and")) });
+  return e.excludePrefixes.length > 0 ? `${base} ${t("passwords.who.never", { list: quoted(e.excludePrefixes) })}` : base;
 }
 
 /** The prefixes typed as a comma-separated list; undefined if one isn't valid. */
@@ -459,6 +467,7 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
   entry?: VaultEntryView; busy: boolean;
   onSave: (v: { service: string; host: string; account: string; secret: string; access: CodeHostAccess }) => Promise<boolean>; onCancel: () => void;
 }) {
+  const tr = useT();
   const adding = entry === undefined;
   const [host, setHost] = useState(entry?.host ?? "github.com");
   const [service, setService] = useState("");
@@ -477,55 +486,49 @@ function CodeHostForm({ entry, busy, onSave, onCancel }: {
     setProblem(undefined);
     const h = host.trim().toLowerCase(), a = account.trim();
     const s = adding ? (service.trim() || h) : entry.service;
-    if (adding && !isCodeHost(h)) { setProblem("Enter the code host's name, for example github.com."); return; }
-    if (adding && !isVaultService(s)) { setProblem("Give it a name of letters and digits (spaces and . _ @ + - are fine too), up to 64 characters."); return; }
-    if (a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem("The user name can't have line breaks."); return; }
-    if (adding && typed === "") { setProblem("Paste the token."); return; }
-    if (typed.length > VAULT_SECRET_MAX) { setProblem(`That token is longer than ${VAULT_SECRET_MAX} characters.`); return; }
-    if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(`Tokens shorter than ${VAULT_MIN_GRANTABLE} characters can't be given to agents.`); return; }
-    if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(GITHUB_NEEDS_TOKEN); return; }
+    if (adding && !isCodeHost(h)) { setProblem(t("passwords.err.host")); return; }
+    if (adding && !isVaultService(s)) { setProblem(t("passwords.err.name")); return; }
+    if (a.length > ACCOUNT_MAX || /[\r\n\0]/.test(a)) { setProblem(t("passwords.err.lineBreaks")); return; }
+    if (adding && typed === "") { setProblem(t("passwords.err.paste")); return; }
+    if (typed.length > VAULT_SECRET_MAX) { setProblem(t("passwords.err.tokenLong", { max: VAULT_SECRET_MAX })); return; }
+    if (typed !== "" && typed.length < VAULT_MIN_GRANTABLE) { setProblem(t("passwords.err.tokenShort", { min: VAULT_MIN_GRANTABLE })); return; }
+    if (typed !== "" && !codeHostSecretOk(adding ? h : entry.host ?? h, typed)) { setProblem(githubNeedsToken()); return; }
     await onSave({ service: s, host: adding ? h : entry.host ?? h, account: a, secret: typed, access });
   }
 
   return (
     <div className={adding ? "provider-signin vault-form vault-new" : "provider-signin vault-form"} data-testid={adding ? "codehost-form-new" : `codehost-form-${entry.service}`}>
-      <p className="admin-sub codehost-guide" data-testid={`${id}-guide`}>
-        Paste a token here, not your account password: GitHub needs a fine-grained personal access token for git (it starts with
-        github_pat_). Create it on GitHub under Settings, Developer settings, Fine-grained tokens, limited to only the repositories
-        these agents need, with Contents read-only for “read”, or read and write for “write”. Orcie can't narrow what a token may do;
-        its permissions on GitHub are what count. Agents you choose get it for git over https from inside their own container; it never
-        shows in their chat, tools or files. The HR agent and agents on other computers never get it. An agent with sudo does get it, but as root it could read the token: use a token limited to one repository. An agent with sudo is given only a fine-grained (github_pat_) token; when you create it on GitHub, choose "Only select repositories", because such a token can still be set to all repositories.
-      </p>
+      <p className="admin-sub codehost-guide" data-testid={`${id}-guide`}>{tr("passwords.codehost.guide")}</p>
       {adding ? (
         <>
-          <label className="vault-field">Host
-            <input data-testid="codehost-host" value={host} maxLength={253} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="github.com"
+          <label className="vault-field">{tr("passwords.field.host")}
+            <input data-testid="codehost-host" value={host} maxLength={253} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.host}
               disabled={busy} onChange={(e) => setHost(e.target.value)} />
           </label>
-          <label className="vault-field"><span>Name <span className="req">(optional)</span></span>
-            <input data-testid="codehost-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={host.trim() || "github.com"}
+          <label className="vault-field"><span>{tr("passwords.field.name")} <span className="req">{tr("passwords.optional")}</span></span>
+            <input data-testid="codehost-service" value={service} maxLength={64} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={host.trim() || EXAMPLE.host}
               disabled={busy} onChange={(e) => setService(e.target.value)} />
           </label>
         </>
       ) : null}
-      <label className="vault-field"><span>User name <span className="req">(optional)</span></span>
+      <label className="vault-field"><span>{tr("passwords.field.userName")} <span className="req">{tr("passwords.optional")}</span></span>
         <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={CODE_HOST_DEFAULT_ACCOUNT}
           data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={busy} onChange={(e) => setAccount(e.target.value)} />
       </label>
       <fieldset className="vault-field codehost-access" disabled={busy}>
-        <legend>What the token may do</legend>
-        <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-read`} checked={access === "read"} onChange={() => setAccess("read")} /> Read only</label>
-        <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-write`} checked={access === "write"} onChange={() => setAccess("write")} /> Read and write</label>
+        <legend>{tr("passwords.access.legend")}</legend>
+        <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-read`} checked={access === "read"} onChange={() => setAccess("read")} /> {tr("passwords.radio.read")}</label>
+        <label className="vault-agent"><input type="radio" name={`${id}-access`} data-testid={`${id}-access-write`} checked={access === "write"} onChange={() => setAccess("write")} /> {tr("passwords.radio.write")}</label>
       </fieldset>
-      <p className="admin-sub">This label is for you; the token's own permissions on the code host are what count.</p>
-      <div className="vault-field">{adding ? "Token" : "New token"}
-        <SecretInput testId={`${id}-secret`} label={adding ? "Token" : "New token"} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
+      <p className="admin-sub">{tr("passwords.labelHint")}</p>
+      <div className="vault-field">{tr(adding ? "passwords.token" : "passwords.newToken")}
+        <SecretInput testId={`${id}-secret`} label={tr(adding ? "passwords.token" : "passwords.newToken")} inputRef={secret} onFilled={setFilled} onEscape={cancel} disabled={busy} invalid={problem !== undefined} />
       </div>
-      {adding ? null : <p className="admin-sub">Leave it empty to keep the saved token.</p>}
+      {adding ? null : <p className="admin-sub">{tr("passwords.keepToken")}</p>}
       {problem ? <p className="error" role="alert" data-testid={`${id}-problem`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>Cancel</button>
+        <button type="button" className="primary" data-testid={`${id}-save`} disabled={busy || (adding && !filled)} onClick={() => void save()}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" data-testid={`${id}-cancel`} disabled={busy} onClick={cancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -537,6 +540,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
   onSave: (ids: readonly string[], prefixes: { grantPrefixes: readonly string[]; excludePrefixes: readonly string[] }) => Promise<boolean>; onCancel: () => void;
 }) {
   // Owner, #59: an agent with sudo may be given a code-host token; it's marked, since root in its container can read the token.
+  const tr = useT();
   const offered = agents.filter((a) => !a.external && a.hr !== true);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(entry.grantedTo.filter((id) => offered.some((a) => a.id === id))));
   const [grantText, setGrantText] = useState(entry.grantPrefixes.join(", "));
@@ -547,38 +551,38 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
   const excluded = (name: string) => excludeNow.some((p) => name.toLowerCase().startsWith(p.toLowerCase()));
   function save() {
     const g = parsePrefixes(grantText), x = parsePrefixes(excludeText);
-    if (!g || !x) { setProblem("Each name start can be up to 64 characters; separate them with commas."); return; }
+    if (!g || !x) { setProblem(t("passwords.err.prefixes")); return; }
     setProblem(undefined);
     void onSave([...picked], { grantPrefixes: g, excludePrefixes: x });
   }
   return (
     <div className="provider-signin vault-share" data-testid={`vault-share-form-${entry.service}`}>
-      {entry.short ? <p className="admin-sub">This token is shorter than {VAULT_MIN_GRANTABLE} characters, so no agent can be given it.</p> : null}
-      {offered.length === 0 ? <p className="admin-sub">No agents to choose from yet.</p> : (
+      {entry.short ? <p className="admin-sub">{tr("passwords.shortToken", { min: VAULT_MIN_GRANTABLE })}</p> : null}
+      {offered.length === 0 ? <p className="admin-sub">{tr("passwords.noAgents")}</p> : (
         <fieldset className="vault-agents" disabled={busy || entry.short}>
-          <legend className="sr-only">Agents that get {entry.service}</legend>
+          <legend className="sr-only">{tr("passwords.share.legend", { service: entry.service })}</legend>
           <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={picked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
             <label className="vault-agent">
               <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> <FitName name={a.name} />
-              {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> (excluded)</span> : null}
-              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token; use a token limited to one repository, created with "Only select repositories")</span> : null}
+              {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> {tr("passwords.excluded")}</span> : null}
+              {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> {tr("passwords.codehostSudo")}</span> : null}
             </label>
           ); }} />
         </fieldset>
       )}
-      <label className="vault-field">Also every agent whose name starts with
-        <input data-testid={`codehost-prefixes-${entry.service}`} value={grantText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="dev-, build-"
+      <label className="vault-field">{tr("passwords.alsoPrefix")}
+        <input data-testid={`codehost-prefixes-${entry.service}`} value={grantText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.grantPrefixes}
           disabled={busy || entry.short} onChange={(e) => setGrantText(e.target.value)} />
       </label>
-      <label className="vault-field">Never an agent whose name starts with
-        <input data-testid={`codehost-exclude-${entry.service}`} value={excludeText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder="intern-"
+      <label className="vault-field">{tr("passwords.neverPrefix")}
+        <input data-testid={`codehost-exclude-${entry.service}`} value={excludeText} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.excludePrefixes}
           disabled={busy} onChange={(e) => setExcludeText(e.target.value)} />
       </label>
-      <p className="admin-sub">Separate several with commas; case doesn't matter. An exclusion wins over everything above. The HR agent and agents on other computers never get it. An agent with sudo gets only a fine-grained token and could read it: use a token limited to one repository.</p>
+      <p className="admin-sub">{tr("passwords.share.hint")}</p>
       {problem ? <p className="error" role="alert" data-testid={`codehost-share-problem-${entry.service}`}>{problem}</p> : null}
       <div className="row">
-        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
-        <button type="button" data-testid={`vault-share-cancel-${entry.service}`} disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className="primary" data-testid={`vault-share-save-${entry.service}`} disabled={busy} onClick={save}>{tr(busy ? "passwords.saving" : "passwords.save")}</button>
+        <button type="button" data-testid={`vault-share-cancel-${entry.service}`} disabled={busy} onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
