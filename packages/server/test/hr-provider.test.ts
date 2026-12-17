@@ -19,3 +19,19 @@ describe("hrProviderFor", () => {
     expect(hrProviderFor(has("openai", "gemini"), "sonnet")).toEqual({ providerId: "claude", model: "sonnet" });
   });
 });
+
+// main.ts is a script (it starts the server on import), so its HR wiring is pinned by reading it: HR's provider must come from
+// hrProviderFor and nothing may write it back as a literal "claude" (QA-2's nit on D138c).
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+describe("main.ts HR wiring", () => {
+  const main = readFileSync(fileURLToPath(new URL("../src/main.ts", import.meta.url)), "utf8");
+  it("chooses HR's provider and model with hrProviderFor, from the stored sign-ins", () => {
+    expect(main).toMatch(/const hrStart = real \? hrProviderFor\(\(id\) => openFileCredentials\(dataDir, workspaceId\)\.get\("provider", id\) !== undefined, /);
+  });
+  it("passes that choice to the server, and nowhere writes hrProviderId as a literal", () => {
+    expect(main).toMatch(/hrProviderId: hrStart\.providerId/);
+    expect(main).toMatch(/hrModel: hrStart\.model/);
+    expect(main.match(/hrProviderId/g)?.length).toBe(1);
+  });
+});
