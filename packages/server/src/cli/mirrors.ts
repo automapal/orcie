@@ -1,0 +1,56 @@
+// D139(c): mirrors for the image builds, for places where Docker Hub, Debian, npm or GitHub are slow or blocked (China). The
+// owner sets them in the environment `orcie setup` and `orcie up` run in; each becomes a --build-arg for every image. Nothing
+// set: the builds are exactly as before. Each value is checked here first, so a typo fails before Docker runs, and nothing
+// but a plain address or image name reaches the build. Author: automapal-backend-dev.
+
+/** The Node image every Dockerfile pins (ARG NODE_IMAGE); a mirror must serve this same tag. */
+export const NODE_IMAGE_TAG = "node:22.23.4-slim";
+/**
+ * The multi-arch index digest of Docker Hub's node:22.23.4-slim (read 2026-12-17). A mirrored image is pulled by this digest,
+ * so Docker checks that the mirror serves exactly that image (lead's D139 rule: a mirror is only a transport). Bump it with
+ * NODE_IMAGE_TAG, in one reviewed commit.
+ */
+export const NODE_IMAGE_DIGEST = "sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d";
+
+export interface Mirrors {
+  /** ORCIE_NODE_IMAGE: the pinned Node image from another registry, e.g. `registry.example.cn/library/node:22.23.4-slim`. */
+  readonly nodeImage?: string;
+  /** ORCIE_NPM_REGISTRY: an npm registry. Every image install is from a lockfile, so npm checks each tarball's committed hash. */
+  readonly npmRegistry?: string;
+  /** ORCIE_APT_MIRROR: a Debian mirror's base (serving /debian and /debian-security). apt still checks every signature. */
+  readonly aptMirror?: string;
+  /** ORCIE_PROTOC_BASE: a mirror of protobuf's GitHub releases folder. The SHA-256 pin still decides what is accepted. */
+  readonly protocBase?: string;
+}
+
+/** A plain http(s) address: a host, maybe a port and a path; no credentials, query, fragment, spaces or quotes. */
+const URL_OK = /^https?:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?(?:\/[A-Za-z0-9._~%+-]+)*\/?$/;
+/** A registry path ending in the pinned Node image: host[:port]/path.../node:<tag>. */
+const IMAGE_OK = new RegExp(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._-]+)*/${NODE_IMAGE_TAG.replace(/[.]/g, "\\.")}$`);
+
+/** Reads and checks the four settings. A value that is set but malformed is an error naming the setting. */
+export function mirrorsFromEnv(env: Readonly<Record<string, string | undefined>>): { ok: true; mirrors: Mirrors } | { ok: false; error: string } {
+  const m: { -readonly [K in keyof Mirrors]: string } = {};
+  const url = (key: string, field: "npmRegistry" | "aptMirror" | "protocBase"): string | undefined => {
+    const v = env[key]?.trim();
+    if (!v) return undefined;
+    if (v.length > 300 || !URL_OK.test(v)) return `${key} must be a plain http(s) address, like https://mirror.example.org/path`;
+    m[field] = v.replace(/\/+$/, "");
+    return undefined;
+  };
+  const errs = [url("ORCIE_NPM_REGISTRY", "npmRegistry"), url("ORCIE_APT_MIRROR", "aptMirror"), url("ORCIE_PROTOC_BASE", "protocBase")];
+  const img = env["ORCIE_NODE_IMAGE"]?.trim();
+  if (img) {
+    if (img.length > 300 || !IMAGE_OK.test(img)) errs.push(`ORCIE_NODE_IMAGE must be a registry path ending in /${NODE_IMAGE_TAG}, like registry.example.org/library/${NODE_IMAGE_TAG}`);
+    else m.nodeImage = img;
+  }
+  const error = errs.find((e) => e !== undefined);
+  return error ? { ok: false, error } : { ok: true, mirrors: m };
+}
+
+/** The --build-arg flags for these mirrors (none when nothing is set). */
+export function mirrorBuildArgs(m: Mirrors | undefined): string[] {
+  if (!m) return [];
+  const pairs: [string, string | undefined][] = [["NODE_IMAGE", m.nodeImage ? `${m.nodeImage}@${NODE_IMAGE_DIGEST}` : undefined], ["NPM_REGISTRY", m.npmRegistry], ["APT_MIRROR", m.aptMirror], ["PROTOC_BASE", m.protocBase]];
+  return pairs.flatMap(([k, v]) => (v ? ["--build-arg", `${k}=${v}`] : []));
+}

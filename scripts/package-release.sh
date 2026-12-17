@@ -27,8 +27,9 @@ mkdir -p "$out/apps/web"; cp -R apps/web/dist "$out/apps/web/dist"
 # Agent image source: built into a container image on first setup.
 mkdir -p "$out/packages/agent"
 ( cd packages/agent && tar --exclude node_modules --exclude dist --exclude test -cf - . ) | ( cd "$out/packages/agent" && tar -xf - )
-# The Codex agent image (P1) fetches the pinned Codex CLI and checks its SHA-256 with these two files.
-mkdir -p "$out/tools"; cp tools/fetch-codex.sh tools/fetch-gemini.sh tools/fetch-protoc.sh tools/versions.env "$out/tools/"
+# The Codex agent image (P1) fetches the pinned Codex CLI and checks its SHA-256 with these two files; docker-mirrors.sh
+# points apt and npm at the owner's mirrors in every image (D139(c)).
+mkdir -p "$out/tools"; cp tools/fetch-codex.sh tools/fetch-gemini.sh tools/fetch-protoc.sh tools/docker-mirrors.sh tools/versions.env "$out/tools/"
 # Browser sidecar image source (agent-browser B2) and its seccomp profile, which the server passes to Docker.
 mkdir -p "$out/packages/browser"
 # chromium-policy.json is COPY'd by the Dockerfile; apparmor/orcie-browser is the profile the owner loads on the Docker host (D58a).

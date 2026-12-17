@@ -2,26 +2,42 @@
 # Build from the repository root:
 #   docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .
 # The Gemini CLI version and its checksum are pinned in tools/versions.env; tools/fetch-gemini.sh refuses a tarball that doesn't match.
+# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY and PROTOC_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
 ARG NODE_IMAGE=node:22.23.4-slim
 
 FROM ${NODE_IMAGE} AS build
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 WORKDIR /src
+# Only the compiler is needed to build. D139(c): from a lockfile (image/build-tools), so npm checks every tarball against the
+# integrity hash committed here, whichever registry (or mirror) serves it. /src/node_modules is found from packages/agent.
+COPY packages/agent/image/build-tools/package.json packages/agent/image/build-tools/package-lock.json ./
+RUN sh /tmp/docker-mirrors.sh && npm ci --ignore-scripts --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages/agent packages/agent
 WORKDIR /src/packages/agent
-RUN npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.7 \
- && npx tsc -p tsconfig.build.json
+RUN /src/node_modules/.bin/tsc -p tsconfig.build.json
 
 FROM ${NODE_IMAGE} AS reaper
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
+RUN sh /tmp/docker-mirrors.sh && apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY packages/agent/reaper/reaper.c /src/reaper.c
 RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 
 FROM ${NODE_IMAGE} AS gemini
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 COPY tools/fetch-gemini.sh tools/versions.env /tools/
 RUN entry="$(/tools/fetch-gemini.sh /fetch)" && mkdir -p /opt && cp -r "$(dirname "$(dirname "$entry")")" /opt/gemini-cli
 
 FROM ${NODE_IMAGE}
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
@@ -29,14 +45,15 @@ COPY --from=reaper /exec-reaper /app/bin/exec-reaper
 COPY --from=gemini /opt/gemini-cli /opt/gemini-cli
 RUN printf '#!/bin/sh\nexec /usr/local/bin/node /opt/gemini-cli/bundle/gemini.js "$@"\n' > /usr/local/bin/gemini && chmod 0755 /usr/local/bin/gemini
 # D71: the tools an agent with sudo works with (see Dockerfile); sudo only works in a container started with sudo on.
-RUN apt-get update \
+RUN sh /tmp/docker-mirrors.sh && apt-get update \
  && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq \
  && rm -rf /var/lib/apt/lists/* \
  && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
 # protoc (pinned, SHA-256 checked) through the repository's own tools/fetch-protoc.sh, run in this image with its own curl and
 # unzip: the build fails if the script can't run here, which is the check the owner's developer agents need (lead, 0.0.86).
+ARG PROTOC_BASE=
 COPY tools/fetch-protoc.sh tools/versions.env /tmp/protoc-tools/
-RUN bin="$(HOME=/tmp/protoc-home sh /tmp/protoc-tools/fetch-protoc.sh)" \
+RUN bin="$(HOME=/tmp/protoc-home ORCIE_PROTOC_BASE="$PROTOC_BASE" sh /tmp/protoc-tools/fetch-protoc.sh)" \
  && install -m 0755 "$bin" /usr/local/bin/protoc && cp -r "$(dirname "$(dirname "$bin")")/include/." /usr/local/include/ \
  && rm -rf /tmp/protoc-tools /tmp/protoc-home \
  && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null

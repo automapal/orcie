@@ -1,4 +1,5 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
+import { mirrorsFromEnv } from "./mirrors.js";
 import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
 import { createGeminiSignIns } from "../adapters/gemini-login.js";
 import { cleanDeepSeekKey } from "../adapters/deepseek-provider.js";
@@ -90,6 +91,8 @@ function buildIdOf(dir: string): string | undefined {
 
 const deps: Deps = {
   buildId: buildIdOf(root),
+  // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE for the image builds.
+  mirrors: mirrorsFromEnv(process.env),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
   cloudName: () => readCloudName(dataDir),
