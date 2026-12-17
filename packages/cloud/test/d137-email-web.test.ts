@@ -13,7 +13,7 @@ import { createIdpApi, IDP_API } from "../src/idp-api.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
-import { EMAIL_ACCOUNT_MAX, EMAIL_ADDR_MAX, EMAIL_CSP, EMAIL_SCRIPT, EMAIL_SCRIPT_HASH, FLOW_COOKIE, instanceSub, ownerOf, SIGN_EXCHANGE } from "../src/web.js";
+import { pageParts, EMAIL_ACCOUNT_MAX, EMAIL_ADDR_MAX, EMAIL_CSP, EMAIL_SCRIPT, EMAIL_SCRIPT_HASH, FLOW_COOKIE, instanceSub, ownerOf, SIGN_EXCHANGE } from "../src/web.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { macKey, makeCloud, rawX, TEST_NOW } from "./helpers.js";
 
@@ -104,7 +104,7 @@ async function boot(o: { idp?: boolean; adminSub?: string } = { idp: true }) {
   const k = macKey(c.wrappingPub, "k1", TEST_NOW + 6 * DAY);
   const list = c.root.signList({ version: TEST_NOW * 100, iat: TEST_NOW, keys: [{ kid: "k1", x: k.x, exp: k.exp }] });
   expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
-  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, registry, names, subSecret, tk, logs };
+  return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, registry, names, subSecret, tk, logs, g };
 }
 type T = Awaited<ReturnType<typeof boot>>;
 
@@ -488,6 +488,58 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
       expect(confirm).toMatch(/以 <b>person@example\.com<\/b> 的身份登录 <b>https:\/\/alpha\.user\.orcie\.automapal\.com<\/b>？/i);
       expect(confirm).toContain(">取消</button>");
     });
+
+    const EVIL = `<img src=x onerror=alert(1)>`;
+    /** No markup from the value got through: the tag is there only escaped. */
+    const inert = (html: string, label: string) => {
+      expect(html, label).not.toContain("<img");
+      expect(html, label).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    };
+    it("every value a page part carries is escaped, in both languages and in each field (QA-2 on 6ca99d41)", () => {
+      for (const l of ["en", "zh-CN"] as const) {
+        inert(pageParts.confirm(l, EVIL, "a@b.c"), `${l} confirm where`);
+        inert(pageParts.confirm(l, "https://x", EVIL), `${l} confirm email`);
+        const reg = { email: "a@b.c", name: "alpha", nameDomain: "user.example", fingerprint: "abcd", warn: "link" as const };
+        for (const k of ["email", "name", "nameDomain", "fingerprint"] as const) inert(pageParts.register(l, { ...reg, [k]: EVIL }), `${l} register ${k}`);
+        const nm = { instanceId: "i", key: "k", name: "alpha", nameDomain: "user.example" };
+        for (const k of ["instanceId", "key", "name", "nameDomain"] as const) inert(pageParts.name(l, { ...nm, [k]: EVIL }), `${l} name ${k}`);
+        inert(pageParts.nameApproved(l, EVIL, "user.example"), `${l} approved name`);
+        inert(pageParts.nameApproved(l, "alpha", EVIL), `${l} approved domain`);
+      }
+    });
+
+    it("end to end: an email account named with markup sees it escaped on the confirm page, and a Google address on the approve page", async () => {
+      const t = await boot();
+      const inst = named(t);
+      const evilEmail = "<img/src=x/onerror=alert(1)>@example.com";
+      for (const l of ["en", "zh-CN"]) {
+        const start = await get(t, signinUrl(inst, PUBLIC), undefined, l);
+        const cookie = cookieFrom(start)!;
+        const html = await (await get(t, "/signin/email", cookie, l)).text();
+        const csrf = /data-csrf="([^"]+)"/.exec(html)![1]!;
+        if (l === "en") {
+          expect((await post(t, cookie, { action: "create", email: evilEmail, password: PW, csrf })).status).toBe(200);
+          const code = t.tk.mails.at(-1)!.oobCode;
+          await fetch(`${t.base}/auth/email/action`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ mode: "verifyEmail", oobCode: code }).toString() });
+        }
+        expect((await signIn(t, { cookie, csrf }, evilEmail)).status).toBe(200);
+        const confirm = await (await get(t, "/signin/confirm", cookie, l)).text();
+        expect(confirm, l).not.toContain("<img");
+        expect(confirm, l).toContain("&lt;img/src=x/onerror=alert(1)&gt;@example.com");
+      }
+      // The approve page for a registration, after Google says the owner's address is markup.
+      const k = generateKeyPairSync("ed25519");
+      const s = t.registry.start(rawX(k.publicKey), "test");
+      if (!s.ok) throw new Error("start");
+      for (const l of ["en", "zh-CN"]) {
+        const open = await get(t, `/approve?request=${s.requestId}&purpose=register`, undefined, l);
+        expect(open.status).toBe(302);
+        const { code, state } = t.g.consent(open.headers.get("location")!, { email: evilEmail }); // Google's check allows no spaces
+        const page = await (await get(t, `/auth/google/callback?${new URLSearchParams({ code, state })}`, cookieFrom(open), l)).text();
+        expect(page, l).toContain(l === "en" ? "asks to be registered" : "请求注册到你的账户");
+        expect(page, l).not.toContain("<img");
+        expect(page, l).toContain("&lt;img/src=x/onerror=alert(1)&gt;@example.com");
+      }
+    });
   });
 });
-

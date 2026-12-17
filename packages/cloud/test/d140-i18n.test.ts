@@ -28,13 +28,15 @@ describe("D140 cloud page language", () => {
     // L(res, "…") calls, the texts passed to page()/refuse() and the why tables' values.
     const used = new Set<string>();
     for (const m of src.matchAll(/\bL\(res, "((?:[^"\\]|\\.)*)"/g)) used.add(JSON.parse(`"${m[1]}"`) as string);
+    for (const m of src.matchAll(/\btr\(lang, "((?:[^"\\]|\\.)*)"/g)) used.add(JSON.parse(`"${m[1]}"`) as string);
     for (const m of src.matchAll(/\b(?:page|refuse)\(res, [^,]+, "((?:[^"\\]|\\.)*)"/g)) used.add(JSON.parse(`"${m[1]}"`) as string);
     for (const m of src.matchAll(/(?:text|expired|why[^=]*=[^}]*?): "((?:[^"\\]|\\.)*\.)"/g)) used.add(JSON.parse(`"${m[1]}"`) as string);
     for (const m of src.matchAll(/approveRegister\([^)]*?, "((?:[^"\\]|\\.)*)"\)/g)) used.add(JSON.parse(`"${m[1]}"`) as string);
     for (const m of src.matchAll(/\? "((?:[^"\\]|\\.)*)" : "((?:[^"\\]|\\.)*)"/g)) { used.add(m[1]!); used.add(m[2]!); }
     expect(used.size).toBeGreaterThan(50);
     const slots = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    const missing = [...used].filter((s) => /[a-z]/.test(s) && !(s in ZH));
+    // Texts for people have a space or end in a full stop; codes like "link" are not text.
+    const missing = [...used].filter((s) => /[a-z]/.test(s) && /[ .]/.test(s) && !(s in ZH));
     expect(missing).toEqual([]);
     for (const [en, zh] of Object.entries(ZH)) expect(slots(zh), en).toEqual(slots(en));
     expect(Object.keys(EMAIL_MESSAGES["zh-CN"]).sort()).toEqual(Object.keys(EMAIL_MESSAGES.en).sort());

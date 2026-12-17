@@ -96,6 +96,26 @@ export interface WebHelpers {
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/**
+ * D140: the page parts that carry a value from a request, an account or the registry, in either language. Every value is
+ * escaped here, never by the caller (QA-2 on 6ca99d41: an email account's address is chosen by whoever signs up). Tests feed
+ * each one markup in every field.
+ */
+export const pageParts = {
+  confirm: (lang: Lang, where: string, email: string): string =>
+    `<p>${tr(lang, "Sign in to {where} as {email}?", { where: `<b>${esc(where)}</b>`, email: `<b>${esc(email)}</b>` })}</p><p>${tr(lang, "It will see your email and name.")}</p>`,
+  register: (lang: Lang, v: { email?: string | undefined; name?: string | undefined; nameDomain: string; fingerprint: string; warn?: "link" | "connect" | undefined }): string =>
+    `<p>${tr(lang, "An Orcie instance asks to be registered to your account{who}{name}.", {
+      who: v.email !== undefined ? tr(lang, " ({email})", { email: `<b>${esc(v.email)}</b>` }) : "",
+      name: v.name ? tr(lang, " with the address {url}", { url: `<b>https://${esc(v.name)}.${esc(v.nameDomain)}</b>` }) : "",
+    })}</p><p>${tr(lang, "Its key begins with {fp}; check that your Orcie shows the same.", { fp: `<code>${esc(v.fingerprint)}</code>` })}</p>`
+    + (v.warn === undefined ? "" : `<p>${tr(lang, v.warn === "link" ? "<b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel." : "<b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.")}</p>`),
+  name: (lang: Lang, v: { instanceId: string; key: string; name: string; nameDomain: string }): string =>
+    `<p>${tr(lang, "Your Orcie {id} (key {key}) asks for the address", { id: `<code>${esc(v.instanceId)}</code>`, key: `<code>${esc(v.key)}</code>` })}</p><p><b>https://${esc(v.name)}.${esc(v.nameDomain)}</b></p><p>${tr(lang, "Anyone can reach its sign-in page there.")}</p>`,
+  nameApproved: (lang: Lang, name: string, nameDomain: string): string =>
+    `<p>${tr(lang, "The address {url} is approved. Your Orcie picks it up in a moment.", { url: `<b>https://${esc(name)}.${esc(nameDomain)}</b>` })}</p>`,
+};
 const hashCode = (c: string): string => createHash("sha256").update(c).digest("base64url");
 const same = (a: string, b: string): boolean => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 const rand = (n: number): string => randomBytes(n).toString("base64url");
@@ -175,7 +195,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const confirmCsp = (redirectOrigin: string): string => PAGE_CSP.replace("form-action 'self'", `form-action 'self' ${redirectOrigin}`);
   // D140: each page's language, from its request's Accept-Language (set as handle() starts).
   const langs = new WeakMap<ServerResponse, Lang>();
-  const L = (res: ServerResponse, en: string, vars?: Record<string, string>): string => tr(langs.get(res) ?? "en", en, vars);
+  const lang = (res: ServerResponse): Lang => langs.get(res) ?? "en";
+  const L = (res: ServerResponse, en: string, vars?: Record<string, string>): string => tr(lang(res), en, vars);
   const page = (res: ServerResponse, status: number, title: string, body: string, extra: Record<string, string> = {}): void =>
     h.send(res, status, `<!doctype html><html lang="${langs.get(res) ?? "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(L(res, title))}</title>`
       + `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222}code{word-break:break-all}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style></head>`
@@ -253,7 +274,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     cur.f.csrf = rand(32);
     const where = new URL(cur.f.redirectUri).origin;
     page(res, 200, "Sign in to this Orcie?",
-      `<p>${L(res, "Sign in to {where} as {email}?", { where: `<b>${esc(where)}</b>`, email: `<b>${esc(who.email)}</b>` })}</p><p>${L(res, "It will see your email and name.")}</p>`
+      pageParts.confirm(lang(res), where, who.email)
       + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
       + `<button name="decision" value="cancel" autofocus>${L(res, "Cancel")}</button><button name="decision" value="continue">${L(res, "Sign in")}</button></form>`,
       { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
@@ -279,17 +300,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (f.what === "register") {
       const p = o.registry.pending(f.request);
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
-      return { ok: true, html: `<p>${L(res, "An Orcie instance asks to be registered to your account{who}{name}.", {
-        who: who ? L(res, " ({email})", { email: `<b>${esc(who.email)}</b>` }) : "",
-        name: p.name ? L(res, " with the address {url}", { url: `<b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` }) : "",
-      })}</p><p>${L(res, "Its key begins with {fp}; check that your Orcie shows the same.", { fp: `<code>${esc(p.fingerprint)}</code>` })}</p>${!o.registry.nonceOf(f.request) ? "" : `<p>${L(res, f.via === "link" ? "<b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel." : "<b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.")}</p>`}` };
+      return { ok: true, html: pageParts.register(lang(res), { email: who?.email, name: p.name, nameDomain: o.nameDomain, fingerprint: p.fingerprint, warn: !o.registry.nonceOf(f.request) ? undefined : f.via === "link" ? "link" : "connect" }) };
     }
     const r = o.names?.pending(f.request);
     if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     const inst = o.registry.instance(r.instanceId);
     if (!inst) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     if (who && inst.owner !== ownerOf(who)) return { ok: false, text: "This Orcie isn't registered to the account you signed in with." };
-    return { ok: true, html: `<p>${L(res, "Your Orcie {id} (key {key}) asks for the address", { id: `<code>${esc(r.instanceId)}</code>`, key: `<code>${esc(inst.publicKey.slice(0, 8))}</code>` })}</p><p><b>https://${esc(r.name)}.${esc(o.nameDomain)}</b></p><p>${L(res, "Anyone can reach its sign-in page there.")}</p>` };
+    return { ok: true, html: pageParts.name(lang(res), { instanceId: r.instanceId, key: inst.publicKey.slice(0, 8), name: r.name, nameDomain: o.nameDomain }) };
   };
 
   /** The code form; its CSRF value is also in a short cookie for this path (double submit) and posts must be same-origin. */
@@ -619,7 +637,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const r = o.names!.approve(f.request, owner);
         const why: Record<string, string> = { name_taken: "Another Orcie has this address now.", name_held: "This address is held for its previous owner for 30 days.", not_owner: "This Orcie isn't registered to the account you signed in with.", revoked: "This Orcie is no longer registered." };
         if (!r.ok) { page(res, r.code === "not_owner" ? 403 : r.code === "name_taken" || r.code === "name_held" ? 409 : 410, "Orcie", `<p>${esc(L(res, why[r.code] ?? "This request has expired or was already answered."))}</p>`, clear); return true; }
-        page(res, 200, "Approved", `<p>${L(res, "The address {url} is approved. Your Orcie picks it up in a moment.", { url: `<b>https://${esc(r.name)}.${esc(o.nameDomain)}</b>` })}</p>`, clear);
+        page(res, 200, "Approved", pageParts.nameApproved(lang(res), r.name, o.nameDomain), clear);
         return true;
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
