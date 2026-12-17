@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { ApproveBody } from "./contract";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
+import { useT } from "./i18n";
 
 /** D115: "owner" makes a co-owner, offered only to the first owner on an invite or a single-use link. */
 export type GrantChoice = "viewer" | "member" | "owner";
@@ -39,36 +40,36 @@ export function GrantsPicker({ name, rooms, state, onChange, allowOwner = false,
   state: GrantsState;
   onChange: (s: GrantsState) => void;
 }) {
+  const tr = useT();
   const nothing = state.rooms.size === 0;
   return (
     <>
       <fieldset>
-        <legend>What they can do</legend>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} onChange={() => onChange({ ...state, choice: "viewer" })} /> Read only</label>
-        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} onChange={() => onChange({ ...state, choice: "member" })} /> Read and send messages</label>
-        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} onChange={() => onChange({ ...state, choice: "owner" })} /> Co-owner: runs this Orcie with you (not your vault, cloud name, relaxed mode, host agents or other owners)</label> : null}
+        <legend>{tr("grants.legend.role")}</legend>
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-viewer" checked={state.choice === "viewer"} onChange={() => onChange({ ...state, choice: "viewer" })} /> {tr("grants.role.viewer")}</label>
+        <label><input type="radio" name={`role-${name}`} data-testid="access-role-member" checked={state.choice === "member"} onChange={() => onChange({ ...state, choice: "member" })} /> {tr("grants.role.member")}</label>
+        {allowOwner ? <label><input type="radio" name={`role-${name}`} data-testid="access-role-owner" checked={state.choice === "owner"} onChange={() => onChange({ ...state, choice: "owner" })} /> {tr("grants.role.owner")}</label> : null}
       </fieldset>
-      {state.choice === "owner" ? <p className="req-meta warn" data-testid="access-owner-note">A co-owner sees every room, hires and lays off agents, and answers approvals. They must set up an authenticator before they get in, on every address. Only invite someone you trust with this Orcie.</p> : <>
+      {state.choice === "owner" ? <p className="req-meta warn" data-testid="access-owner-note">{tr("grants.ownerNote")}</p> : <>
       <fieldset>
-        <legend>Rooms they can see</legend>
-        {rooms.length === 0 ? <p className="admin-sub">No rooms yet.</p> : rooms.map((c) => (
+        <legend>{tr("grants.legend.rooms")}</legend>
+        {rooms.length === 0 ? <p className="admin-sub">{tr("grants.noRooms")}</p> : rooms.map((c) => (
           <label key={c.id}><input type="checkbox" data-testid="access-room" checked={state.rooms.has(c.id)} onChange={() => onChange({ ...state, rooms: toggle(state.rooms, c.id) })} /> {c.title}</label>
         ))}
       </fieldset>
       {agents ? (
         <fieldset>
-          <legend>Agents they can message</legend>
-          {agents.length === 0 ? <p className="admin-sub">No agents to share yet.</p> : (
+          <legend>{tr("grants.legend.agents")}</legend>
+          {agents.length === 0 ? <p className="admin-sub">{tr("grants.noAgents")}</p> : (
             // Owner request: agents in the org chart's order, each one's reports indented under it, with a fold per manager.
             <OrgTreeList items={withPeople(agents)} scope="grants" keepOpen={state.agents} renderItem={(it) => it.kind === "agent" ? (
               <label><input type="checkbox" data-testid="access-agent" checked={state.agents.has(it.id)} onChange={() => onChange({ ...state, agents: toggle(state.agents, it.id) })} /> {it.name}</label>
             ) : <span>{it.name}</span>} />
           )}
-          {state.agents.size === 1 ? <p className="req-meta warn" data-testid="access-agent-note">This agent knows your chats with it; people you let DM it can ask about them. You can read every chat they have with it.</p>
-            : state.agents.size > 1 ? <p className="req-meta warn" data-testid="access-agent-note">These agents know your chats with them; people you let DM them can ask about them. You can read every chat they have with them.</p> : null}
+          {state.agents.size > 0 ? <p className="req-meta warn" data-testid="access-agent-note">{tr(state.agents.size === 1 ? "grants.agentNote.one" : "grants.agentNote.many")}</p> : null}
         </fieldset>
       ) : null}
-      {nothing && state.agents.size === 0 ? <p className="req-meta" data-testid="access-nothing">Nothing is ticked, so they can sign in but see nothing.</p> : null}
+      {nothing && state.agents.size === 0 ? <p className="req-meta" data-testid="access-nothing">{tr("grants.nothing")}</p> : null}
       </>}
     </>
   );

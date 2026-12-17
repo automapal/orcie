@@ -7,7 +7,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert } from "./api";
 import { maskAccount } from "./account";
-import { checkName, connectErrorText, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
+import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
+import { connectErrorLine } from "./connectError";
 import { suggestCloudName } from "./cloudName";
 import { getLocale, t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
@@ -325,7 +326,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
           <p className="admin-sub" data-testid="cloud-trust">{CLOUD_TEXT.relayTrust}</p>
           {/* D99: no name field until the Orcie is linked. */}
           {/* D110: the server's code says why; only our own words for it are shown. */}
-          {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorText(s.connectError)}</p>
+          {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(s.connectError)}</p>
             : started ? <p className="error" role="alert" data-testid="cloud-expired">{tr("settings.cloud.expired")}</p> : null}
           <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
         </>
