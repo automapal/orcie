@@ -278,3 +278,29 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     expect(plain.code).toBe(1); expect(plain.err).toMatch(/server install/);
   });
 });
+
+describe("D143 setup ends by linking the account", () => {
+  it("interactive: after the service starts it waits for the server, then runs `connect` as orcie; the name flag is passed on", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
+    const enable = w.ran.indexOf("systemctl enable --now orcie.service");
+    const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
+    const connect = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" connect --name=alice"));
+    expect(enable).toBeGreaterThan(-1); expect(wait).toBeGreaterThan(enable); expect(connect).toBeGreaterThan(wait);
+  });
+  it("--yes or no terminal: connect is not run (only a person's typed y binds), and the later command is named", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
+    expect(w.out.join("\n")).toContain("sudo orcie connect");
+    const n = world({ interactive: false });
+    expect(await serverSetup(n.io, { yes: true })).toBe(0);
+    expect(n.ran.some((c) => c.includes(" connect"))).toBe(false);
+  });
+  it("a refused or skipped link never fails setup: it says the server answers on this machine only and names the command", async () => {
+    const w = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
+    expect(await serverSetup(w.io, {})).toBe(0);
+    expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
+    expect(w.ran.at(-1)).toContain(" connect");
+  });
+});

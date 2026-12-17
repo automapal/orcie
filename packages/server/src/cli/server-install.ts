@@ -168,6 +168,16 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   io.remove(`${SERVER_DATA}/stopped`); // `down` leaves the owner-stopped mark, and the watchdog would then never start the server
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
+  // D143: link this server to the owner's Automapal account, from this terminal (two-step first, a code typed on a phone, a typed y here).
+  // Skipped without a terminal or with --yes (nothing but a person's typed y may bind the owner); a refusal or a skip never fails setup.
+  if (flags.yes === true || !io.interactive) say("\nTo link this server to your Automapal account, run `sudo orcie connect` in a terminal.");
+  else {
+    say("\nNow link this server to your Automapal account (Google or email), so you can sign in from anywhere...");
+    await asUser(["wait"]);
+    if ((await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code !== 0) {
+      say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+    }
+  }
   say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, \`sudo orcie provider signin claude --paste\`.`);
   say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
   return 0;
