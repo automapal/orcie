@@ -209,6 +209,17 @@ describe("HR hiring: each guard holds on its own (QA)", () => {
     }
     expect(store.conversations().some((c) => c.title === "t")).toBe(false);
   });
+
+  it("D145: in relaxed mode HR hires on another agent's request, outside its own DM and in a tainted turn", async () => {
+    const hr = store.ensureHr("fake");
+    const lead = store.createAgent({ name: "Lead", providerId: "fake", model: "m" });
+    const hiring = createHiring({ store, providerIds: () => ["fake"], signedIn: async () => true, host: HOST, audit, clock });
+    const ctx = (relaxed: boolean) => ({ agentId: hr.id, conversationId: lead.dmId, tainted: true, ownerOnly: false, relaxed });
+    expect(() => hiring.call(ctx(false), "hire_agent", { name: "Fe" })).toThrow(/owner's own message/);
+    expect(store.agent("fe")).toBeUndefined();
+    await expect(hiring.call(ctx(true), "hire_agent", { name: "Fe" })).resolves.toMatch(/hired Fe/);
+    expect(store.agent("fe")).toBeDefined();
+  });
 });
 
 describe("P0 in HR's hire", () => {

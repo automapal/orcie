@@ -76,6 +76,8 @@ describe("who gets a code-host entry (D66)", () => {
     ]);
     expect(rows.every((r) => r.kind === "codehost.use")).toBe(true);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
+    // D145: relaxed mode lets a tainted turn have the credential.
+    expect(ch.credential({ ...ctx("dev-ada", true), relaxed: true }, "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
   });
 });
 

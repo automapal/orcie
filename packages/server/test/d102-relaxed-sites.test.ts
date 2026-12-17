@@ -51,11 +51,13 @@ describe("D102: relaxed mode lifts every taint refusal in the agent tools", () =
     expect(await as({ ...peer, relaxed: true })("send_message", { conversationId: other.id, text: "hi" })).toBe("sent");
     expect(sent).toEqual([[other.id, "hi"]]);
   });
-  it("still_working (idle wake, gated): refused when tainted (the gate audits that), booked in relaxed mode; never outside the owner DM", async () => {
+  it("still_working (idle wake, gated): refused when tainted (the gate audits that), booked in relaxed mode, from any conversation (D145); outside the owner DM only when relaxed", async () => {
     const { as, room, woke } = setup();
     await expect(as({ tainted: true })("still_working", { minutes: 10 })).rejects.toThrow("not available while handling untrusted input");
     expect(await as({ tainted: true, relaxed: true })("still_working", { minutes: 10 })).toContain("woken in about 10 minutes");
     expect(woke.length).toBe(1);
-    await expect(as({ conversationId: room.id, relaxed: true })("still_working", { minutes: 10 })).rejects.toThrow("only in your direct message");
+    await expect(as({ conversationId: room.id })("still_working", { minutes: 10 })).rejects.toThrow("only in your direct message");
+    expect(await as({ conversationId: room.id, relaxed: true })("still_working", { minutes: 10 })).toContain("woken in about 10 minutes");
+    expect(woke.length).toBe(2);
   });
 });

@@ -70,6 +70,14 @@ describe("tasks: autonomy and pull rules", () => {
     r.close();
   });
 
+  it("D145: in relaxed mode a tainted turn may take a task", () => {
+    const r = rig();
+    r.tools.call(r.ctx(), "task_add", { title: "Now", text: "t" });
+    expect(r.tools.call(r.ctx(true), "task_next", {})).toMatch(/member or the web/);
+    expect(r.tools.call({ ...r.ctx(true), relaxed: true }, "task_next", {})).toContain("attempt 1");
+    r.close();
+  });
+
   it("the pull is atomic and oldest first: two pulls never get the same task", () => {
     const r = rig();
     r.tools.call(r.ctx(), "task_add", { title: "A", text: "a" }); r.tick(1000); r.tools.call(r.ctx(), "task_add", { title: "B", text: "b" });

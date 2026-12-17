@@ -828,6 +828,11 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     await expect(asCy("send_message", { conversationId: id, text: "x" })).rejects.toThrow("not a conversation you are part of");
     expect(bo.id).toBeTruthy();
   });
+  it("D145: in relaxed mode a tainted turn may open the chat with another agent", async () => {
+    const { ada } = world(); withPairs();
+    await expect(tools({ agentId: ada.id, conversationId: ada.dmId, tainted: true, relaxed: true })("send_message", { to: "Bo", text: "x" })).resolves.toBe("sent");
+    expect(pairOf()).toHaveLength(1);
+  });
   it("refuses: while tainted, to itself, an unknown or laid-off name, an external agent, and both or neither of conversationId and to", async () => {
     const { ada, bo } = world(); withPairs();
     const ext = store.createAgent({ name: "Ext", providerId: "external", model: "m" });
@@ -1712,6 +1717,17 @@ describe("idle wake (QA rules 1-5)", () => {
     owner(dm(ada), "look it up"); await router.idle();
     n += 700; router.tick(); await router.idle();
     expect(wakes(dm(ada))).toHaveLength(0);
+  });
+
+  it("D145: in relaxed mode a turn tainted mid-turn may still schedule its wake", async () => {
+    const { ada } = world();
+    relaxedOn = true;
+    script = () => ({ text: "Still running.", tools: [], web: [["WebFetch", "example.org"]], after: [["still_working", { minutes: 10 }]] });
+    toolOut.length = 0;
+    owner(dm(ada), "look it up"); await router.idle();
+    expect(toolOut).toEqual(["still_working:ok:ok, you will be woken in about 10 minutes unless the owner writes first"]);
+    n += 700; router.tick(); await router.idle();
+    expect(wakes(dm(ada))).toHaveLength(1);
   });
 
   it("rule 3: a held agent is not woken", async () => {

@@ -61,7 +61,8 @@ export function createHiring(d: {
         d.audit.record({ kind: "hr.plan", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: Object.keys(p.plan).join(",") }, d.clock.now());
         return "the plan is shown to the owner beside this chat; they edit it and send it back to you when it's right";
       }
-      if (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
+      // D145: in relaxed mode HR hires on a request from any of its conversations (another agent's chat, a room), tainted or not.
+      if (ctx.relaxed !== true && (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true)) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
       if (name === "hire_agent") {
         // Same closed body and bounds as POST /api/agents; the provider defaults to HR's own.
         // Web access is the owner's to grant (agent-browser B1): HR cannot set it, even to off.

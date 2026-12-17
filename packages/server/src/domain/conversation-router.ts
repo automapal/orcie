@@ -288,7 +288,8 @@ export function createRouter(d: RouterDeps): Router {
       return false;
     }
     if (d.delivery.trailingAgentRun(dm!) >= LOOP_LIMITS["owner-dm"] - 1) return false;
-    if (stats.lastAgentTainted) return false; // a wake never makes the work cleaner than it was; an owner message is what clears taint
+    // A wake never makes the work cleaner than it was; an owner message is what clears taint. D145: in relaxed mode it still wakes.
+    if (stats.lastAgentTainted && d.relaxed?.(dm!, agentId) !== true) return false;
     if (d.delivery.unseen(agentId, dm!, 1).length > 0) return false; // something real is already waiting
     d.store.append({ conversationId: dm!, senderId: "wake", senderName: "System", senderRole: "system", text: trigger === "still_running"
       ? `Wake-up: your last reply said work was still running. Check it and tell the owner what happened, or reply NO_REPLY if there is nothing new.`
