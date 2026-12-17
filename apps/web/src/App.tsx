@@ -1,4 +1,5 @@
 import { reloadInto, type SwitcherProps } from "./sessions";
+import { unarchived } from "./archived";
 import { parseAccount, type AccountView } from "./account";
 import { MentionNames } from "./MentionChips";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -976,7 +977,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   // A member whose room was taken away: say so plainly, and offer the first room they still have (members have no Home).
-  const firstMemberRoom = !isOwner ? conversations.find((c) => c.kind === "room") : undefined;
+  const firstMemberRoom = !isOwner ? unarchived(conversations).find((c) => c.kind === "room") : undefined;
   const memberGone = !isOwner && ready && location.kind === "conversation" && !selected && goneSeen !== location.id;
   const page = location.kind === "people" || location.kind === "settings" ? location.kind : undefined;
   const linkParam = page === "settings" ? new URLSearchParams(window.location.search).get("link") : null;
@@ -1033,7 +1034,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     } catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
   // U12: the first-run checklist on the home screen, from live state only.
-  const roomsWithAgents = conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).length > 0);
+  const roomsWithAgents = unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).length > 0);
   const getStarted = {
     twoFactorEnrolled: twoFactor ? twoFactor.enrolled : undefined,
     claudeSignedIn,
@@ -1109,7 +1110,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (c) open(c);
   }
   const switchItems: SwitchItem[] = [
-    ...conversations.filter((c) => c.kind === "room").map((c) => ({ key: `c-${c.id}`, kind: "room" as const, label: c.title, run: () => open(c) })),
+    ...unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ key: `c-${c.id}`, kind: "room" as const, label: c.title, run: () => open(c) })),
     ...conversations.filter((c) => c.kind === "owner-dm").map((c) => {
       const a = agentsLive.find((x) => x.dmId === c.id);
       return { key: `c-${c.id}`, kind: "agent" as const, label: a?.name ?? c.title, sub: a?.profile?.role || undefined, run: () => open(c) };
@@ -1192,7 +1193,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           profileBy={isOwner ? profileAgent.profileBy : undefined} personName={(id) => orgPeople.find((p) => p.id === id)?.name}
           report={isOwner ? agentReport(profileAgent) : undefined}
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}
-          rooms={isOwner ? conversations.filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title })) : undefined}
+          rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
@@ -1216,7 +1217,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
-        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
+        {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
         {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
           <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
@@ -1228,7 +1229,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             onOpenConversation={openById} onSignedOut={goSignedOut} />} /> : null}
         {panel === "none" && orgOpen ? <OrgChart agents={agentsLive} people={isOwner ? orgPeople : undefined} onOpen={openDm} onBack={goHome} onSave={isOwner ? saveOrg : undefined}
           menuFor={isOwner ? (a) => <AgentMenu agent={{ id: a.id, name: a.name, role: a.role === "hr" ? "hr" : "worker", autonomy: (a as { autonomy?: "off" | "supervised" | "autonomous" }).autonomy, size: sizeOf(a as { resources?: { cpus: number; memoryMb: number }; model?: string }), kind: (a as { kind?: "container" | "external" | "host" }).kind, providerId: (a as { providerId?: string }).providerId, providerSwitch: (a as { providerSwitch?: ProviderSwitchView }).providerSwitch, browser: (a as { browser?: boolean }).browser, noSharedRooms: (a as { sharedRooms?: boolean }).sharedRooms === false }} actions={menuActions} onLaidOff={(ar) => laidOff(a.name, ar, (a as { kind?: string }).kind)} compact /> : undefined} /> : null}
-        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={conversations.filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
+        {panel === "none" && page === "people" && isOwner ? <PeoplePage api={api} onSignedOut={goSignedOut} onBack={goHome} onOpenNeeds={openNeeds} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title }))}
           agents={grantableAgents(allAgents)} /> : null}
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
