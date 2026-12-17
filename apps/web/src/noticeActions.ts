@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // Commander's resume plan, item 3b and item 4 (codes agreed with backend-dev; lead's ruling on guest-tools-refused): a failed
 // turn's notice says the real reason (the server's words, owner only) and, for the owner, offers the one thing to do about it.
 // Members never get these codes or an agent id (the server rewrites them to agent-unavailable), and the host side of a shared
@@ -22,8 +23,8 @@ export function noticeAction(m: { noticeCode?: string | undefined; noticeAgentId
 }
 
 export function noticeActionLabel(a: NoticeAction, code: string | undefined, name: string | undefined): string {
-  const who = name ?? "the agent";
-  if (a.kind === "settings") return "Sign in again in Settings";
-  if (a.kind === "restart") return `Restart ${who}`;
-  return code === "budget-stop" ? `Open ${who}'s limits (in its DM menu)` : `Open DM with ${who}`;
+  const who = name ?? t("notice.theAgent");
+  if (a.kind === "settings") return t("notice.action.settings");
+  if (a.kind === "restart") return t("notice.action.restart", { name: who });
+  return code === "budget-stop" ? t("notice.action.limits", { name: who }) : t("notice.action.dm", { name: who });
 }

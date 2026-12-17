@@ -19,6 +19,9 @@ pinned="$(sed -n 's/^RELEASE_PUBKEY="\([A-Za-z0-9+/=]*\)".*/\1/p' "$here/scripts
 [ -n "$pinned" ] || { echo "scripts/install.sh pins no release key yet; pin its public key first" >&2; exit 1; }
 have_pub="$(openssl pkey -in "$key" -pubout 2>/dev/null | sed '1d;$d' | tr -d '\n')"
 [ "$have_pub" = "$pinned" ] || { echo "this key isn't the release key pinned in scripts/install.sh; nothing signed" >&2; exit 1; }
+# The fingerprint install.sh prints must be this key's, or people would compare against a wrong one.
+fp="$(sed -n 's/^RELEASE_KEY_FP="\([A-Za-z0-9+/:]*\)".*/\1/p' "$here/scripts/install.sh")"
+[ "$fp" = "$(sh "$here/tools/release-key-fp.sh" "$pinned")" ] || { echo "RELEASE_KEY_FP in scripts/install.sh isn't the pinned key's fingerprint (tools/release-key-fp.sh); nothing signed" >&2; exit 1; }
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 out="$dir/SHA256SUMS.new"
 printf '%s  orcie-%s.tar.gz\n' "$(sha "$tar")" "$version" > "$out"

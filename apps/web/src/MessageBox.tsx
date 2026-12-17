@@ -3,6 +3,8 @@ import { Avatar } from "./Avatar";
 import { ApiError } from "./api";
 import { FILE_LIMITS, type UploadedFile } from "./contract";
 import { displayFileName } from "./fileName";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 import { insertMention, matchMentionables, mentionQuery, type Mentionable, type MentionQuery } from "./mentions";
 
 /** The server's longest message, in characters (spec 01). */
@@ -22,7 +24,7 @@ function touchFirst(): boolean {
  * Where a message is written (spec 08 section 1.1). Desktop: Enter sends, Shift+Enter is a new line. Phone: Enter is a
  * new line and the button sends. Typing @ offers the conversation's members.
  */
-export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", placeholder = "Message", mentionables = [], prefill, draftKey, onUpload }: {
+export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer", placeholder, mentionables = [], prefill, draftKey, onUpload }: {
   onSend: (text: string, attachmentIds?: readonly string[]) => void; disabled?: boolean; testIdPrefix?: string; placeholder?: string;
   mentionables?: readonly Mentionable[];
   /** Put this text in the box, focused, caret at the end. A new `nonce` applies it again. */
@@ -32,6 +34,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   /** U10: uploads one file and answers what the server stored. Absent: no Attach button. */
   onUpload?: ((file: File) => Promise<UploadedFile>) | undefined;
 }) {
+  const tr = useT();
+  const hint = placeholder ?? tr("composer.placeholder");
   const [files, setFiles] = useState<readonly Chip[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   // Drag and drop: true while files are dragged over the box. leftOut: files past the per-message limit, said, not dropped silently.
@@ -89,7 +93,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
     setLeftOut(all.length - picked.length);
     for (const file of picked) {
       const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      if (file.size > FILE_LIMITS.maxBytes) { setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: "Too large (25 MB at most)" }]); continue; }
+      if (file.size > FILE_LIMITS.maxBytes) { setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "failed", error: t("upload.tooLarge") }]); continue; }
       setFiles((f) => [...f, { key, name: file.name, size: file.size, state: "uploading" }]);
       try {
         const stored = await onUpload(file);
@@ -135,7 +139,7 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
   function submit() {
     if (!canSend) return;
     const names = ready.map((f) => f.name).join(", ");
-    const body = text.trim() || (names.length <= 80 ? names : `Sent ${ready.length} file${ready.length === 1 ? "" : "s"}`);
+    const body = text.trim() || (names.length <= 80 ? names : tr("composer.sentFiles", { count: ready.length }));
     if (ready.length > 0) onSend(body, ready.map((f) => f.id)); else onSend(body);
     setFiles([]); setLeftOut(0);
     setText("");
@@ -159,9 +163,9 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
         onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false); },
         onDrop: (e: DragEvent) => { if (hasFiles(e.dataTransfer)) { e.preventDefault(); setDropping(false); void addFiles(e.dataTransfer.files); } },
       } : {})}>
-      {dropping ? <div className="mbox-drop" data-testid={`${testIdPrefix}-drop`} aria-hidden="true">Drop to attach (up to {FILE_LIMITS.attachmentsPerMessage} files, 25 MB each)</div> : null}
+      {dropping ? <div className="mbox-drop" data-testid={`${testIdPrefix}-drop`} aria-hidden="true">{tr("composer.drop", { count: FILE_LIMITS.attachmentsPerMessage })}</div> : null}
       {listOpen ? (
-        <ul className="mbox-mentions mention-list" id={listId} role="listbox" data-testid="mention-list" aria-label="Members">
+        <ul className="mbox-mentions mention-list" id={listId} role="listbox" data-testid="mention-list" aria-label={tr("composer.members")}>
           {options.map((o, i) => (
             <li key={o.id} role="option" aria-selected={i === pick} data-testid="mention-option" className={i === pick ? "picked" : undefined}
               onMouseDown={(e) => { e.preventDefault(); choose(o); }}>
@@ -170,8 +174,8 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
           ))}
         </ul>
       ) : null}
-      <textarea ref={box} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={placeholder}
-        maxLength={MESSAGE_LIMIT} disabled={disabled} aria-label={placeholder}
+      <textarea ref={box} data-testid={`${testIdPrefix}-input`} className="mbox-input" rows={1} value={text} placeholder={hint}
+        maxLength={MESSAGE_LIMIT} disabled={disabled} aria-label={hint}
         aria-autocomplete="list" aria-expanded={listOpen} {...(listOpen ? { "aria-controls": listId } : {})}
         onChange={(e) => { setText(e.target.value); track(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
         onSelect={(e) => { const t = e.currentTarget; track(t.value, t.selectionStart ?? t.value.length); }}
@@ -182,37 +186,37 @@ export function MessageBox({ onSend, disabled = false, testIdPrefix = "composer"
           {files.map((f) => (
             <li key={f.key} className={`mbox-chip ${f.state}`} data-testid="file-chip" data-state={f.state}>
               <span className="mbox-chip-name">{displayFileName(f.name)}</span>
-              <span className="mbox-chip-meta">{f.state === "uploading" ? "Uploading…" : f.state === "failed" ? f.error : sizeText(f.size)}</span>
-              <button type="button" aria-label={`Remove ${displayFileName(f.name)}`} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
+              <span className="mbox-chip-meta">{f.state === "uploading" ? tr("composer.uploading") : f.state === "failed" ? f.error : sizeText(f.size)}</span>
+              <button type="button" aria-label={tr("composer.remove", { name: displayFileName(f.name) })} data-testid="file-chip-remove" onClick={() => setFiles((all) => all.filter((x) => x.key !== f.key))}>×</button>
             </li>
           ))}
         </ul>
       ) : null}
-      {leftOut > 0 ? <p className="mbox-note" role="status" data-testid={`${testIdPrefix}-left-out`}>{leftOut} {leftOut === 1 ? "file was" : "files were"} left out: a message takes up to {FILE_LIMITS.attachmentsPerMessage} files.</p> : null}
+      {leftOut > 0 ? <p className="mbox-note" role="status" data-testid={`${testIdPrefix}-left-out`}>{tr("composer.leftOut", { count: leftOut, max: FILE_LIMITS.attachmentsPerMessage })}</p> : null}
       <div className="mbox-bar">
-        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title="Bold" aria-label="Bold" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
+        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-bold`} title={tr("composer.bold")} aria-label={tr("composer.bold")} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("**")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h6a3.5 3.5 0 010 7H7zM7 12h7a3.5 3.5 0 010 7H7z" /></svg>
         </button>
-        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-code`} title="Code" aria-label="Code" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("`")}>
+        <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-code`} title={tr("composer.code")} aria-label={tr("composer.code")} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => wrap("`")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5" /></svg>
         </button>
         {onUpload ? (
           <>
-            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title="Attach files (or drag them here, or paste)" aria-label="Attach a file" disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
+            <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-attach`} title={tr("composer.attach.title")} aria-label={tr("composer.attach")} disabled={disabled || files.length >= FILE_LIMITS.attachmentsPerMessage} onClick={() => picker.current?.click()}>
               <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.3-8.3" /></svg>
             </button>
             <input ref={picker} type="file" multiple hidden data-testid={`${testIdPrefix}-file`} onChange={(e) => void addFiles(e.target.files)} />
           </>
         ) : null}
         {mentionables.length > 0 ? (
-          <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-at`} title="Mention an agent" aria-label="Mention an agent" disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
+          <button type="button" className="mbox-tool" data-testid={`${testIdPrefix}-at`} title={tr("composer.mention")} aria-label={tr("composer.mention")} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={startMention}>
             <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5" /><path d="M15.5 12v1.5a2.5 2.5 0 005 0V12a8.5 8.5 0 10-3.4 6.8" /></svg>
           </button>
         ) : null}
         <span className="mbox-space" />
         {left < SHOW_LEFT_BELOW ? <span className={`mbox-left${left < 0 ? " over" : ""}`} data-testid={`${testIdPrefix}-left`} aria-live="polite">{left}</span> : null}
-        <span className="mbox-hint" aria-hidden="true"><kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
-        <button type="submit" className="mbox-send" data-testid={`${testIdPrefix}-send`} disabled={!canSend} aria-label="Send" title="Send">
+        <span className="mbox-hint" aria-hidden="true">{rich(tr("composer.hint"), { shift: <kbd>{"Shift"}</kbd>, enter: <kbd>{"Enter"}</kbd> })}</span>
+        <button type="submit" className="mbox-send" data-testid={`${testIdPrefix}-send`} disabled={!canSend} aria-label={tr("composer.send")} title={tr("composer.send")}>
           <svg className="mbox-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-3-7-7-1z" /></svg>
         </button>
       </div>
@@ -233,12 +237,12 @@ export function sizeText(n: number): string {
 
 function uploadErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 413) return "Too large (25 MB at most)";
-    if (e.status === 409) return "This room is archived";
+    if (e.status === 413) return t("upload.tooLarge");
+    if (e.status === 409) return t("upload.archived");
     // 507 disk_quota (3b02f42): the instance's total store (FILE_LIMITS.instanceBytes) is full; not the per-file limit.
-    if (e.status === 507) return "Storage is full (5 GB in total); no more files fit";
-    if (e.status === 429) return "Too many uploads; try again shortly";
-    if (e.status === 501) return "This server can't take files yet";
+    if (e.status === 507) return t("upload.full");
+    if (e.status === 429) return t("upload.rate");
+    if (e.status === 501) return t("upload.unsupported");
   }
-  return "Couldn't upload";
+  return t("upload.failed");
 }

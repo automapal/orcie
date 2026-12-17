@@ -88,6 +88,19 @@ describe("D136 LAN listener", () => {
     expect([power.status, JSON.parse(power.body).code]).toEqual([403, "lan_owner_power"]);
     expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(200); // owner's decision: no two-step set up, so the link alone is enough
   });
+  it("D138b: a provider key can't be pasted over plain http (403 needs_encrypted_connection, nothing stored), and signing a provider out is owner-power (403 lan_owner_power)", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const send = (method: string, path: string, body = "{}") => lanReq(method, path, [hostH(), ["Cookie", w.cookie], ["Origin", `http://${IP}:${port}`], ["x-csrf-token", w.csrf], ["content-type", "application/json"]], body);
+    const key = `sk-${"q7".repeat(15)}`;
+    const put = await send("PUT", "/api/providers/deepseek", JSON.stringify({ token: key }));
+    expect([put.status, JSON.parse(put.body).code]).toEqual([403, "needs_encrypted_connection"]);
+    expect(put.body).not.toContain(key);
+    const del = await send("DELETE", "/api/providers/deepseek");
+    expect([del.status, JSON.parse(del.body).code]).toEqual([403, "lan_owner_power"]);
+    const audit = await (await fetch(`${srv!.url}/api/audit?limit=50`, { headers: { authorization: `Bearer ${token()}` } })).text();
+    expect(audit).not.toContain(key);
+  });
   it("no two-step set up: the one-time link alone signs the owner in on the LAN (owner's decision); secrets and owner-power stay refused and local-only routes stay 404", async () => {
     await start(true);
     const w = await lanOwner();
