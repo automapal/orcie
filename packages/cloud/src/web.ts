@@ -6,7 +6,7 @@
 //   POST /signin/confirm                                                       the person's answer to the public-name page (form, CSRF)
 //   POST /api/v1/signin/exchange                                               the instance trades the one-time code, signed
 //   GET  /link, POST /link {code}                                              D84 headless: the owner types the terminal's code
-//   GET  /signin/google, GET /signin/email, POST /auth/email/complete {idToken,csrf}, GET /signin/confirm
+//   GET  /signin/google, GET /signin/email, POST /auth/email {action,email,password,csrf}, GET|POST /auth/email/action, GET /signin/confirm
 //        D137: with email sign-in configured, /signin offers Google or email; the email form talks to Google only (the password
 //        never reaches this server) and hands back the ID token, checked by idp.ts.
 //
@@ -26,6 +26,7 @@ import type { Names } from "./names.js";
 import type { KeyStore } from "./keystore.js";
 import { pkceChallenge, type GoogleClient, type GoogleIdentity } from "./google.js";
 import type { IdpIdentity } from "./idp.js";
+import { createLimiter, type IdpApi } from "./idp-api.js";
 
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const FLOW_COOKIE = "__Host-orcie-flow";
@@ -68,10 +69,10 @@ export interface WebOptions {
   /** One operational line (the /link lockout starting); default stderr. */
   readonly log?: (line: string) => void;
   /**
-   * D137: email and password sign-in through Identity Platform. `check` is idp.ts's createIdpChecker; `apiKey` is the public,
-   * referrer-restricted web key the form sends to Google (from cloud config, never committed). Unset: the email path is off.
+   * D137: email and password sign-in through Identity Platform. `check` is idp.ts's createIdpChecker; `api` is idp-api.ts's
+   * client, holding the web key (from cloud config, never committed, never sent to a browser: D139(a)). Unset: the email path is off.
    */
-  readonly idp?: { readonly check: (idToken: string) => Promise<IdpIdentity | undefined>; readonly apiKey: string };
+  readonly idp?: { readonly check: (idToken: string) => Promise<IdpIdentity | undefined>; readonly api: IdpApi };
 }
 
 /** D84 /link: wrong codes one client address may enter per LINK_ADDR_WINDOW_MS; the next entry is refused even if right. */
@@ -108,25 +109,34 @@ export const ownerOf = (who: Who): string => (who.idp ? `idp:${who.sub}` : `goog
 const subjectOf = (who: Who): string => (who.idp ? `idp:${who.sub}` : who.sub);
 
 /**
- * D137: the email page's one script (its CSP allows exactly this script by hash). It talks to Identity Toolkit only: the
- * password goes from the browser to Google, never to this server, and only the ID token Google returns is posted here.
- * The fields have no `name` and the page's form-action is 'none', so the form can never submit them anywhere.
+ * D137/D139(a): the email page's one script (its CSP allows exactly this script by hash). It talks to this server only: the
+ * cloud makes the Identity Platform calls itself, so a browser where Google is blocked (China) can still sign in. The
+ * fields have no `name` and the page's form-action is 'none', so the form itself can never submit them anywhere.
  */
-export const EMAIL_SCRIPT = `(()=>{const f=document.getElementById("f"),m=document.getElementById("m"),k=f.dataset.key,c=f.dataset.csrf;`
+export const EMAIL_SCRIPT = `(()=>{const f=document.getElementById("f"),m=document.getElementById("m"),c=f.dataset.csrf;`
   + `const say=t=>{m.textContent=t};`
-  + `const g=(p,b)=>fetch("https://identitytoolkit.googleapis.com/v1/accounts:"+p+"?key="+encodeURIComponent(k),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json().catch(()=>({})).then(j=>({ok:r.ok,j})));`
-  + `const verified=t=>{try{return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).email_verified===true}catch(e){return false}};`
-  + `const done=async t=>{if(!verified(t)){say("Check your email for the link that verifies your address, then sign in again.");return}`
-  + `const r=await fetch("/auth/email/complete",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({idToken:t,csrf:c})});`
-  + `const j=await r.json().catch(()=>({}));if(r.ok&&typeof j.next==="string"){location.assign(j.next)}else{say("That didn't work. Start again from your Orcie.")}};`
-  + `f.addEventListener("submit",async e=>{e.preventDefault();const a=e.submitter?e.submitter.value:"signin",email=document.getElementById("e").value,password=document.getElementById("p").value;`
-  + `if(a==="reset"){await g("sendOobCode",{requestType:"PASSWORD_RESET",email});say("If that address has an account, an email is on its way.");return}`
-  + `if(a==="create"){const r=await g("signUp",{email,password,returnSecureToken:true});if(!r.ok){say("That account couldn't be created. Check the address, or use a longer password.");return}`
-  + `await g("sendOobCode",{requestType:"VERIFY_EMAIL",idToken:r.j.idToken});say("Check your email for the link that verifies your address, then sign in.");return}`
-  + `const r=await g("signInWithPassword",{email,password,returnSecureToken:true});if(!r.ok){say("Email or password is wrong.");return}await done(r.j.idToken)})})();`;
+  + `const T={verify_sent:"Check your email for the link that verifies your address, then sign in.",`
+  + `unverified:"Your address isn't verified yet. We've sent you a new link: open it, then sign in again.",`
+  + `reset_sent:"If that address has an account, an email is on its way.",`
+  + `create_failed:"That account couldn't be created. Check the address, or use a longer password. If you already have an account, sign in or reset your password.",`
+  + `refused:"Email or password is wrong.",slow_down:"Too many tries. Wait a few minutes, then try again.",invalid:"Check the address, and use a password of at least 6 characters."};`
+  + `f.addEventListener("submit",async e=>{e.preventDefault();const a=e.submitter?e.submitter.value:"signin",email=document.getElementById("e").value,password=a==="reset"?"":document.getElementById("p").value;`
+  + `say("");let r,j={};try{r=await fetch("/auth/email",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:a,email,password,csrf:c})});j=await r.json().catch(()=>({}))}catch(x){}`
+  + `if(r&&r.ok&&typeof j.next==="string"){location.assign(j.next);return}`
+  + `const k=j.message||j.error;say(typeof k==="string"&&Object.prototype.hasOwnProperty.call(T,k)?T[k]:"That didn't work. Start again from your Orcie.")})})();`;
 export const EMAIL_SCRIPT_HASH = `sha256-${createHash("sha256").update(EMAIL_SCRIPT).digest("base64")}`;
-/** The email page's CSP: that one script, connections to Identity Toolkit and back here only, and no form submission at all. */
-export const EMAIL_CSP = `default-src 'none'; script-src '${EMAIL_SCRIPT_HASH}'; connect-src 'self' https://identitytoolkit.googleapis.com; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`;
+/** The email page's CSP: that one script, connections back here only (never to Google), and no form submission at all. */
+export const EMAIL_CSP = `default-src 'none'; script-src '${EMAIL_SCRIPT_HASH}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`;
+/** D139(a): email sign-in tries per client address, and per email address, in each window (a guess at a password costs a try). */
+export const EMAIL_ADDR_MAX = 30, EMAIL_ACCOUNT_MAX = 10, EMAIL_WINDOW_MS = 15 * 60_000;
+const OOB = /^[A-Za-z0-9_-]{10,512}$/;
+/** An email address as the page may send it: plain, short, one @, no spaces or control characters. */
+const emailOk = (v: unknown): v is string => typeof v === "string" && v.length <= 254 && /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(v);
+const passwordOk = (v: unknown): v is string => typeof v === "string" && v.length >= 6 && v.length <= 256;
+/** The email_verified claim of a token Google just handed this server (for the page's message only, never for access). */
+const unverifiedClaim = (t: string): boolean => {
+  try { return (JSON.parse(Buffer.from(t.split(".")[1] ?? "", "base64url").toString("utf8")) as Record<string, unknown>)["email_verified"] === false; } catch { return false; }
+};
 
 const cookieOf = (req: IncomingMessage, name: string): string | undefined => {
   const raw = req.headers.cookie;
@@ -170,6 +180,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       + `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222}code{word-break:break-all}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style></head>`
       + `<body><h1>${esc(title)}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
   const refuse = (res: ServerResponse, status: number, text: string): void => page(res, status, "Orcie", `<p>${esc(text)}</p>`);
+  // D139(a): Google now sees every try from this one server, so the cloud limits them itself, per client and per account.
+  const emailByAddr = createLimiter({ max: EMAIL_ADDR_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
+  const emailByAccount = createLimiter({ max: EMAIL_ACCOUNT_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
 
   /** Only the two kinds of address the spec allows, in their exact form: loopback on any port, or the instance's public name. */
   const redirectOk = (instanceId: string, uri: string): boolean => {
@@ -406,7 +419,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         return true;
       }
 
-      if (path === "/signin/google" || path === "/signin/email" || path === "/auth/email/complete") {
+      if (path === "/signin/google" || path === "/signin/email" || path === "/auth/email") {
         const cur = held(req);
         const expired = "This sign-in has expired or was opened in another browser. Start again from your Orcie.";
         if (!o.idp) { h.json(res, 404, { error: "not_found" }); return true; }
@@ -421,26 +434,44 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           if (!cur || cur.f.kind !== "signin" || cur.f.who) { refuse(res, 400, expired); return true; }
           cur.f.csrf = rand(32);
           page(res, 200, "Sign in with email",
-            `<form id="f" data-key="${esc(o.idp.apiKey)}" data-csrf="${cur.f.csrf}">`
+            `<form id="f" data-csrf="${cur.f.csrf}">`
             + `<p><label>Email<br><input id="e" type="email" autocomplete="username" required maxlength="254"></label></p>`
             + `<p><label>Password<br><input id="p" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></label></p>`
             + `<p><button value="signin">Sign in</button><button value="create">Create account</button><button value="reset" formnovalidate>Forgot password</button></p></form>`
-            + `<p id="m" role="status"></p><p>Your password goes to Google (Identity Platform), never to Orcie.</p><script>${EMAIL_SCRIPT}</script>`,
+            + `<p id="m" role="status"></p><p>Your password is passed on to Google (Identity Platform), which keeps it. Orcie never stores it.</p><script>${EMAIL_SCRIPT}</script>`,
             { "content-security-policy": EMAIL_CSP, "x-frame-options": "DENY" });
           return true;
         }
-        // POST /auth/email/complete: the browser hands over the ID token Google gave it. Same origin only (fetch always sends
-        // Origin on a POST), the flow cookie and the CSRF token the email page carried.
+        // POST /auth/email {action, email, password, csrf}: the cloud makes the Identity Platform call (D139(a)). Same origin only
+        // (fetch always sends Origin on a POST), the flow cookie and the CSRF token the email page carried.
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
         if (req.headers.origin !== o.origin) { req.resume(); h.json(res, 403, { error: "origin" }); return true; }
-        const raw = await h.readBody(req, 20_000);
+        const raw = await h.readBody(req, 4096);
         let b: Record<string, unknown> | undefined;
         try { const v: unknown = JSON.parse(raw?.toString("utf8") ?? ""); b = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { b = undefined; }
-        const csrf = b?.["csrf"], idToken = b?.["idToken"];
-        if (!cur || cur.f.kind !== "signin" || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf) || typeof idToken !== "string") { h.json(res, 400, { error: "expired" }); return true; }
+        const csrf = b?.["csrf"], action = b?.["action"], email = b?.["email"], password = b?.["password"];
+        if (!cur || cur.f.kind !== "signin" || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
+        if ((action !== "signin" && action !== "create" && action !== "reset") || !emailOk(email) || (action !== "reset" && !passwordOk(password))) { h.json(res, 400, { error: "invalid" }); return true; }
+        // Both limits count every try, so neither a spread of accounts nor a spread of addresses gets unlimited guesses.
+        const okAddr = emailByAddr.take(h.address(req)), okAccount = emailByAccount.take(email.toLowerCase());
+        if (!okAddr || !okAccount) { h.json(res, 429, { error: "slow_down" }); return true; }
+        if (action === "reset") { await o.idp.api.sendReset(email); h.json(res, 200, { message: "reset_sent" }); return true; }
+        if (action === "create") {
+          const r = await o.idp.api.signUp(email, password as string);
+          if (!r.ok) { h.json(res, 400, { error: "create_failed" }); return true; }
+          await o.idp.api.sendVerify(r.idToken);
+          h.json(res, 200, { message: "verify_sent" });
+          return true;
+        }
+        const idToken = await o.idp.api.signIn(email, password as string);
+        if (!idToken) { h.json(res, 401, { error: "refused" }); return true; }
         const got = await o.idp.check(idToken);
-        // One answer for every refusal: unverified, wrong provider, stale, replayed or forged all look the same.
-        if (!got) { h.json(res, 401, { error: "refused" }); return true; }
+        if (!got) {
+          // Right password, address not yet verified: a new verify email (the limits above bound how many).
+          if (unverifiedClaim(idToken)) { await o.idp.api.sendVerify(idToken); h.json(res, 403, { error: "unverified" }); return true; }
+          // Any other refusal looks the same as a wrong password.
+          h.json(res, 401, { error: "refused" }); return true;
+        }
         const f = cur.f as Held & { kind: "signin" };
         if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { flows.delete(cur.id); h.json(res, 400, { error: "expired" }); return true; }
         const who: Who = { sub: got.uid, email: got.email, name: got.name ?? got.email.split("@")[0]!, idp: true };
@@ -448,6 +479,39 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // A public name: the same confirmation page as after Google, at GET /signin/confirm.
         f.who = who;
         h.json(res, 200, { next: "/signin/confirm" });
+        return true;
+      }
+
+      if (path === "/auth/email/action") {
+        // D139(a): the verify and reset emails' links come here (the templates' action URL), not to Google's own page,
+        // which China blocks. No flow is needed: the one-time code in the link is what Google checks.
+        if (!o.idp) { h.json(res, 404, { error: "not_found" }); return true; }
+        // The pages keep same-origin referrers (the code never leaves this site): no-referrer would make the form post Origin: null.
+        if (m === "GET") {
+          const mode = q("mode"), code = q("oobCode");
+          if (!code || !OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", "<p>This link is not valid.</p>"); return true; }
+          if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
+          if (mode === "verifyEmail") {
+            const ok = await o.idp.api.applyVerify(code);
+            page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your email address is verified. Go back to your Orcie and sign in again.</p>" : "<p>This link has expired or was already used.</p>");
+            return true;
+          }
+          page(res, 200, "Choose a new password",
+            `<form method="post" action="/auth/email/action"><input type="hidden" name="oobCode" value="${esc(code)}">`
+            + `<p><label>New password<br><input name="password" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label></p>`
+            + `<p><button>Save</button></p></form>`);
+          return true;
+        }
+        if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
+        const origin = req.headers.origin;
+        if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
+        const raw = await h.readBody(req, 2048);
+        const form = new URLSearchParams(raw?.toString("utf8") ?? "");
+        const code = form.get("oobCode") ?? "", pw = form.get("password");
+        if (!OOB.test(code) || !passwordOk(pw)) { page(res, 400, "Orcie", "<p>Use a password of at least 6 characters. Open the link in the email again to retry.</p>"); return true; }
+        if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
+        const ok = await o.idp.api.resetPassword(code, pw);
+        page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your password is changed. Go back to your Orcie and sign in.</p>" : "<p>This link has expired or was already used.</p>");
         return true;
       }
 
