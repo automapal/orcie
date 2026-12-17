@@ -57,6 +57,16 @@ export interface VaultRow extends VaultEntryView { readonly lastUsedAt?: string;
 /** The row's title: the sign-in site's host (what the owner recognises), else the entry's name. */
 export const rowTitle = (e: VaultEntryView): string => (e.kind === "code_host" ? e.host ?? e.service : e.url ? hostOf(e.url) : e.service);
 
+/**
+ * Owner request: an agent's name in a grant list stays on one line. When it truly doesn't fit, it ends in an ellipsis and the
+ * full name is its title (set only then, measured when the pointer or focus reaches it). Plain text only.
+ */
+function FitName({ name }: { name: string }) {
+  const check = (el: HTMLElement) => { if (el.scrollWidth > el.clientWidth + 1) el.title = name; else el.removeAttribute("title"); };
+  return <span className="vault-agent-name" data-testid="vault-agent-name" onMouseEnter={(e) => check(e.currentTarget)}
+    ref={(el) => { if (el) check(el); }}>{name}</span>;
+}
+
 /** D122 search: name, site, account and the names of the agents that can use it; case doesn't matter. */
 export function matchesSearch(e: VaultEntryView, q: string, names: readonly string[]): boolean {
   const t = q.trim().toLowerCase();
@@ -417,7 +427,7 @@ function GrantToggles({ entry, agents, busy, onSet }: {
             const blocked = a.sudo === true && !on;
             return (
               <label className="vault-agent">
-                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} disabled={blocked} onChange={() => flip(a.id)} /> {a.name}
+                <input type="checkbox" role="switch" className="switch" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={on} disabled={blocked} onChange={() => flip(a.id)} /> <FitName name={a.name} />
                 {a.sudo ? <span className="admin-sub" data-testid={`vault-grant-sudo-${entry.service}-${a.name}`}> (Not available to agents with sudo{blocked ? "" : ": this grant doesn't work while it has sudo"})</span> : null}
               </label>
             );
@@ -549,7 +559,7 @@ function CodeHostShareForm({ entry, agents, busy, onSave, onCancel }: {
           <legend className="sr-only">Agents that get {entry.service}</legend>
           <OrgTreeList items={withPeople(offered)} scope={`vault:${entry.service}`} keepOpen={picked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
             <label className="vault-agent">
-              <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> {a.name}
+              <input type="checkbox" data-testid={`vault-grant-${entry.service}-${a.name}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /> <FitName name={a.name} />
               {excluded(a.name) ? <span className="admin-sub" data-testid={`vault-excluded-${entry.service}-${a.name}`}> (excluded)</span> : null}
               {a.sudo ? <span className="admin-sub" data-testid={`codehost-sudo-${entry.service}-${a.name}`}> (has sudo: it could read this token; use a token limited to one repository, created with "Only select repositories")</span> : null}
             </label>
