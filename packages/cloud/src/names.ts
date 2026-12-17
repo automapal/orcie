@@ -356,6 +356,9 @@ export class Names {
   }
   /** D144: the A records for this set are written: store it (and when it was reported). */
   lanWritten(instanceId: string, name: string, addresses: readonly string[]): void {
+    // QA-sec: the name may have gone during the DNS write. Then nothing is stored: the name is on lan_gone, and the sweep clears
+    // the records just written (a row here would mark it "reported" and keep them forever).
+    if (this.activeName(instanceId) !== name) return;
     this.db.prepare("INSERT INTO lan_addresses (instance_id, name, addrs, at) VALUES (?, ?, ?, ?) ON CONFLICT(instance_id) DO UPDATE SET name = excluded.name, addrs = excluded.addrs, at = excluded.at").run(instanceId, name, addresses.join(","), this.nowS());
   }
   /**

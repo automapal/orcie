@@ -66,8 +66,7 @@ Orcie installer 0.1.110, release key SHA256:<fingerprint>
 Compare that with the fingerprint below, which you've read here and not from the mirror. Better still, run an `install.sh`
 you got another way: from GitHub, from Homebrew, or from an earlier Orcie (`orcie upgrade`).
 
-Orcie release key: **not pinned yet**. Until it is, the mirror installs nothing, and this line gets the fingerprint
-(`tools/release-key-fp.sh` prints it).
+Orcie release key: `SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0` (ed25519; `tools/release-key-fp.sh` prints it from the key pinned in `install.sh`).
 
 ### Windows 10 and 11
 

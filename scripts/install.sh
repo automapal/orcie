@@ -17,10 +17,10 @@ RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases
 # answer and ORCIE_RELEASES wasn't set. From the mirror, only what the release's SHA256SUMS lists is installed, and only if
 # SHA256SUMS is signed by this key (ed25519, base64 of the public key's DER): a mirror can't serve what the release didn't publish.
 MIRROR="${ORCIE_MIRROR_BASE:-https://orcie.automapal.com/releases}"
-RELEASE_PUBKEY=""
+RELEASE_PUBKEY="MCowBQYDK2VwAyEAePlRgnRo84+SKji/NnOHqaJP9S8NahLXH1odvUKLG3w="
 # Its fingerprint (tools/release-key-fp.sh), printed as the first line so it can be compared with the install docs. Pinned
 # together with the key; sign-release.sh refuses to sign while the two disagree.
-RELEASE_KEY_FP=""
+RELEASE_KEY_FP="SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0"
 # The release this installer came with, stamped when it is packaged (scripts/package-release.sh, release-brew.sh). From the
 # mirror, nothing older than it, or than the version already installed here (the lead's rule: the newer of the two), is
 # installed without --allow-downgrade: every old release's list stays validly signed, so a mirror could otherwise roll an
