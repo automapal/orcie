@@ -65,7 +65,7 @@ export interface ImportPreview {
   id: string;
   agents: Array<{ name: string; newName?: string /* when the name is taken here */; conversations: number; messages: number; notes: number; dataBytes: number; browser: boolean;
     /** QA on f79adf80 (slice 3): every setting above a fresh hire's default, so a handed-over bundle can't add a sudo agent unseen. */
-    raised: { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyBudget?: number; vaultGrants?: number } }>;
+    raised: { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyBudget?: number /* money only */; dailyTokens?: number; dailyActions?: number; vaultGrants?: number } }>;
   rooms: Array<{ title: string; agents: number; linked: boolean /* some members stay on the source: a linked shared room */ }>;
   vaultEntries: number;
   people: number; // workspace only: members come back as invited, never signed in

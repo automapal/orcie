@@ -51,17 +51,23 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await mockRoutes(page, seen);
     await page.context().addCookies(cookies);
     await page.setViewportSize({ width: w, height: h });
-    // With the flag off the section isn't listed; then with it on (the server sets it with the routes).
-    const flag = (on: boolean) => page.route("**/api/session", async (r: Route) => {
-      const res = await r.fetch();
-      const body = (await res.json()) as { features?: Record<string, unknown> };
-      await r.fulfill({ response: res, json: { ...body, features: { ...(body.features ?? {}), exports: on } } });
-    });
+    // The real session has features.exports since slice 2 (backend-dev, 4a0d357a): the section is listed. With the flag off it
+    // isn't. The routes stay mocked here (the full flow on the real routes is frontend-dev's follow-up).
+    await page.goto(`${srv.base()}/settings`);
+    await expect(page.getByTestId("settings-nav")).toBeVisible();
+    await expect(page.getByTestId("settings-nav-export")).toHaveCount(1);
+    const flag = async (on: boolean) => {
+      await page.unroute("**/api/session");
+      await page.route("**/api/session", async (r: Route) => {
+        const res = await r.fetch();
+        const body = (await res.json()) as { features?: Record<string, unknown> };
+        await r.fulfill({ response: res, json: { ...body, features: { ...(body.features ?? {}), exports: on } } });
+      });
+    };
     await flag(false);
     await page.goto(`${srv.base()}/settings`);
     await expect(page.getByTestId("settings-nav")).toBeVisible();
     await expect(page.getByTestId("settings-nav-export")).toHaveCount(0);
-    await page.unroute("**/api/session");
     await flag(true);
     await page.goto(`${srv.base()}/settings/export`);
     const section = page.getByTestId("export-section");
