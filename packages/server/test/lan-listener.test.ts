@@ -92,7 +92,9 @@ describe("D136 LAN listener", () => {
     const w = await lanOwner();
     const get = (path: string) => lanReq("GET", path, [hostH(), ["Cookie", w.cookie]]);
     const r = await get("/api/agents");
-    expect([r.status, JSON.parse(r.body).code]).toEqual([403, "2fa_setup_required"]);
+    expect([r.status, JSON.parse(r.body).code]).toEqual([403, "2fa_setup_required_on_this_computer"]); // its own code: the page says "set it up on the computer", not "No access"
+    const st = await (await fetch(`${srv!.url}/api/status`, { headers: { authorization: `Bearer ${token()}` } })).json() as { twoStep: boolean };
+    expect(st.twoStep).toBe(false); // what `orcie lan on|link` warns from
     expect((await get("/api/session")).status).toBe(200);
     expect((await get("/api/status")).status).toBe(404); // a local-only route, classed OK for the LAN but not on the remote route list
     expect((await get("/api/local-signin")).status).toBe(404);

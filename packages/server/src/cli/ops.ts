@@ -1072,6 +1072,16 @@ async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", wa
   d.log("This Orcie is older than this command: run `orcie restart` to apply it.");
 }
 
+/** D136: two-step can't be set up over the home network, so say so while it isn't set up (the server's /api/status says; an older server says nothing). */
+async function warnNoTwoStep(d: Deps, s: Settings): Promise<void> {
+  let token = "";
+  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return; }
+  const r = await d.get(`${url(s.port)}/api/status`, { authorization: `Bearer ${token}` });
+  if (r?.status === 200 && (r.body as { twoStep?: boolean }).twoStep === false) {
+    d.log("Two-step sign-in isn't set up yet, and it can't be set up over the home network: the page there will ask you to set it up on this computer first. Open http://127.0.0.1:" + s.port + " here (or an SSH tunnel to it), sign in, and enrol in Settings.");
+  }
+}
+
 /** D136: `orcie lan on [--port=N] | off | status | link`. Plain http on private addresses only; owners only; no secrets over it. */
 export const LAN_DEFAULT_PORT = 7787;
 export async function lanCommand(d: Deps, args: readonly string[]): Promise<number> {
@@ -1087,6 +1097,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       writeSettings(d, { ...s, lanPort: port });
       d.log(`Home-network access set on port ${port}.`);
       await applyListener(d, s, "lan", { port });
+      await warnNoTwoStep(d, s);
       d.log("Next, `orcie lan link` for a sign-in link.");
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       return 0;
@@ -1114,6 +1125,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
       if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      await warnNoTwoStep(d, s);
       d.log(`One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
       return 0;
     }
