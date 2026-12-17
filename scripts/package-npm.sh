@@ -29,13 +29,15 @@ const [dir, version] = process.argv.slice(2);
 const fs = require("fs"), path = require("path");
 // Exactly these ship (D121: `files` is explicit, so nothing else can); the pack check below fails if the release grows a file
 // that isn't covered, or a listed one is missing.
-const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "install.sh", "tsconfig.base.json", ".dockerignore",
+const files = ["orcie", "bin/orcie.cjs", "RELEASE", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "docs/THIRD_PARTY.md", "install.sh", "tsconfig.base.json", ".dockerignore",
   "apps/web/dist", "packages/server", "packages/agent", "packages/browser", "tools"];
 for (const f of files) if (!fs.existsSync(path.join(dir, f))) { console.error(`the release has no ${f}`); process.exit(1); }
 const pkg = {
   name: "orcie", version,
   description: "Orcie: a team chat where AI agents work alongside people, run on your own machine.",
   license: "Apache-2.0",
+  author: "Automapal Inc.",
+  repository: { type: "git", url: "git+https://github.com/automapal/orcie.git" },
   // A Node script, so the command works on Windows too (no bash there); on macOS and Linux it runs the bash wrapper.
   bin: { orcie: "bin/orcie.cjs" },
   // The entry point itself refuses Node older than 22.13.
@@ -60,6 +62,7 @@ tools/check-release-package.sh "$pkg" >/dev/null
 [ ! -e "$pkg/packages/cloud" ] || { echo "the package contains packages/cloud" >&2; exit 1; }
 cmp -s LICENSE "$pkg/LICENSE" && grep -q "Apache License" "$pkg/LICENSE" || { echo "the package's LICENSE is not the repo's Apache-2.0 text" >&2; exit 1; }
 [ -s "$pkg/NOTICE" ] && [ -s "$pkg/THIRD_PARTY_NOTICES.md" ] || { echo "NOTICE or THIRD_PARTY_NOTICES.md is missing" >&2; exit 1; }
+tools/check-notice-refs.sh "$pkg" || exit 1
 [ ! -d "$pkg/node_modules" ] || { echo "the package carries node_modules" >&2; exit 1; }
 # Every file of the release must reach the tarball (npm drops some names by default): compare the two lists.
 # Both lists go through the same byte-order sort (LC_ALL=C): a locale-aware sort ordered them differently on a Mac.
