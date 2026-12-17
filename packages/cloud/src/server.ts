@@ -13,6 +13,7 @@ import type { Invites } from "./invites.js";
 import type { Registry } from "./registry.js";
 import { createWeb, type WebOptions } from "./web.js";
 import { SITE_CSP, type Site } from "./site.js";
+import { createReleases } from "./releases.js";
 
 export interface CloudServerOptions {
   readonly store: KeyStore;
@@ -51,6 +52,8 @@ export interface CloudServerOptions {
   readonly relayPerMinute?: number;
   /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
   readonly site?: Site;
+  /** D139(b): the release mirror's folder (ORCIE_CLOUD_RELEASES_DIR); unset: /releases/* is 404. */
+  readonly releasesDir?: string;
   /** D137: email and password sign-in (idp.ts's checker and the public web key). Absent: the email pages are 404. */
   readonly idp?: WebOptions["idp"];
 }
@@ -98,6 +101,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   const limitSignedAddr = limiter(o.signedPerAddressPerMinute ?? 1200, nowMs);
   const limitStatements = limiter(o.statementsPerMinute ?? 600, nowMs);
   let bytesOut = 0;
+  const releases = o.releasesDir ? createReleases({ dir: o.releasesDir, nowMs, onBytes: (n) => { bytesOut += n; } }) : undefined;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
     bytesOut += Buffer.byteLength(body);
@@ -143,6 +147,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       // C0's pages and the exchange. Without the Google client they don't exist (404), so nothing can be approved and no name
       // taken without its owner signing in.
       if (web && await web.handle(req, res, url, m)) return;
+      if (releases && await releases.handle(req, res, path, m, clientAddress(req))) return;
       const page = o.site?.get(path);
       if (page && (m === "GET" || m === "HEAD")) {
         bytesOut += m === "GET" ? page.body.length : 0;
