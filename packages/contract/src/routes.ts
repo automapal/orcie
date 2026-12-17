@@ -110,6 +110,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/device/poll", access: "local" },
   { method: "POST", pattern: "/api/cloud/device/confirm", access: "local" },
   { method: "POST", pattern: "/api/cloud/device/cancel", access: "local" },
+  /** `orcie lan on`: whether two-step is set up (read-only, service token), so the CLI can say what the home network will ask. */
+  { method: "POST", pattern: "/api/2fa/local-status", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
   /** D125: the caller's managed agents (org-managers.ts OrgBody); any approved person, filtered: a non-manager gets an empty list. */
