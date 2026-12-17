@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { PromiseView, ReminderView } from "./contract";
 import { orgOptions } from "./OrgTreeList";
+import { forbiddenText } from "./notEncrypted";
 
 /** `org` (the manager) puts the agent filter in the org chart's order, indented. */
 export interface PlanAgent { readonly id: string; readonly name: string; readonly org?: { readonly manager?: unknown } | undefined }
@@ -23,7 +24,7 @@ const at = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "sh
 
 function cancelErrorText(e: unknown): string {
   if (e instanceof ApiError && e.status === 404) return "That reminder already fired or was cancelled.";
-  if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return "You are not allowed to do that.";
+  if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return forbiddenText(e);
   return "Could not cancel the reminder. Try again.";
 }
 

@@ -1,6 +1,7 @@
 import { ApiError } from "./api";
 import type { AgentCreateRefusal, AgentProfile } from "./contract";
 import { PROFILE_LIMITS } from "./contract";
+import { forbiddenText } from "./notEncrypted";
 
 const FIELD_NAME: Readonly<Record<keyof AgentProfile, string>> = { role: "Role", description: "Description", instructions: "Instructions", skills: "Skills", startingMemory: "Starting memory" };
 
@@ -18,7 +19,7 @@ export function profileErrorText(e: unknown): string {
     if (e.code === "needs_web") return "The browser needs web access. Turn web access on first.";
     if (e.status === 400) return "The server did not accept that profile.";
     if (e.status === 404) return "That agent was not found.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
   return "Could not save the profile. Try again.";
 }
@@ -40,7 +41,7 @@ export function createErrorText(e: unknown, what: "agent" | "room"): string {
     if (e.status === 400) return what === "agent" ? "The server did not accept that name, provider, CPU or memory. The CPU and memory may be more than this machine can give." : "The server did not accept that title.";
     if (e.status === 404) return "One of the chosen agents was not found.";
     if (what === "agent" && e.status === 429) return "Too many agents in the last hour. Try again later.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
   return `Could not create the ${what}. Try again.`;
 }

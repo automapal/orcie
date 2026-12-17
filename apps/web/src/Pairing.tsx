@@ -8,6 +8,7 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
 import { ago } from "./relativeTime";
+import { forbiddenText } from "./notEncrypted";
 
 export const SPOILED_TEXT = "This code was used up by a failed pairing attempt from another device. Make a new code, and check who can reach this machine.";
 
@@ -28,7 +29,7 @@ export function pairingErrorText(e: unknown): string {
       case "not_found": return "That pairing or code no longer exists.";
       default: break;
     }
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
     if (e.status === 501) return "This server can't pair with other Orcies yet.";
   }
   return "That didn't work. Try again.";

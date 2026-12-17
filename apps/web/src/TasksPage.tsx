@@ -5,13 +5,14 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import { TASK_LIMITS, type TaskState, type TaskView } from "./contract";
 import { when, type PlanAgent } from "./RemindersPage";
 import { orgOptions } from "./OrgTreeList";
+import { forbiddenText } from "./notEncrypted";
 
 const at = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.status === 404) return "That task is gone, or tasks are not available to you.";
   if (e instanceof ApiError && e.status === 400) return "That task was refused. Check the title and text.";
-  if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return "You are not allowed to do that.";
+  if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return forbiddenText(e);
   return "That did not work. Try again.";
 }
 

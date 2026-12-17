@@ -9,6 +9,7 @@ import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT
 import { Icon } from "./Icons";
 import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
+import { forbiddenText } from "./notEncrypted";
 
 /** `hr`: the HR agent, never given a code-host token (D66). `sudo` (D71): the agent has sudo in its container, so it can't be given a password; it can be given a code-host token (owner, #59), with a warning. */
 export interface VaultAgent { readonly id: string; readonly name: string; readonly external: boolean; readonly hr?: boolean; readonly sudo?: boolean; readonly org?: { readonly manager?: unknown } | undefined }
@@ -28,7 +29,7 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "site_required") return "Enter the sign-in site: the page where you type this password, starting with https://. A saved site can be changed but not removed.";
     if (e.code === "grant_sudo") return "Not available to agents with sudo: an agent with sudo can run anything as root in its container, so it could read the password. Turn its sudo off in Settings → Agents first.";
     if (e.code === "bad_request") return "Orcie didn't accept that. Check the name, the account and the site (it must start with https://), then try again.";
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
   }
   return "That didn't work. Try again.";
 }

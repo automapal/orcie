@@ -4,10 +4,11 @@ import { useState } from "react";
 import { ApiError } from "./api";
 import type { PauseState } from "./contract";
 import { Icon } from "./Icons";
+import { forbiddenText } from "./notEncrypted";
 
 export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   if (e instanceof ApiError) {
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
     if (e.status === 501) return "This server can't do that yet.";
   }
   return what === "pause" ? "Could not pause. Try again, or stop agents one by one." : "Could not resume. Try again.";

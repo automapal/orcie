@@ -6,6 +6,7 @@ import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
+import { forbiddenText } from "./notEncrypted";
 
 type RoomOpt = { id: string; title: string };
 
@@ -80,7 +81,7 @@ function refusalText(e: unknown): string {
     if (e.code === "owner_record") return "The owner's own account can't be changed here.";
     if (e.code === "bad_cap") return `Turns a day must be a whole number from 1 to ${DM_CAP_MAX}.`;
     if (e.code === "not_found" || e.status === 404) return "That person or sign-in no longer exists.";
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
   }
   return "That didn't work. Try again.";
 }

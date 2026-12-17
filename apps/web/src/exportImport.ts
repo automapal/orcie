@@ -34,7 +34,7 @@ export const EXPORT_TEXT = {
   scopeNotYet: "Exporting a team or everything isn't available on this Orcie yet. Pick agents instead.",
 } as const;
 
-export const IMPORT_TEXT: Readonly<Record<ImportFailure | "rerun_preview" | "too_large_here" | "generic", string>> = {
+export const IMPORT_TEXT: Readonly<Record<ImportFailure | "rerun_preview" | "too_large_here" | "generic" | "needs_encrypted_connection", string>> = {
   wrong_passphrase_or_damaged: "That passphrase doesn't open this file, or the file is damaged.",
   too_many_attempts: "Too many tries. Wait 10 minutes and upload it again.",
   not_a_bundle: "That isn't an Orcie export file.",
@@ -47,6 +47,8 @@ export const IMPORT_TEXT: Readonly<Record<ImportFailure | "rerun_preview" | "too
   disk_full: "There isn't enough free disk here to unpack this file.",
   rerun_preview: "Run the preview again: enter the passphrase once more.",
   generic: "That didn't work. Try again.",
+  // D136: refused over a plain-http network address.
+  needs_encrypted_connection: "Not over this address: it isn't encrypted. Use Orcie on this computer itself, or its encrypted address.",
 };
 
 export const WARNING_TEXT: Readonly<Record<ImportPreview["warnings"][number], string>> = {

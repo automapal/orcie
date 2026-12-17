@@ -26,6 +26,13 @@ describe("D136 LAN route classes", () => {
     expect(lanClassOf("GET", "/api/agents/:id/browser/screenshot")).toBe("ok");
     expect(lanClassOf("GET", "/api/agents/:id/browser/live")).toBe("ok");
   });
+  it("D131 export and import: passphrase and bundle bytes are secret, apply is power, reads and deletes are ok", () => {
+    for (const [m, r] of [["POST", "/api/exports"], ["GET", "/api/exports/:id/file"], ["POST", "/api/imports"], ["POST", "/api/imports/:id/preview"]] as const)
+      expect(lanClassOf(m, r), `${m} ${r}`).toBe("secret");
+    expect(lanClassOf("POST", "/api/imports/:id/apply")).toBe("power");
+    for (const [m, r] of [["GET", "/api/exports"], ["GET", "/api/exports/:id"], ["DELETE", "/api/exports/:id"], ["DELETE", "/api/imports/:id"]] as const)
+      expect(lanClassOf(m, r), `${m} ${r}`).toBe("ok");
+  });
   it("refusals", () => {
     expect(lanRefusal("POST", "/api/2fa/enroll", { role: "owner" })).toEqual({ status: 403, code: "needs_encrypted_connection" });
     expect(lanRefusal("PUT", "/api/agents/:id/sudo", { role: "owner" })).toEqual({ status: 403, code: "lan_owner_power" });
