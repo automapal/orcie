@@ -35,16 +35,17 @@ function scripts(pub: string | undefined, floor?: string, fp = pub ? fpOf(pub) :
   const d = tmp("orcie-scripts-");
   mkdirSync(join(d, "scripts")); mkdirSync(join(d, "tools"));
   let s = readFileSync(join(repo, "scripts/install.sh"), "utf8");
-  expect(s).toContain('RELEASE_PUBKEY=""');
-  if (pub) s = s.replace('RELEASE_PUBKEY=""', `RELEASE_PUBKEY="${pub}"`);
-  expect(s).toContain('\nRELEASE_KEY_FP=""\n');
-  if (fp) s = s.replace('\nRELEASE_KEY_FP=""\n', `\nRELEASE_KEY_FP="${fp}"\n`);
+  // The repo pins the real release key; each test pins its own (or none), whatever the repo holds.
+  const pinKey = /^RELEASE_PUBKEY="[A-Za-z0-9+/=]*"$/m, pinFp = /^RELEASE_KEY_FP="[A-Za-z0-9+/:]*"$/m;
+  expect(s).toMatch(pinKey); expect(s).toMatch(pinFp);
+  s = s.replace(pinKey, `RELEASE_PUBKEY="${pub ?? ""}"`).replace(pinFp, `RELEASE_KEY_FP="${fp ?? ""}"`);
   expect(s).toContain('\nRELEASE_FLOOR=""\n');
   if (floor) s = s.replace('\nRELEASE_FLOOR=""\n', `\nRELEASE_FLOOR="${floor}"\n`);
   s = s.replace("https://github.com/automapal/orcie-releases/releases", "http://127.0.0.1:9/unreachable");
   writeFileSync(join(d, "scripts/install.sh"), s);
   copyFileSync(join(repo, "tools/sign-release.sh"), join(d, "tools/sign-release.sh"));
   copyFileSync(join(repo, "tools/release-key-fp.sh"), join(d, "tools/release-key-fp.sh"));
+  copyFileSync(join(repo, "tools/publish-mirror.sh"), join(d, "tools/publish-mirror.sh"));
   return d;
 }
 
@@ -310,5 +311,73 @@ describe("D139(b): the release key's fingerprint, for people to compare (lead on
     const src = readFileSync(join(repo, "scripts/install.sh"), "utf8");
     const pinned = /^RELEASE_PUBKEY="([^"]*)"$/m.exec(src)![1]!, fp = /^RELEASE_KEY_FP="([^"]*)"$/m.exec(src)![1]!;
     expect(fp).toBe(pinned ? fpOf(pinned) : "");
+    // D139(b): the owner's release key is pinned (the commander's public key and fingerprint), and the install docs list it.
+    expect([pinned, fp]).toEqual(["MCowBQYDK2VwAyEAePlRgnRo84+SKji/NnOHqaJP9S8NahLXH1odvUKLG3w=", "SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0"]);
+    expect(readFileSync(join(repo, "docs/publish/INSTALL.md"), "utf8")).toContain(`Orcie release key: \`${fp}\``);
   });
 });
+
+// D139(b): release-brew's mirror step, tools/publish-mirror.sh, end to end: a test key from a file (on the release Mac it comes
+// from the keychain), Node from a local "nodejs.org", a local mirror folder; then install.sh installs from what it published.
+describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
+  function release(sc: string) {
+    const { m } = mirror(); // its orcie tarball stands for the release's
+    const assets = tmp("orcie-assets-"), dist = tmp("orcie-nodedist-"), nd = join(dist, `v${NODE_VERSION}`);
+    copyFileSync(join(m, V, `orcie-${V}.tar.gz`), join(assets, `orcie-${V}.tar.gz`));
+    writeFileSync(join(assets, `orcie-${V}.tar.gz.sha256`), `${sha(join(assets, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz\n`);
+    mkdirSync(nd);
+    const local = join(m, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`);
+    const names = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => `node-v${NODE_VERSION}-${p}.tar.gz`);
+    for (const n of names) copyFileSync(local, join(nd, n));
+    writeFileSync(join(nd, "SHASUMS256.txt"), names.map((n) => `${sha(join(nd, n))}  ${n}`).join("\n") + "\n");
+    const installer = join(assets, "install.sh");
+    writeFileSync(installer, readFileSync(join(sc, "scripts/install.sh"), "utf8").replace(/^RELEASE_FLOOR=""$/m, `RELEASE_FLOOR="${V}"`));
+    return { assets, dist, nd, installer };
+  }
+  const publish = (sc: string, r: ReturnType<typeof release>, env: Record<string, string>) =>
+    spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: process.env.PATH!, ORCIE_NODE_DIST: `file://${r.dist}`, ...env } });
+
+  it("signs and uploads the layout the cloud serves, and install.sh installs from it", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), dest = tmp("orcie-dest-");
+    const scratch = tmp("orcie-scratch-");
+    const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: dest, TMPDIR: scratch });
+    expect(p.status, p.stderr).toBe(0);
+    expect(execFileSync("ls", ["-A", scratch], { encoding: "utf8" })).toBe(""); // the 0600 key copy went with its temp folder
+    expect(p.stdout).toBe(`orcie ${V} is on the mirror (signed; Node v${NODE_VERSION}).\n`);
+    expect(readFileSync(join(dest, "LATEST"), "utf8")).toBe(`${V}\n`);
+    expect(readFileSync(join(dest, "install.sh"), "utf8")).toContain(`RELEASE_FLOOR="${V}"`);
+    for (const f of [`orcie-${V}.tar.gz`, `orcie-${V}.tar.gz.sha256`, "SHA256SUMS", "SHA256SUMS.sig"]) expect(existsSync(join(dest, V, f)), f).toBe(true);
+    expect(existsSync(join(dest, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`))).toBe(true);
+    // The private key is nowhere in the output or the mirror.
+    const pem = readFileSync(k.key, "utf8").split("\n")[1]!;
+    expect(`${p.stdout}${p.stderr}`).not.toContain(pem);
+    expect(spawnSync("grep", ["-rl", "PRIVATE KEY", dest], { encoding: "utf8" }).status).toBe(1); // no file holds it
+    const i = install(sc, dest, { tools: ["openssl"] });
+    expect(i.installed, i.out).toBe(true);
+  });
+  it("without ORCIE_MIRROR_DEST it uploads nothing and says so; with another key or a Node build that isn't nodejs.org's, nothing is uploaded", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other"), sc = scripts(k.pub), r = release(sc);
+    const none = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key });
+    expect([none.status, none.stdout]).toEqual([0, `note: ORCIE_MIRROR_DEST is not set; orcie ${V} is not on the mirror.\n`]);
+    const d1 = tmp("orcie-dest-");
+    const wrong = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: other.key, ORCIE_MIRROR_DEST: d1 });
+    expect(wrong.status).not.toBe(0); expect(wrong.stderr).toContain("isn't the release key pinned");
+    expect(execFileSync("ls", ["-A", d1], { encoding: "utf8" })).toBe("");
+    const d2 = tmp("orcie-dest-");
+    writeFileSync(join(r.nd, `node-v${NODE_VERSION}-darwin-arm64.tar.gz`), "not node");
+    const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
+    expect(bad.status).not.toBe(0); expect(bad.stderr).toContain("didn't match Node's checksum");
+    expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
+  });
+  it("refuses an installer not stamped with this version, and release-brew runs it after the GitHub release", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc);
+    writeFileSync(r.installer, readFileSync(join(sc, "scripts/install.sh"), "utf8"));
+    const p = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: tmp("orcie-dest-") });
+    expect(p.status).not.toBe(0); expect(p.stderr).toContain("isn't stamped with");
+    const rb = readFileSync(join(repo, "scripts/release-brew.sh"), "utf8");
+    const at = rb.indexOf('"$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh"');
+    expect(at).toBeGreaterThan(rb.indexOf("gh release create"));
+    expect(at).toBeLessThan(rb.indexOf('git worktree remove --force "$work/src"'));
+  });
+});
+
