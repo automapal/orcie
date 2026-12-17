@@ -119,3 +119,22 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d140-settings-system-zh-${w}.png`), fullPage: true });
   });
 }
+
+// D140 (commander's list): Needs you, Tasks, Reminders, People and Passwords in Chinese, at 1280 and 390.
+const ZH_PAGES = [["/needs", "needs-page", "待你处理"], ["/tasks", "tasks-page", "任务"], ["/reminders", "reminders-page", "提醒"],
+  ["/people", "people-page", "成员"], ["/settings/passwords", "passwords-page", "密码"]] as const;
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`Needs you, Tasks, Reminders, People and Passwords in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    for (const [path, testId, title] of ZH_PAGES) {
+      await page.goto(path);
+      const p = page.getByTestId(testId);
+      await expect(p).toBeVisible();
+      await expect(p.getByRole("heading", { level: 1 })).toContainText(title);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d140-${testId}-zh-${w}.png`), fullPage: true });
+    }
+  });
+}
