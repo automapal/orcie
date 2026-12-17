@@ -42,7 +42,7 @@ import { PROVIDERS } from "./contract";
 import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
-import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode } from "./SignedOut";
+import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
 import { RoomSharing, sharingOf } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomPurpose } from "./RoomControls";
@@ -967,6 +967,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     );
   }
   const signOutNow = () => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); };
+  // Owner bug (D136): two-step not set up yet, over an address that needs it: say how, never "No access".
+  if (!ready && loadFail?.kind === "noAccess" && loadFail.code === "2fa_setup_required") return <SetupTwoStepFirstScreen lan={api.listener === "lan"} onRetry={() => window.location.reload()} onSignOut={signOutNow} />;
   if (!ready && loadFail?.kind === "noAccess") return <NoAccessScreen onSignOut={signOutNow} code={loadFail.code} />;
   if (!ready && loadFail?.kind === "failed") return <LoadFailedScreen onSignOut={signOutNow} onRetry={() => { setLoadFail(undefined); setLoadTry((n) => n + 1); }} />;
   if (!ready) return <main className="loading"><p>Loading…</p></main>;
