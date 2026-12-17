@@ -1,5 +1,6 @@
 // Messages the user sent that the server has not confirmed yet. Only a confirmation removes one,
 // so a failed send, a reconnect or a resync never loses what the user typed (spec 08).
+import { randomUuid } from "./uuid";
 export type OutboxState = "sending" | "failed";
 export interface Pending {
   readonly clientId: string;
@@ -31,7 +32,7 @@ export class Outbox {
   add(conversationId: string, text: string, parentSeq?: number, attachmentIds?: readonly string[]): string {
     if (this.frozen) throw new Error("signed out: nothing can be sent");
     const clientId = `local-${++this.counter}`;
-    this.items.push({ clientId, clientMessageId: crypto.randomUUID(), conversationId, text, ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}), state: "sending" });
+    this.items.push({ clientId, clientMessageId: randomUuid(), conversationId, text, ...(parentSeq !== undefined ? { parentSeq } : {}), ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds: [...attachmentIds] } : {}), state: "sending" });
     return clientId;
   }
   confirm(clientId: string): void {
