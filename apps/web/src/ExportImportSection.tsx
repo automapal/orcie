@@ -13,7 +13,7 @@ import {
 import { OrgTreeList, orgOptions, withPeople } from "./OrgTreeList";
 import { sidebarTree } from "./sidebarTree";
 import { formatLocation } from "./routes";
-import { NEEDS_ENCRYPTED_TEXT, notEncrypted } from "./notEncrypted";
+import { NEEDS_ENCRYPTED_TEXT, notEncrypted, forbiddenText, lanRefusalText } from "./notEncrypted";
 
 /** The latest export of this page session, so reopening Settings shows it again (an id only, kept in memory, never storage). */
 let lastExport: { id: string; agentIds: readonly string[] } | undefined;
@@ -30,7 +30,7 @@ function useIdleClear(value: string, clear: () => void) {
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const dmHref = (dmId: string) => formatLocation({ kind: "conversation", id: dmId, seq: undefined });
 
-export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, plain = notEncrypted() }: {
+export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, plain = notEncrypted() || api.lanListener }: {
   api: Api; onSignedOut: () => void;
   /** false: this session has no two-step, so only the line shows. undefined: not known; the server's refusal decides. */
   twoFactor?: boolean | undefined;
@@ -136,7 +136,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
       if (fail(e)) return;
       const code = e instanceof ApiError ? e.code : undefined;
       setError(code === "include_not_supported_yet" ? EXPORT_TEXT.includeNotYet : code === "scope_not_supported_yet" ? EXPORT_TEXT.scopeNotYet
-        : e instanceof ApiError && e.status === 403 ? "You are not allowed to do that." : EXPORT_TEXT.failure.internal);
+        : e instanceof ApiError && e.status === 403 ? forbiddenText(e) : EXPORT_TEXT.failure.internal);
     }
     finally { setBusy(false); }
   }
@@ -299,7 +299,10 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
       if (r.agents.some((a) => !a.dmId)) api.agents().then((a) => setDms(new Map(a.map((x) => [x.id, x.dmId])))).catch(() => undefined);
     } catch (e) {
       // The server holds the preview's key for this session only: another session, a restart, or a changed folder is 403.
-      if (e instanceof ApiError && e.status === 403) { setStep({ at: "pass", id }); setError(IMPORT_TEXT.rerun_preview); }
+      // D136: over the home network apply is an owner-power action (lan_owner_power); keep the preview and say why.
+      const lan = lanRefusalText(e);
+      if (lan) setError(lan);
+      else if (e instanceof ApiError && e.status === 403) { setStep({ at: "pass", id }); setError(IMPORT_TEXT.rerun_preview); }
       else say(e);
     }
     finally { setBusy(false); }

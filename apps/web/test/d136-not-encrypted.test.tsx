@@ -1,8 +1,10 @@
 // D136 (owner): on a plain-http network address the page says, on every screen, that it isn't encrypted, and Export and
 // import (a passphrase, a bundle download) isn't offered there. Author: automapal-frontend-dev.
 import { render, screen } from "@testing-library/react";
+import { ApiError, normalizeLan } from "../src/api";
+import { LanSection, LAN_TEXT } from "../src/LanSection";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, mountNotEncryptedBanner, notEncrypted } from "../src/notEncrypted";
+import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, forbiddenText, lanRefusalText, mountNotEncryptedBanner, notEncrypted } from "../src/notEncrypted";
 import { ExportImportSection } from "../src/ExportImportSection";
 import type { Api } from "../src/api";
 
@@ -38,5 +40,55 @@ describe("D136 not encrypted", () => {
     rerender(<ExportImportSection api={api} onSignedOut={() => undefined} plain={false} />);
     expect(screen.getByTestId("export-open")).toBeInTheDocument();
     expect(screen.queryByTestId("export-needs-encrypted")).toBeNull();
+  });
+  it("the server's via: lan shows the banner even where the URL check would not", () => {
+    expect(mountNotEncryptedBanner(document, at("http:", "localhost"), true)?.textContent).toBe(NOT_ENCRYPTED_TEXT);
+  });
+});
+
+describe("D136 LAN refusals", () => {
+  it("each LAN code has its own words; any other 403 stays 'not allowed'", () => {
+    for (const code of ["needs_encrypted_connection", "lan_owner_power", "lan_owner_only"] as const) {
+      expect(lanRefusalText(new ApiError(403, code))).toBe(LAN_REFUSAL_TEXT[code]);
+      expect(forbiddenText(new ApiError(403, code))).toBe(LAN_REFUSAL_TEXT[code]);
+    }
+    expect(LAN_REFUSAL_TEXT.needs_encrypted_connection).toBe(NEEDS_ENCRYPTED_TEXT);
+    expect(forbiddenText(new ApiError(403))).toBe("You are not allowed to do that.");
+    expect(forbiddenText(new ApiError(403, "toString"))).toBe("You are not allowed to do that.");
+    expect(lanRefusalText(new ApiError(400, "lan_owner_power"))).toBeUndefined();
+    expect(lanRefusalText(new Error("x"))).toBeUndefined();
+  });
+});
+
+describe("D136 home-network line in Settings", () => {
+  const lanApi = (lan: () => Promise<unknown>) => ({ lan: vi.fn(async () => normalizeLan(await lan())) }) as unknown as Api;
+  it("normalizes GET /api/lan: only http://ip:port addresses, host names, whole numbers", () => {
+    expect(normalizeLan(null)).toEqual({ on: false, addresses: [], names: [], skipped: [], dropped: 0 });
+    const n = normalizeLan({ on: true, port: 7900, addresses: ["http://192.168.1.20:7900", "http://[fd00::1]:7900", "javascript:alert(1)", "https://x:1", "http://192.168.1.20:7900/x", 5],
+      names: ["orcie-box.local", "bad name", "<b>"], skipped: [{ iface: "docker0", why: "bridge" }, { iface: "a b", why: "x" }, "x"], dropped: 3.5 });
+    expect(n).toEqual({ on: true, port: 7900, addresses: ["http://192.168.1.20:7900", "http://[fd00::1]:7900"], names: ["orcie-box.local"], skipped: [{ iface: "docker0", why: "bridge" }], dropped: 0 });
+    expect(normalizeLan({ on: "true", port: 70000, dropped: -1 })).toEqual({ on: false, addresses: [], names: [], skipped: [], dropped: 0 });
+  });
+  it("on: the addresses as plain text (not links), names, skipped, dropped, and how to change it", async () => {
+    render(<LanSection api={lanApi(async () => ({ on: true, port: 7900, addresses: ["http://192.168.1.20:7900"], names: ["orcie-box.local"], skipped: [{ iface: "docker0", why: "bridge" }], dropped: 2 }))} onSignedOut={() => undefined} />);
+    const list = await screen.findByTestId("lan-addresses");
+    expect(list).toHaveTextContent("http://192.168.1.20:7900");
+    expect(screen.getByTestId("lan-section").querySelector("a, button, input")).toBeNull(); // read-only
+    expect(screen.getByTestId("lan-names")).toHaveTextContent("orcie-box.local");
+    expect(screen.getByTestId("lan-skipped")).toHaveTextContent("docker0 (bridge)");
+    expect(screen.getByTestId("lan-dropped")).toHaveTextContent(LAN_TEXT.dropped(2));
+    expect(screen.getByTestId("lan-how")).toHaveTextContent("orcie lan on");
+    expect(screen.getByTestId("lan-on")).toHaveTextContent(LAN_TEXT.on(7900));
+  });
+  it("off, on with no address, and a refusal each say so", async () => {
+    const { unmount } = render(<LanSection api={lanApi(async () => ({ on: false, port: 7900, addresses: [], names: [], skipped: [], dropped: 0 }))} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("lan-off")).toHaveTextContent(LAN_TEXT.off);
+    expect(screen.queryByTestId("lan-addresses")).toBeNull();
+    unmount();
+    const r2 = render(<LanSection api={lanApi(async () => ({ on: true, addresses: [] }))} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("lan-on")).toHaveTextContent(LAN_TEXT.noAddress);
+    r2.unmount();
+    render(<LanSection api={lanApi(async () => { throw new ApiError(403, "lan_owner_only"); })} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("lan-error")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_only);
   });
 });

@@ -7,6 +7,7 @@ import { Avatar } from "./Avatar";
 import { ORG_LIMITS, type AgentOrg } from "./contract";
 import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
 import { uiStatus } from "./status";
+import { forbiddenText } from "./notEncrypted";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -39,7 +40,7 @@ export function orgErrorText(e: unknown): string {
     if (e.code === "bad_manager_person") return "That person can't manage this agent. Only an approved member can, and not of HR, an agent on this Mac, an external agent or one kept out of shared rooms.";
     if (e.status === 400) return "The server did not accept that. Team can be up to 60 characters and responsibilities 1,000.";
     if (e.status === 404) return "That agent was not found.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
   return "Could not save. Try again.";
 }

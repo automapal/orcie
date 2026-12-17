@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo } from "./api";
 import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
+import { forbiddenText } from "./notEncrypted";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -29,7 +30,7 @@ export function providerSignInErrorText(e: unknown, name: string): string {
     if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Try again.`;
     if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
     if (e.code === "provider_unknown" || e.status === 404) return `This Orcie doesn't offer ${name} yet.`;
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
   }
   return "That didn't work. Try again.";
 }

@@ -54,6 +54,32 @@ export function normalizePeer(p: unknown): PeerView | undefined {
     createdAt: isIso(o["createdAt"]) ? o["createdAt"] : "",
   };
 }
+// D136: GET /api/lan (backend-dev-2's shape): { on, port, addresses (full http://ip:port), names, skipped: [{iface, why}],
+// dropped }. Shown as plain text only: an address must be http:// with a private IPv4 or a bracketed IPv6 and a port, a
+// name a host name; anything else is dropped, and lists are capped.
+export interface LanStatus { readonly on: boolean; readonly port?: number; readonly addresses: readonly string[]; readonly names: readonly string[];
+  readonly skipped: readonly { readonly iface: string; readonly why: string }[]; readonly dropped: number }
+const LAN_ADDRESS = /^http:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:]{2,39}\]):\d{1,5}$/;
+const LAN_NAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+const LAN_WORD = /^[A-Za-z0-9_.:-]{1,40}$/;
+export function normalizeLan(v: unknown): LanStatus {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const list = (x: unknown, ok: RegExp) => (Array.isArray(x) ? x : []).filter((a): a is string => typeof a === "string" && ok.test(a)).slice(0, 32);
+  const port = o["port"];
+  const dropped = o["dropped"];
+  return {
+    on: o["on"] === true,
+    ...(typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536 ? { port } : {}),
+    addresses: list(o["addresses"], LAN_ADDRESS),
+    names: list(o["names"], LAN_NAME),
+    skipped: (Array.isArray(o["skipped"]) ? o["skipped"] : []).flatMap((k: unknown) => {
+      const r = (k && typeof k === "object" ? k : {}) as Record<string, unknown>;
+      return typeof r["iface"] === "string" && LAN_WORD.test(r["iface"]) && typeof r["why"] === "string" && LAN_WORD.test(r["why"]) ? [{ iface: r["iface"], why: r["why"] }] : [];
+    }).slice(0, 32),
+    dropped: typeof dropped === "number" && Number.isInteger(dropped) && dropped >= 0 ? Math.min(dropped, 1e9) : 0,
+  };
+}
+
 // D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
 // own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
 // The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
@@ -737,12 +763,14 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
-      exports: f?.exports === true };
+      exports: f?.exports === true,
+      // D136: Settings → Connections reads GET /api/lan only once the server serves it.
+      lan: f?.lan === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -757,10 +785,18 @@ export class Api {
   firstOwner = false;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
+  /** D136: the last GET /api/session said `via: "lan"` (the unencrypted home-network listener). */
+  lanListener = false;
+  /** D136: the home-network listener as the owner sees it (GET /api/lan, read-only here). Untrusted: see normalizeLan. */
+  async lan(): Promise<LanStatus> {
+    return normalizeLan(await this.call<unknown>("GET", "/api/lan"));
+  }
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
     this.csrf = s.csrfToken;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
+    // D136: the listener this page came in on. Only a literal "lan" counts; the page's own URL check stays as the fallback.
+    this.lanListener = (s as { via?: unknown }).via === "lan";
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     return s;
   }

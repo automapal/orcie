@@ -1746,3 +1746,12 @@ select:disabled { opacity: .55; cursor: default; }
 .not-encrypted { flex: 0 0 auto; padding: 6px 12px; background: #8a1c1c; color: #fff; font-size: 13px; font-weight: 600; text-align: center; line-height: 1.35; }
 body.has-not-encrypted { display: flex; flex-direction: column; }
 body.has-not-encrypted > #root { flex: 1 1 auto; min-height: 0; height: auto; }
+/* Full-window layers (the phone thread, the expanded browser, the two-step cover, dialogs) start below the banner, which
+   stays above them; --ne-h is the banner's height, kept by notEncrypted.ts. */
+.not-encrypted { position: relative; z-index: 70; }
+@media (max-width: 900px) { body.has-not-encrypted .thread { top: var(--ne-h, 0px); } }
+body.has-not-encrypted .browser-panel.max { top: calc(12px + var(--ne-h, 0px)); }
+@media (max-width: 640px) { body.has-not-encrypted .browser-panel.max { top: var(--ne-h, 0px); } }
+body.has-not-encrypted .twofa.embedded.cover, body.has-not-encrypted .modal-backdrop, body.has-not-encrypted .qs-backdrop { top: var(--ne-h, 0px); }
+body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(--ne-h, 0px)); }
+.lan-list { margin: 4px 0 8px; padding-left: 20px; } .lan-list code { overflow-wrap: anywhere; }

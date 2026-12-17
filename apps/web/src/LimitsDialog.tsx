@@ -4,12 +4,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "./contract";
+import { forbiddenText } from "./notEncrypted";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "bad_limits") return "Limits must be whole numbers inside the range shown, or blank for the default.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
   return "Could not save. Try again.";
 }

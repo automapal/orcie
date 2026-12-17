@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExportImportSection, forgetLastExport } from "../src/ExportImportSection";
+import { LAN_REFUSAL_TEXT } from "../src/notEncrypted";
 import { SettingsPage } from "../src/SettingsPage";
 import { Api as ApiClass } from "../src/api";
 import { ApiError, type Api } from "../src/api";
@@ -254,6 +255,16 @@ describe("D131 Import card", () => {
     const done = await screen.findByTestId("import-done");
     expect(done).toHaveTextContent("paused");
     await waitFor(() => expect(done.querySelector("a")?.getAttribute("href")).toBe("/c/dm-ada"));
+  });
+  it("apply over the home network (D136 lan_owner_power) says why and keeps the preview", async () => {
+    const api = mockApi({ applyImport: vi.fn(async () => { throw new ApiError(403, "lan_owner_power"); }) });
+    await upload(api);
+    type("import-pass", PASS);
+    fireEvent.click(screen.getByTestId("import-open-preview"));
+    fireEvent.click(await screen.findByTestId("import-apply"));
+    expect(await screen.findByTestId("import-error")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_power);
+    expect(screen.getByTestId("import-error")).not.toHaveTextContent(IMPORT_TEXT.rerun_preview);
+    expect(screen.getByTestId("import-apply")).toBeInTheDocument();
   });
   it("Cancel deletes the upload and clears the passphrase", async () => {
     const api = mockApi();

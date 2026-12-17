@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { signInAsOwner } from "./helpers";
+import type { Page } from "@playwright/test";
+import { ECHO_DM, signInAsOwner } from "./helpers";
 
 // D136 layout: the not-encrypted banner sits above the app and pushes it down, nothing is hidden under it, and there is no
 // sideways scroll, at 1280 and 390. The test server only listens on 127.0.0.1 (where the page shows no banner), so the banner
@@ -29,5 +30,67 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight), "no page scroll").toBeLessThanOrEqual(0);
     await page.screenshot({ path: test.info().outputPath(`d136-banner-${w}.png`) });
+  });
+}
+
+// The server's word: GET /api/session with `via: "lan"` (backend-dev-2's slice 2, mocked here on top of the real answer) makes
+// the page mount the banner itself, and `features.lan` shows the read-only line in Settings → Connections (GET /api/lan mocked
+// in its stated shape). Full-window layers start below the banner: nothing covers it.
+const LAN = { on: true, port: 7900, addresses: ["http://192.168.1.20:7900", "http://[fd12:3456::20]:7900"], names: ["orcie-box.local"],
+  skipped: [{ iface: "docker0", why: "bridge" }], dropped: 3 };
+async function asLan(page: Page) {
+  await page.route("**/api/session", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json() as Record<string, unknown>;
+    await route.fulfill({ response: res, json: { ...body, via: "lan", features: { ...(body.features as object), lan: true } } });
+  });
+  await page.route("**/api/lan", (route) => route.fulfill({ json: LAN }));
+}
+const uncovered = (page: Page) => page.evaluate(() => {
+  const r = document.getElementById("not-encrypted")!.getBoundingClientRect();
+  return [0.1, 0.5, 0.9].every((f) => document.elementFromPoint(r.left + r.width * f, r.top + r.height / 2)?.closest("#not-encrypted") != null);
+});
+
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`via lan: the page's own banner, never covered, and the home-network line at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.setViewportSize({ width: w, height: h });
+    await asLan(page);
+    await page.goto(`/c/${ECHO_DM}`);
+    const bar = page.getByTestId("not-encrypted");
+    await expect(bar).toHaveText(TEXT);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    expect(await uncovered(page), "the open chat does not cover the banner").toBe(true);
+    const barBox = (await bar.boundingBox())!;
+    expect(await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--ne-h"))).toBe(`${Math.round(barBox.height)}px`);
+    // The reply-thread panel is a full-window layer up to 900 px wide: it starts below the banner.
+    const parentText = `lan thread ${Date.now()}`;
+    await page.getByTestId("composer-input").fill(parentText);
+    await page.getByTestId("composer-send").click();
+    const parent = page.getByTestId("message").filter({ hasText: parentText }).first();
+    await parent.hover();
+    await parent.getByTestId("open-thread").click();
+    const panel = page.getByTestId("thread-panel");
+    await expect(panel).toBeVisible();
+    expect(await uncovered(page), "the thread panel does not cover the banner").toBe(true);
+    expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 0.5);
+    await page.screenshot({ path: test.info().outputPath(`d136-lan-thread-${w}.png`) });
+    // The quick switcher's backdrop too.
+    await page.keyboard.press("Control+k");
+    await expect(page.locator(".qs-backdrop")).toBeVisible();
+    expect(await uncovered(page), "the quick switcher does not cover the banner").toBe(true);
+    await page.keyboard.press("Escape");
+
+    await page.goto("/settings/connections");
+    const lan = page.getByTestId("lan-section");
+    await expect(lan.getByTestId("lan-addresses")).toHaveText(/192\.168\.1\.20:7900[\s\S]*fd12:3456::20/);
+    await expect(lan.getByTestId("lan-names")).toContainText("orcie-box.local");
+    await expect(lan.getByTestId("lan-skipped")).toContainText("docker0 (bridge)");
+    await expect(lan.getByTestId("lan-dropped")).toContainText("3 requests");
+    await expect(lan.locator("a, button, input")).toHaveCount(0);
+    expect(await uncovered(page)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await lan.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath(`d136-lan-settings-${w}.png`) });
   });
 }
