@@ -275,7 +275,7 @@ process.exit(2);
       expect([bad, r.status]).toEqual([bad, 1]);
       expect(r.stderr).toContain("bad ports");
     }
-  });
+  }, 60_000); // spawns many node processes: 22.8 s under release load against the 20 s default (commander, 0.1.116)
 });
 
 /** A stand-in for node:net in the helper: every connect ends as ORCIE_FAKE_NET says, and each target is logged. */
