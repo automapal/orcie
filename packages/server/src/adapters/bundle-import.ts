@@ -123,7 +123,7 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
     if (srcConvs.size !== src.conversations.length) refuse("conversations.id repeats");
     const outAgents: Row[] = [], preview: ImportPreview["agents"] = [], result: ImportPlan["result"]["agents"] = [];
     const warnings = new Set<ImportPreview["warnings"][number]>();
-    const budgetOf = new Map(src.agent_budget.map((r) => [str(r, "agent_id"), r["daily_tokens"]]));
+    const budgetOf = new Map(src.agent_budget.map((r) => [str(r, "agent_id"), { tokens: r["daily_tokens"], actions: r["daily_actions"] }]));
     const autonomyOf = new Map(src.agent_autonomy.map((r) => [str(r, "agent_id"), str(r, "level")]));
     for (const a of agentRows) {
       const t = "agents", sourceId = str(a, "id");
@@ -163,8 +163,10 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
       if (a["sudo_on"] === 1) raised.sudo = true;
       if (a["web_on"] === 1) raised.web = true;
       if (a["browser_on"] === 1) raised.browser = true;
+      // agent_budget holds limits in tokens and actions, not money: dailyBudget stays for a money limit (lead, QA on e86fd972).
       const budget = budgetOf.get(sourceId);
-      if (typeof budget === "number") raised.dailyBudget = budget;
+      if (typeof budget?.tokens === "number") raised.dailyTokens = budget.tokens;
+      if (typeof budget?.actions === "number") raised.dailyActions = budget.actions;
       if (a["disk_gb"] !== undefined && a["disk_gb"] !== null) raised.diskGb = a["disk_gb"] as number;
       const lvl = autonomyOf.get(sourceId);
       if (lvl !== undefined && lvl !== "off") raised.autonomy = true;

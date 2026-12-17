@@ -49,7 +49,7 @@ async function bundle(enroll = false) {
   s.sql("INSERT OR REPLACE INTO agent_autonomy (workspace_id, agent_id, level) VALUES (?,?,?)", ws, ada.id, "autonomous");
   s.sql("UPDATE agents SET sudo_on = 1, web_on = 0, browser_on = 0 WHERE workspace_id = ? AND id = ?", ws, bo.id);
   s.sql("UPDATE agents SET web_on = 1, browser_on = 1, org_manager_person = 'p_someone' WHERE workspace_id = ? AND id = ?", ws, ada.id);
-  s.sql("INSERT OR REPLACE INTO agent_budget (workspace_id, agent_id, daily_tokens, daily_actions) VALUES (?,?,?,?)", ws, ada.id, 5000, null);
+  s.sql("INSERT OR REPLACE INTO agent_budget (workspace_id, agent_id, daily_tokens, daily_actions) VALUES (?,?,?,?)", ws, ada.id, 5000, 40);
   // QA on c2278c3d: a request Ada made in a room stays behind at export, so the round trip still works.
   s.sql("INSERT INTO requests (workspace_id, id, agent_id, conversation_id, kind, state, urgency, title, created_at) VALUES (?,?,?,?,?,?,?,?,?)", ws, 9, ada.id, "room-elsewhere", "decision", "open", "normal", "In a room", now);
   // Settings that never arrive as they were: a relaxed DM, an HR role, a granted approval not used yet, an open request.
@@ -80,8 +80,9 @@ describe("D131 slice 3: import", () => {
     const plan = planImport(t.dir, ws, src.out, { providerSignedIn: () => true, host: { cpus: 8, memoryMb: 16384 }, now: new Date() });
     expect(plan.preview.warnings).toContain("names_changed");
     const pa = plan.preview.agents.find((a) => a.name === "Ada")!, pb = plan.preview.agents.find((a) => a.name === "Bo")!;
-    expect(pa).toMatchObject({ newName: "Ada imported", conversations: 1, messages: 2, raised: { autonomy: true, web: true, browser: true, dailyBudget: 5000 } }); // the owner's line and the agent's reply
+    expect(pa).toMatchObject({ newName: "Ada imported", conversations: 1, messages: 2, raised: { autonomy: true, web: true, browser: true, dailyTokens: 5000, dailyActions: 40 } }); // the owner's line and the agent's reply
     expect(pb.raised).toEqual({ sudo: true });
+    expect(pa.raised).not.toHaveProperty("dailyBudget"); // tokens and actions are never money
     expect(pa.dataBytes).toBe(5);
     expect(plan.preview.schedules).toBe(3); // the reminder, the queued task, the autonomy level
     applyImport(t.dir, ws, plan, new Date());
