@@ -611,6 +611,25 @@ describe("D143: a server links by its terminal's code, with an email account", (
     expect((await a.poll()).status).toBe(404); // handed over once: any later poll gets the bare 404 (D86)
   });
 
+  it("a browser Connect (its approve link, whose check is Google's nonce) never takes email sign-in, even from a holder of that link", async () => {
+    const t = await boot();
+    t.tk.add("stranger@example.com", PW);
+    const a = await setupStart(t) as Awaited<ReturnType<typeof setupStart>> & { approve_url: string };
+    const start = await get(t, new URL(a.approve_url).pathname + new URL(a.approve_url).search);
+    expect(start.status).toBe(302); // straight to Google, as before D143
+    expect(start.headers.get("location")).toMatch(/^https:\/\/accounts\.google\.com\//);
+    const cookie = cookieFrom(start)!;
+    const em = await get(t, "/signin/email", cookie);
+    expect(em.status).toBe(403);
+    expect(await em.text()).toContain("Email sign-in isn&#39;t available for this request.");
+    // The page's post, with any csrf: refused before Identity Platform is asked, and nothing is approved.
+    expect(await answer(await post(t, cookie, { action: "signin", email: "stranger@example.com", password: PW, csrf: "x".repeat(43) }))).toEqual([400, { error: "expired" }]);
+    expect(t.tk.calls.filter((c) => c.op === "signInWithPassword")).toEqual([]);
+    expect((await get(t, "/approve/continue", cookie)).status).toBe(400);
+    expect((await a.poll()).status).toBe(202);
+    expect(t.registry.pending(a.request_id)).toBeDefined();
+  });
+
   it("an unverified address can't approve; /approve/continue needs an email sign-in on this flow", async () => {
     const t = await boot();
     const a = await setupStart(t);

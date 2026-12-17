@@ -35,6 +35,8 @@ export const FLOW_TTL_MS = 10 * 60_000;
 export const CODE_TTL_MS = 60_000;
 export const ASSERTION_TTL_S = 120;
 const DRIFT_S = 30;
+/** D143: the refusal when email sign-in meets a flow whose stranger check is Google's nonce. */
+const EMAIL_NOT_HERE = "Email sign-in isn't available for this request. Use Continue with Google.";
 const MAX_FLOWS = 10_000;
 /** Flows one client address may hold at once: a flood from some addresses can't push out everyone else's (orcie-backend-dev). */
 const MAX_FLOWS_PER_ADDR = 20;
@@ -295,6 +297,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     page(res, 200, "Approved", `<p>${esc(L(res, done))}</p>`, clear);
   };
 
+  /**
+   * D143 (QA-2, QA-sec): D94's web Connect is registered straight after the sign-in, and its stranger check is the nonce in
+   * Google's token, which only the owner session that pressed Connect holds. An Identity Platform token carries no nonce, so a
+   * flow whose request holds one and isn't the typed-code path never takes email sign-in: whoever holds its approve link could
+   * otherwise sign in with their own address and become the owner. Google only, as before D143.
+   */
+  const emailRefused = (f: Flow): boolean => f.kind === "approve" && f.what === "register" && f.via !== "link" && !!o.registry.nonceOf(f.request);
   /** What the owner is asked to approve, or why it can't be. */
   const describe = (res: ServerResponse, f: Extract<Flow, { kind: "approve" }>, who: GoogleIdentity | undefined): { ok: true; html: string } | { ok: false; text: string } => {
     if (f.what === "register") {
@@ -320,6 +329,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
     if (f.what === "register" && f.via !== "link" && o.registry.nonceOf(f.request)) {
       flows.delete(cur.id);
+      if (who.idp) { page(res, 403, "Orcie", `<p>${esc(L(res, EMAIL_NOT_HERE))}</p>`, clear); return; } // never: see emailRefused
       approveRegister(res, f.request, ownerOf(who), who.idToken, clear, "Your Orcie is connected. You can close this page and go back to it.");
       return;
     }
@@ -481,6 +491,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (path === "/signin/email") {
           if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
           if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who) { refuse(res, 400, expired); return true; }
+          if (emailRefused(cur.f)) { refuse(res, 403, EMAIL_NOT_HERE); return true; }
           cur.f.csrf = rand(32);
           page(res, 200, "Sign in with email",
             `<form id="f" data-csrf="${cur.f.csrf}">`
@@ -500,6 +511,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         try { const v: unknown = JSON.parse(raw?.toString("utf8") ?? ""); b = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { b = undefined; }
         const csrf = b?.["csrf"], action = b?.["action"], email = b?.["email"], password = b?.["password"];
         if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
+        if (emailRefused(cur.f)) { h.json(res, 403, { error: "email_unavailable" }); return true; }
         if ((action !== "signin" && action !== "create" && action !== "reset") || !emailOk(email) || (action !== "reset" && !passwordOk(password))) { h.json(res, 400, { error: "invalid" }); return true; }
         // Both limits count every try, so neither a spread of accounts nor a spread of addresses gets unlimited guesses.
         const okAddr = emailByAddr.take(h.address(req)), okAccount = emailByAccount.take(email.toLowerCase());
