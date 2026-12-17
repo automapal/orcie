@@ -42,7 +42,7 @@ const text = (w: { out: string[] }) => w.out.join("\n");
 
 describe("orcie connect", () => {
   it("two-step first, then the name, the code on the screen, the typed y: the owner is linked", async () => {
-    const w = await world({ enrolled: false });
+    const w = await world({ enrolled: false, answers: ["y", "alice", "y"] });
     expect(await runConnect(w.io)).toBe(0);
     expect(w.calls.indexOf("enroll")).toBeGreaterThanOrEqual(0);
     expect(w.calls.indexOf("enroll")).toBeLessThan(w.calls.indexOf("/api/cloud/device/start")); // before the link, as D86 says
@@ -84,9 +84,16 @@ describe("orcie connect", () => {
     expect(w.calls).toEqual([]);
   });
   it("two-step that is not finished stops before any link is started", async () => {
-    const w = await world({ enrolled: false, enrollCode: 1 });
+    const w = await world({ enrolled: false, enrollCode: 1, answers: ["y"] });
     expect(await runConnect(w.io)).toBe(1);
     expect(w.calls).not.toContain("/api/cloud/device/start");
+  });
+  for (const ans of ["n", "", "maybe"]) it(`two-step is offered, not forced: ${JSON.stringify(ans)} skips it and the link still goes ahead (#142)`, async () => {
+    const w = await world({ enrolled: false, answers: [ans, "alice", "y"] });
+    expect(await runConnect(w.io)).toBe(0);
+    expect(w.calls).not.toContain("enroll");
+    expect(w.questions[0]).toMatch(/Set up two-step sign-in now\?.*\[y\/N\]/);
+    expect(text(w)).toMatch(/Settings/);
   });
   it("a code nobody approves in 10 minutes ends with nothing linked", async () => {
     const w = await world({ enrolled: true, approve: null });
