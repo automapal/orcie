@@ -47,6 +47,23 @@ describe("D140d doctor rows in Chinese", () => {
     expect(doctorWords({ ...ROWS["disk.free"], level: "ok", params: { gb: 50 } }).fix).toBeUndefined();
     expect(doctorWords(ROWS["agents.start_failed"]).fix).toBe("请重启这个智能体。如果仍然无法启动，请查看 `orcie logs`。");
   });
+  it("each row's exact Chinese name", () => {
+    zh();
+    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "server-log": "服务器日志" };
+    for (const code of DOCTOR_CODES) expect(doctorWords(ROWS[code]).name, code).toBe(want[ROWS[code].id]);
+  });
+  it("every code with params falls back to the server's words when they are missing", () => {
+    zh();
+    const needsParams = DOCTOR_CODES.filter((c) => ROWS[c].params !== undefined);
+    expect(needsParams.length).toBe(8);
+    for (const code of needsParams) {
+      const w = doctorWords({ ...ROWS[code], params: {}, fix: "server fix" });
+      expect(w, code).toEqual({ name: "Server name", detail: "server detail", fix: "server fix" });
+    }
+    // Lists present but empty count as missing too.
+    expect(doctorWords({ ...ROWS["providers.agents_signed_out"], params: { providers: ["Claude"], agents: [] } }).detail).toBe("server detail");
+    expect(doctorWords({ ...ROWS["agents-localhost.problem"], params: { reachable: [], failed: [], waiting: [] } }).detail).toBe("server detail");
+  });
   it("English, an unknown code, no code or params that don't fit keep the server's words", () => {
     const en = doctorWords(ROWS["agents.ok"]);
     expect(en).toEqual({ name: "Server name", detail: "server detail", fix: undefined });
