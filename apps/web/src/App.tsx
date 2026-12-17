@@ -15,6 +15,7 @@ import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
+import { t } from "./i18n";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
@@ -142,9 +143,9 @@ export function roomPickable(room: { memberIds?: readonly string[]; agents?: rea
 }
 
 export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
-  if (phone) return "Message";
+  if (phone) return t("composer.placeholder");
   const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
-  return `Message ${kind === "room" ? "#" : ""}${name}`;
+  return t("composer.placeholder.to", { name: `${kind === "room" ? "#" : ""}${name}` });
 }
 function narrowScreen(): boolean {
   try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
@@ -1144,8 +1145,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>{otherProviderIn ? "Claude isn't signed in, so your agents on Claude can't answer." : "Claude isn't signed in, so your agents can't answer."}</span>
-      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
+      <span>{otherProviderIn ? t("banner.claude.some") : t("banner.claude")}</span>
+      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>{t("banner.signIn")}</button>
     </p>
   );
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).
@@ -1309,7 +1310,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
-              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : composerPlaceholder(selected.kind, selected.title)} />}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? t("composer.archived") : composerPlaceholder(selected.kind, selected.title)} />}
           </>
         ) : null}
       </main>
