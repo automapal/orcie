@@ -17,6 +17,7 @@ import { PAIRING_TEXT, PairingSection, SPOILED_TEXT, pairingErrorText, routeLine
 import { ExportImportSection } from "../src/ExportImportSection";
 import { EXPORT_TEXT, IMPORT_TEXT, WARNING_TEXT, bytesText, raisedText } from "../src/exportImport";
 import { VmSection } from "../src/VmSection";
+import { HOST_TEXT, HostAgentsSection } from "../src/HostAgentsSection";
 import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, forbiddenText } from "../src/notEncrypted";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -73,6 +74,28 @@ describe("D140 Settings sections in Chinese", () => {
     expect(screen.getByTestId("safety-confirm-yes")).toHaveTextContent("开启宽松模式");
   });
 
+  it("Host agents: the label, the state, the confirm and the 2FA refusal", async () => {
+    expect(HOST_TEXT.label).toBe("Agents on this Mac (no container)");
+    zh();
+    expect(HOST_TEXT.label).toBe("在这台 Mac 上运行的智能体（无容器）");
+    const api = { hostAgents: vi.fn(async () => ({ on: false })), setHostAgents: vi.fn(async () => { throw new ApiError(403, "2fa_setup_required"); }) } as unknown as Api;
+    render(<HostAgentsSection api={api} onSignedOut={noop} />);
+    expect(await screen.findByTestId("host-agents-state")).toHaveTextContent("关闭");
+    expect(screen.getByText(/默认关闭。每个本机智能体/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("host-agents-switch"));
+    expect(screen.getByTestId("host-agents-confirm-yes")).toHaveTextContent("开启本机智能体");
+    expect(screen.getByTestId("host-agents-confirm-no")).toHaveTextContent("取消");
+    await act(async () => { fireEvent.click(screen.getByTestId("host-agents-confirm-yes")); });
+    expect(screen.getByTestId("host-agents-note")).toHaveTextContent("开启本机智能体需要先设置并通过双重验证");
+  });
+  it("Host agents on Windows: the isolation note in Chinese", async () => {
+    zh();
+    const api = { hostAgents: vi.fn(async () => ({ on: false, unavailable: true, platform: "win32" })), setHostAgents: vi.fn() } as unknown as Api;
+    render(<HostAgentsSection api={api} onSignedOut={noop} />);
+    expect(await screen.findByTestId("host-agents-unavailable")).toHaveTextContent("本机智能体需要 macOS 或 Linux");
+    expect(screen.getByTestId("windows-isolation")).toHaveTextContent("AppArmor");
+    expect(screen.getByText("在这台电脑上运行的智能体（无容器）")).toBeInTheDocument();
+  });
   it("Shared name, home network and Tailscale", async () => {
     zh();
     const api = {

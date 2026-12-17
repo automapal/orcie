@@ -2,6 +2,7 @@
 // with a letter, or a literal aria-label, title, placeholder, alt or label. Add a component here once it is converted.
 export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/SettingsPage.tsx": ["SettingsPage"],
+  "src/SecretInput.tsx": ["SecretInput"],
   "src/SignedOut.tsx": ["SignedOut"],
   "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
   "src/Password.tsx": ["PasswordSignIn"],
@@ -27,6 +28,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/PasswordsPage.tsx": ["PasswordsPage", "FitName", "VaultForm", "GrantToggles", "CodeHostForm", "CodeHostShareForm"],
   "src/AgentsSudoSection.tsx": ["AgentsSudoSection"],
   "src/SafetySection.tsx": ["SafetySection"],
+  "src/HostAgentsSection.tsx": ["HostAgentsSection"],
   "src/CloudSection.tsx": ["NameField", "KeyLine", "CloudSection"],
   "src/Pairing.tsx": ["CodePanel", "PastePanel", "FingerprintPanel", "PeerRow", "PairingSection"],
   "src/SharedNameSection.tsx": ["SharedNameSection"],

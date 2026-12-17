@@ -817,7 +817,7 @@
  "passwords.field.name": "Name",
  "passwords.field.account": "Account",
  "passwords.field.site": "Sign-in site",
- "passwords.required": "(required)",
+ "passwords.required": " (required)",
  "passwords.googleSite": "Google accounts sign in at {site}.",
  "passwords.useIt": "Use it",
  "passwords.siteHint": "The page where you type this password. After an agent takes it, it can reach only this site for the rest of that turn.",
@@ -1259,5 +1259,19 @@
  "settings.vm.stops.stackCount": {
   "one": "Orcie stack {name} ({count} container)",
   "other": "Orcie stack {name} ({count} containers)"
- }
+ },
+ "secret.hiddenHint": "Hidden while you type. A screen reader may still read it out.",
+ "settings.host.label": "Agents on this Mac (no container)",
+ "settings.host.labelAny": "Agents on this computer (no container)",
+ "settings.host.risk": "A host agent runs as you, with your files and your programs, outside any container. Orcie's checks guard against mistakes, but an agent determined to get around them can. Turn this on only if you accept that.",
+ "settings.host.on": "Host agents are on. You can hire one with \"Run on this Mac\".",
+ "settings.host.off": "Host agents are off. Every host session has ended.",
+ "settings.host.unavailable": "Host agents aren't available on this Orcie's server yet.",
+ "settings.host.needs2fa": "Turning host agents on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
+ "settings.host.firstOwner": "Only the first owner of this Orcie can change this.",
+ "settings.host.windows": "Host agents need macOS or Linux. On Windows, Orcie runs every agent in a container.",
+ "settings.host.windowsIsolation": "On Windows the agent's browser runs in its own locked-down container. macOS and Linux add one more system security layer (AppArmor) that Windows doesn't have.",
+ "settings.host.serverInstall": "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
+ "settings.host.sub": "Off by default. Each host agent runs Claude Code in a folder you pick in your home folder. Turning this off ends every host session.",
+ "settings.host.confirm": "Turn on host agents"
 }

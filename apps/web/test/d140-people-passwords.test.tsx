@@ -81,7 +81,7 @@ describe("D140 Passwords page in Chinese", () => {
     expect(screen.getByTestId("vault-off")).toHaveTextContent("智能体暂时还不能使用密码");
     expect(screen.getByTestId("vault-add-codehost").textContent).toBe("添加代码托管令牌");
     fireEvent.click(screen.getByTestId("vault-add"));
-    expect(screen.getByTestId("vault-form-new")).toHaveTextContent("登录网站 （必填）");
+    expect(screen.getByTestId("vault-form-new")).toHaveTextContent("登录网站（必填）");
     expect(screen.getByTestId("vault-new-secret-hint")).toHaveTextContent("只能把 8 个字符或更长的密码交给智能体。");
     expect(screen.getByTestId("vault-new-cancel").textContent).toBe("取消");
     expect(screen.getByTestId("vault-new-account").getAttribute("placeholder")).toBe("you@example.com");

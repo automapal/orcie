@@ -374,7 +374,7 @@ function VaultForm({ entry, busy, onSave, onCancel, focusSite = false, prefill, 
         <input data-testid={`${id}-account`} value={account} maxLength={ACCOUNT_MAX} autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.account}
           data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={busy} onChange={(e) => setAccount(e.target.value)} />
       </label>
-      <label className="vault-field"><span>{tr("passwords.field.site")}{adding || entry.url ? <span className="req"> {tr("passwords.required")}</span> : null}</span>
+      <label className="vault-field"><span>{tr("passwords.field.site")}{adding || entry.url ? <span className="req">{tr("passwords.required")}</span> : null}</span>
         <input data-testid={`${id}-url`} value={url} type="url" inputMode="url" autoComplete="off" spellCheck={false} autoCapitalize="off" placeholder={EXAMPLE.url}
           disabled={busy} autoFocus={focusSite} onChange={(e) => setUrl(e.target.value)} />
       </label>

@@ -138,3 +138,21 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     }
   });
 }
+
+// D140: the rest of Settings (agents, safety, connections, export and import) in Chinese, at 1280 and 390.
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`the Settings sections in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    for (const id of ["agents", "safety", "connections", "export"] as const) {
+      await page.goto(`/settings/${id}`);
+      const s = page.getByTestId(`settings-section-${id}`);
+      if (id === "export" && !(await page.getByTestId("settings-nav-export").count())) continue; // listed only when the server serves it
+      await expect(s).toBeVisible();
+      await expect(s).toContainText(/\p{Script=Han}{4}/u);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), id).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d140-settings-${id}-zh-${w}.png`), fullPage: true });
+    }
+  });
+}
