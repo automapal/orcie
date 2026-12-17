@@ -6,26 +6,32 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { PromiseView, ReminderView } from "./contract";
 import { orgOptions } from "./OrgTreeList";
 import { forbiddenText } from "./notEncrypted";
+import { getLocale, t, useT } from "./i18n";
 
 /** `org` (the manager) puts the agent filter in the org chart's order, indented. */
 export interface PlanAgent { readonly id: string; readonly name: string; readonly org?: { readonly manager?: unknown } | undefined }
 
 /** "in 5 min", "in 3 h", "tomorrow 09:00", or a date; past times read "5 min ago". */
 export function when(iso: string, now: number = Date.now()): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const d = t - now;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const d = ms - now;
   const m = Math.round(Math.abs(d) / 60_000);
-  const span = m < 1 ? "under a minute" : m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
-  return d >= 0 ? `in ${span}` : `${span} ago`;
+  const span = m < 1 ? t("reminders.span.underMinute") : m < 60 ? t("reminders.span.min", { count: m }) : m < 48 * 60 ? t("reminders.span.h", { count: Math.round(m / 60) }) : t("reminders.span.days", { count: Math.round(m / 1440) });
+  return d >= 0 ? t("reminders.in", { span }) : t("reminders.ago", { span });
 }
 
-const at = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const at = (iso: string) => new Date(iso).toLocaleString(getLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function cancelErrorText(e: unknown): string {
-  if (e instanceof ApiError && e.status === 404) return "That reminder already fired or was cancelled.";
+  if (e instanceof ApiError && e.status === 404) return t("reminders.err.gone");
   if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return forbiddenText(e);
-  return "Could not cancel the reminder. Try again.";
+  return t("reminders.err.cancel");
+}
+
+/** How a finished promise or reminder ended ("done", "fired", "cancelled"), with when if known. */
+function ended(state: "done" | "fired" | "cancelled", endedAt: string | undefined): string {
+  return endedAt ? t(`reminders.ended.${state}.at`, { at: at(endedAt) }) : t(`reminders.ended.${state}`);
 }
 
 export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, onBack }: {
@@ -36,6 +42,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   onSignedOut: () => void;
   onBack?: (() => void) | undefined;
 }) {
+  const tr = useT();
   const [all, setAll] = useState(false);
   const [reminders, setReminders] = useState<ReminderView[]>([]);
   const [promises, setPromises] = useState<PromiseView[]>([]);
@@ -52,7 +59,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
       setReminders(r); setPromises(p);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError("Could not load reminders and promises. Try again.");
+      setError(t("reminders.err.load"));
     } finally { setLoading(false); }
   }, [api, agentId, all, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
@@ -66,25 +73,25 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   const overdue = promises.filter((p) => p.overdue).length;
   const showAgent = agentId === undefined;
   return (
-    <section className="admin plans-page" data-testid="reminders-page" aria-label="Reminders and promises">
+    <section className="admin plans-page" data-testid="reminders-page" aria-label={tr("agent.menu.reminders")}>
       <h1 className="org-title">
-        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
-        Reminders and promises
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
+        {tr("agent.menu.reminders")}
       </h1>
-      <p className="admin-sub page-lead">What your agents promised to do, and what they asked to be reminded of. Agents set these themselves; you can cancel a reminder.</p>
+      <p className="admin-sub page-lead">{tr("reminders.lead")}</p>
       <div className="plans-filters">
-        <label>Agent
+        <label>{tr("reminders.agent")}
           <select data-testid="plans-agent" value={agentId ?? ""} onChange={(e) => onPickAgent(e.target.value || undefined)}>
-            <option value="">All agents</option>
+            <option value="">{tr("reminders.allAgents")}</option>
             {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
-        <label className="check"><input type="checkbox" data-testid="plans-all" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show finished ones too</label>
+        <label className="check"><input type="checkbox" data-testid="plans-all" checked={all} onChange={(e) => setAll(e.target.checked)} /> {tr("reminders.showFinished")}</label>
       </div>
       {error ? <p className="error" role="alert" data-testid="plans-error">{error}</p> : null}
 
-      <h2>Promises {overdue > 0 ? <span className="tag overdue-tag" data-testid="overdue-count">{overdue} overdue</span> : null}</h2>
-      {!loading && promises.length === 0 ? <p className="admin-note" data-testid="promises-empty">{all ? "No promises yet." : "No open promises."}</p> : null}
+      <h2>{tr("reminders.promises")} {overdue > 0 ? <span className="tag overdue-tag" data-testid="overdue-count">{tr("reminders.overdueCount", { count: overdue })}</span> : null}</h2>
+      {!loading && promises.length === 0 ? <p className="admin-note" data-testid="promises-empty">{all ? tr("reminders.promises.none") : tr("reminders.promises.noneOpen")}</p> : null}
       <ul className="plans-list">
         {promises.map((p) => (
           <li key={p.id} className={`plans-row${p.overdue ? " overdue" : ""}${p.state !== "open" ? " ended" : ""}`} data-testid="promise-row" data-state={p.state} data-overdue={p.overdue ? "true" : "false"}>
@@ -92,16 +99,16 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
               <b>{p.text}</b>
               <small>
                 {showAgent ? `${name(p.agentId)} · ` : ""}
-                {p.state === "open" ? (p.dueAt ? `${p.overdue ? "was due" : "due"} ${at(p.dueAt)} (${when(p.dueAt)})` : "no due date") : `${p.state === "done" ? "done" : "cancelled"}${p.endedAt ? ` ${at(p.endedAt)}` : ""}`}
+                {p.state === "open" ? (p.dueAt ? tr(p.overdue ? "reminders.wasDue" : "reminders.due", { at: at(p.dueAt), when: when(p.dueAt) }) : tr("reminders.noDue")) : ended(p.state, p.endedAt)}
               </small>
             </span>
-            {p.overdue ? <span className="tag overdue-tag">Overdue</span> : null}
+            {p.overdue ? <span className="tag overdue-tag">{tr("reminders.overdue")}</span> : null}
           </li>
         ))}
       </ul>
 
-      <h2>Reminders</h2>
-      {!loading && reminders.length === 0 ? <p className="admin-note" data-testid="reminders-empty">{all ? "No reminders yet." : "No reminders waiting."}</p> : null}
+      <h2>{tr("side.reminders")}</h2>
+      {!loading && reminders.length === 0 ? <p className="admin-note" data-testid="reminders-empty">{all ? tr("reminders.none") : tr("reminders.noneWaiting")}</p> : null}
       <ul className="plans-list">
         {reminders.map((r) => (
           <li key={r.id} className={`plans-row${r.state !== "pending" ? " ended" : ""}`} data-testid="reminder-row" data-state={r.state}>
@@ -109,16 +116,16 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
               <b>{r.note}</b>
               <small>
                 {showAgent ? `${name(r.agentId)} · ` : ""}
-                {r.state === "pending" ? `${at(r.dueAt)} (${when(r.dueAt)})` : `${r.state}${r.endedAt ? ` ${at(r.endedAt)}` : ""}`}
+                {r.state === "pending" ? `${at(r.dueAt)} (${when(r.dueAt)})` : ended(r.state, r.endedAt)}
               </small>
             </span>
             {r.state === "pending" ? (
               confirming === r.id ? (
                 <span className="plans-actions">
-                  <button type="button" className="danger" data-testid="reminder-cancel-confirm" onClick={() => void cancel(r.id)}>Cancel it</button>
-                  <button type="button" data-testid="reminder-cancel-keep" onClick={() => setConfirming(undefined)}>Keep</button>
+                  <button type="button" className="danger" data-testid="reminder-cancel-confirm" onClick={() => void cancel(r.id)}>{tr("reminders.cancelIt")}</button>
+                  <button type="button" data-testid="reminder-cancel-keep" onClick={() => setConfirming(undefined)}>{tr("reminders.keep")}</button>
                 </span>
-              ) : <button type="button" data-testid="reminder-cancel" onClick={() => setConfirming(r.id)}>Cancel…</button>
+              ) : <button type="button" data-testid="reminder-cancel" onClick={() => setConfirming(r.id)}>{tr("reminders.cancelAsk")}</button>
             ) : null}
           </li>
         ))}

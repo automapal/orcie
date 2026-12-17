@@ -3,24 +3,24 @@
 // with the warning; turning it off ends every host session.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
+import { getLocale, t, useT } from "./i18n";
 
 export const HOST_TEXT = {
-  label: "Agents on this Mac (no container)",
-  /** Commander's copy nit on e4ed0592: Windows isn't a Mac. */
-  labelAny: "Agents on this computer (no container)",
-  risk: "A host agent runs as you, with your files and your programs, outside any container. Orcie's checks guard against mistakes, but an agent determined to get around them can. Turn this on only if you accept that.",
-  on: "Host agents are on. You can hire one with \"Run on this Mac\".",
-  off: "Host agents are off. Every host session has ended.",
-  unavailable: "Host agents aren't available on this Orcie's server yet.",
-  needs2fa: "Turning host agents on needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
-  firstOwner: "Only the first owner of this Orcie can change this.",
-  windows: "Host agents need macOS or Linux. On Windows, Orcie runs every agent in a container.",
-  /** D121 head 4: the same words as `orcie doctor` (WINDOWS_ISOLATION_NOTE in packages/server/src/cli/fleet.ts). */
-  windowsIsolation: "On Windows the agent's browser runs in its own locked-down container. macOS and Linux add one more system security layer (AppArmor) that Windows doesn't have.",
-  serverInstall: "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
-} as const;
+  get label() { return t("settings.host.label"); },
+  get labelAny() { return t("settings.host.labelAny"); },
+  get risk() { return t("settings.host.risk"); },
+  get on() { return t("settings.host.on"); },
+  get off() { return t("settings.host.off"); },
+  get unavailable() { return t("settings.host.unavailable"); },
+  get needs2fa() { return t("settings.host.needs2fa"); },
+  get firstOwner() { return t("settings.host.firstOwner"); },
+  get windows() { return t("settings.host.windows"); },
+  get windowsIsolation() { return t("settings.host.windowsIsolation"); },
+  get serverInstall() { return t("settings.host.serverInstall"); },
+};
 
 export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api: Pick<Api, "hostAgents" | "setHostAgents">; onSignedOut: () => void; readOnly?: boolean }) {
+  const tr = useT();
   const [on, setOn] = useState<boolean | undefined | null>(null); // null: loading; undefined: not served
   const [since, setSince] = useState<string | undefined>(undefined);
   const [unavailable, setUnavailable] = useState(false);
@@ -34,7 +34,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
     if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: HOST_TEXT.needs2fa }); return; }
     if (e instanceof ApiError && e.code === "first_owner_only") { setNote({ ok: false, text: HOST_TEXT.firstOwner }); return; }
     if (e instanceof ApiError && e.code === "host_agents_unavailable") { setUnavailable(true); setConfirming(false); return; }
-    setNote({ ok: false, text: "That didn't work. Try again." });
+    setNote({ ok: false, text: t("common.tryAgain") });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;
@@ -60,23 +60,23 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
   );
   return (
     <div data-testid="host-agents-section">
-      {on === null ? <p>Loading…</p> : <>
+      {on === null ? <p>{tr("common.loading")}</p> : <>
         <label className="sudo-label">
           <span className="sudo-text">
             <strong>{HOST_TEXT.label}</strong>
-            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? `On since ${new Date(since).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "On") : "Off"}</span>
+            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? tr("settings.safety.state.since", { date: new Date(since).toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
           </span>
           <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" checked={on} disabled={busy || readOnly}
             onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />
         </label>
         {readOnly ? <p className="admin-sub" data-testid="host-agents-first-owner">{HOST_TEXT.firstOwner}</p> : null}
-        <p className="admin-sub">Off by default. Each host agent runs Claude Code in a folder you pick in your home folder. Turning this off ends every host session.</p>
+        <p className="admin-sub">{tr("settings.host.sub")}</p>
         {confirming ? (
           <div className="confirm-card" role="alert" data-testid="host-agents-confirm">
             <p>{HOST_TEXT.risk}</p>
             <div className="row">
-              <button type="button" className="danger" data-testid="host-agents-confirm-yes" disabled={busy} onClick={() => void set(true)}>Turn on host agents</button>
-              <button type="button" data-testid="host-agents-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button>
+              <button type="button" className="danger" data-testid="host-agents-confirm-yes" disabled={busy} onClick={() => void set(true)}>{tr("settings.host.confirm")}</button>
+              <button type="button" data-testid="host-agents-confirm-no" disabled={busy} onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
             </div>
           </div>
         ) : null}

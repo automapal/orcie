@@ -99,3 +99,60 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d140-chat-zh-${w}.png`) });
   });
 }
+
+// D140 Settings shell (commander's list): the title, the section nav and a section's title in Chinese, at 1280 and 390.
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`the Settings title and sections in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/settings");
+    await expect(page.locator(".settings-title")).toHaveText("设置");
+    await expect(page.getByTestId("settings-nav-account").locator(".settings-nav-label")).toHaveText("账户和登录");
+    await expect(page.getByTestId("settings-nav-system").locator(".settings-nav-label")).toHaveText("系统");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath(`d140-settings-nav-zh-${w}.png`), fullPage: true });
+    await page.goto("/settings/system");
+    await expect(page.getByTestId("settings-section-system").getByRole("heading", { name: "关于" })).toBeVisible();
+    await expect(page.getByTestId("doctor-run")).toHaveText(/^(再运行一次|正在检查…)$/);
+    if (w === 390) await expect(page.getByTestId("settings-title-section")).toHaveText("系统");
+    await page.screenshot({ path: test.info().outputPath(`d140-settings-system-zh-${w}.png`), fullPage: true });
+  });
+}
+
+// D140 (commander's list): Needs you, Tasks, Reminders, People and Passwords in Chinese, at 1280 and 390.
+const ZH_PAGES = [["/needs", "needs-page", "待你处理"], ["/tasks", "tasks-page", "任务"], ["/reminders", "reminders-page", "提醒"],
+  ["/people", "people-page", "成员"], ["/settings/passwords", "passwords-page", "密码"]] as const;
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`Needs you, Tasks, Reminders, People and Passwords in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    for (const [path, testId, title] of ZH_PAGES) {
+      await page.goto(path);
+      const p = page.getByTestId(testId);
+      await expect(p).toBeVisible();
+      await expect(p.getByRole("heading", { level: 1 })).toContainText(title);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d140-${testId}-zh-${w}.png`), fullPage: true });
+    }
+  });
+}
+
+// D140: the rest of Settings (agents, safety, connections, export and import) in Chinese, at 1280 and 390.
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`the Settings sections in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    for (const id of ["agents", "safety", "connections", "export"] as const) {
+      await page.goto(`/settings/${id}`);
+      const s = page.getByTestId(`settings-section-${id}`);
+      if (id === "export" && !(await page.getByTestId("settings-nav-export").count())) continue; // listed only when the server serves it
+      await expect(s).toBeVisible();
+      await expect(s).toContainText(/\p{Script=Han}{4}/u);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), id).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: test.info().outputPath(`d140-settings-${id}-zh-${w}.png`), fullPage: true });
+    }
+  });
+}

@@ -5,11 +5,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { VmSize, VmStatus, VmWarning } from "./contract";
 import { alsoStopsText } from "./vm";
+import { getLocale, t, useT } from "./i18n";
 
 export const VM_POLL_MS = 5_000;
 export const VM_SLOW_MS = 5 * 60_000;
 
-const gib = (n: number) => `${Math.round(n * 10) / 10} GB`;
+const gib = (n: number) => t("settings.vm.gb", { n: Math.round(n * 10) / 10 });
 
 const sameSize = (a: VmSize, b: VmSize) => a.cpus === b.cpus && a.memGiB === b.memGiB && a.diskGiB === b.diskGiB;
 
@@ -23,24 +24,25 @@ export function startSize(cur: VmSize): VmSize {
 
 /** The plain words for each warning; the free disk goes into the low-disk one. */
 export function vmWarningText(w: VmWarning, s: Pick<VmStatus, "diskFreeGiB">): string {
-  if (w === "low_disk") return `The Docker disk is almost full: ${gib(s.diskFreeGiB)} free. Agents can fail to start or to save files. Free some space, or give the VM a bigger disk.`;
-  if (w === "mem_near_vm") return "Agents are using nearly all of the Docker VM's memory. They may slow down or be stopped.";
-  return "Together, your agents may use more CPU or memory than the Docker VM has.";
+  if (w === "low_disk") return t("settings.vm.warn.lowDisk", { free: gib(s.diskFreeGiB) });
+  if (w === "mem_near_vm") return t("settings.vm.warn.mem");
+  return t("settings.vm.warn.overcommit");
 }
 
 function refusal(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "no_change") return "The VM already has this size. The page has been refreshed.";
-    if (e.code === "busy") return "A resize is already running. Wait for it to finish.";
-    if (e.code === "not_resizable") return "Orcie can only resize a Colima VM. Resize this one in your Docker app.";
-    if (e.code === "disk_shrink") return "The disk can only grow, not shrink.";
-    if (e.code === "bad_size") return "That size isn't allowed on this Mac. Pick whole numbers up to the recommended maximum.";
+    if (e.code === "no_change") return t("settings.vm.err.noChange");
+    if (e.code === "busy") return t("settings.vm.err.busy");
+    if (e.code === "not_resizable") return t("settings.vm.err.notResizable");
+    if (e.code === "disk_shrink") return t("settings.vm.err.diskShrink");
+    if (e.code === "bad_size") return t("settings.vm.err.badSize");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 /** The warnings as banners; shown in Settings and on Home. Renders nothing without warnings. */
 export function VmWarnings({ status, testId = "vm-warnings" }: { status: VmStatus | undefined; testId?: string }) {
+  useT(); // re-render in the new language (vmWarningText reads it)
   if (!status || status.warnings.length === 0) return null;
   return (
     <div className="vm-warnings" data-testid={testId} role="alert">
@@ -52,15 +54,18 @@ export function VmWarnings({ status, testId = "vm-warnings" }: { status: VmStatu
 function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { label: string; unit: string; value: number; min: number; cap: number; onChange: (n: number) => void; testId: string; now?: number }) {
   // Up to the recommended maximum, or the size it has now if that is already above it. Above the maximum the only values are
   // "as now" and the maximum: − jumps from now to the maximum and + back, so no in-between value can get `bad_size` (QA on a645231).
+  const tr = useT();
   const max = Math.max(cap, now ?? 0);
+  // English says "Less memory"; other languages keep the label as it is.
+  const what = getLocale() === "en" ? label.toLowerCase() : label;
   return (
     <div className="vm-stepper" data-testid={testId}>
       <span className="vm-stepper-label">{label}</span>
-      <button type="button" aria-label={`Less ${label.toLowerCase()}`} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value > cap ? cap : value - 1)}>−</button>
+      <button type="button" aria-label={tr("settings.vm.less", { what })} data-testid={`${testId}-less`} disabled={value <= min} onClick={() => onChange(value > cap ? cap : value - 1)}>−</button>
       <output data-testid={`${testId}-value`} aria-live="polite">{value} {unit}</output>
-      <button type="button" aria-label={`More ${label.toLowerCase()}`} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value >= cap && now !== undefined && now > cap ? now : value + 1)}>+</button>
-      <span className="admin-sub">up to {cap}</span>
-      {now !== undefined && now > cap ? <span className="admin-sub" data-testid={`${testId}-above`}>Now {now}{unit ? ` ${unit}` : ""}, above the recommended maximum of {cap}. It stays as is unless you lower it.</span> : null}
+      <button type="button" aria-label={tr("settings.vm.more", { what })} data-testid={`${testId}-more`} disabled={value >= max} onClick={() => onChange(value >= cap && now !== undefined && now > cap ? now : value + 1)}>+</button>
+      <span className="admin-sub">{tr("settings.vm.upTo", { cap })}</span>
+      {now !== undefined && now > cap ? <span className="admin-sub" data-testid={`${testId}-above`}>{tr("settings.vm.above", { now, unit: unit ? ` ${unit}` : "", cap })}</span> : null}
     </div>
   );
 }
@@ -68,6 +73,7 @@ function Stepper({ label, unit, value, min, cap, onChange, testId, now }: { labe
 export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_SLOW_MS }: {
   api: Pick<Api, "vmStatus" | "vmResize">; onSignedOut: () => void; pollMs?: number; slowMs?: number;
 }) {
+  const tr = useT();
   const [s, setS] = useState<VmStatus | undefined>(undefined);
   // The owner's pick, tied to the VM size it was made from: a new size (after a resize) starts the steppers over, without an
   // effect that could run after a click and wipe it.
@@ -107,17 +113,17 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const restarting = s?.state === "restarting" || following;
   useEffect(() => {
     if (!restarting || pollMs <= 0) return;
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       void load().then((v) => {
         if (!following || !v) return;
         if (v.state === "restarting") sawRestart.current = true;
         const reached = sent.current !== undefined && v.detail !== undefined && sameSize(v.detail.vm, sent.current);
-        if (v.state === "ok" && (sawRestart.current || reached)) { setFollowing(false); setSlow(false); setNote({ ok: true, text: "The Docker VM restarted with its new size. Agents start again with their next turn." }); }
-        else if (v.state === "failed") { setFollowing(false); setSlow(false); setNote({ ok: false, text: `Resizing didn't finish: ${v.reason ?? "the VM didn't come back in time"}.` }); }
+        if (v.state === "ok" && (sawRestart.current || reached)) { setFollowing(false); setSlow(false); setNote({ ok: true, text: t("settings.vm.done") }); }
+        else if (v.state === "failed") { setFollowing(false); setSlow(false); setNote({ ok: false, text: t("settings.vm.failed", { reason: v.reason ?? t("settings.vm.failed.timeout") }) }); }
         else if (Date.now() - startedAt.current >= slowMs) setSlow(true);
       });
     }, pollMs);
-    return () => clearInterval(t);
+    return () => clearInterval(timer);
   }, [restarting, following, pollMs, slowMs, load]);
 
   async function resize() {
@@ -143,41 +149,41 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
   const changed = d !== undefined && want !== undefined && !sameSize(want, startSize(d.vm));
   return (
     <div className="pair-section" data-testid="vm-section">
-      <h2>Docker VM</h2>
-      <p className="admin-sub">Every agent runs in this one machine on your Mac. {gib(s.diskFreeGiB)} of disk free.</p>
+      <h2>{tr("settings.vm.heading")}</h2>
+      <p className="admin-sub">{tr("settings.vm.lead", { free: gib(s.diskFreeGiB) })}</p>
       <VmWarnings status={s} />
       {restarting ? (
         <p className="admin-ok" role="status" data-testid="vm-restarting">{slow
-          ? <>Still restarting… <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); void load(); }}>Check again</button></>
-          : "Restarting the Docker VM. Agents pause until it's back; this page updates by itself."}</p>
-      ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">The last resize didn't finish{s.reason ? `: ${s.reason}` : ""}.</p> : null}
+          ? <>{tr("settings.vm.stillRestarting")} <button type="button" className="link" data-testid="vm-retry" onClick={() => { startedAt.current = Date.now(); setSlow(false); void load(); }}>{tr("settings.vm.checkAgain")}</button></>
+          : tr("settings.vm.restarting")}</p>
+      ) : s.state === "failed" && !note ? <p className="error" role="alert" data-testid="vm-failed">{s.reason ? tr("settings.vm.lastFailedReason", { reason: s.reason }) : tr("settings.vm.lastFailed")}</p> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="vm-note">{note.text}</p> : null}
       {!d ? null : (
         <>
           <dl className="vm-facts" data-testid="vm-facts">
-            <dt>This Mac</dt><dd>{d.host.cpus} CPUs, {gib(d.host.memGiB)} memory</dd>
-            <dt>Docker VM</dt><dd>{d.vm.cpus} CPUs, {gib(d.vm.memGiB)} memory ({gib(d.vm.memUsedGiB)} in use), {gib(d.vm.diskGiB)} disk ({gib(d.vm.diskUsedGiB)} used)</dd>
-            <dt>All agents' limits</dt><dd>{d.agentsCeiling.cpus} CPUs, {gib(d.agentsCeiling.memGiB)} memory (the most they may use, not what they use)</dd>
+            <dt>{tr("settings.vm.thisMac")}</dt><dd>{tr("settings.vm.host", { cpus: d.host.cpus, mem: gib(d.host.memGiB) })}</dd>
+            <dt>{tr("settings.vm.vm")}</dt><dd>{tr("settings.vm.size", { cpus: d.vm.cpus, mem: gib(d.vm.memGiB), memUsed: gib(d.vm.memUsedGiB), disk: gib(d.vm.diskGiB), diskUsed: gib(d.vm.diskUsedGiB) })}</dd>
+            <dt>{tr("settings.vm.limits")}</dt><dd>{tr("settings.vm.ceiling", { cpus: d.agentsCeiling.cpus, mem: gib(d.agentsCeiling.memGiB) })}</dd>
           </dl>
-          {s.runtime !== "colima" ? <p className="admin-sub" data-testid="vm-not-colima">Orcie can only resize a Colima VM. Resize this one in your Docker app.</p> : want ? (
+          {s.runtime !== "colima" ? <p className="admin-sub" data-testid="vm-not-colima">{tr("settings.vm.err.notResizable")}</p> : want ? (
             <>
-              <Stepper label="CPUs" unit="" value={want.cpus} min={1} cap={Math.floor(d.recommendedMax.cpus)} now={Math.floor(d.vm.cpus)} onChange={(cpus) => setWant({ ...want, cpus })} testId="vm-cpus" />
-              <Stepper label="Memory" unit="GB" value={want.memGiB} min={1} cap={Math.floor(d.recommendedMax.memGiB)} now={Math.floor(d.vm.memGiB)} onChange={(memGiB) => setWant({ ...want, memGiB })} testId="vm-mem" />
-              <Stepper label="Disk" unit="GB" value={want.diskGiB} min={Math.floor(d.vm.diskGiB)} cap={Math.floor(d.recommendedMax.diskGiB)} now={Math.floor(d.vm.diskGiB)} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
-              <p className="admin-sub">Suggested for this Mac: {d.defaults.cpus} CPUs, {d.defaults.memGiB} GB memory, {d.defaults.diskGiB} GB disk. The disk can only grow.</p>
+              <Stepper label={tr("settings.vm.cpus")} unit="" value={want.cpus} min={1} cap={Math.floor(d.recommendedMax.cpus)} now={Math.floor(d.vm.cpus)} onChange={(cpus) => setWant({ ...want, cpus })} testId="vm-cpus" />
+              <Stepper label={tr("settings.vm.memory")} unit={tr("settings.vm.unit")} value={want.memGiB} min={1} cap={Math.floor(d.recommendedMax.memGiB)} now={Math.floor(d.vm.memGiB)} onChange={(memGiB) => setWant({ ...want, memGiB })} testId="vm-mem" />
+              <Stepper label={tr("settings.vm.disk")} unit={tr("settings.vm.unit")} value={want.diskGiB} min={Math.floor(d.vm.diskGiB)} cap={Math.floor(d.recommendedMax.diskGiB)} now={Math.floor(d.vm.diskGiB)} onChange={(diskGiB) => setWant({ ...want, diskGiB })} testId="vm-disk" />
+              <p className="admin-sub">{tr("settings.vm.suggested", { cpus: d.defaults.cpus, mem: d.defaults.memGiB, disk: d.defaults.diskGiB })}</p>
               {confirming ? (
                 <div className="error" role="alert" data-testid="vm-confirm">
-                  <p>Resizing restarts the Docker VM. Every agent's running turn and browser stop, and so does everything else in it:</p>
+                  <p>{tr("settings.vm.confirm")}</p>
                   {d.alsoStops.length > 0
                     ? <ul data-testid="vm-also-stops">{d.alsoStops.map((x) => <li key={`${x.kind}:${x.name}`}>{alsoStopsText(x)}</li>)}</ul>
-                    : <p data-testid="vm-also-stops-none">Nothing else runs in it.</p>}
+                    : <p data-testid="vm-also-stops-none">{tr("settings.vm.nothingElse")}</p>}
                   <div className="row">
-                    <button type="button" className="primary" data-testid="vm-resize-now" disabled={busy} onClick={() => void resize()}>{busy ? "Resizing…" : "Restart and resize"}</button>
-                    <button type="button" data-testid="vm-resize-cancel" onClick={() => setConfirming(false)}>Cancel</button>
+                    <button type="button" className="primary" data-testid="vm-resize-now" disabled={busy} onClick={() => void resize()}>{tr(busy ? "settings.vm.resizing" : "settings.vm.restartResize")}</button>
+                    <button type="button" data-testid="vm-resize-cancel" onClick={() => setConfirming(false)}>{tr("common.cancel")}</button>
                   </div>
                 </div>
               ) : (
-                <div className="row"><button type="button" data-testid="vm-resize" disabled={!changed || restarting} onClick={() => { setNote(undefined); setConfirming(true); }}>Resize…</button></div>
+                <div className="row"><button type="button" data-testid="vm-resize" disabled={!changed || restarting} onClick={() => { setNote(undefined); setConfirming(true); }}>{tr("settings.vm.resize")}</button></div>
               )}
             </>
           ) : null}
@@ -189,6 +195,7 @@ export function VmSection({ api, onSignedOut, pollMs = VM_POLL_MS, slowMs = VM_S
 
 /** D75, Home: the VM's warnings for the owner, with a way to Settings. Asks again every ten minutes while Home is open. */
 export function VmHomeBanner({ api, onOpenSettings, everyMs = 10 * 60_000 }: { api: Pick<Api, "vmStatus">; onOpenSettings?: (() => void) | undefined; everyMs?: number }) {
+  const tr = useT();
   const [s, setS] = useState<VmStatus | undefined>(undefined);
   useEffect(() => {
     let alive = true;
@@ -201,7 +208,7 @@ export function VmHomeBanner({ api, onOpenSettings, everyMs = 10 * 60_000 }: { a
   return (
     <div className="notice vm-home" data-testid="vm-home-banner">
       <VmWarnings status={s} testId="vm-home-warnings" />
-      {onOpenSettings ? <button type="button" className="gs-action" data-testid="vm-home-open" onClick={onOpenSettings}>Open Docker VM settings</button> : null}
+      {onOpenSettings ? <button type="button" className="gs-action" data-testid="vm-home-open" onClick={onOpenSettings}>{tr("settings.vm.openSettings")}</button> : null}
     </div>
   );
 }

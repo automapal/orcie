@@ -23,6 +23,8 @@ import type { ConversationView, MessageView, PauseState } from "../src/contract"
 import { ChatHeader } from "../src/ChatHeader";
 import { AgentMenu, type AgentMenuActions } from "../src/AgentMenu";
 import { Sidebar } from "../src/Sidebar";
+import { SECTION_TEXT } from "../src/SettingsPage";
+import { cloudLine, signedInLine } from "../src/account";
 import { PauseBanner, PauseButton } from "../src/PauseControls";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -272,5 +274,17 @@ describe("D140 pause controls in Chinese", () => {
     expect(screen.getByTestId("paused-tag").textContent).toBe("已暂停");
     expect(screen.getByTestId("pause-banner")).toHaveTextContent("所有智能体都已暂停。");
     expect(screen.getByTestId("resume-all").textContent).toBe("恢复");
+  });
+});
+
+describe("D140 Settings shell in Chinese", () => {
+  it("section names and hints, and the account lines, follow the language", () => {
+    act(() => setLocale("zh-CN"));
+    expect(SECTION_TEXT.account.label).toBe("账户和登录");
+    expect(SECTION_TEXT.system.hint).toBe("健康检查、Docker 虚拟机、版本和更新");
+    expect(signedInLine({ email: "a@example.com", role: "owner" } as never)).toBe("你已登录：a@example.com（所有者）");
+    expect(cloudLine({ linked: false } as never)).toBe("还没有连接到 Automapal 云。");
+    act(() => setLocale("en"));
+    expect(SECTION_TEXT.account.label).toBe("Account & sign-in");
   });
 });

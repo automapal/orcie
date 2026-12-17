@@ -79,6 +79,7 @@ function useActions(api: DoctorApi, run: () => Promise<void>, onOpenProviders: (
 
 /** Settings: every check, problems first, with Run again. Hidden while the server doesn't serve /api/doctor. */
 export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
+  const tr = useT();
   const { checks, busy, error, run } = useDoctor(api, onSignedOut);
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
   if (checks === undefined) return null;
@@ -88,15 +89,15 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
     <div className="doctor" data-testid="doctor-section" id="doctor-section">
       <h2>{DOCTOR_TEXT.title}</h2>
       <p className="admin-sub">{withCode(DOCTOR_TEXT.lead)}</p>
-      {checks === null ? <p data-testid="doctor-loading">Checking…</p> : <>
+      {checks === null ? <p data-testid="doctor-loading">{tr("doctor.checking")}</p> : <>
         {error ? <p className="error" role="alert" data-testid="doctor-error">{DOCTOR_TEXT.failed}</p> : null}
         {problems.length > 0 ? <ul className="doctor-list" data-testid="doctor-problems">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul> : null}
         {!error && checks.length > 0 && (ok.length > 0 || problems.length === 0) ? <p className={problems.length ? "admin-sub" : "admin-ok"} data-testid="doctor-summary">{problems.length ? DOCTOR_TEXT.okCount(ok.length) : DOCTOR_TEXT.allOk(ok.length)}</p> : null}
-        {ok.length > 0 ? <details className="doctor-passed"><summary>Show passed checks</summary>
+        {ok.length > 0 ? <details className="doctor-passed"><summary>{tr("doctor.showPassed")}</summary>
           <ul className="doctor-list" data-testid="doctor-passed">{ok.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul></details> : null}
       </>}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Run again"}</button></div>
+      <div className="row"><button type="button" data-testid="doctor-run" disabled={busy || acting} onClick={() => void run()}>{busy ? tr("doctor.checking") : tr("doctor.runAgain")}</button></div>
     </div>
   );
 }

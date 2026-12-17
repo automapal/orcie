@@ -3,19 +3,22 @@
 // the pairing, never from here. The server refuses over 60 characters, control/invisible ones or an email-like name (bad_name); this form only says why.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
+import { t, useT } from "./i18n";
 
 export const SHARED_NAME_MAX = 60;
+// D140: read in the current language each time (getters); the English is the same as before.
 export const SHARED_NAME_TEXT = {
-  label: "Your name in shared rooms",
-  help: "Other Orcies see this next to your Orcie's name when you post in a room they share with you. Leave it empty to show as \"Owner\".",
-  saved: "Saved. Your next posts in shared rooms use it.",
-  cleared: "Cleared. You show as \"Owner\" in shared rooms.",
-  tooLong: `Use ${SHARED_NAME_MAX} characters or fewer.`,
-  bad: `Use a plain name of ${SHARED_NAME_MAX} characters or fewer: not an email address, and no hidden characters.`,
-  needs2fa: "Changing this needs two-step sign-in set up and passed. Set it up under Two-step sign-in, then try again.",
-} as const;
+  get label() { return t("settings.sharedName.label"); },
+  get help() { return t("settings.sharedName.help"); },
+  get saved() { return t("settings.sharedName.saved"); },
+  get cleared() { return t("settings.sharedName.cleared"); },
+  get tooLong() { return t("settings.sharedName.tooLong", { max: SHARED_NAME_MAX }); },
+  get bad() { return t("settings.sharedName.bad", { max: SHARED_NAME_MAX }); },
+  get needs2fa() { return t("settings.sharedName.needs2fa"); },
+};
 
 export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+  const tr = useT();
   const [stored, setStored] = useState<string | undefined | null>(null); // null: loading; undefined: not served
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -24,7 +27,7 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
     const text = e instanceof ApiError ? ({ name_too_long: SHARED_NAME_TEXT.tooLong, bad_name: SHARED_NAME_TEXT.bad, "2fa_setup_required": SHARED_NAME_TEXT.needs2fa } as Record<string, string>)[e.code ?? ""] : undefined;
-    setNote({ ok: false, text: text ?? "That didn't save. Try again." });
+    setNote({ ok: false, text: text ?? t("settings.sharedName.failed") });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;
@@ -43,15 +46,15 @@ export function SharedNameSection({ api, onSignedOut }: { api: Api; onSignedOut:
   }
   return (
     <>
-      <h2>Shared rooms</h2>
+      <h2>{tr("settings.sharedName.heading")}</h2>
       <form className="shared-name" data-testid="shared-name" onSubmit={(e) => { e.preventDefault(); if (!tooLong && next !== stored) void save(next); }}>
         <label htmlFor="shared-name-input"><strong>{SHARED_NAME_TEXT.label}</strong></label>
         <p className="admin-sub" id="shared-name-help">{SHARED_NAME_TEXT.help}</p>
         <div className="row">
-          <input id="shared-name-input" data-testid="shared-name-input" type="text" autoComplete="off" spellCheck={false} placeholder="Owner"
+          <input id="shared-name-input" data-testid="shared-name-input" type="text" autoComplete="off" spellCheck={false} placeholder={tr("settings.sharedName.placeholder")}
             aria-describedby="shared-name-help" aria-invalid={tooLong} value={draft} disabled={busy} onChange={(e) => { setDraft(e.target.value); setNote(undefined); }} />
-          <button type="submit" className="primary" data-testid="shared-name-save" disabled={busy || tooLong || next === stored}>Save</button>
-          {stored ? <button type="button" data-testid="shared-name-clear" disabled={busy} onClick={() => void save("")}>Clear</button> : null}
+          <button type="submit" className="primary" data-testid="shared-name-save" disabled={busy || tooLong || next === stored}>{tr("settings.sharedName.save")}</button>
+          {stored ? <button type="button" data-testid="shared-name-clear" disabled={busy} onClick={() => void save("")}>{tr("settings.sharedName.clear")}</button> : null}
         </div>
         {tooLong ? <p className="error" role="alert" data-testid="shared-name-long">{SHARED_NAME_TEXT.tooLong}</p> : null}
       </form>

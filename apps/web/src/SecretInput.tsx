@@ -6,6 +6,7 @@
 // Uncontrolled on purpose: React mirrors a controlled input's value into its `value` attribute, which would put the secret in
 // the page's HTML. Here the secret lives only in the element's own value; the caller reads it through `inputRef` when sending
 // and clears it with `clearSecret`. Never in React state, browser storage, the address or the page's text.
+import { useT } from "./i18n";
 import { useEffect, useMemo, type KeyboardEvent, type RefObject } from "react";
 
 export function canMaskText(): boolean {
@@ -24,10 +25,11 @@ export function SecretInput({ inputRef, onFilled, onEscape, label, testId, disab
   useEffect(() => { const el = inputRef.current; return () => { if (el) el.value = ""; }; }, [inputRef]);
   function key(e: KeyboardEvent<HTMLInputElement>) { if (e.key === "Escape" && onEscape) { e.preventDefault(); onEscape(); } }
   // QA: a text field drawn as discs is still read out by a screen reader; say so (the owner pastes, rarely reads it back).
+  const tr = useT();
   const hintId = `${testId}-hidden-hint`;
   return (
     <>
-    <span id={hintId} className="sr-only">Hidden while you type. A screen reader may still read it out.</span>
+    <span id={hintId} className="sr-only">{tr("secret.hiddenHint")}</span>
     <input ref={inputRef} aria-describedby={hintId} data-testid={testId} aria-label={label} className={masked ? "secret-input masked" : "secret-input"}
       type={masked ? "text" : "password"} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off"
       data-1p-ignore="true" data-lpignore="true" data-form-type="other" disabled={disabled} aria-invalid={invalid}

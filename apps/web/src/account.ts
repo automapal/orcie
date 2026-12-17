@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // D94 (owner, 2026-12-07): Settings shows who is signed in, who the owner is, and which Google account the Orcie is
 // connected with. GET /api/session gains `me` for everyone; `owner` and `cloud` are sent to the owner only. The web
 // rebuilds each field and shows `owner`/`cloud` only when `me.role` is "owner", so a server mistake can't put the owner's
@@ -50,7 +51,7 @@ export function parseAccount(s: unknown): AccountView {
 
 /** "You're signed in as <email> (role)", or undefined when the session has no `me`. */
 export function signedInLine(me: AccountView["me"]): string | undefined {
-  return me ? `You're signed in as ${me.email} (${me.role})` : undefined;
+  return me ? t("account.signedIn", { email: me.email, role: me.role === "owner" ? t("role.owner") : me.role === "member" ? t("role.member") : me.role }) : undefined;
 }
 
 /** The cloud line, or undefined when there is nothing to say (no cloud field). */
@@ -58,9 +59,9 @@ export function signedInLine(me: AccountView["me"]): string | undefined {
 // name during a pending or refused rename; none after name_lost), and the Google account is masked, as everywhere in Settings.
 export function cloudLine(c: AccountView["cloud"]): string | undefined {
   if (!c) return undefined;
-  if (c.name) return c.email ? `Connected as ${c.name} with ${maskAccount(c.email)}` : `Connected as ${c.name}`;
+  if (c.name) return c.email ? t("account.cloud.asWith", { name: c.name, email: maskAccount(c.email) }) : t("account.cloud.as", { name: c.name });
   if (c.linked) return linkedNoAddress(c.account);
-  return "Not connected to Automapal cloud yet.";
+  return t("account.cloud.none");
 }
 
 /**
@@ -68,7 +69,7 @@ export function cloudLine(c: AccountView["cloud"]): string | undefined {
  * address yet." A server that sends no account (an Orcie linked before D99) names the cloud instead.
  */
 export function linkedNoAddress(account?: string): string {
-  return `Linked to ${account ? maskAccount(account) : "the Automapal cloud"}. No public address yet.`;
+  return account ? t("account.cloud.linkedTo", { account: maskAccount(account) }) : t("account.cloud.linkedCloud");
 }
 
 /** D99 "Linked to {masked account}": the first character of the mailbox, then dots, then the domain. Text only. */
