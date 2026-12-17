@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
+import { hrProviderFor } from "./domain/hr-provider.js";
 import { createDeepSeekProvider, deepseekProviderKeys } from "./adapters/deepseek-provider.js";
 import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/openrouter-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
@@ -256,7 +257,13 @@ const server = await startServer({
   } : {}),
   // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
   // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
-  ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
+  ...(env["ORCIE_HR"] === "1" ? (() => {
+    if (!real) return { hrProviderId: "fake" };
+    // D138c: HR starts on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
+    const creds = openFileCredentials(dataDir, workspaceId);
+    const hr = hrProviderFor((id) => creds.get("provider", id) !== undefined, env["ORCIE_MODEL"] ?? "sonnet");
+    return { hrProviderId: hr.providerId, hrModel: hr.model };
+  })() : {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),
