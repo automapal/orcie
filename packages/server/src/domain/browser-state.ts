@@ -128,7 +128,8 @@ export function createBrowserHelp(d: {
     // D45: allowed in a tainted turn, but then the agent's words never reach the owner (not in the message, the sidecar, the
     // browser event or the audit): only a fixed line with the cleaned host. Read at the call, as the router may taint mid-turn.
     // D30: taint is agent-wide; another turn of the same agent may be browsing the same browser right now (QA on 6eac45c).
-    const tainted = ctx.tainted === true || d.agentTainted(ctx.agentId);
+    // D145: in relaxed mode the agent's words reach the owner too.
+    const tainted = (ctx.tainted === true || d.agentTainted(ctx.agentId)) && ctx.relaxed !== true;
     const down = () => new Error("your browser isn't answering; try again later");
     const st = browserStateOf(await d.control(ctx.agentId, { cmd: "state" }, 10_000));
     if (!st) throw down();

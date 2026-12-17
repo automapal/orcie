@@ -54,14 +54,15 @@ export function createHiring(d: {
       if (name === "propose_plan") {
         // A plan hires nothing: allowed in any turn of HR's own DM, marked tainted when the turn is.
         if (!d.plans) return refuse(ctx, name, "unknown tool");
-        if (ctx.conversationId !== caller.dmId) return refuse(ctx, name, "only in HR's direct message with the owner");
+        if (ctx.conversationId !== caller.dmId && ctx.relaxed !== true) return refuse(ctx, name, "only in HR's direct message with the owner"); // D145: any conversation in relaxed mode
         const p = parseHirePlan(args);
         if (!p.ok) return refuse(ctx, name, p.error);
         d.plans.propose({ conversationId: caller.dmId, agentId: caller.id, plan: p.plan, at: d.clock.now().toISOString(), tainted: ctx.tainted });
         d.audit.record({ kind: "hr.plan", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: Object.keys(p.plan).join(",") }, d.clock.now());
         return "the plan is shown to the owner beside this chat; they edit it and send it back to you when it's right";
       }
-      // D145: in relaxed mode HR hires on a request from any of its conversations (another agent's chat, a room), tainted or not.
+      // D145 (owner): in relaxed mode HR hires and makes rooms on a request from any conversation (another agent's DM, a room). The
+      // HR-only rule above, the caps and the audit row per call stay.
       if (ctx.relaxed !== true && (ctx.conversationId !== caller.dmId || ctx.ownerOnly !== true)) return refuse(ctx, name, "only for a request in the owner's own message in HR's direct message");
       if (name === "hire_agent") {
         // Same closed body and bounds as POST /api/agents; the provider defaults to HR's own.
