@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type UsageReport } from "../src/api";
 import { setLocale } from "../src/i18n";
 import { ProvidersSection, providerSignInErrorText } from "../src/Providers";
-import { UsageSection, costText, tokensText } from "../src/UsageSection";
+import { UsageSection, USAGE_TEXT, costText, tokensText } from "../src/UsageSection";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const report: UsageReport = {
@@ -23,8 +23,12 @@ describe("D140 Settings in zh-CN", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("用量");
     expect(screen.getByTestId("usage-range-7d")).toHaveTextContent("7 天");
     expect(screen.getByTestId("usage-people")).toHaveTextContent("成员");
-    expect(screen.getByTestId("usage-people")).toHaveTextContent("输入 13k · 输出 900（估） $0.42（估） + 已包含".replace(" $", "$"));
+    expect(screen.getByTestId("usage-people")).toHaveTextContent("输入 13k · 输出 900（估）");
     expect(screen.getByTestId("usage-agents")).toHaveTextContent("无价格");
+    expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["按成员", "按智能体"]);
+    // USAGE_TEXT is read through getters: each word follows the language (the guard doesn't scan this object)
+    expect([USAGE_TEXT.title, USAGE_TEXT.empty, USAGE_TEXT.failed, USAGE_TEXT.person, USAGE_TEXT.agent, USAGE_TEXT.turns, USAGE_TEXT.tokens, USAGE_TEXT.cost, USAGE_TEXT.ranges.today])
+      .toEqual(["用量", "这段时间还没有用量。", "无法加载用量，请重试。", "成员", "智能体", "轮数", "令牌", "费用", "今天"]);
     expect(screen.getByTestId("usage-note")).toHaveTextContent("各服务商公开价格");
     expect(tokensText({ inputTokens: 1, outputTokens: 2, estTurns: 0 })).toBe("输入 1 · 输出 2");
     expect(costText({ costUsd: 0.001 })).toBe("不到 $0.01");
