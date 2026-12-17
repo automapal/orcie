@@ -63,6 +63,8 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
 }
 
 /** Said once when a message in the turn carries files (D63): images come with the turn; fetch_file opens the rest. */
+export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn so you can see them. To open any other file, save it into your storage with fetch_file and its id, then read it there. To send a file back, use share_file with its path.";
+
 /**
  * D140d: a platform line asking for replies in the language of the person who wrote last. It sits in the turn's prompt, never in the
  * system frame: the frame's hash decides whether a session can be resumed, and a language change must not reset it.
@@ -70,7 +72,6 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
  */
 export const languageNote = (locale: string | undefined): string =>
   locale === "zh-CN" ? "[platform note] The person who wrote last uses Simplified Chinese (简体中文). Write your replies to them in Simplified Chinese; keep code, commands, file names and tool names as they are." : "";
-export const FILES_NOTE = "[platform note] A [file <id>: <name>, <size>] line means a file is attached to that message. Images (PNG, JPEG, GIF or WebP, up to 5 MB, at most 4 per turn) come with this turn so you can see them. To open any other file, save it into your storage with fetch_file and its id, then read it there. To send a file back, use share_file with its path.";
 /** D63: images that go into a turn. */
 export const TURN_IMAGES_MAX = 4;
 export const TURN_IMAGE_BYTES = 5 * 1024 * 1024;

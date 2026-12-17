@@ -83,6 +83,18 @@ describe("D140d agents answer in the person's language", () => {
     await router.idle();
     expect(fake.turns.at(-1)!.prompt).toMatch(NOTE);
   });
+  it("an agent's line after the person's does not decide: the person's language still counts", async () => {
+    const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    const b = store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
+    locales.set("owner", "zh-CN");
+    store.append({ conversationId: a.dmId, senderId: "owner", senderName: "owner", senderRole: "owner", text: "你好" });
+    store.append({ conversationId: a.dmId, senderId: b.id, senderName: "Bo", senderRole: "agent", text: "fyi from Bo" });
+    router.onMessage(a.dmId, { senderId: "owner", senderRole: "owner", text: "你好" });
+    await router.idle();
+    const p = fake.turns.at(-1)!.prompt;
+    expect(p).toContain("fyi from Bo"); // the agent's line was in the same batch
+    expect(p).toMatch(NOTE);
+  });
   it("the request is not in the system frame, so a language change never ends a session", async () => {
     const a = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
     locales.set("owner", "zh-CN");
