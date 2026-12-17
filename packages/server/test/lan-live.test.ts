@@ -37,6 +37,29 @@ function ws(url: string, headers: Record<string, string>): Promise<{ status: num
   });
 }
 
+function lanLiveWorld() {
+  const containers = {
+    useBrowser: () => undefined, useProvider: () => undefined, useLimits: () => undefined, ensure: async () => undefined, stopBrowser: async () => undefined,
+    browserControl: async () => ({ running: true, control: { holder: "agent", since: 1, pending: false }, session: 1 }),
+    browserLive: async (): Promise<BrowserLiveStream> => ({ write: () => undefined, onData: (fn) => { fn(Buffer.from("RFB 003.008\n")); }, onEnd: () => undefined, close: () => undefined }),
+    egressHold: async () => true,
+  } as unknown as AgentContainers;
+  return containers;
+}
+describe("D136 LAN live view without two-step", () => {
+  it("an owner who never set up two-step gets no live view on the LAN from a link-only session (403), as HTTP answers 2fa_setup_required", async () => {
+    dir = mkdtempSync(join(tmpdir(), "orcie-lanlive2-"));
+    const probe = createServer(); await new Promise<void>((ok) => probe.listen(0, "127.0.0.1", ok)); const port = (probe.address() as AddressInfo).port; await new Promise<void>((ok) => probe.close(() => ok()));
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers: lanLiveWorld(), browserAvailable: true, serverKeyPath: keyPath(), lan: { on: true, port, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) } } });
+    const local = await ownerSession(srv.url, dir, false);
+    await fetch(`${srv.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: local.cookie, "x-csrf-token": local.csrf }, body: JSON.stringify({ name: "Cy", providerId: "fake", web: true, browser: true }) });
+    const link = new URL((await (await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` } })).json() as { link: string }).link);
+    const sc = await new Promise<string>((ok, bad) => { const r = request({ host: "127.0.0.1", port, path: link.pathname + link.search, setHost: false, headers: { Host: `${IP}:${port}` } }, (res) => { res.resume(); ok(String(res.headers["set-cookie"]?.[0]).split(";")[0]!); }); r.on("error", bad); r.end(); });
+    const c = await ws(`http://127.0.0.1:${port}/api/agents/cy/browser/live`, { Host: `${IP}:${port}`, origin: `http://${IP}:${port}`, cookie: sc });
+    expect(c.status).toBe(403);
+  });
+});
+
 describe("D136 LAN live view", () => {
   it("drops a LAN view's key presses while the owner holds control; the same press passes on the local view", async () => {
     dir = mkdtempSync(join(tmpdir(), "orcie-lanlive-"));
