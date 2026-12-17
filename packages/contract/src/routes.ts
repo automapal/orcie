@@ -101,6 +101,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/local/stop", access: "local" },
   /** D85: `orcie 2fa setup-code` (service token): a single-use code, valid for 10 minutes, that first-time two-step setup on the public address needs. */
   { method: "POST", pattern: "/api/2fa/setup-code", access: "local" },
+  /** D141: `orcie 2fa enroll` at the machine (service token): starts two-step enrolment and returns the secret for the terminal. Never from a browser, never over the network. */
+  { method: "POST", pattern: "/api/2fa/local-enroll", access: "local" },
+  /** D141: `orcie 2fa enroll`, second step: the code from the phone confirms it and returns the recovery codes. */
+  { method: "POST", pattern: "/api/2fa/local-confirm", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
   /** D125: the caller's managed agents (org-managers.ts OrgBody); any approved person, filtered: a non-manager gets an empty list. */

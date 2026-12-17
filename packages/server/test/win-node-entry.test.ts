@@ -57,6 +57,7 @@ describe("bin/orcie.cjs on Windows", () => {
     const root = release(); const env = { LOCALAPPDATA: LOCAL };
     expect(entry.planWindows(["signin"], env, root, "22.13.0").script).toMatch(/signin\.js$/);
     expect(entry.planWindows(["2fa", "setup-code"], env, root, "22.13.0").script).toMatch(/twofa-setup-code\.js$/);
+    expect(entry.planWindows(["2fa", "enroll"], env, root, "22.13.0").script).toMatch(/twofa-enroll\.js$/);
     expect(entry.planWindows(["2fa"], env, root, "22.13.0")).toMatchObject({ exit: 2 });
     expect(entry.planWindows(["2fa-reset"], env, root, "22.13.0").script).toMatch(/twofa-reset\.js$/);
   });
