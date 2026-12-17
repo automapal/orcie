@@ -33,8 +33,11 @@ const io = (answer: (secret: string, n: number) => string | undefined) => {
 describe("D141 orcie 2fa enroll", () => {
   it("shows the QR as text and the secret, takes the right code, prints the recovery codes, and two-step is then on (a second run says so)", async () => {
     await boot();
+    const status = async () => ((await post("/api/2fa/local-status")).json as { enrolled: boolean }).enrolled;
+    expect(await status()).toBe(false); // `orcie lan on` reads this
     const t = io((secret) => codeAt(base32Decode(secret), Math.floor(Date.now() / 30_000)));
     expect(await runEnroll(t.io)).toBe(0);
+    expect(await status()).toBe(true);
     const out = t.lines.join("\n");
     expect(out).toMatch(/[█▀▄]{8}/); // the QR
     expect(out).toMatch(/by hand: [A-Z2-7]{16,}/);
@@ -109,7 +112,7 @@ describe("D141 orcie 2fa enroll", () => {
 });
 
 describe("D141 orcie lan on / link say what the home network asks", () => {
-  const mk = (twofa: boolean | undefined) => {
+  const mk = (twofa: boolean | undefined, status?: { twofa: boolean }) => {
     const d = mkdtempSync(join(tmpdir(), "orcie-d141-lan-"));
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, "settings.json"), JSON.stringify({ version: 1, port: 8088, lanPort: 7787, mode: "fake", image: "orcie-agent:1", model: "m" }));
@@ -119,29 +122,34 @@ describe("D141 orcie lan on / link say what the home network asks", () => {
       root: d, dataDir: d, workspaceId: "default", credentials: openFileCredentials(d, "default"), runtime: new FakeRuntime(), nodeVersion: "v22.1.0",
       log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f,
       run: async () => ({ code: 0, stdout: "", stderr: "" }), portFree: async () => true, get: async () => undefined,
-      post: async () => ({ status: 200, body: { link: "http://192.168.1.20:7787/api/lan-signin?token=x", ...(twofa === undefined ? {} : { twofa }) } }),
+      post: async (u: string) => u.endsWith("/api/2fa/local-status") ? (status ? { status: 200, body: { enrolled: status.twofa } } : undefined) : ({ status: 200, body: { link: "http://192.168.1.20:7787/api/lan-signin?token=x", ...(twofa === undefined ? {} : { twofa }) } }),
       spawnServer: () => 1, alive: () => false, signal: () => {}, sleep: async () => {}, signInClaude: async () => {},
     };
     return { deps, out, done: () => rmSync(d, { recursive: true, force: true }) };
   };
-  it("link: without two-step it says the link alone signs in and names `orcie 2fa enroll`; with two-step it says the code is asked", async () => {
+  it("link: without two-step it prints the needed line and no link (exit 1); with two-step it gives the link and says the code is asked", async () => {
     const off = mk(false);
-    expect(await lanCommand(off.deps, ["link"])).toBe(0);
-    expect(off.out.join("\n")).toMatch(/this link alone signs you in/);
-    expect(off.out.join("\n")).toContain("orcie 2fa enroll");
-    expect(off.out.join("\n")).not.toContain("two-step code is asked next");
+    expect(await lanCommand(off.deps, ["link"])).toBe(1);
+    expect(off.out.join("\n")).toContain("Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first");
+    expect(off.out.join("\n")).not.toContain("http://192.168");
     const on = mk(true);
     expect(await lanCommand(on.deps, ["link"])).toBe(0);
     expect(on.out.join("\n")).toContain("your two-step code is asked next");
-    expect(on.out.join("\n")).not.toContain("alone signs you in");
+    expect(on.out.join("\n")).toContain("http://192.168.1.20:7787/api/lan-signin?token=x");
     off.done(); on.done();
   });
-  it("on: always names `orcie 2fa enroll` and what the link alone does", async () => {
-    const w = mk(undefined);
-    expect(await lanCommand(w.deps, ["on", "--port=7787"])).toBe(0);
-    expect(w.out.join("\n")).toMatch(/link alone signs you in/);
-    expect(w.out.join("\n")).toContain("orcie 2fa enroll");
-    w.done();
+  it("on: with no two-step (or the server not answering) it says to enrol first and does not offer the link; with two-step it offers the link", async () => {
+    for (const status of [{ twofa: false }, undefined]) {
+      const w = mk(undefined, status);
+      expect(await lanCommand(w.deps, ["on", "--port=7787"])).toBe(0);
+      expect(w.out.join("\n")).toContain("Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first");
+      expect(w.out.join("\n")).not.toContain("Next, `orcie lan link`");
+      w.done();
+    }
+    const ok = mk(undefined, { twofa: true });
+    expect(await lanCommand(ok.deps, ["on", "--port=7787"])).toBe(0);
+    expect(ok.out.join("\n")).toContain("Next, `orcie lan link` for a sign-in link.");
+    expect(ok.out.join("\n")).not.toContain("is needed over the home network");
+    ok.done();
   });
 });
-
