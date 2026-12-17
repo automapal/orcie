@@ -46,7 +46,7 @@ export interface CloudSignIn {
    * Google puts into the ID token. `finish` polls once; on `registered` it returns Google's ID token for the caller to check and
    * stores nothing: the caller binds the owner and stores the registration, or deletes it at the cloud.
    */
-  connect(name: string, nonce: string): Promise<{ ok: true; approveUrl: string; finish(): Promise<ConnectPoll> } | { ok: false; reason: "cloud_unreachable" | "refused" | "rate_limited" }>;
+  connect(name: string, nonce: string): Promise<{ ok: true; approveUrl: string; /** D143: the code the owner types at the cloud's /link, and that page's plain address (never with the code or a flow in it). */ userCode?: string; linkUrl?: string; finish(): Promise<ConnectPoll> } | { ok: false; reason: "cloud_unreachable" | "refused" | "rate_limited" }>;
   /** C1: claims a name; the owner approves it on the cloud's /approve. */
   claimName(name: string): Promise<{ ok: true; requestId: string; approveUrl: string } | { ok: false; code: NameClaimRefusal }>;
   /** C1: how the claim went. `changed`: the instance had another name, so every session ends. */
@@ -238,8 +238,10 @@ export function createCloudSignIn(o: {
       if (start.status !== 200 || typeof requestId !== "string" || !REQUEST_ID.test(requestId) || typeof challenge !== "string" || !CHALLENGE.test(challenge)
         || !approveUrl || approveUrl.origin !== new URL(base).origin || !approveUrl.searchParams.get("t")) return { ok: false, reason: "refused" };
       const signature = sign(null, Buffer.from(SIGN_REGISTER + challenge), o.instanceKey).toString("base64url");
+      const uc = start.json?.["user_code"];
+      const userCode = typeof uc === "string" && /^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/.test(uc) ? uc : undefined;
       return {
-        ok: true, approveUrl: approveUrl.toString(),
+        ok: true, approveUrl: approveUrl.toString(), ...(userCode ? { userCode, linkUrl: `${new URL(base).origin}/link` } : {}),
         async finish(): Promise<ConnectPoll> {
           const r = await post(`/api/v1/instances/${requestId}/complete`, { signature });
           if (r.status === 0 || r.status >= 500) return { kind: "cloud_unreachable" };
