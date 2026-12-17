@@ -3,7 +3,7 @@
 export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/SettingsPage.tsx": ["SettingsPage"],
   "src/SecretInput.tsx": ["SecretInput"],
-  "src/SignedOut.tsx": ["SignedOut"],
+  "src/SignedOut.tsx": ["SignedOut", "SetupTwoStepFirstScreen"],
   "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
   "src/Password.tsx": ["PasswordSignIn"],
   "src/DeepSeekKey.tsx": ["DeepSeekKey"],
