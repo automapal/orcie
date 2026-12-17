@@ -201,7 +201,7 @@ fi
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
 ( cd "$work" && mkdir -p "assets/orcie-$ver" && (cd rel && git archive HEAD) | tar -x -C "assets/orcie-$ver" \
-  && tar -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
+  && COPYFILE_DISABLE=1 tar --no-xattrs -czf "assets/orcie-$ver.tar.gz" -C assets "orcie-$ver" && (cd assets && shasum -a 256 "orcie-$ver.tar.gz" > "orcie-$ver.tar.gz.sha256") \
   && echo "$ver" > assets/LATEST \
   && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
        "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST >/dev/null ) \
