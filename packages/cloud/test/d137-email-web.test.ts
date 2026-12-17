@@ -73,6 +73,16 @@ function named(t: T) {
   expect(t.names.complete(rid, raw2, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw2]), inst.key).toString("base64url")).status).toBe(200);
   return inst;
 }
+const PUBLIC2 = "https://beta.user.orcie.automapal.com/api/auth/cloud/callback";
+/** A second named Orcie, "beta" (its first name is approved at once, D99). */
+function named2(t: T) {
+  const inst = instance(t, "google:google-sub-2");
+  const raw = Buffer.from(JSON.stringify({ instance_id: inst.id, name: "beta", nonce: randomBytes(16).toString("base64url"), iat: now }));
+  const rid = t.names.claim(raw, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw]), inst.key).toString("base64url")).body["request_id"] as string;
+  const raw2 = Buffer.from(JSON.stringify({ instance_id: inst.id, request_id: rid, nonce: randomBytes(16).toString("base64url"), iat: now }));
+  expect(t.names.complete(rid, raw2, sign(null, Buffer.concat([Buffer.from(SIGN_CLAIM), raw2]), inst.key).toString("base64url")).status).toBe(200);
+  return inst;
+}
 const cookieFrom = (r: Response) => new RegExp(`${FLOW_COOKIE}=([^;]*)`).exec(r.headers.get("set-cookie") ?? "")?.[1] || undefined;
 const get = (t: T, path: string, cookie?: string) => fetch(`${t.base}${path}`, { redirect: "manual", headers: cookie ? { cookie: `${FLOW_COOKIE}=${cookie}` } : {} });
 const signinUrl = (inst: { id: string }, redirect = LOOP) => `/signin?${new URLSearchParams({ instance: inst.id, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: redirect })}`;
@@ -165,6 +175,13 @@ describe("D137: email sign-in at the cloud", () => {
     expect(await r.json()).toEqual({ next: "/signin/confirm" });
     // The flow is signed in now: completing it again (another fresh token) is refused.
     expect((await complete(t, p.cookie, { idToken: idToken({ iat: now - 4 }), csrf: p.csrf })).status).toBe(400);
+    // The name released between the page and the token (QA on 79ee6ef2): the stored address is no longer the Orcie's, so no code.
+    const inst2 = named2(t);
+    const q = await emailPage(t, inst2, PUBLIC2);
+    expect(t.names.release(inst2.id)).toBe("beta");
+    const gone = await complete(t, q.cookie, { idToken: idToken({ iat: now - 2 }), csrf: q.csrf });
+    expect([gone.status, await gone.json()]).toEqual([400, { error: "expired" }]);
+    expect((await get(t, "/signin/confirm", q.cookie)).status).toBe(400); // and the flow is gone
     const page = await get(t, "/signin/confirm", p.cookie);
     expect(page.status).toBe(200);
     const html = await page.text();
