@@ -114,7 +114,7 @@ export function normalizeExportView(v: unknown): ExportView | undefined {
 
 const RAISED_KEYS = ["sudo", "web", "browser", "autonomy"] as const;
 /** What an imported agent turns on above a fresh hire's defaults. The daily limits are token and action counts (agent_budget). */
-export type Raised = { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyTokens?: number; dailyActions?: number; vaultGrants?: number };
+export type Raised = { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyTokens?: number; dailyActions?: number; dailyBudget?: number; vaultGrants?: number };
 export type PreviewAgent = Omit<ImportPreview["agents"][number], "raised"> & { raised: Raised };
 export type Preview = Omit<ImportPreview, "agents"> & { agents: PreviewAgent[] };
 const WARNINGS = Object.keys(WARNING_TEXT) as ImportPreview["warnings"];
@@ -128,11 +128,10 @@ export function normalizePreview(v: unknown): Preview | undefined {
       const raised: Raised = {};
       for (const k of RAISED_KEYS) if (r[k] === true) (raised as Record<string, unknown>)[k] = true;
       if (count(r.diskGb) > 0) raised.diskGb = count(r.diskGb);
-      // QA on e86fd972: the budget is agent_budget's daily tokens and actions, never money. `dailyBudget` from an older head is
-      // that token count too, so it reads as dailyTokens.
-      const tokens = count(r.dailyTokens) || count(r.dailyBudget);
-      if (tokens > 0) raised.dailyTokens = tokens;
+      // Lead on e86fd972: dailyTokens and dailyActions are agent_budget's counts; dailyBudget is money only (dollars).
+      if (count(r.dailyTokens) > 0) raised.dailyTokens = count(r.dailyTokens);
       if (count(r.dailyActions) > 0) raised.dailyActions = count(r.dailyActions);
+      if (typeof r.dailyBudget === "number" && Number.isFinite(r.dailyBudget) && r.dailyBudget > 0) raised.dailyBudget = Math.round(r.dailyBudget * 100) / 100;
       if (count(r.vaultGrants) > 0) raised.vaultGrants = count(r.vaultGrants);
       const newName = plain(a?.newName, NAME_MAX);
       return { name: plain(a?.name, NAME_MAX) || "(no name)", ...(newName ? { newName } : {}), conversations: count(a?.conversations), messages: count(a?.messages),
@@ -166,9 +165,11 @@ export function raisedText(r: Raised): { first: string[]; rest: string[] } | und
   if (r.web) rest.push("web access");
   if (r.browser) rest.push("the browser");
   if (r.diskGb) rest.push(`a ${r.diskGb} GB disk`);
-  const limits = [r.dailyTokens ? `${r.dailyTokens.toLocaleString("en-US")} tokens` : "", r.dailyActions ? `${r.dailyActions.toLocaleString("en-US")} actions` : ""].filter(Boolean).join(" and ");
-  if (r.autonomy) rest.push(limits ? `autonomy with up to ${limits} a day` : "autonomy");
-  else if (limits) rest.push(`up to ${limits} a day`);
+  if (r.autonomy) rest.push("autonomy");
+  // The lead's words: "a 500,000-token daily budget", "a 40 actions-a-day limit"; money as "a $5 daily budget".
+  if (r.dailyTokens) rest.push(`a ${r.dailyTokens.toLocaleString("en-US")}-token daily budget`);
+  if (r.dailyActions) rest.push(`a ${r.dailyActions.toLocaleString("en-US")} actions-a-day limit`);
+  if (r.dailyBudget) rest.push(`a $${r.dailyBudget} daily budget`);
   return first.length + rest.length ? { first, rest } : undefined;
 }
 

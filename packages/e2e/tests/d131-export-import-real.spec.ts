@@ -104,6 +104,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(b.page.locator('[data-testid="import-warning"][data-kind="names_changed"]')).toBeVisible();
     expect(await noOverflow(b.page)).toBeLessThanOrEqual(0);
     await b.page.getByTestId("import-card").screenshot({ path: test.info().outputPath(`d131-real-preview-${w}.png`) });
+    await b.page.screenshot({ path: test.info().outputPath(`d131-real-preview-page-${w}.png`), fullPage: true }); // the commander: the section in its page too
     await b.page.getByTestId("import-apply").click();
     const done = b.page.getByTestId("import-done");
     await expect(done).toContainText("paused", { timeout: 60_000 });
