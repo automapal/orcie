@@ -1420,5 +1420,6 @@
  "profile.errField.instructions": "Instructions",
  "profile.errField.skills": "Skills",
  "profile.errField.startingMemory": "Starting memory",
- "profile.listSep": ", "
+ "profile.listSep": ", ",
+ "twostep.needed": "Passwords and admin actions need two-step sign-in. To set it up, run {cmd} on the server."
 }
