@@ -440,5 +440,16 @@
  "account.cloud.linkedTo": "已链接到 {account}。还没有公开地址。",
  "account.cloud.linkedCloud": "已链接到 Automapal 云。还没有公开地址。",
  "doctor.showPassed": "显示已通过的检查",
- "doctor.runAgain": "再运行一次"
+ "doctor.runAgain": "再运行一次",
+ "time.justNow": "刚刚",
+ "time.minAgo": "{count} 分钟前",
+ "time.hAgo": "{count} 小时前",
+ "time.yesterday": "昨天",
+ "time.daysAgo": "{count} 天前",
+ "time.now": "现在",
+ "time.inMin": "{count} 分钟后",
+ "time.inH": "{count} 小时后",
+ "time.tomorrow": "明天",
+ "time.inDays": "{count} 天后",
+ "time.onDate": "{date}"
 }

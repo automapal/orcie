@@ -449,5 +449,16 @@
  "account.cloud.linkedTo": "Linked to {account}. No public address yet.",
  "account.cloud.linkedCloud": "Linked to the Automapal cloud. No public address yet.",
  "doctor.showPassed": "Show passed checks",
- "doctor.runAgain": "Run again"
+ "doctor.runAgain": "Run again",
+ "time.justNow": "just now",
+ "time.minAgo": "{count} min ago",
+ "time.hAgo": "{count} h ago",
+ "time.yesterday": "yesterday",
+ "time.daysAgo": "{count} days ago",
+ "time.now": "now",
+ "time.inMin": "in {count} min",
+ "time.inH": "in {count} h",
+ "time.tomorrow": "tomorrow",
+ "time.inDays": "in {count} days",
+ "time.onDate": "on {date}"
 }
