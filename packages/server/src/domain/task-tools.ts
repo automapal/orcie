@@ -39,7 +39,7 @@ export function createTaskTools(d: TaskToolDeps): TaskTools {
         case "task_next": {
           KEYS(a, []);
           // Not while handling a member's or other untrusted input, not paused, not over budget.
-          if (ctx.tainted) return "no task: this turn is handling input from a member or the web; the owner's own turn can take tasks";
+          if (ctx.tainted && ctx.relaxed !== true) return "no task: this turn is handling input from a member or the web; the owner's own turn can take tasks";
           const why = d.blocked(ctx.agentId);
           if (why) return `no task: ${why}`;
           const t = d.tasks.take(ctx.agentId, now);

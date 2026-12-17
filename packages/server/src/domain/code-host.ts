@@ -79,7 +79,7 @@ export function createCodeHost(o: {
       if (!isCodeHost(host)) { record("refused bad_host"); return undefined; }
       const refuse = (why: string) => { record(`${host} refused ${why}`); return undefined; };
       if (!o.enabled) return refuse("vault_off");
-      if (ctx.tainted) return refuse("tainted");
+      if (ctx.tainted && ctx.relaxed !== true) return refuse("tainted"); // D145: relaxed mode lets a tainted turn push
       const agent = o.agent(ctx.agentId);
       if (!agent) return refuse("no_agent");
       const el = eligible(agent);

@@ -171,8 +171,9 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
           // The agent's own DM with the owner, which it may always write to (tainted or not, like conversationId does).
           id = memory.dmOf(ctx.agentId, ctx.conversationId);
         } else if (a["to"] !== undefined) {
-          // Opening a chat with another agent is a new channel: refused while handling untrusted input, like create_room (D30).
-          if (ctx.tainted) throw new Error("not available while handling untrusted input");
+          // Opening a chat with another agent is a new channel: refused while handling untrusted input, like create_room (D30),
+          // except in relaxed mode (D145).
+          if (ctx.tainted && ctx.relaxed !== true) throw new Error("not available while handling untrusted input");
           const found = pair?.(ctx.agentId, text(a["to"], "to", 80));
           if (found === "self") throw new Error("that is you; to is another agent's name");
           if (found === undefined) throw new Error("no agent with that name");
@@ -182,7 +183,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         // third conversation (QA's peer test). Checked after the membership check, so "not yours" still gets the same answer.
         const toOwner = a["to"] !== undefined && text(a["to"], "to", 80).trim().toLowerCase() === "owner"; // the owner DM to write to is always allowed, even where it cannot be read (D115)
         const known = typeof id === "string" && isValidId(id) && (toOwner || memory.conversationIds(ctx.agentId, ctx.conversationId).includes(id));
-        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
+        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0 && ctx.relaxed !== true) throw new Error("not available while handling untrusted input");
         const ok = send !== undefined && known && send(ctx.agentId, id as string, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
@@ -201,7 +202,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["minutes"]);
         const m = a["minutes"];
         if (typeof m !== "number" || !Number.isInteger(m) || m < 5 || m > 120) throw new Error("minutes must be a whole number from 5 to 120");
-        if (ctx.tainted || memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
+        if ((ctx.tainted && ctx.relaxed !== true) || memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
         stillWorking(ctx.agentId, m, ctx.conversationId);
         return `ok, you will be woken in about ${m} minutes unless the owner writes first`;
       }
