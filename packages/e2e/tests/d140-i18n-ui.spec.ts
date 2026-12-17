@@ -86,6 +86,8 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await input.fill(text);
     await page.getByTestId("composer-send").click();
     await expect(page.getByTestId("message-list")).toContainText(text);
+    await expect(page.getByTestId("message-list").getByRole("separator").first()).toHaveText(/^(今天|昨天|.+日.*)$/);
+    await expect(page.getByTestId("copy-text").first()).toHaveText("复制文字", { useInnerText: false });
     await noSideways();
     await page.screenshot({ path: test.info().outputPath(`d140-chat-zh-${w}.png`) });
   });

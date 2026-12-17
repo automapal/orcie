@@ -16,6 +16,10 @@ import { TypingIndicator } from "../src/TypingIndicator";
 import { PendingItem } from "../src/MessagePane";
 import { composerPlaceholder } from "../src/App";
 import type { Pending } from "../src/outbox";
+import { MessageItem } from "../src/MessageItem";
+import { headingFor } from "../src/timeline";
+import { noticeActionLabel } from "../src/noticeActions";
+import type { MessageView } from "../src/contract";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -179,5 +183,25 @@ describe("D140 first-run setup and chat in Chinese", () => {
     expect(screen.getByTestId("pending-reason").textContent).toBe("未发送。此房间已归档。");
     expect(screen.getByTestId("pending-retry").textContent).toBe("重试");
     expect(composerPlaceholder("room", "general", false)).toBe("发消息到 #general");
+  });
+});
+
+describe("D140 message rows, day headings and notices in Chinese", () => {
+  const msg = (over: Partial<MessageView>): MessageView => ({ seq: 1, conversationId: "r1", senderId: "p", senderName: "Lin", senderRole: "member", text: "hello",
+    createdAt: new Date().toISOString(), attachments: [], ...over } as MessageView);
+  it("a member's post: role word, reply count, actions; today's heading; a notice and its button", () => {
+    act(() => setLocale("zh-CN"));
+    render(<ol><MessageItem message={msg({ replyCount: 3 })} showHeader isOwner focused={false} onOpenThread={() => undefined} />
+      <MessageItem message={msg({ seq: 2, senderRole: "system", text: "", noticeCode: "budget-stop", noticeAgentId: "a1" } as Partial<MessageView>)} showHeader isOwner={false} focused={false} /></ol>);
+    expect(screen.getByTestId("post-role").textContent).toBe("协作者");
+    expect(screen.getAllByTestId("open-thread")[0]!.textContent).toBe("3 条回复");
+    expect(screen.getByTestId("copy-text").textContent).toBe("复制文字");
+    expect(screen.getByRole("group").getAttribute("aria-label")).toBe("消息操作");
+    expect(screen.getByText("有个智能体因预算用完而停止。")).toBeTruthy();
+    expect(headingFor(new Date())).toBe("今天");
+    expect(noticeActionLabel({ kind: "dm", agentId: "a1" }, "budget-stop", "Ada")).toBe("打开 Ada 的限额（在它的私聊菜单里）");
+    act(() => setLocale("en"));
+    expect(screen.getByTestId("post-role").textContent).toBe("Contributor");
+    expect(headingFor(new Date())).toBe("Today");
   });
 });
