@@ -16,7 +16,7 @@ export const TAILSCALE_TEXT = {
   funnel: "Tailscale Funnel is on for Orcie's port, which would put it on the public internet. Orcie refuses every request over Tailscale until Funnel is off.",
   statusUnknown: "Orcie can't read Tailscale's status, so it refuses requests over Tailscale until it can. Check that Tailscale is running on this computer.",
   locked: (iso: string) => `Sign-in over Tailscale is locked until ${hhmm(iso)} after too many failed attempts. This computer and your cloud address still work.`,
-  how: "Only you, on your own tailnet, can reach it, over an encrypted address. Sign in there with a link from orcie signin --tailscale.",
+  how: "Only you, on your own tailnet, can reach it, over an encrypted address. Sign in there with a link from orcie public tailscale link on this computer.",
   failed: "Couldn't read the Tailscale setting. Try again later.",
 } as const;
 

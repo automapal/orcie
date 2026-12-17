@@ -21,7 +21,7 @@ describe("D107 Tailscale", () => {
     show(async () => ON);
     expect(await screen.findByTestId("tailscale-name")).toHaveTextContent("https://orcie-box.tail1234.ts.net");
     expect(screen.getByTestId("tailscale-section").querySelector("a, button, input")).toBeNull();
-    expect(screen.getByTestId("tailscale-how")).toHaveTextContent("orcie signin --tailscale");
+    expect(screen.getByTestId("tailscale-how")).toHaveTextContent("orcie public tailscale link");
     for (const id of ["tailscale-funnel", "tailscale-status-unknown", "tailscale-not-here", "tailscale-locked"]) expect(screen.queryByTestId(id)).toBeNull();
   });
   it("funnel, status unknown, not pointing here, and a lock each say so", async () => {
