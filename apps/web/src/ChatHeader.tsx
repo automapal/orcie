@@ -8,6 +8,7 @@ import { externalPresence, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
+import { t, useT } from "./i18n";
 import type { AgentStatus, ConversationView } from "./contract";
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
@@ -16,10 +17,10 @@ export interface HeaderAgent { readonly name: string; readonly status: AgentStat
 /** The one thing a member needs from the subtitle: who answers them. */
 function answerLine(agents: readonly { name: string; answersYou: boolean }[]): string {
   const a = agents.filter((x) => x.answersYou).map((x) => x.name);
-  if (a.length === 0) return "No agent here answers you";
-  if (a.length === 1) return `${a[0]} answers you`;
-  if (a.length === 2) return `${a[0]} and ${a[1]} answer you`;
-  return `${a.length} agents answer you`;
+  if (a.length === 0) return t("header.answers.none");
+  if (a.length === 1) return t("header.answers.one", { name: a[0]! });
+  if (a.length === 2) return t("header.answers.two", { a: a[0]!, b: a[1]! });
+  return t("header.answers.many", { count: a.length });
 }
 
 export function ChatHeader({ conversation, agent, working, workingNames = [], resources, onBack, onStop, stopping = false, members, onEditProfile, onEditMemberProfile, roomControls, agentMenu, onOpenSettings, browserButton, isOwner = false, roster, managerAdd, providerOff, pairNames }: {
@@ -54,6 +55,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const isRoom = conversation.kind === "room";
   const browserStatus = (agent as { browserStatus?: AgentBrowserStatus } | undefined)?.browserStatus;
   const browserNote = isOwner ? browserProblem(browserStatus) : undefined;
+  const tr = useT();
   let line: string;
   let dot = uiStatus(agent?.status);
   let signedOut = false;
@@ -63,29 +65,29 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let noDot = false;
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
-    line = working && workingNames.length > 0 ? `${workingNames.join(", ")} working` : working ? "Working…"
-      : conversation.mirror ? (conversation.mirror.state === "ended" ? `Shared from ${conversation.mirror.hostOrg} (ended)` : conversation.mirror.agents.length > 0 ? `Shared from ${conversation.mirror.hostOrg} · your agents: ${conversation.mirror.agents.map((a) => a.name).join(", ")}` : `Shared from ${conversation.mirror.hostOrg} · none of your agents yet`)
+    line = working && workingNames.length > 0 ? tr("header.namesWorking", { names: workingNames.join(", ") }) : working ? tr("header.working")
+      : conversation.mirror ? (conversation.mirror.state === "ended" ? tr("header.shared.ended", { org: conversation.mirror.hostOrg }) : conversation.mirror.agents.length > 0 ? tr("header.shared.agents", { org: conversation.mirror.hostOrg, names: conversation.mirror.agents.map((a) => a.name).join(", ") }) : tr("header.shared.none", { org: conversation.mirror.hostOrg }))
       : isRoom && roster ? (answerLine(roster.agents))
-      : isRoom ? (n === 0 ? (isOwner ? "No agents yet" : "No agent in this room for you") : `${n} ${n === 1 ? "member" : "members"}`)
-      : isPair && pair.length >= 2 ? `Private chat between ${pair.slice(0, -1).join(", ")} and ${pair[pair.length - 1]}` : "";
+      : isRoom ? (n === 0 ? (isOwner ? tr("header.noAgents") : tr("header.noAgentForYou")) : tr("header.members", { count: n }))
+      : isPair && pair.length >= 2 ? tr("header.pair", { a: pair.slice(0, -1).join(", "), b: pair[pair.length - 1]! }) : "";
     dot = working ? "working" : "idle";
     // (a member's roster has no dot: they are told who answers them, not how each one is doing)
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.
     if (isRoom && n === 0 && !working) noDot = true;
   } else if (dot === "browsing") {
-    line = "Browsing…"; // D62: working, out on the web in its browser
+    line = tr("header.browsing"); // D62: working, out on the web in its browser
   } else if (working) {
-    line = "Working…"; dot = "working";
+    line = tr("header.working"); dot = "working";
   } else if ((agent as { kind?: string }).kind === "external") {
     ({ line, dot } = externalPresence((agent as { lastSeenAt?: string }).lastSeenAt, Date.now(), (iso) => ago(iso)));
   } else if (agent.status === "provider_signed_out" || providerOff) {
     // P0: the server sends this even while paused; the pause shows first, as it is what the owner did.
     signedOut = !(agent as { paused?: boolean }).paused;
-    line = signedOut ? (providerOff ? `${providerOff} isn't signed in, so it can't answer` : "Its AI provider is signed out") : "Paused";
+    line = signedOut ? (providerOff ? tr("header.providerOff", { name: providerOff }) : tr("header.providerSignedOut")) : tr("header.paused");
     dot = signedOut ? "unhealthy" : "stopped";
-  } else if (dot === "stopped") line = "Stopped";
-  else if (dot === "unhealthy") line = "Unavailable";
-  else line = "Idle";
+  } else if (dot === "stopped") line = tr("header.stopped");
+  else if (dot === "unhealthy") line = tr("header.unavailable");
+  else line = tr("header.idle");
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
   const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
@@ -93,21 +95,21 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
   return (
     <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
-      {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
+      {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
         : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
         <h1 className="chat-title" data-testid="chat-title"><span className="chat-title-name">{isRoom ? `#${conversation.title}` : conversation.title}</span>
-          {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">Archived</span> : null}
-          {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title="Runs on another machine and connects with a token. Everything it posts is treated as untrusted.">External</span> : null}
-          {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title="Web access is on">Web</span> : null}
-          {!isRoom && browserStatus === "running" ? <span className="tag browser-tag" data-testid="browser-running-tag" title="Its browser is running">Browser</span> : null}
-          {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title="You paused this agent: nothing wakes it until you resume it">Paused</span> : null}
-          {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title="It reached a daily limit: it continues at 00:00 UTC or when you raise the limit">Daily limit reached</span> : null}</h1>
+          {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">{tr("header.tag.archived")}</span> : null}
+          {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title={tr("header.tag.external.title")}>{tr("header.tag.external")}</span> : null}
+          {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title={tr("header.tag.web.title")}>{tr("header.tag.web")}</span> : null}
+          {!isRoom && browserStatus === "running" ? <span className="tag browser-tag" data-testid="browser-running-tag" title={tr("header.tag.browser.title")}>{tr("header.tag.browser")}</span> : null}
+          {!isRoom && (agent as { paused?: boolean } | undefined)?.paused ? <span className="tag paused-agent-tag" data-testid="agent-paused-tag" title={tr("header.tag.paused.title")}>{tr("header.paused")}</span> : null}
+          {!isRoom && !(agent as { paused?: boolean } | undefined)?.paused && (agent as { overLimit?: string } | undefined)?.overLimit ? <span className="tag paused-agent-tag" data-testid="agent-limit-tag" title={tr("header.tag.limit.title")}>{tr("header.tag.limit")}</span> : null}</h1>
         <p className="chat-status" data-testid="conversation-status">
           {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
-          {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? `Sign in to ${providerOff} in Settings` : "Sign in again in Settings"}</button></> : null}
+          {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
           {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
           {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
           {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
@@ -117,24 +119,24 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       </div>
       {isRoom && roster && rosterCount > 0 ? (
         <details className="members" data-testid="member-menu">
-          <summary className="member-stack roster-btn" data-testid="member-stack" aria-label={`${rosterCount} in this room`}>
+          <summary className="member-stack roster-btn" data-testid="member-stack" aria-label={tr("header.inRoom.aria", { count: rosterCount })}>
             <svg className="roster-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><circle cx="17" cy="9" r="2.4" /><path d="M17 14.2c2.4 0 4 1.8 4 4.3" /></svg>
             <span className="roster-n">{rosterCount}</span>
-            <span className="member-count"> in this room</span>
+            <span className="member-count">{tr("header.inRoom")}</span>
           </summary>
           <ul className="member-list" data-testid="roster">
             {roster.people.map((p, i) => (
               <li key={`p${i}`} data-testid="roster-person">
                 <Avatar name={p.name} size="sm" />
                 <span className="member-name">{p.name}</span>
-                {p.you ? <span className="member-role">you</span> : null}
+                {p.you ? <span className="member-role">{tr("header.you")}</span> : null}
               </li>
             ))}
             {roster.agents.map((a, i) => (
               <li key={`a${i}`} data-testid="roster-agent" data-answers={a.answersYou ? "yes" : "no"}>
                 <Avatar name={a.name} size="sm" />
                 <span className="member-name">{a.name}</span>
-                <span className="member-role">{a.answersYou ? "agent" : "agent, doesn't answer you"}</span>
+                <span className="member-role">{a.answersYou ? tr("header.role.agent") : tr("header.role.agentSilent")}</span>
               </li>
             ))}
             {managerAdd ? <ManagerAdd add={managerAdd} inRoom={roster.agents} /> : null}
@@ -142,9 +144,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         </details>
       ) : isRoom && !roster && members && members.length > 0 ? (
         <details className="members" data-testid="member-menu">
-          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={`${members.length} members`}>
+          <summary className="member-stack" data-testid="member-stack" title={members.map((m) => m.name).join(", ")} aria-label={tr("header.members", { count: members.length })}>
             {members.slice(0, 4).map((m, i) => <Avatar key={i} name={m.name} size="sm" status={uiStatus(m.status)} />)}
-            <span className="member-count">{members.length} {members.length === 1 ? "member" : "members"}</span>
+            <span className="member-count">{tr("header.members", { count: members.length })}</span>
           </summary>
           <ul className="member-list">
             {members.map((m, i) => (
@@ -153,7 +155,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
                 <span className="member-name">{m.name}</span>
                 {m.role ? <span className="member-role">{m.role}</span> : null}
                 {onEditMemberProfile && m.id ? (
-                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>Profile</button>
+                  <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>{tr("header.profile")}</button>
                 ) : null}
               </li>
             ))}
@@ -163,13 +165,13 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {browserButton ?? null}
       {isRoom && roomControls ? roomControls : null}
       {!isRoom && agent && onEditProfile ? (
-        <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label="Profile" title="Profile">
-          <span className="edit-profile-word">Profile</span><Icon name="person" />
+        <button type="button" className="edit-profile" data-testid="edit-profile" onClick={onEditProfile} aria-label={tr("header.profile")} title={tr("header.profile")}>
+          <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
         </button>
       ) : null}
       {!isRoom && agent && agentMenu ? agentMenu : null}
       {working && onStop ? (
-        <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? "Stopping…" : "Stop"}</button>
+        <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
@@ -180,10 +182,11 @@ function isRoomKind(c: ConversationView): boolean { return c.kind === "room"; }
 
 /** D106: the room's purpose under its name. Cut to one line (two on a phone); a tap or click shows all of it (commander's nit). */
 function PurposeLine({ text }: { text: string }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   return (
     <button type="button" className={`chat-status room-purpose-line${open ? " open" : ""}`} data-testid="room-purpose-line" title={text}
-      aria-expanded={open} aria-label={open ? `Purpose: ${text}. Show less` : `Purpose: ${text}`} onClick={() => setOpen((o) => !o)}>{text}</button>
+      aria-expanded={open} aria-label={open ? tr("header.purpose.less", { text }) : tr("header.purpose", { text })} onClick={() => setOpen((o) => !o)}>{text}</button>
   );
 }
 
@@ -193,15 +196,15 @@ export function managerAddErrorText(e: unknown, agentName: string): string {
     if (e.code === "room_members_not_granted") {
       const names = e.extra?.members ?? [];
       const shown = names.slice(0, 5), rest = names.length - shown.length;
-      const who = shown.length === 0 ? "Someone in this room" : `${shown.join(", ")}${rest > 0 ? ` and ${rest} more` : ""}`;
-      return `${who} can't message ${agentName} yet, so only the owner can add it here.`;
+      const who = shown.length === 0 ? t("header.add.someone") : rest > 0 ? t("header.add.andMore", { names: shown.join(", "), count: rest }) : shown.join(", ");
+      return t("header.add.notGranted", { who, name: agentName });
     }
-    if (e.code === "cannot_send") return "You can only read this room, so you can't add agents to it.";
-    if (e.code === "archived") return "This room is archived.";
-    if (e.code === "room_shared") return "This room is shared with another Orcie, so only the owner can add agents to it.";
-    if (e.status === 404) return `You can't add ${agentName} here.`;
+    if (e.code === "cannot_send") return t("header.add.readOnly");
+    if (e.code === "archived") return t("unsent.archived");
+    if (e.code === "room_shared") return t("header.add.shared");
+    if (e.status === 404) return t("header.add.notHere", { name: agentName });
   }
-  return "Could not add it. Try again.";
+  return t("header.add.failed");
 }
 
 /** Managed agents not in the room yet: by id when the server sends the room's agent ids (QA), by name only from an older one. */
@@ -212,6 +215,7 @@ export function notInRoom<A extends { id: string; name: string }>(managed: reado
 }
 
 function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHeader>[0]["managerAdd"]>; inRoom: readonly { name: string; id?: string | undefined }[] }) {
+  const tr = useT();
   const [busy, setBusy] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const offered = notInRoom(add.agents, inRoom);
@@ -223,13 +227,13 @@ function ManagerAdd({ add, inRoom }: { add: NonNullable<Parameters<typeof ChatHe
   return (
     // One item of the room's member list (inside its popover): a heading, a row per agent, then any refusal.
     <li className="manager-add" data-testid="manager-add">
-      <p className="member-sub">Agents you manage</p>
+      <p className="member-sub">{tr("header.add.heading")}</p>
       {offered.map((a) => (
         <div key={a.id} className="manager-add-row">
           <Avatar name={a.name} size="sm" />
           <span className="member-name">{a.name}</span>
           <button type="button" className="manager-add-btn" data-testid="manager-add-agent" data-agent={a.id} disabled={busy !== undefined}
-            aria-label={`Add ${a.name} to this room`} onClick={() => void go(a)}>{busy === a.id ? "Adding…" : "Add"}</button>
+            aria-label={tr("header.add.aria", { name: a.name })} onClick={() => void go(a)}>{busy === a.id ? tr("header.add.busy") : tr("header.add")}</button>
         </div>
       ))}
       {error ? <p className="error" role="alert" data-testid="manager-add-error">{error}</p> : null}

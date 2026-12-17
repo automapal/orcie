@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -143,6 +143,7 @@ const deps: Deps = {
   signal: (pid, sig) => { try { process.kill(pid, sig); } catch { /* already gone */ } },
   os: process.platform,
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  serverMode: process.env["ORCIE_SERVER_MODE"] === "1",
   nodeVersion: process.version,
   now: () => Date.now(),
   engineEnv: {
@@ -256,6 +257,7 @@ const run = async (): Promise<number> => {
     }, { check: flag("--check") });
     case "setup": if (flag("--server")) return serverSetup(serverIo(), serverFlags()); return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
     case "up": return withNotice(up(deps));
+    case "wait": return waitCommand(deps, rest);
     case "down": return down(deps);
     case "status": return withNotice(printStatus(deps));
     case "restart": {

@@ -9,7 +9,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
-const COMMANDS = ["setup", "up", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
+const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
   "signin", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
 
 const nodeOk = (v) => { const [a, b] = v.split(".").map(Number); return a > 22 || (a === 22 && b >= 13); };
@@ -50,7 +50,8 @@ function planWindows(argv, env, root, nodeVersion) {
   if (!fs.existsSync(path.join(dist, "orcie.js"))) return { exit: 1, err: "orcie: this package has no built server; reinstall it with 'npm i -g orcie'.\n" };
   if (cmd === "signin") return { script: path.join(dist, "signin.js"), args: [], env: out, mkdir: true };
   if (cmd === "2fa") {
-    if (argv[1] !== "setup-code") return { exit: 2, err: "orcie 2fa: use 'orcie 2fa setup-code' (or 'orcie 2fa-reset')\n" };
+    if (argv[1] === "enroll") return { script: path.join(dist, "twofa-enroll.js"), args: [], env: out, mkdir: true };
+    if (argv[1] !== "setup-code") return { exit: 2, err: "orcie 2fa: use 'orcie 2fa enroll' or 'orcie 2fa setup-code' (or 'orcie 2fa-reset')\n" };
     return { script: path.join(dist, "twofa-setup-code.js"), args: [], env: out, mkdir: true };
   }
   if (cmd === "2fa-reset") return { script: path.join(dist, "twofa-reset.js"), args: [], env: out, mkdir: true };

@@ -3,10 +3,13 @@
 // Owner only: the route answers 404 to anyone else, and then this shows nothing. Any failure also shows nothing.
 import { useEffect, useState } from "react";
 import { SignedOutError, type Api, type UpdateStatus } from "./api";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
-export const updateText = (latest: string) => `Orcie ${latest} is available.`;
+export const updateText = (latest: string) => t("settings.update.available", { version: latest });
 
 export function UpdateNotice({ api, onSignedOut, testId = "update-notice" }: { api: Pick<Api, "updateStatus">; onSignedOut: () => void; testId?: string }) {
+  const tr = useT();
   const [status, setStatus] = useState<UpdateStatus>({});
   useEffect(() => {
     let live = true;
@@ -16,7 +19,7 @@ export function UpdateNotice({ api, onSignedOut, testId = "update-notice" }: { a
   if (!status.latest) return null;
   return (
     <p className="admin-note update-notice" role="status" data-testid={testId}>
-      {updateText(status.latest)} To update, run <code data-testid={`${testId}-command`}>{status.command}</code> on the computer Orcie runs on.
+      {updateText(status.latest)} {rich(tr("settings.update.run"), { cmd: <code data-testid={`${testId}-command`}>{status.command}</code> })}
     </p>
   );
 }

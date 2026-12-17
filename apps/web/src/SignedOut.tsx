@@ -5,6 +5,7 @@ import { Logo } from "./Icons";
 import { PasswordJoinForm, PasswordSignIn } from "./Password";
 import { t, type TKey, useT } from "./i18n";
 import { LanguagePicker } from "./i18n/LanguagePicker";
+import { rich } from "./i18n/rich";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
 type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full" | "link_unknown" | "already_member";
@@ -120,23 +121,31 @@ export function NoAccessScreen({ onSignOut, code, host = window.location.host }:
  * that and how, never "No access". Plain text only. Author: automapal-frontend-dev.
  */
 export const SETUP_TWO_STEP_TEXT = {
-  heading: "Set up two-step sign-in first",
-  lead: "Over this address Orcie asks for your two-step code, and two-step sign-in isn't set up yet. Set it up on the computer Orcie runs on first.",
-  lan: "It can't be set up over the home network: this address isn't encrypted, and setting it up shows its secret.",
-  after: "When it's set up, sign in here again.",
-} as const;
+  get heading() { return t("twostep.first.heading"); },
+  get lead() { return t("twostep.first.lead"); },
+  get lan() { return t("twostep.first.lan"); },
+  get after() { return t("twostep.first.after"); },
+};
+// D141: the commands stay as written in every language.
+const ENROLL_CMD = "orcie 2fa enroll";
+const SUDO_ENROLL_CMD = "sudo orcie 2fa enroll";
+const SIGNIN_CMD = "orcie signin";
+const SUDO_SIGNIN_CMD = "sudo orcie signin";
+const SSH_CMD = "ssh -L PORT:127.0.0.1:PORT you@server";
 export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { onRetry: () => void; onSignOut: () => void; lan?: boolean }) {
+  const tr = useT();
   return (
     <main className="signed-out" data-testid="setup-two-step-first">
       <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
       <p data-testid="setup-two-step-lead">{SETUP_TWO_STEP_TEXT.lead}</p>
       {lan ? <p data-testid="setup-two-step-lan">{SETUP_TWO_STEP_TEXT.lan}</p> : null}
-      <p data-testid="setup-two-step-how">On that computer, run <code>orcie signin</code> (<code>sudo orcie signin</code> on a server install) and open the link it prints in a browser there. Then choose Set up two-factor in the sidebar.</p>
-      <p className="admin-sub">On a server without a screen, forward its port over SSH from your own computer (<code>ssh -L PORT:127.0.0.1:PORT you@server</code>, with the port from the link) and open the link there.</p>
+      <p data-testid="setup-two-step-enroll">{rich(tr("twostep.first.enroll"), { enroll: <code>{ENROLL_CMD}</code>, sudoEnroll: <code>{SUDO_ENROLL_CMD}</code> })}</p>
+      <p data-testid="setup-two-step-how">{rich(tr("twostep.first.how"), { signin: <code>{SIGNIN_CMD}</code>, sudoSignin: <code>{SUDO_SIGNIN_CMD}</code> })}</p>
+      <p className="admin-sub">{rich(tr("twostep.first.ssh"), { ssh: <code>{SSH_CMD}</code> })}</p>
       <p>{SETUP_TWO_STEP_TEXT.after}</p>
       <div className="row">
-        <button type="button" className="primary" data-testid="setup-two-step-retry" onClick={onRetry}>Try again</button>
-        <button type="button" className="link" data-testid="setup-two-step-signout" onClick={onSignOut}>Sign out</button>
+        <button type="button" className="primary" data-testid="setup-two-step-retry" onClick={onRetry}>{tr("twostep.first.retry")}</button>
+        <button type="button" className="link" data-testid="setup-two-step-signout" onClick={onSignOut}>{tr("twostep.first.signOut")}</button>
       </div>
     </main>
   );

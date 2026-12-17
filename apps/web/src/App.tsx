@@ -15,6 +15,7 @@ import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
+import { t } from "./i18n";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
@@ -142,9 +143,9 @@ export function roomPickable(room: { memberIds?: readonly string[]; agents?: rea
 }
 
 export function composerPlaceholder(kind: string, title: string, phone = narrowScreen()): string {
-  if (phone) return "Message";
+  if (phone) return t("composer.placeholder");
   const name = [...title].length > 24 ? `${[...title].slice(0, 23).join("")}…` : title;
-  return `Message ${kind === "room" ? "#" : ""}${name}`;
+  return t("composer.placeholder.to", { name: `${kind === "room" ? "#" : ""}${name}` });
 }
 function narrowScreen(): boolean {
   try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
@@ -1139,13 +1140,23 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   function signInClaude() { setClaudeOpen(true); openPage("settings", "providers"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
-  const otherProviderIn = realProviders.some((p) => p.id !== "claude" && p.signedIn);
-  const agentsOnClaude = allAgents.some((a) => a.kind !== "external" && (a.providerId ?? "claude") === "claude");
-  const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // Commander on 9b0be359 (the China demo, DeepSeek only): the banner names the signed-out provider that agents actually use,
+  // and which agents can't answer; a provider no agent uses never raises it. With no agent on a real provider and none signed
+  // in (a fresh install), it asks for Claude as before.
+  const outIds = new Set([...realProviders.filter((p) => !p.signedIn).map((p) => p.id), ...(claudeSignedIn === false ? ["claude"] : [])]);
+  const providerOf = (a: { providerId?: string | undefined }) => a.providerId ?? "claude";
+  const onReal = allAgents.filter((a) => a.kind !== "external" && providerOf(a) !== "fake");
+  const stuck = onReal.filter((a) => outIds.has(providerOf(a)));
+  const bannerProvider = stuck.length > 0 ? (stuck.some((a) => providerOf(a) === "claude") ? "claude" : providerOf(stuck[0]!))
+    : claudeSignedIn === false && !realProviders.some((p) => p.signedIn) ? "claude" : undefined;
+  const bannerStuck = stuck.filter((a) => providerOf(a) === bannerProvider);
+  const bannerLabel = bannerProvider === "claude" ? "Claude" : realProviders.find((p) => p.id === bannerProvider)?.label ?? bannerProvider ?? "";
+  const showClaudeBanner = isOwner && bannerProvider !== undefined && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
-    <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>{otherProviderIn ? "Claude isn't signed in, so your agents on Claude can't answer." : "Claude isn't signed in, so your agents can't answer."}</span>
-      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
+    <p className="notice claude-banner" role="status" data-testid={testId} data-provider={bannerProvider}>
+      <span>{bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
+        : t("banner.provider.some", { provider: bannerLabel, names: bannerStuck.slice(0, 3).map((a) => a.name).join(t("status.listSep")) + (bannerStuck.length > 3 ? t("banner.more", { count: bannerStuck.length - 3 }) : "") })}</span>
+      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={bannerProvider === "claude" ? signInClaude : () => openPage("settings", "providers")}>{t("banner.signIn")}</button>
     </p>
   );
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).
@@ -1309,7 +1320,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
               ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
-              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? "This room is archived" : composerPlaceholder(selected.kind, selected.title)} />}
+              onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? t("composer.archived") : composerPlaceholder(selected.kind, selected.title)} />}
           </>
         ) : null}
       </main>

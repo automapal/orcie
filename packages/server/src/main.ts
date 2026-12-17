@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
+import { hrProviderFor } from "./domain/hr-provider.js";
 import { createDeepSeekProvider, deepseekProviderKeys } from "./adapters/deepseek-provider.js";
 import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/openrouter-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
@@ -234,6 +235,8 @@ const stopUpdateChecks = startUpdateChecks({
   refresh: () => refreshInBackground(dataDir, join(releaseRoot, "packages/server/dist/cli/update-check.js")),
   every: (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return () => clearInterval(t); },
 });
+// D138c: HR is first created on the first signed-in provider (Claude, then DeepSeek); an HR that already exists keeps its own.
+const hrStart = real ? hrProviderFor((id) => openFileCredentials(dataDir, workspaceId).get("provider", id) !== undefined, env["ORCIE_MODEL"] ?? "sonnet") : { providerId: "fake", model: "fake" };
 const server = await startServer({
   onStopRequest: () => stop(),
   // D121 head 4: the same condition that turns the runtime's host block on, so doctor reports it.
@@ -256,7 +259,7 @@ const server = await startServer({
   } : {}),
   // ORCIE_HR=1 (set by `orcie up`): the platform starts with its HR agent, on Claude in Docker mode and on the fake provider otherwise (D33).
   // Docker mode starts with HR only (lead's decision); the owner hires everyone else through HR or the form.
-  ...(env["ORCIE_HR"] === "1" ? { hrProviderId: real ? "claude" : "fake", ...(real ? { hrModel: env["ORCIE_MODEL"] ?? "sonnet" } : {}) } : {}),
+  ...(env["ORCIE_HR"] === "1" ? { hrProviderId: hrStart.providerId, ...(real ? { hrModel: hrStart.model } : {}) } : {}),
   ...(env["ORCIE_WEB_DIR"] ? { webDir: resolve(env["ORCIE_WEB_DIR"]) } : {}),
   testLogin: env["ORCIE_TEST_LOGIN"] === "1",
   ...(localCloud ? { localCloud } : {}),

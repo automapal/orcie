@@ -18,25 +18,23 @@ import { forbiddenText } from "./notEncrypted";
 import { LanSection } from "./LanSection";
 import { TailscaleSection } from "./TailscaleSection";
 import { LanguagePicker } from "./i18n/LanguagePicker";
+import { t, useT, type TKey } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
-export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hint: string }>> = {
-  account: { label: "Account & sign-in", hint: "Who is signed in, and your Google account" },
-  providers: { label: "AI providers", hint: "Claude, ChatGPT and the others your agents think with" },
-  agents: { label: "Agents", hint: "Which agents have sudo in their container" },
-  safety: { label: "Safety", hint: "Relaxed mode, and agents that run without a container" },
-  connections: { label: "Connections", hint: "Automapal cloud, other Orcies and the shared-room name" },
-  usage: { label: "Usage", hint: "Tokens and cost, by agent and by person" },
-  export: { label: "Export and import", hint: "Move agents to another Orcie, or keep a copy" },
-  system: { label: "System", hint: "Health checks, the Docker VM, version and updates" },
-};
+// D140: each entry reads the catalog in the current language when read (getters).
+export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hint: string }>> = Object.fromEntries(SETTINGS_SECTIONS.map((id) =>
+  [id, { get label() { return t(`settings.section.${id}` as TKey); }, get hint() { return t(`settings.section.${id}.hint` as TKey); } }])) as Record<SettingsSection, { label: string; hint: string }>;
+
+/** Commands, the same in every language. */
+const SIGNIN_CMD = "orcie signin", SIGNIN_CMD_LOCAL = "./orcie signin";
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 403) return forbiddenText(e);
-    if (e.status === 404 || e.status === 409) return "Linking didn't finish. Start again from this page.";
+    if (e.status === 404 || e.status === 409) return t("settings.err.linkUnfinished");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 /**
@@ -54,6 +52,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   lan?: boolean;
   /** D107: the server serves GET /api/tailscale (`features.tailscale`); off, the Tailscale line isn't shown. */
   tailscale?: boolean }) {
+  const tr = useT();
   const [google, setGoogle] = useState<boolean | undefined>(undefined);
   const [linked, setLinked] = useState<boolean | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
@@ -73,7 +72,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   useEffect(() => {
     if (!linkFailed) return;
     window.history.replaceState(window.history.state, "", "/settings");
-    setNote({ ok: false, text: "Linking your Google account didn't work. Try again." });
+    setNote({ ok: false, text: t("settings.google.linkFailed") });
   }, [linkFailed]);
 
   // Back from Google: finish the link in this tab, which holds the session that started it.
@@ -81,7 +80,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     if (!linkPending || finishing.current) return;
     finishing.current = true;
     window.history.replaceState(window.history.state, "", "/settings");
-    api.completeGoogleLink().then(() => { setNote({ ok: true, text: "Your Google account is linked. You can now sign in with it." }); void load(); })
+    api.completeGoogleLink().then(() => { setNote({ ok: true, text: t("settings.google.linked") }); void load(); })
       // D110: a member's or a blocked Google account says why, in the page's own words for the code.
       .catch((e: unknown) => { if (e instanceof ApiError && (e.code === "google_account_is_member" || e.code === "google_account_disabled")) setNote({ ok: false, text: connectErrorText(e.code) }); else fail(e); });
   }, [linkPending, api, load, fail]);
@@ -103,7 +102,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
 
   async function unlink() {
     setBusy(true); setNote(undefined);
-    try { await api.unlinkGoogle(); setNote({ ok: true, text: "Your Google account is no longer linked." }); await load(); }
+    try { await api.unlinkGoogle(); setNote({ ok: true, text: t("settings.google.unlinked") }); await load(); }
     catch (err) { fail(err); }
     finally { setBusy(false); }
   }
@@ -119,23 +118,23 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       {/* D140: the language here is also kept as this person's setting, for their other browsers. */}
       <p className="settings-language"><LanguagePicker testId="settings-language" onChange={(l) => { void api.saveLocale(l).catch(() => undefined); }} /></p>
       {account.me ? <>
-        <h2>Account</h2>
+        <h2>{tr("settings.account.heading")}</h2>
         <div className="account-lines" data-testid="settings-account">
           {/* D99 (lead): the Google account is masked everywhere in Settings, never in full next to a masked copy, since this page
               can be opened through the public address. */}
-          {account.owner ? <p data-testid="settings-owner">Owner: <strong>{maskAccount(account.owner.email)}</strong></p> : null}
+          {account.owner ? <p data-testid="settings-owner">{rich(tr("settings.account.owner"), { email: <strong>{maskAccount(account.owner.email)}</strong> })}</p> : null}
           <p data-testid="settings-signed-in">{signedInLine({ ...account.me, email: maskAccount(account.me.email) })}</p>
           {account.cloud ? <p data-testid="settings-cloud">{breakAtDots(cloudLine(account.cloud) ?? "")}</p> : null}
         </div>
       </> : null}
       {/* D115 (owner): a co-owner has every owner setting except the first owner's own Google sign-in, which only they link. */}
       {coOwner ? null : <>
-      <h2>Your Google account</h2>
-      {google === undefined ? <p>Loading…</p> : linked
-        ? <p>Linked. Signing in with it still asks for your two-factor code. <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>Unlink</button></p>
+      <h2>{tr("settings.google.heading")}</h2>
+      {google === undefined ? <p>{tr("common.loading")}</p> : linked
+        ? <p>{tr("settings.google.linkedLine")} <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>{tr("settings.google.unlink")}</button></p>
         : google
-          ? <p>Link your Google account to sign in as the owner from other devices. <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">Link my Google account</a></p>
-          : <p className="admin-sub" data-testid="google-status">Signing in with Google isn't set up on this Orcie yet: it comes with connecting this Orcie to the Automapal cloud. For now, get a sign-in link on the computer running Orcie: run <code>orcie signin</code> in Terminal (installed with Homebrew), or <code>./orcie signin</code> in the Orcie folder.<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>Go to Automapal cloud</button></p>}
+          ? <p>{tr("settings.google.linkLead")} <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">{tr("settings.google.link")}</a></p>
+          : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
@@ -153,8 +152,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     system: () => <>
       <DoctorSection api={api} onSignedOut={onSignedOut} onOpenProviders={toProviders} />
       {vm ? <VmSection api={api} onSignedOut={onSignedOut} /> : null}
-      <h2>About</h2>
-      <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? "Version unknown." : null}</p>
+      <h2>{tr("settings.about")}</h2>
+      <p data-testid="settings-version">{version ? `${versionText(version)}.` : version === null ? tr("settings.versionUnknown") : null}</p>
       <UpdateNotice api={api} onSignedOut={onSignedOut} testId="settings-update" />
     </>,
   };
@@ -162,13 +161,13 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
 
   return (
-    <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label="Settings">
-      <h1>{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? "Back to Settings" : "Back to conversations"}>‹</button> : null}
-        <span className="settings-title">Settings</span>
+    <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label={tr("side.settings")}>
+      <h1>{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? tr("settings.back") : tr("gs.back")}>‹</button> : null}
+        <span className="settings-title">{tr("side.settings")}</span>
         {section !== undefined && listed.includes(section) ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
       <div className="settings-layout">
-        <nav className="settings-nav" aria-label="Settings sections" data-testid="settings-nav">
+        <nav className="settings-nav" aria-label={tr("settings.nav")} data-testid="settings-nav">
           <ul>
             {listed.map((id) => (
               <li key={id}>

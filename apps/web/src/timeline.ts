@@ -1,5 +1,6 @@
 // Turns the top-level messages of a conversation into what the list draws (spec 08 section 1.1):
 // day headings, the "New" line, and runs of messages by one author that share one header.
+import { getLocale, t } from "./i18n";
 import type { MessageView } from "./contract";
 
 /** Two messages by the same author at most this far apart stay in one run. */
@@ -25,17 +26,17 @@ export function headingFor(d: Date, now: Date = new Date()): string {
   const today = calendarDay(now);
   const y = new Date(now); y.setDate(now.getDate() - 1);
   const key = calendarDay(d);
-  if (key === today) return "Today";
-  if (key === calendarDay(y)) return "Yesterday";
+  if (key === today) return t("day.today");
+  if (key === calendarDay(y)) return t("day.yesterday");
   const opts: Intl.DateTimeFormatOptions = { weekday: "long", month: "long", day: "numeric" };
   if (d.getFullYear() !== now.getFullYear()) opts.year = "numeric";
-  return d.toLocaleDateString(undefined, opts);
+  return d.toLocaleDateString(getLocale(), opts);
 }
 
 /** Hours and minutes in the viewer's time zone, for headers and the hover time. */
 export function shortTime(iso: string): string {
   const d = stamp(iso);
-  return d ? d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+  return d ? d.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" }) : "";
 }
 
 function joins(prev: MessageView | undefined, next: MessageView): boolean {

@@ -9,11 +9,12 @@ import { build } from "esbuild";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, writeFileSync } from "node:fs";
+import { unlistedPackages } from "./notice-gate.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = process.argv[2];
 if (!out) { console.error("usage: bundle-server.mjs <out-dir>"); process.exit(2); }
-export const ENTRIES = ["main", "cli/orcie", "cli/signin", "cli/twofa-setup-code", "cli/twofa-reset", "cli/update-check", "cli/login-start"];
+export const ENTRIES = ["main", "cli/orcie", "cli/signin", "cli/twofa-setup-code", "cli/twofa-enroll", "cli/twofa-reset", "cli/update-check", "cli/login-start"];
 const server = join(repo, "packages/server");
 const dist = join(out, "packages/server/dist");
 
@@ -45,6 +46,6 @@ for (const e of ENTRIES) {
   delete map.sourceRoot;
   writeFileSync(file, JSON.stringify(map));
 }
-// Only our own source goes in: anything from node_modules would be a dependency to list in THIRD_PARTY_NOTICES.
-const foreign = Object.keys(r.metafile.inputs).filter((p) => p.includes("node_modules"));
-if (foreign.length) { console.error(`the server bundle took in npm packages, which THIRD_PARTY_NOTICES must then list: ${foreign.slice(0, 5).join(", ")}`); process.exit(1); }
+// Only our own source goes in, plus npm packages THIRD_PARTY_NOTICES lists at the version bundled (see notice-gate.mjs).
+const foreign = unlistedPackages(Object.keys(r.metafile.inputs), readFileSync(join(repo, "THIRD_PARTY_NOTICES.md"), "utf8"), (dir) => JSON.parse(readFileSync(join(repo, dir, "package.json"), "utf8")).version);
+if (foreign.length) { console.error(`the server bundle took in npm packages, which THIRD_PARTY_NOTICES must then list at the bundled version: ${foreign.slice(0, 5).join(", ")}`); process.exit(1); }

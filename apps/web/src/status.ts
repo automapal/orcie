@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { AgentStatus, ConversationView } from "./contract";
 
 // One status per agent, the same everywhere (design §5). "browsing" is a kind of working with its own dot and words (D62:
@@ -19,13 +20,13 @@ export function uiStatus(s: AgentStatus | string | undefined): UiStatus {
 }
 
 export function footerStatus(agents: readonly { status: AgentStatus | string }[], live: boolean): string {
-  if (!live) return "Reconnecting…";
-  if (agents.length === 0) return "No agents yet";
+  if (!live) return t("side.reconnecting");
+  if (agents.length === 0) return t("header.noAgents");
   const working = agents.filter((a) => uiStatus(a.status) === "working").length;
   const browsing = agents.filter((a) => uiStatus(a.status) === "browsing").length;
-  const n = `${agents.length} ${agents.length === 1 ? "agent" : "agents"}`;
-  const busy = [working > 0 ? `${working} working` : "", browsing > 0 ? `${browsing} browsing` : ""].filter(Boolean).join(", ");
-  return busy ? `${n} · ${busy}` : `${n} · all idle`;
+  const n = t("common.agents", { count: agents.length });
+  const busy = [working > 0 ? t("status.nWorking", { count: working }) : "", browsing > 0 ? t("status.nBrowsing", { count: browsing }) : ""].filter(Boolean).join(t("status.listSep"));
+  return busy ? `${n} · ${busy}` : `${n} · ${t("status.allIdle")}`;
 }
 
 export function pageTitle(unread: number, open: Pick<ConversationView, "kind" | "title"> | undefined): string {

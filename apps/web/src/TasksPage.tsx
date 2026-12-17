@@ -6,26 +6,31 @@ import { TASK_LIMITS, type TaskState, type TaskView } from "./contract";
 import { when, type PlanAgent } from "./RemindersPage";
 import { orgOptions } from "./OrgTreeList";
 import { forbiddenText } from "./notEncrypted";
+import { getLocale, t, useT, type TKey } from "./i18n";
 
-const at = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const at = (iso: string) => new Date(iso).toLocaleString(getLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function errorText(e: unknown): string {
-  if (e instanceof ApiError && e.status === 404) return "That task is gone, or tasks are not available to you.";
-  if (e instanceof ApiError && e.status === 400) return "That task was refused. Check the title and text.";
+  if (e instanceof ApiError && e.status === 404) return t("tasks.err.gone");
+  if (e instanceof ApiError && e.status === 400) return t("tasks.err.refused");
   if (e instanceof ApiError && (e.status === 403 || e.status === 401)) return forbiddenText(e);
-  return "That did not work. Try again.";
+  return t("tasks.err.generic");
 }
 
 /** The word shown for a task: cancelled and held beat the stored state, because they decide what the owner can do. */
-export function taskLabel(t: TaskView): string {
-  if (t.cancelled) return "Cancelled";
-  if (t.held) return "Waiting for your approval";
-  return ({ queued: "Queued", running: "Running", done: "Done", failed: "Failed", blocked: "Blocked" } as const)[t.state];
+const STATE_KEY: Readonly<Record<TaskState, TKey>> = {
+  queued: "tasks.state.queued", running: "tasks.state.running", done: "tasks.state.done", failed: "tasks.state.failed", blocked: "tasks.state.blocked",
+};
+export function taskLabel(task: TaskView): string {
+  if (task.cancelled) return t("tasks.state.cancelled");
+  if (task.held) return t("tasks.state.held");
+  return t(STATE_KEY[task.state]);
 }
 
 export function TasksPage({ api, agents, onSignedOut, onBack }: {
   api: Api; agents: readonly PlanAgent[]; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
+  const tr = useT();
   const [agentId, setAgentId] = useState<string | undefined>(undefined);
   const [state, setState] = useState<TaskState | "">("");
   const [tasks, setTasks] = useState<TaskView[]>([]);
@@ -42,7 +47,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const load = useCallback(async () => {
     setLoading(true); setError(undefined);
     try { setTasks(await api.tasks({ ...(agentId ? { agentId } : {}), ...(state ? { state } : {}) })); }
-    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError("Could not load tasks. Try again."); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(t("tasks.err.load")); }
     finally { setLoading(false); }
   }, [api, agentId, state, onSignedOut]);
   useEffect(() => { void load(); }, [load]);
@@ -60,24 +65,23 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   function closeAdd() { setAdding(false); setNewAgent(""); setTitle(""); setText(""); }
 
   return (
-    <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label="Tasks">
+    <section className="admin plans-page tasks-page" data-testid="tasks-page" aria-label={tr("side.tasks")}>
       <h1 className="org-title">
-        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
-        Tasks
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
+        {tr("side.tasks")}
       </h1>
-      <p className="admin-sub page-lead">Work queued for your agents. A task an agent made after reading a web page or a member's message waits here until you approve it.</p>
+      <p className="admin-sub page-lead">{tr("tasks.lead")}</p>
       <div className="plans-filters">
-        <label>Agent
+        <label>{tr("tasks.agent")}
           <select data-testid="tasks-agent" value={agentId ?? ""} onChange={(e) => setAgentId(e.target.value || undefined)}>
-            <option value="">All agents</option>
+            <option value="">{tr("tasks.allAgents")}</option>
             {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
         </label>
-        <label>Show
+        <label>{tr("tasks.show")}
           <select data-testid="tasks-state" value={state} onChange={(e) => setState(e.target.value as TaskState | "")}>
-            <option value="">All</option>
-            <option value="queued">Queued</option><option value="running">Running</option><option value="done">Done</option>
-            <option value="failed">Failed</option><option value="blocked">Blocked</option>
+            <option value="">{tr("tasks.all")}</option>
+            {(Object.keys(STATE_KEY) as TaskState[]).map((s) => <option key={s} value={s}>{tr(STATE_KEY[s])}</option>)}
           </select>
         </label>
       </div>
@@ -86,44 +90,44 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
       {adding ? (
         <form className="provider-signin vault-form tasks-add" data-testid="task-add-form" onSubmit={(e) => { e.preventDefault(); void add(); }}
           onKeyDown={(e) => { if (e.key === "Escape") closeAdd(); }}>
-          <h2>Add a task</h2>
-          <label className="vault-field">Agent
+          <h2>{tr("tasks.add.open")}</h2>
+          <label className="vault-field">{tr("tasks.agent")}
             <select data-testid="task-add-agent" value={newAgent} onChange={(e) => setNewAgent(e.target.value)} autoFocus>
-              <option value="">Choose an agent</option>
+              <option value="">{tr("tasks.add.choose")}</option>
               {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
             </select>
           </label>
-          <label className="vault-field">Title
+          <label className="vault-field">{tr("tasks.add.title")}
             <input data-testid="task-add-title" value={title} maxLength={TASK_LIMITS.title} onChange={(e) => setTitle(e.target.value)} />
           </label>
-          <label className="vault-field"><span>What to do <span className="field-hint">(optional)</span></span>
+          <label className="vault-field"><span>{tr("tasks.add.text")} <span className="field-hint">{tr("tasks.add.optional")}</span></span>
             <textarea data-testid="task-add-text" rows={4} value={text} maxLength={TASK_LIMITS.text} onChange={(e) => setText(e.target.value)} />
           </label>
           <div className="row">
-            <button type="submit" className="primary" data-testid="task-add" disabled={busy || newAgent === "" || title.trim() === ""}>{busy ? "Adding…" : "Add task"}</button>
-            <button type="button" data-testid="task-add-cancel" disabled={busy} onClick={closeAdd}>Cancel</button>
+            <button type="submit" className="primary" data-testid="task-add" disabled={busy || newAgent === "" || title.trim() === ""}>{busy ? tr("header.add.busy") : tr("tasks.add.submit")}</button>
+            <button type="button" data-testid="task-add-cancel" disabled={busy} onClick={closeAdd}>{tr("common.cancel")}</button>
           </div>
         </form>
       ) : (
         <div className="row tasks-add-row">
-          <button type="button" className="gs-action primary" data-testid="task-add-open" onClick={() => setAdding(true)}>Add a task</button>
+          <button type="button" className="gs-action primary" data-testid="task-add-open" onClick={() => setAdding(true)}>{tr("tasks.add.open")}</button>
         </div>
       )}
 
-      {!loading && tasks.length === 0 ? <p className="admin-note" data-testid="tasks-empty">No tasks yet.</p> : null}
+      {!loading && tasks.length === 0 ? <p className="admin-note" data-testid="tasks-empty">{tr("tasks.empty")}</p> : null}
       <ul className="plans-list">
         {tasks.map((t) => (
           <li key={t.id} className={`plans-row task-row${t.state === "done" || t.cancelled ? " ended" : ""}`} data-testid="task-row" data-state={t.state} data-held={t.held ? "true" : "false"} data-cancelled={t.cancelled ? "true" : "false"}>
             <span className="plans-text">
               <b>{t.title}</b>
-              <small>{name(t.agentId)} · {taskLabel(t)}{t.attempts > 0 ? ` · attempt ${t.attempts} of ${TASK_LIMITS.maxAttempts}` : ""} · {t.state === "queued" ? `due ${at(t.dueAt)} (${when(t.dueAt)})` : `updated ${at(t.updatedAt)}`}</small>
+              <small>{name(t.agentId)} · {taskLabel(t)}{t.attempts > 0 ? ` · ${tr("tasks.attempt", { count: t.attempts, max: TASK_LIMITS.maxAttempts })}` : ""} · {t.state === "queued" ? tr("tasks.due", { at: at(t.dueAt), when: when(t.dueAt) }) : tr("tasks.updated", { at: at(t.updatedAt) })}</small>
               {t.text ? <small className="task-text">{t.text}</small> : null}
-              {t.result ? <small className="task-result" data-testid="task-result">Result: {t.result}</small> : null}
+              {t.result ? <small className="task-result" data-testid="task-result">{tr("tasks.result", { text: t.result })}</small> : null}
             </span>
             <span className="plans-actions">
-              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "approve"))}>Approve</button> : null}
-              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "cancel"))}>Cancel</button> : null}
-              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "retry"))}>Retry</button> : null}
+              {t.held && !t.cancelled ? <button type="button" data-testid="task-approve" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "approve"))}>{tr("tasks.approve")}</button> : null}
+              {!t.cancelled && (t.state === "queued" || t.state === "running" || t.state === "blocked") ? <button type="button" className="danger" data-testid="task-cancel" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "cancel"))}>{tr("common.cancel")}</button> : null}
+              {t.cancelled || t.state === "failed" || t.state === "blocked" ? <button type="button" data-testid="task-retry" disabled={busy} onClick={() => void run(() => api.taskAction(t.id, "retry"))}>{tr("common.retry")}</button> : null}
             </span>
           </li>
         ))}

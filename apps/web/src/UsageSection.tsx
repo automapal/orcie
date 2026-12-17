@@ -4,17 +4,23 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { SignedOutError, type Api, type UsageLine, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type UsageRange } from "./contract";
+import { t, useT } from "./i18n";
 
+// D140: every word is read from the catalogs when asked, so it follows the chosen language.
 export const USAGE_TEXT = {
-  title: "Usage",
-  intro: "Who used which agent. A member's chat counts to the member, a room message to whoever posted it, and a chat between agents to the person who started it.",
-  ranges: { today: "Today", "7d": "7 days", "30d": "30 days" } as Record<UsageRange, string>,
-  since: (day: string) => `Counted per person since ${day}.`,
-  empty: "Nothing counted yet for this time.",
-  failed: "Usage couldn't be loaded. Try again.",
-  note: (date: string) => `Costs are estimates from OpenRouter's prices on ${date}. Subscriptions you signed in with show "included". Tokens marked "est." are estimated from the text length.`,
-  person: "Person", agent: "Agent", turns: "Turns", tokens: "Tokens", cost: "Cost",
-} as const;
+  get title() { return t("settings.usage.title"); },
+  get intro() { return t("settings.usage.intro"); },
+  ranges: Object.defineProperties({} as Record<UsageRange, string>, Object.fromEntries((["today", "7d", "30d"] as const).map((r) => [r, { enumerable: true, get: () => t(`settings.usage.range.${r}` as const) }]))) as Record<UsageRange, string>,
+  since: (day: string) => t("settings.usage.since", { day }),
+  get empty() { return t("settings.usage.empty"); },
+  get failed() { return t("settings.usage.failed"); },
+  note: (date: string) => t("settings.usage.note", { date }),
+  get person() { return t("settings.usage.person"); },
+  get agent() { return t("settings.usage.agent"); },
+  get turns() { return t("settings.usage.turns"); },
+  get tokens() { return t("settings.usage.tokens"); },
+  get cost() { return t("settings.usage.cost"); },
+};
 
 /** 1234 → "1.2k", 2_500_000 → "2.5M". */
 export function compact(n: number): string {
@@ -23,17 +29,18 @@ export function compact(n: number): string {
   return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, "")}M`;
 }
 export function tokensText(l: { inputTokens: number; outputTokens: number; estTurns: number }): string {
-  return `${compact(l.inputTokens)} in · ${compact(l.outputTokens)} out${l.estTurns > 0 ? " (est.)" : ""}`;
+  return t("settings.usage.tokensText", { in: compact(l.inputTokens), out: compact(l.outputTokens) }) + (l.estTurns > 0 ? t("settings.usage.est") : "");
 }
 /** D120: a cost from estimated tokens is marked "est." too. */
 export function costText(l: { costUsd?: number | null; included?: boolean; estTurns?: number }): string {
-  const est = (l.estTurns ?? 0) > 0 ? " (est.)" : "";
-  const money = l.costUsd === undefined ? undefined : l.costUsd === null ? "no price" : (l.costUsd < 0.01 && l.costUsd > 0 ? "under $0.01" : `$${l.costUsd.toFixed(2)}`) + est;
-  if (money && l.included) return `${money} + included`;
-  return money ?? (l.included ? "included" : "—");
+  const est = (l.estTurns ?? 0) > 0 ? t("settings.usage.est") : "";
+  const money = l.costUsd === undefined ? undefined : l.costUsd === null ? t("settings.usage.noPrice") : (l.costUsd < 0.01 && l.costUsd > 0 ? t("settings.usage.underCent") : `$${l.costUsd.toFixed(2)}`) + est;
+  if (money && l.included) return t("settings.usage.plusIncluded", { money });
+  return money ?? (l.included ? t("settings.usage.included") : "—");
 }
 
 export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+  const tr = useT();
   const [range, setRange] = useState<UsageRange>("today");
   const [report, setReport] = useState<UsageReport | undefined | null>(null); // null: loading; undefined: failed
   const [open, setOpen] = useState<string | undefined>(undefined);
@@ -50,21 +57,21 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
     <section className="usage-section" data-testid="usage-section" aria-labelledby="usage-title">
       <h2 id="usage-title">{USAGE_TEXT.title}</h2>
       <p className="admin-sub">{USAGE_TEXT.intro}</p>
-      <div className="seg usage-range" role="radiogroup" aria-label="Time">
+      <div className="seg usage-range" role="radiogroup" aria-label={tr("settings.usage.rangeLabel")}>
         {USAGE_RANGES.map((r) => (
           <button key={r} type="button" role="radio" aria-checked={range === r} data-testid={`usage-range-${r}`} onClick={() => { setOpen(undefined); setRange(r); }}>{USAGE_TEXT.ranges[r]}</button>
         ))}
       </div>
-      {report === null ? <p className="admin-sub" data-testid="usage-loading">Loading…</p>
+      {report === null ? <p className="admin-sub" data-testid="usage-loading">{tr("settings.usage.loading")}</p>
         : report === undefined ? <p className="error" role="alert" data-testid="usage-error">{USAGE_TEXT.failed}</p>
         : (
           <>
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
             {report.people.length === 0 && report.agents.length === 0 ? <p className="admin-sub" data-testid="usage-empty">{USAGE_TEXT.empty}</p> : (
               <>
-                <UsageTable title="By person" testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen}
+                <UsageTable title={tr("settings.usage.byPerson")} testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen}
                   detail={(key) => report.pairs.filter((x) => x.person === key)} detailName={(p) => names(report.agents).get(p.agent) ?? p.agent} />
-                <UsageTable title="By agent" testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen}
+                <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen}
                   detail={(key) => report.pairs.filter((x) => x.agent === key)} detailName={(p) => names(report.people).get(p.person) ?? p.person} />
               </>
             )}

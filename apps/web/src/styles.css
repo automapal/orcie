@@ -1169,8 +1169,8 @@ input.switch:disabled { opacity: .55; cursor: default; }
 /* D59: a pasted secret is drawn as discs (SecretInput); the field is never readable over a shoulder or in a screen share. */
 .secret-input.masked { -webkit-text-security: disc; }
 .secret-input { font: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; width: 100%; box-sizing: border-box; min-height: 44px; }
-.claude-signin { margin-top: 8px; }
-.claude-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.claude-signin, .deepseek-signin { margin-top: 8px; }
+.claude-signin .row, .deepseek-signin .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .notice.claude-banner { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 8px 16px; padding: 8px 12px; border: 1px solid var(--warn, #e0a800); border-radius: 8px; background: color-mix(in srgb, var(--warn, #e0a800) 10%, transparent); font-size: 13px; font-style: normal; }
 .notice.claude-banner span { flex: 1 1 240px; }
 .phone-notice { display: none; }

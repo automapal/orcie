@@ -46,7 +46,7 @@ describe("D120 section", () => {
     expect(screen.getAllByTestId("usage-agents-detail").map((r) => r.querySelector("th")!.textContent)).toEqual(["Mia (member)", "Agents and reminders"]);
     fireEvent.click(screen.getByTestId("usage-range-30d"));
     await waitFor(() => expect(usage).toHaveBeenLastCalledWith("30d"));
-    expect(screen.getByTestId("usage-note")).toHaveTextContent("OpenRouter's prices on 2026-12-14");
+    expect(screen.getByTestId("usage-note")).toHaveTextContent("providers' published prices on 2026-12-14");
   });
   it("empty, failed and signed out", async () => {
     render(<UsageSection api={{ usage: async () => ({ ...report, since: undefined, people: [], agents: [], pairs: [] }) } as never} onSignedOut={() => undefined} />);

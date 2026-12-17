@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownerSession } from "./browser-auth.js";
+import { runEnroll } from "../src/cli/twofa-enroll-core.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { Ifaces } from "../src/domain/lan-net.js";
 
@@ -88,6 +90,19 @@ describe("D136 LAN listener", () => {
     expect([power.status, JSON.parse(power.body).code]).toEqual([403, "lan_owner_power"]);
     expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(200); // owner's decision: no two-step set up, so the link alone is enough
   });
+  it("D138b: a provider key can't be pasted over plain http (403 needs_encrypted_connection, nothing stored), and signing a provider out is owner-power (403 lan_owner_power)", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const send = (method: string, path: string, body = "{}") => lanReq(method, path, [hostH(), ["Cookie", w.cookie], ["Origin", `http://${IP}:${port}`], ["x-csrf-token", w.csrf], ["content-type", "application/json"]], body);
+    const key = `sk-${"q7".repeat(15)}`;
+    const put = await send("PUT", "/api/providers/deepseek", JSON.stringify({ token: key }));
+    expect([put.status, JSON.parse(put.body).code]).toEqual([403, "needs_encrypted_connection"]);
+    expect(put.body).not.toContain(key);
+    const del = await send("DELETE", "/api/providers/deepseek");
+    expect([del.status, JSON.parse(del.body).code]).toEqual([403, "lan_owner_power"]);
+    const audit = await (await fetch(`${srv!.url}/api/audit?limit=50`, { headers: { authorization: `Bearer ${token()}` } })).text();
+    expect(audit).not.toContain(key);
+  });
   it("no two-step set up: the one-time link alone signs the owner in on the LAN (owner's decision); secrets and owner-power stay refused and local-only routes stay 404", async () => {
     await start(true);
     const w = await lanOwner();
@@ -108,6 +123,36 @@ describe("D136 LAN listener", () => {
     const r = await get("/api/agents");
     expect([r.status, JSON.parse(r.body).error]).toEqual([403, "2fa_required"]);
     expect((await get("/api/session")).status).toBe(200);
+  });
+  it("D141: a headless server's owner runs `orcie 2fa enroll` at the terminal, then the home network asks for the code, and the LAN still can't enrol", async () => {
+    await start(true);
+    const w = await lanOwner(); // signed in by the link alone, before two-step exists
+    const get = (path: string) => lanReq("GET", path, [hostH(), ["Cookie", w.cookie]]);
+    expect((await get("/api/agents")).status).toBe(200);
+    const auth = { authorization: `Bearer ${token()}`, "content-type": "application/json" };
+    const post = async (p: "/api/2fa/local-enroll" | "/api/2fa/local-confirm", body?: unknown) => { const r = await fetch(`${srv!.url}${p}`, { method: "POST", headers: auth, body: JSON.stringify(body ?? {}) }); return { status: r.status, json: await r.json().catch(() => undefined) }; };
+    const lines: string[] = [];
+    const rc = await runEnroll({ post, log: (l) => lines.push(l), ask: async () => codeAt(base32Decode(lines.join("\n").match(/by hand: ([A-Z2-7]+)/)![1]!), Math.floor(Date.now() / 30_000)) });
+    expect(rc).toBe(0);
+    // Enrolling signed every other session out, so the link-only session is gone; a fresh link is asked for the code.
+    expect((await get("/api/agents")).status).toBe(401);
+    const w2 = await lanOwner();
+    const r = await lanReq("GET", "/api/agents", [hostH(), ["Cookie", w2.cookie]]);
+    expect([r.status, JSON.parse(r.body).error]).toEqual([403, "2fa_required"]);
+    // The terminal routes are not reachable from the LAN at all.
+    for (const path of ["/api/2fa/local-enroll", "/api/2fa/local-confirm"]) {
+      const viaLan = await lanReq("POST", path, [hostH(), ["Cookie", w2.cookie], ["Authorization", `Bearer ${token()}`], ["Origin", `http://${IP}:${port}`], ["x-csrf-token", w2.csrf], ["content-type", "application/json"]], JSON.stringify({ code: "123456" }));
+      expect([path, viaLan.status]).toEqual([path, 404]); // a local-only route isn't on the home network's route list at all, like /api/status
+    }
+  });
+  it("D141: the link response says whether two-step is set up, from the real server (it words `orcie lan link`)", async () => {
+    await start(true);
+    const link = async () => (await (await fetch(`${srv!.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json()) as { link: string; twofa?: boolean };
+    expect((await link()).twofa).toBe(false);
+    const lines: string[] = [];
+    const post = async (p: "/api/2fa/local-enroll" | "/api/2fa/local-confirm", body?: unknown) => { const r = await fetch(`${srv!.url}${p}`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }); return { status: r.status, json: await r.json().catch(() => undefined) }; };
+    expect(await runEnroll({ post, log: (l) => lines.push(l), ask: async () => codeAt(base32Decode(lines.join("\n").match(/by hand: ([A-Z2-7]+)/)![1]!), Math.floor(Date.now() / 30_000)) })).toBe(0);
+    expect((await link()).twofa).toBe(true);
   });
   it("Host must be exactly one bound address on this port, else 421", async () => {
     await start(true);

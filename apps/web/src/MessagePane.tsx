@@ -1,6 +1,7 @@
 import type { NoticeAction } from "./noticeActions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { MessageItem } from "./MessageItem";
+import { useT } from "./i18n";
 import { unsentReason } from "./unsent";
 export { unsentReason } from "./unsent";
 import { buildTimeline } from "./timeline";
@@ -43,6 +44,7 @@ export interface MessagePaneProps {
 /** The conversation's message list (spec 08 section 1.1): runs, day headings, the New line, and scroll behaviour. */
 export function MessagePane(props: MessagePaneProps) {
   const { conversationId, messages, isOwner, pending = [], highlightSeq, newFromSeq, emptyText, onOpenThread, onLoadOlder, onRetry, onDiscard } = props;
+  const tr = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const posts = useMemo(() => messages.filter((m) => m.parentSeq === undefined), [messages]);
   const entries = useMemo(() => buildTimeline(posts, newFromSeq), [posts, newFromSeq]);
@@ -116,12 +118,12 @@ export function MessagePane(props: MessagePaneProps) {
 
   return (
     <div className="pane">
-      <div className="pane-scroll" ref={scroller} onScroll={onScroll} data-testid="message-list" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages">
+      <div className="pane-scroll" ref={scroller} onScroll={onScroll} data-testid="message-list" role="log" aria-live="polite" aria-relevant="additions" aria-label={tr("pane.messages")}>
         {posts.length === 0 && pending.length === 0 && emptyText ? <p className="pane-empty" data-testid="empty-conversation">{emptyText}</p> : null}
         <ol className="pane-items">
           {entries.map((e) => {
             if (e.kind === "day") return <li key={e.key} className="pane-day" role="separator" aria-label={e.label}><span>{e.label}</span></li>;
-            if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label="New messages"><span>New</span></li>;
+            if (e.kind === "unread") return <li key={e.key} className="pane-new" data-testid="new-divider" role="separator" aria-label={tr("pane.newAria")}><span>{tr("pane.new")}</span></li>;
             return <MessageItem key={e.key} message={e.message} showHeader={e.showHeader} isOwner={isOwner} focused={e.message.seq === highlightSeq} onOpenThread={onOpenThread} calls={props.callsByReply?.get(e.message.seq)} onDeliveryRetry={props.onDeliveryRetry} onDeliveryDelete={props.onDeliveryDelete} onNoticeAction={props.onNoticeAction} agentName={props.agentName} ownOrg={props.ownOrg?.(e.message)} />;
           })}
           {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
@@ -129,7 +131,7 @@ export function MessagePane(props: MessagePaneProps) {
       </div>
       {missed > 0 && !atEnd ? (
         <button type="button" className="pane-jump" data-testid="jump-latest" onClick={toEnd} aria-live="polite">
-          Jump to latest <span className="pane-jump-count">{missed}</span>
+          {tr("pane.jump")} <span className="pane-jump-count">{missed}</span>
         </button>
       ) : null}
     </div>
@@ -138,6 +140,7 @@ export function MessagePane(props: MessagePaneProps) {
 
 /** A message the viewer sent that the server has not confirmed. A failed one stays until retried or deleted. */
 export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: ((id: string) => void) | undefined; onDiscard?: ((id: string) => void) | undefined }) {
+  const tr = useT();
   const failed = p.state === "failed";
   return (
     <li className={`post post-lead post-outgoing${failed ? " post-unsent" : ""}`} data-testid="pending-message" data-state={p.state}>
@@ -147,11 +150,11 @@ export function PendingItem({ p, onRetry, onDiscard }: { p: Pending; onRetry?: (
         <div className="post-outgoing-state">
           {failed ? (
             <>
-              <span role="alert" className="pending-reason" data-testid="pending-reason">{unsentReason(p.error) ? `Not sent. ${unsentReason(p.error)}` : "Not sent."}</span>
-              {onRetry ? <button type="button" data-testid="pending-retry" onClick={() => onRetry(p.clientId)}>Retry</button> : null}
-              {onDiscard ? <button type="button" data-testid="pending-delete" onClick={() => onDiscard(p.clientId)}>Delete</button> : null}
+              <span role="alert" className="pending-reason" data-testid="pending-reason">{unsentReason(p.error) ? tr("pending.notSentWhy", { why: unsentReason(p.error) }) : tr("pending.notSent")}</span>
+              {onRetry ? <button type="button" data-testid="pending-retry" onClick={() => onRetry(p.clientId)}>{tr("common.retry")}</button> : null}
+              {onDiscard ? <button type="button" data-testid="pending-delete" onClick={() => onDiscard(p.clientId)}>{tr("common.delete")}</button> : null}
             </>
-          ) : <span>Sending…</span>}
+          ) : <span>{tr("pending.sending")}</span>}
         </div>
       </div>
     </li>

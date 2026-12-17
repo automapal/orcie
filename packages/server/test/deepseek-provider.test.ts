@@ -8,20 +8,28 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { PROVIDERS, defaultModel } from "@orcie/contract";
 import { usageCost } from "@orcie/contract";
 import { RELAXED_BROWSER_PROVIDERS } from "../src/domain/relaxed.js";
+import { crossProviderModels } from "../src/domain/provider-models.js";
 import { providerCommand } from "../src/cli/ops.js";
 
 // D138: what a DeepSeek agent's model calls may do on the way out, and what the owner's key does and doesn't touch.
 const KEY = "sk-" + "a1B2c3D4".repeat(4);
-const msg = (o: Record<string, unknown> = {}) => new TextEncoder().encode(JSON.stringify({ model: "deepseek-chat", max_tokens: 100, messages: [{ role: "user", content: "hi" }], ...o })).buffer as ArrayBuffer;
+const msg = (o: Record<string, unknown> = {}) => new TextEncoder().encode(JSON.stringify({ model: "deepseek-flash", max_tokens: 100, messages: [{ role: "user", content: "hi" }], ...o })).buffer as ArrayBuffer;
 
 describe("the provider's entry", () => {
   it("lists the two models, deepseek-chat first, as a fixed list; its calls are priced and it has the relaxed browser like OpenRouter", () => {
-    expect(PROVIDERS["deepseek"]).toEqual({ name: "DeepSeek", models: ["deepseek-chat", "deepseek-reasoner"] });
-    expect(defaultModel("deepseek")).toBe("deepseek-chat");
-    expect(usageCost("deepseek", "deepseek-chat", 1_000_000, 1_000_000)).toBeGreaterThan(0);
-    expect(usageCost("deepseek", "deepseek-reasoner", 1000, 1000)).toBeGreaterThan(0);
+    expect(PROVIDERS["deepseek"]).toEqual({ name: "DeepSeek", models: ["deepseek-flash", "deepseek-v4-pro"], retired: ["deepseek-chat", "deepseek-reasoner"] });
+    expect(defaultModel("deepseek")).toBe("deepseek-flash");
+    expect(usageCost("deepseek", "deepseek-flash", 1_000_000, 1_000_000)).toBeGreaterThan(0);
+    expect(usageCost("deepseek", "deepseek-v4-pro", 1000, 1000)).toBeGreaterThan(0);
     expect(usageCost("deepseek", "other", 1000, 1000)).toBeNull();
     expect(RELAXED_BROWSER_PROVIDERS).toContain("deepseek");
+  });
+});
+
+describe("the first release's model names", () => {
+  it("an agent still on deepseek-chat or deepseek-reasoner moves to deepseek-flash at start-up (DeepSeek's Anthropic API answers 400 to them)", () => {
+    const moves = crossProviderModels([{ id: "a1", providerId: "deepseek", model: "deepseek-chat" }, { id: "a2", providerId: "deepseek", model: "deepseek-reasoner" }, { id: "a3", providerId: "deepseek", model: "deepseek-v4-pro" }]);
+    expect(moves).toEqual([{ agentId: "a1", from: "deepseek-chat", to: "deepseek-flash", retired: true }, { agentId: "a2", from: "deepseek-reasoner", to: "deepseek-flash", retired: true }]);
   });
 });
 
@@ -34,9 +42,9 @@ describe("deepseekRules", () => {
     for (const [m, p] of [["GET", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/v1/models"], ["POST", "/chat/completions"], ["POST", "/v1/messages/../user/balance"]] as const) expect(r.allowed(m, p), `${m} ${p}`).toBe(false);
   });
   it("locks the model to the hired one", () => {
-    expect(r.bodyRefusal("deepseek-chat", msg(), false, "/v1/messages")).toBeUndefined();
-    expect(r.bodyRefusal("deepseek-chat", msg({ model: "deepseek-reasoner" }), false, "/v1/messages")).toMatch(/not this agent's model/);
-    expect(r.bodyRefusal("deepseek-chat", msg({ model: "claude-haiku-4-5" }), false, "/v1/messages")).toMatch(/not this agent's model/);
+    expect(r.bodyRefusal("deepseek-flash", msg(), false, "/v1/messages")).toBeUndefined();
+    expect(r.bodyRefusal("deepseek-flash", msg({ model: "deepseek-v4-pro" }), false, "/v1/messages")).toMatch(/not this agent's model/);
+    expect(r.bodyRefusal("deepseek-flash", msg({ model: "claude-haiku-4-5" }), false, "/v1/messages")).toMatch(/not this agent's model/);
   });
   it("sends the owner's key as the bearer and none of the container's credential headers", () => {
     const u = r.upstream("/v1/messages", { "x-api-key": "tunnel-key", authorization: "Bearer tunnel", "content-type": "application/json", "anthropic-version": "2023-06-01" }, KEY);
@@ -58,7 +66,7 @@ describe("the call through proxyModelCall", () => {
       seen.push({ url, auth: h.get("authorization"), xkey: h.get("x-api-key") });
       return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
     }) as typeof fetch;
-    await proxyModelCall({ fetch: doFetch, base: "http://agent", agentToken: "t", agentId: "a1", hiredModel: "deepseek-chat", webAllowed: () => false, credential: () => KEY, rules: deepseekRules("https://ds.test/anthropic"), limiter: createModelLimiter() },
+    await proxyModelCall({ fetch: doFetch, base: "http://agent", agentToken: "t", agentId: "a1", hiredModel: "deepseek-flash", webAllowed: () => false, credential: () => KEY, rules: deepseekRules("https://ds.test/anthropic"), limiter: createModelLimiter() },
       { id: "0123456789abcdef01234567", provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "x-api-key": "tunnel-key" }, length: 10 }, new AbortController().signal);
     expect(seen).toEqual([{ url: "https://ds.test/anthropic/v1/messages", auth: `Bearer ${KEY}`, xkey: null }]);
   });

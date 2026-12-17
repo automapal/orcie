@@ -29,17 +29,22 @@ function keypair(d: string, name: string) {
 }
 
 /** A repo copy holding install.sh (with `pub` pinned, and GitHub replaced by a host that refuses at once) and sign-release.sh. */
-function scripts(pub: string | undefined, floor?: string) {
+/** The fingerprint of a base64 public key, as tools/release-key-fp.sh prints it (computed here independently). */
+const fpOf = (pub: string) => `SHA256:${createHash("sha256").update(Buffer.from(pub, "base64")).digest("base64").replace(/=+$/, "")}`;
+function scripts(pub: string | undefined, floor?: string, fp = pub ? fpOf(pub) : undefined) {
   const d = tmp("orcie-scripts-");
   mkdirSync(join(d, "scripts")); mkdirSync(join(d, "tools"));
   let s = readFileSync(join(repo, "scripts/install.sh"), "utf8");
   expect(s).toContain('RELEASE_PUBKEY=""');
   if (pub) s = s.replace('RELEASE_PUBKEY=""', `RELEASE_PUBKEY="${pub}"`);
+  expect(s).toContain('\nRELEASE_KEY_FP=""\n');
+  if (fp) s = s.replace('\nRELEASE_KEY_FP=""\n', `\nRELEASE_KEY_FP="${fp}"\n`);
   expect(s).toContain('\nRELEASE_FLOOR=""\n');
   if (floor) s = s.replace('\nRELEASE_FLOOR=""\n', `\nRELEASE_FLOOR="${floor}"\n`);
   s = s.replace("https://github.com/automapal/orcie-releases/releases", "http://127.0.0.1:9/unreachable");
   writeFileSync(join(d, "scripts/install.sh"), s);
   copyFileSync(join(repo, "tools/sign-release.sh"), join(d, "tools/sign-release.sh"));
+  copyFileSync(join(repo, "tools/release-key-fp.sh"), join(d, "tools/release-key-fp.sh"));
   return d;
 }
 
@@ -82,7 +87,7 @@ function install(sc: string, m: string, o: { tools?: string[]; env?: Record<stri
 
 const sign = (sc: string, m: string, key: string, sums: string) => spawnSync("sh", [join(sc, "tools/sign-release.sh"), V, join(m, V), key, sums], { encoding: "utf8" });
 
-describe("D139(b): sign-release.sh", () => {
+describe("D139(b): sign-release.sh", { timeout: 60_000 }, () => {
   it("signs SHA256SUMS (the release and the four Node tarballs) only with the pinned key, and checks it like install.sh will", () => {
     const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other");
     const { m, sums } = mirror();
@@ -97,6 +102,9 @@ describe("D139(b): sign-release.sh", () => {
     rmSync(join(m, V, "SHA256SUMS")); rmSync(join(m, V, "SHA256SUMS.sig"));
     expect(sign(sc, m, other.key, sums).stderr).toContain("isn't the release key pinned");
     expect(sign(scripts(undefined), m, k.key, sums).stderr).toContain("pins no release key yet");
+    // A fingerprint that isn't the pinned key's (stale, or not filled in): nothing signed.
+    expect(sign(scripts(k.pub, undefined, fpOf(other.pub)), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
+    expect(sign(scripts(k.pub, undefined, ""), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
     const short = join(dirname(sums), "short.txt");
     writeFileSync(short, readFileSync(sums, "utf8").split("\n").slice(0, 2).join("\n") + "\n");
     expect(sign(sc, m, k.key, short).stderr).toContain("darwin-x64");
@@ -105,7 +113,10 @@ describe("D139(b): sign-release.sh", () => {
   });
 });
 
-describe("D139(b): install.sh through the mirror", () => {
+// Each test here runs install.sh (a shell, tar, openssl, curl) a few times. That is about 0.5 s on Linux, but 14–18 s for
+// the whole file on a loaded Mac, so the server's 20 s default was too tight (0.1.110 held). The budget is explicit, and
+// the floor cases are one test each.
+describe("D139(b): install.sh through the mirror", { timeout: 60_000 }, () => {
   function signedMirror() {
     const k = keypair(tmp("orcie-k-"), "release");
     const mm = mirror();
@@ -204,50 +215,53 @@ describe("D139(b): install.sh through the mirror", () => {
     mkdirSync(join(home, "bin"), { recursive: true });
     writeFileSync(join(home, "bin", "orcie"), `#!/bin/sh\nORCIE_LAUNCHER="${home}/bin/orcie"; export ORCIE_LAUNCHER\nexec "${dir ?? join(home, "install")}/releases/${version}/orcie" "$@"\n`);
   };
-  it("never goes back past the version installed here either (the lead's rule): the newer of the two floors counts", () => {
+  /** A signed mirror and its key, for the floor cases (each case is its own test, so none holds many installs). */
+  const signed = () => {
     const k = keypair(tmp("orcie-k-"), "release");
     const mm = mirror();
     expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
-    // Only the installed version: newer refuses, the same or older installs.
-    for (const [cur, ok] of [["0.9.2", false], ["0.10.0", false], ["0.9.1", true], ["0.8.10", true]] as const) {
-      const r = install(scripts(k.pub), mm.m, { prep: launcher(cur) });
-      expect([cur, r.installed && readFileSync(join(r.home, "bin", "orcie"), "utf8").includes(`/releases/${V}/orcie`)], r.out).toEqual([cur, ok]);
-      if (!ok) expect(r.out).toContain(`older than the installed ${cur}; nothing installed`);
-    }
-    // Both: whichever is newer is the floor, and the refusal names it.
-    const both = install(scripts(k.pub, "0.9.0"), mm.m, { prep: launcher("0.10.0") });
-    expect(both.out).toContain("older than the installed 0.10.0");
-    const both2 = install(scripts(k.pub, "0.9.5"), mm.m, { prep: launcher("0.9.0") });
-    expect(both2.out).toContain("older than this installer's 0.9.5");
-    // An install in another folder still counts (it is what this machine runs); a launcher line that isn't one gives no floor.
+    return { k, mm };
+  };
+  const ranV = (r: { installed: boolean; home: string }) => r.installed && readFileSync(join(r.home, "bin", "orcie"), "utf8").includes(`/releases/${V}/orcie`);
+
+  // The lead's rule: the version installed here is a floor too, and the newer of the two counts.
+  it.each([["0.9.2", false], ["0.10.0", false], ["0.9.1", true], ["0.8.10", true]] as const)("installed %s: the mirror's %s installs = %s", (cur, ok) => {
+    const { k, mm } = signed();
+    const r = install(scripts(k.pub), mm.m, { prep: launcher(cur) });
+    expect(ranV(r), r.out).toBe(ok);
+    if (!ok) expect(r.out).toContain(`older than the installed ${cur}; nothing installed`);
+  });
+  it("with both floors, the newer one refuses and is named", () => {
+    const { k, mm } = signed();
+    expect(install(scripts(k.pub, "0.9.0"), mm.m, { prep: launcher("0.10.0") }).out).toContain("older than the installed 0.10.0");
+    expect(install(scripts(k.pub, "0.9.5"), mm.m, { prep: launcher("0.9.0") }).out).toContain("older than this installer's 0.9.5");
+  });
+  it("an install in another folder still counts; a launcher line that isn't one gives no floor", () => {
+    const { k, mm } = signed();
     expect(install(scripts(k.pub), mm.m, { prep: launcher("0.9.9", "/elsewhere") }).out).toContain("older than the installed 0.9.9");
     expect(install(scripts(k.pub), mm.m, { prep: launcher("9.9") }).out).not.toContain("older than");
     expect(install(scripts(k.pub), mm.m, { prep: (h) => { launcher("0.9.9")(h); writeFileSync(join(h, "bin", "orcie"), readFileSync(join(h, "bin", "orcie"), "utf8").replace('"$@"', '"$@" # edited')); } }).out).not.toContain("older than");
   });
 
-  it("--allow-downgrade goes back past either floor on purpose, and says so", () => {
-    const k = keypair(tmp("orcie-k-"), "release");
-    const mm = mirror();
-    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
-    for (const [floor, cur, named] of [[undefined, "0.9.5", "the installed 0.9.5"], ["1.0.0", "0.9.0", "this installer's 1.0.0"]] as const) {
-      const refused = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur) });
-      expect(refused.out).toContain(`older than ${named}; nothing installed. To go back on purpose, pass --allow-downgrade.`);
-      const r = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur), args: ["--allow-downgrade"] });
-      expect(r.status, r.out).toBe(0);
-      expect(r.out).toContain(`Going back to ${V} (older than ${named}), as --allow-downgrade asked.`);
-      expect(readFileSync(join(r.home, "bin", "orcie"), "utf8")).toContain(`/releases/${V}/orcie`);
-    }
+  it.each([[undefined, "0.9.5", "the installed 0.9.5"], ["1.0.0", "0.9.0", "this installer's 1.0.0"]] as const)("--allow-downgrade goes back past a floor on purpose and says so (stamp %s, installed %s)", (floor, cur, named) => {
+    const { k, mm } = signed();
+    const refused = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur) });
+    expect(refused.out).toContain(`older than ${named}; nothing installed. To go back on purpose, pass --allow-downgrade.`);
+    const r = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur), args: ["--allow-downgrade"] });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain(`Going back to ${V} (older than ${named}), as --allow-downgrade asked.`);
+    expect(ranV(r)).toBe(true);
   });
 
-  it("never goes back past the installer's own release (QA-2 on 23204e73): older is refused, compared as numbers", () => {
-    const k = keypair(tmp("orcie-k-"), "release");
-    const mm = mirror();
-    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
-    for (const [floor, ok] of [["0.9.2", false], ["0.10.0", false], ["1.0.0", false], ["0.9.1", true], ["0.8.10", true], ["0.9.0", true]] as const) {
-      const r = install(scripts(k.pub, floor), mm.m);
-      expect([floor, r.installed], r.out).toEqual([floor, ok]);
-      if (!ok) expect(r.out).toContain(`older than this installer's ${floor}`);
-    }
+  // QA-2 on 23204e73: never back past the installer's own release, compared as numbers.
+  it.each([["0.9.2", false], ["0.10.0", false], ["1.0.0", false], ["0.9.1", true], ["0.8.10", true], ["0.9.0", true]] as const)("installer stamped %s: the mirror's version installs = %s", (floor, ok) => {
+    const { k, mm } = signed();
+    const r = install(scripts(k.pub, floor), mm.m);
+    expect(r.installed, r.out).toBe(ok);
+    if (!ok) expect(r.out).toContain(`older than this installer's ${floor}`);
+  });
+  it("from the mirror, only an X.Y.Z version is taken", () => {
+    const { k, mm } = signed();
     for (const v of ["0.9", "0.9.1.2", "0..1", ".9.1", "0.9.x"]) {
       expect(install(scripts(k.pub, "0.9.1"), mm.m, { env: { ORCIE_MIRROR: "automapal" }, args: ["--version", v] }).out).toContain(`not a version: ${v}`);
     }
@@ -271,5 +285,30 @@ describe("D139(b): install.sh through the mirror", () => {
     const y = signedMirror();
     const none = install(y.sc, y.m, { tools: [] });
     expect([none.installed, none.out]).toEqual([false, expect.stringContaining("neither OpenSSL 3 nor Node.js 22")]);
+  });
+});
+
+describe("D139(b): the release key's fingerprint, for people to compare (lead on 8121fd91)", () => {
+  it("release-key-fp.sh prints SHA256:<base64> of the key's DER, with node or with openssl only", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const sc = scripts(k.pub);
+    for (const tools of [["node"], ["openssl"]]) {
+      const r = spawnSync("sh", [join(sc, "tools/release-key-fp.sh")], { encoding: "utf8", env: { PATH: pathWith(tools) } });
+      expect([tools[0], r.stdout], r.stderr).toEqual([tools[0], `${fpOf(k.pub)}\n`]);
+    }
+    expect(spawnSync("sh", [join(repo, "tools/release-key-fp.sh"), "not base64!"], { encoding: "utf8" }).status).toBe(2);
+    expect(spawnSync("sh", [join(scripts(undefined), "tools/release-key-fp.sh")], { encoding: "utf8" }).stderr).toContain("no release key pinned");
+  });
+
+  it("install.sh says first which release key it pins (or that none is), and the repo's pinned pair agrees", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    const first = (sc: string) => install(sc, mm.m).stdout.split("\n")[0];
+    expect(first(scripts(k.pub, "0.9.0"))).toBe(`Orcie installer 0.9.0, release key ${fpOf(k.pub)}`);
+    expect(first(scripts(undefined))).toBe("Orcie installer, release key not pinned (no installs from the mirror)");
+    // The source tree: the key and its fingerprint are pinned together, or neither is.
+    const src = readFileSync(join(repo, "scripts/install.sh"), "utf8");
+    const pinned = /^RELEASE_PUBKEY="([^"]*)"$/m.exec(src)![1]!, fp = /^RELEASE_KEY_FP="([^"]*)"$/m.exec(src)![1]!;
+    expect(fp).toBe(pinned ? fpOf(pinned) : "");
   });
 });

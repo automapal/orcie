@@ -6,20 +6,25 @@ import { useEffect, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { LanStatus } from "./api";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
 
+/** The commands, the same in every language; they go into the sentence as {on} and {off}. */
+const LAN_ON_CMD = "orcie lan on", LAN_OFF_CMD = "orcie lan off";
+// D140: read in the current language each time (getters); the English is the same as before.
 export const LAN_TEXT = {
-  heading: "Home network",
-  off: "Off. Only this computer (and the encrypted address, if set up) can reach Orcie.",
-  on: (port?: number) => `On${port ? `, port ${port}` : ""}. Devices on your home network can open Orcie at:`,
-  noAddress: "On, but no home-network address was found on this computer right now.",
-  names: "Also by name:",
-  skipped: "Not offered on:",
-  dropped: (n: number) => `${n.toLocaleString("en")} ${n === 1 ? "request" : "requests"} from outside the home network ${n === 1 ? "was" : "were"} refused.`,
-  how: "Not encrypted. To turn it on or off, run orcie lan on or orcie lan off on this computer.",
-  failed: "Couldn't read the home-network setting. Try again later.",
-} as const;
+  get heading() { return t("settings.lan.heading"); },
+  get off() { return t("settings.lan.off"); },
+  on: (port?: number) => (port ? t("settings.lan.onPort", { port }) : t("settings.lan.on")),
+  get noAddress() { return t("settings.lan.noAddress"); },
+  get names() { return t("settings.lan.names"); },
+  get skipped() { return t("settings.lan.skipped"); },
+  dropped: (n: number) => t("settings.lan.dropped", { count: n, n: n.toLocaleString("en") }),
+  get how() { return t("settings.lan.how", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
+  get failed() { return t("settings.lan.failed"); },
+};
 
 export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+  useT(); // re-render in the new language (LAN_TEXT reads it)
   const [lan, setLan] = useState<LanStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
   useEffect(() => {

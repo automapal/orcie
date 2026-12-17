@@ -56,6 +56,10 @@ const entries = [...found.values()].sort((a, b) => a.name.localeCompare(b.name) 
 });
 
 const fence = (t) => { const n = Math.max(3, ...[...t.matchAll(/`+/g)].map((m) => m[0].length + 1)); return "`".repeat(n) + "text\n" + t + "\n" + "`".repeat(n); };
+const NO_FILE_TEXT = {
+  // Packages that ship no licence file but whose licence needs its notice to travel with the code (qrcode.mjs is in the server bundle).
+  "qrcode-generator": "The npm package ships no licence file. Its package.json says MIT, and the header of `dist/qrcode.mjs` names the MIT licence and the copyright below. The standard MIT text follows.\n\nHeader of dist/qrcode.mjs:\n\n```text\nQR Code Generator for JavaScript\n\nCopyright (c) 2009 Kazuhiko Arase\n\nURL: http://www.d-project.com/\n\nLicensed under the MIT license:\n http://www.opensource.org/licenses/mit-license.php\n\nThe word 'QR Code' is registered trademark of\nDENSO WAVE INCORPORATED\n http://www.denso-wave.com/qrcode/faqpatent-e.html\n```\n\nMIT licence:\n\n```text\nMIT License\n\nCopyright (c) 2009 Kazuhiko Arase\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n```\n",
+};
 const counts = new Map(); for (const e of entries) counts.set(e.licence, (counts.get(e.licence) ?? 0) + 1);
 const L = [
   "# Third-party notices", "",
@@ -69,7 +73,8 @@ const L = [
 for (const e of entries) {
   L.push(`## ${e.name} ${e.version}`, "", `Licence: ${e.licence}${e.repo ? `. Source: ${e.repo.replace(/^git\+/, "").replace(/\.git$/, "")}` : ""}.`, "");
   for (const t of e.texts) L.push(`${t.file}:`, "", fence(t.text), "");
-  if (e.texts.length === 0) L.push(`The npm package ships no licence file. Its licence is ${e.licence}, as its package.json says; the text is in the source repository.`, "");
+  if (e.texts.length === 0 && NO_FILE_TEXT[e.name]) L.push(NO_FILE_TEXT[e.name]);
+  else if (e.texts.length === 0) L.push(`The npm package ships no licence file. Its licence is ${e.licence}, as its package.json says; the text is in the source repository.`, "");
 }
 const text = L.join("\n");
 const target = join(root, "THIRD_PARTY_NOTICES.md");

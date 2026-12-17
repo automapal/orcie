@@ -77,6 +77,8 @@ export interface Deps {
   /** D107: the `tailscale` binary (tests give a fake one); unset finds it on PATH or in the macOS app. */
   readonly tailscaleBin?: () => string | undefined;
   readonly sleep: (ms: number) => Promise<void>;
+  /** D142: a server install (ORCIE_SERVER_MODE=1): the system unit starts the server, a moment after `systemctl restart` returns. */
+  readonly serverMode?: boolean;
   readonly nodeVersion: string;
   readonly credentials: CredentialStore;
   readonly runtime: ContainerRuntime;
@@ -538,13 +540,20 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     // D59 (owner, 2026-12-05): setup offers the Claude sign-in but never needs it. Without it Orcie still starts; HR and the
     // other Claude agents show "not signed in" and the page asks for the sign-in. `--yes` skips the offer when not signed in.
     const have = d.credentials.get("provider", "claude") !== undefined;
+    let claudeFailed = false;
     const offer = have ? !flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false)
       : !flags.yes && await d.confirm("Sign in to Claude now? (You can also do it later on the page.)", true);
     if (offer) {
       d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
-      try { await d.signInClaude(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
+      try { await d.signInClaude(); } catch (e) { claudeFailed = true; d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
     }
-    if (d.credentials.get("provider", "claude") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
+    // D138c: where Claude can't be reached (China), setup still finishes with only a DeepSeek key. Offered when Claude isn't signed
+    // in and DeepSeek isn't either; the default is yes after a failed Claude sign-in. `--yes` never asks (the key is typed, never a flag).
+    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined && d.signInDeepSeek && !flags.yes
+      && await d.confirm("Use DeepSeek instead? You paste your own DeepSeek API key (it is not shown); agents then run on DeepSeek, which works where Claude can't be reached.", claudeFailed)) {
+      try { await d.signInDeepSeek(); d.log("DeepSeek is signed in. Agents can use it now."); } catch (e) { d.log(`DeepSeek sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Setup carries on; add it later with \`./orcie provider signin deepseek\`.`); }
+    }
+    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
   }
 
   d.log("\nBuilding (this can take a few minutes the first time)...");
@@ -596,6 +605,32 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   d.log(`\nOrcie is running: ${url(port)}`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  return 0;
+}
+
+/** D142: polls /api/health until the server answers (up to `ms`). The settings port is the one `up` started it on. */
+export async function awaitServer(d: Deps, ms = 60_000): Promise<boolean> {
+  const s = readSettings(d);
+  if (!s) return false;
+  for (let waited = 0; ; waited += 1000) {
+    if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) return true;
+    if (waited >= ms) return false;
+    await d.sleep(1000);
+  }
+}
+
+/** D142: `orcie wait [--timeout=SECONDS]`: waits until the server answers and prints its address (the launcher runs it after `systemctl restart`). */
+export async function waitCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const t = args.find((a) => a.startsWith("--timeout="));
+  const secs = t ? Number(t.slice(10)) : 60;
+  if (!Number.isInteger(secs) || secs < 1 || secs > 600) { d.log("--timeout must be 1 to 600 seconds."); return 1; }
+  if (!(await awaitServer(d, secs * 1000))) {
+    d.log(`Orcie did not answer within ${secs} seconds. See why with: journalctl -u orcie.service -n 50 --no-pager`);
+    return 1;
+  }
+  d.log(`Orcie is running: ${url(s.port)}`);
   return 0;
 }
 
@@ -1076,9 +1111,11 @@ export async function ownerPasswordCommand(d: Deps, args: readonly string[]): Pr
  * Says what happened: applied, nothing running (the next start reads the settings), or the restart still needed and why.
  */
 async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", want: { port: number; name?: string } | null): Promise<void> {
-  let token = "";
-  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* not set up to run: the next start reads the settings */ }
-  const r = token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
+  const readToken = () => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; /* not set up to run: the next start reads the settings */ } };
+  const post = async (token: string) => token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
+  let r = await post(readToken());
+  // D142: on a server install the unit may still be starting (`sudo orcie up` returns before the server answers): wait for it and apply live.
+  if (!r && d.serverMode === true && !existsSync(stoppedMark(d)) && await awaitServer(d)) r = await post(readToken());
   if (!r) { d.log("Orcie isn't running: it applies this at the next start (`orcie up`)."); return; }
   if (r.status === 200) { d.log(want ? "Applied now: the running Orcie opened it (no restart needed)." : "Applied now: the running Orcie closed it and signed out its sessions there (no restart needed)."); return; }
   if (r.status === 409) {
@@ -1106,6 +1143,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       await applyListener(d, s, "lan", { port });
       d.log("Next, `orcie lan link` for a sign-in link.");
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
+      d.log("Two-step sign-in: if it is not set up, the link alone signs you in on the home network. Run `orcie 2fa enroll` to set it up here in the terminal, and the home network will ask for the code too.");
       return 0;
     }
     case "off": {
@@ -1130,8 +1168,10 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
       const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
+      const twofa = r?.status === 200 ? (r.body as { twofa?: boolean }).twofa : undefined;
       if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
-      d.log(`One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
+      const asked = twofa === false ? "this link alone signs you in, because two-step sign-in isn't set up; run `orcie 2fa enroll` to add a code" : "your two-step code is asked next";
+      d.log(`One-time link for the home network (10 minutes, works once; ${asked}; plain http, open it on your own device):\n${link}`);
       return 0;
     }
     default:
