@@ -17,6 +17,23 @@ export const SIGN_LOOKUP = "orcie-c1-lookup\n";
 export const SIGN_SEEN = "orcie-c1-seen\n";
 export const SIGN_CERT = "orcie-c1-cert\n";
 export const SIGN_CERT_GET = "orcie-c1-cert-get\n";
+/** D144: the label of an instance's signed report of its home-network addresses. */
+export const SIGN_LAN_ADDRESS = "orcie-d144-lan-address\n";
+/** D144: home-network names live under this domain, `<name>.lan.orcie.automapal.com`. */
+export const LAN_DOMAIN = "lan.orcie.automapal.com";
+/** D144: at most this many addresses in one report, and this many reports an hour per instance. */
+export const LAN_MAX_ADDRESSES = 4, LAN_REPORTS_PER_HOUR = 6;
+/**
+ * D144: a private IPv4 address a home-network record may point at: 10/8, 172.16/12 or 192.168/16, written plainly (no leading
+ * zeros). Never public, loopback, link-local, multicast, unspecified or 100.64/10 (carrier-grade NAT and Tailscale), so a record
+ * can't point a name at somebody else's host on the internet.
+ */
+export function privateV4(s: unknown): s is string {
+  if (typeof s !== "string" || !/^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(s)) return false;
+  const [a, b] = s.split(".").map(Number) as [number, number, number, number];
+  if (s.split(".").some((x) => Number(x) > 255)) return false;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 export const HOLD_S = 30 * 24 * 3600;
 /** After a Disconnect the name is held like a rename's: 30 days against every other key; the same key can reconnect at once. */
 export const DISCONNECT_HOLD_S = HOLD_S;
@@ -59,6 +76,9 @@ export class Names {
       CREATE TABLE IF NOT EXISTS name_nonces (instance_id TEXT NOT NULL, nonce TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (instance_id, nonce));
       CREATE TABLE IF NOT EXISTS name_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, instance_id TEXT NOT NULL, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS named_instances (instance_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS lan_addresses (instance_id TEXT PRIMARY KEY, name TEXT NOT NULL, addrs TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS lan_gone (name TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS lan_reports (instance_id TEXT NOT NULL, t INTEGER NOT NULL);
     `);
     // D99 (QA): every registration that has ever held an approved name. Seeded from today's names on first start; a name
     // released before this table existed is not known, and that registration would get one more automatic first name.
@@ -308,6 +328,62 @@ export class Names {
     if (typeof s.body["name"] !== "string" || active !== s.body["name"] || !this.approvedName(s.instanceId)) return { ok: false, reply: reply(409, { error: "name_not_active" }) };
     return { ok: true, instanceId: s.instanceId, name: active, body: s.body };
   }
+  /**
+   * D144: an instance reports its home-network addresses for its active name (signed, fresh nonce). Answers the record to write
+   * (`changed` only when the set differs from the stored one), or why not. At most LAN_REPORTS_PER_HOUR reports an hour. A changed
+   * set is stored only by lanWritten, after its DNS write succeeded, so a failed write is tried again on the next report.
+   */
+  lanReport(raw: Buffer, sigHeader: unknown): { ok: true; instanceId: string; name: string; addresses: string[]; changed: boolean } | { ok: false; reply: Reply } {
+    const s = this.signed(raw, sigHeader, SIGN_LAN_ADDRESS);
+    if (!s) return { ok: false, reply: NOT_FOUND };
+    const now = this.nowS();
+    this.db.prepare("DELETE FROM lan_reports WHERE t < ?").run(now - 3600);
+    const n = (this.db.prepare("SELECT COUNT(*) AS n FROM lan_reports WHERE instance_id = ?").get(s.instanceId) as { n: number }).n;
+    if (n >= LAN_REPORTS_PER_HOUR) return { ok: false, reply: reply(429, { error: "rate_limited", retry_after: 600 }) };
+    const f = this.fresh(s.instanceId, s.body);
+    if (f !== "ok") return { ok: false, reply: reply(400, { error: f }) };
+    const active = this.activeName(s.instanceId);
+    if (typeof s.body["name"] !== "string" || active !== s.body["name"] || !this.approvedName(s.instanceId)) return { ok: false, reply: reply(409, { error: "name_not_active" }) };
+    const list = s.body["addresses"];
+    if (!Array.isArray(list) || list.length > LAN_MAX_ADDRESSES * 2 || !list.every(privateV4)) return { ok: false, reply: reply(400, { error: "address_not_private" }) };
+    const addresses = [...new Set(list as string[])].sort();
+    if (addresses.length > LAN_MAX_ADDRESSES) return { ok: false, reply: reply(400, { error: "too_many_addresses" }) };
+    this.db.prepare("INSERT INTO lan_reports (instance_id, t) VALUES (?, ?)").run(s.instanceId, now);
+    const had = this.lanAddresses(s.instanceId);
+    const changed = !had || had.name !== active || had.addresses.join(",") !== addresses.join(",");
+    if (!changed) this.db.prepare("UPDATE lan_addresses SET at = ? WHERE instance_id = ?").run(now, s.instanceId); // still there: not stale
+    return { ok: true, instanceId: s.instanceId, name: active, addresses, changed };
+  }
+  /** D144: the A records for this set are written: store it (and when it was reported). */
+  lanWritten(instanceId: string, name: string, addresses: readonly string[]): void {
+    // QA-sec: the name may have gone during the DNS write. Then nothing is stored: the name is on lan_gone, and the sweep clears
+    // the records just written (a row here would mark it "reported" and keep them forever).
+    if (this.activeName(instanceId) !== name) return;
+    this.db.prepare("INSERT INTO lan_addresses (instance_id, name, addrs, at) VALUES (?, ?, ?, ?) ON CONFLICT(instance_id) DO UPDATE SET name = excluded.name, addrs = excluded.addrs, at = excluded.at").run(instanceId, name, addresses.join(","), this.nowS());
+  }
+  /**
+   * D144: the names whose A records must go: every name that stopped being its instance's (until lanCleared), and every name
+   * with no report for `staleS` seconds. A gone name that another instance now reports for is skipped (its records are the new
+   * owner's), and only cleared from the list.
+   */
+  lanToClear(staleS: number): string[] {
+    const reported = new Set((this.db.prepare("SELECT name FROM lan_addresses WHERE at >= ?").all(this.nowS() - staleS) as Array<{ name: string }>).map((r) => r.name));
+    for (const r of this.db.prepare("SELECT name FROM lan_gone").all() as Array<{ name: string }>) if (reported.has(r.name)) this.db.prepare("DELETE FROM lan_gone WHERE name = ?").run(r.name);
+    const gone = (this.db.prepare("SELECT name FROM lan_gone").all() as Array<{ name: string }>).map((r) => r.name);
+    const stale = (this.db.prepare("SELECT name FROM lan_addresses WHERE at < ?").all(this.nowS() - staleS) as Array<{ name: string }>).map((r) => r.name);
+    return [...new Set([...gone, ...stale])];
+  }
+  /** D144: the name's A records are gone. */
+  lanCleared(name: string, staleS: number): void {
+    this.db.prepare("DELETE FROM lan_gone WHERE name = ?").run(name);
+    this.db.prepare("DELETE FROM lan_addresses WHERE name = ? AND at < ?").run(name, this.nowS() - staleS); // only a stale row; a fresh one stays
+  }
+  /** D144: the addresses last reported for the instance's active name, if any (a row for an older name doesn't count). */
+  lanAddresses(instanceId: string): { name: string; addresses: string[] } | undefined {
+    const r = this.db.prepare("SELECT name, addrs FROM lan_addresses WHERE instance_id = ?").get(instanceId) as { name: string; addrs: string } | undefined;
+    if (!r || r.name !== this.activeName(instanceId)) return undefined;
+    return { name: r.name, addresses: r.addrs ? r.addrs.split(",") : [] };
+  }
   /** A signed poll: `orcie-c1-cert-get\n{instance_id}\n{order_id}\n{iat}`. Reads only, so no nonce. */
   certPollAuth(instanceId: unknown, orderId: string, iat: unknown, sigHeader: unknown): boolean {
     if (typeof instanceId !== "string" || !INSTANCE_ID.test(instanceId) || typeof iat !== "string" || !/^\d{1,12}$/.test(iat) || typeof sigHeader !== "string" || !B64U.test(sigHeader)) return false;
@@ -320,7 +396,7 @@ export class Names {
   }
 
   private deletedName: string | undefined;
-  private gone(name: string): void { try { this.o.onNameGone?.(name); } catch { /* a failed revoke is the cert's own retry, never the name's */ } }
+  private gone(name: string): void { this.db.prepare("DELETE FROM lan_addresses WHERE name = ?").run(name); this.db.prepare("INSERT OR IGNORE INTO lan_gone (name) VALUES (?)").run(name); /* D144: its A records go on the next sweep, retried until they do (even a half-done write) */ try { this.o.onNameGone?.(name); } catch { /* a failed revoke is the cert's own retry, never the name's */ } }
   /** The instance was revoked: its active name's certificate goes too. */
   instanceRevoked(instanceId: string): void { const n = this.activeName(instanceId); if (n) this.gone(n); }
 

@@ -4,6 +4,7 @@
 // as soon as its request is sent, on Cancel, on unmount and after 5 minutes without typing. Everything from a bundle is
 // rendered as plain text. Design: docs/design/d131-web.md (approved 464328c2). Author: automapal-frontend-dev.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { copyText } from "./copyText";
 import { Api, ApiError, SignedOutError } from "./api";
 import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView } from "./contract";
 import {
@@ -151,7 +152,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     finally { setBusy(false); }
   }
   async function copySha(sha: string) {
-    try { await navigator.clipboard.writeText(sha); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the hash stays on screen */ }
+    try { await copyText(sha); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the hash stays on screen */ }
   }
 
   if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => setOpen(true)}>{tr("settings.export.open")}</button></div>;

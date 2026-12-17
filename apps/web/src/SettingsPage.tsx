@@ -14,7 +14,7 @@ import { UsageSection } from "./UsageSection";
 import { ExportImportSection } from "./ExportImportSection";
 import { cloudLine, maskAccount, signedInLine, type AccountView } from "./account";
 import { SETTINGS_SECTIONS, type SettingsSection } from "./routes";
-import { forbiddenText } from "./notEncrypted";
+import { forbiddenText, notEncrypted, tryAgainText } from "./notEncrypted";
 import { LanSection } from "./LanSection";
 import { TailscaleSection } from "./TailscaleSection";
 import { LanguagePicker } from "./i18n/LanguagePicker";
@@ -34,7 +34,7 @@ function errorText(e: unknown): string {
     if (e.status === 403) return forbiddenText(e);
     if (e.status === 404 || e.status === 409) return t("settings.err.linkUnfinished");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /**
@@ -141,7 +141,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>
-      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} />
+      <CloudSection api={api} onSignedOut={onSignedOut} account={account.cloud?.account} lan={api.lanListener || notEncrypted()} />
       <PairingSection api={api} invites={invites} invitesChanges={invitesChanges} onSignedOut={onSignedOut} />
       <SharedNameSection api={api} onSignedOut={onSignedOut} />
       {lan ? <LanSection api={api} onSignedOut={onSignedOut} /> : null}

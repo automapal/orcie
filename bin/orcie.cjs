@@ -10,7 +10,7 @@ const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const COMMANDS = ["setup", "up", "wait", "down", "update", "upgrade", "restart", "status", "logs", "doctor", "recreate", "autostart", "watch",
-  "signin", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
+  "signin", "connect", "2fa-reset", "2fa", "provider", "public", "lan", "owner-password", "images", "browser-profile", "uninstall", "reset"];
 
 const nodeOk = (v) => { const [a, b] = v.split(".").map(Number); return a > 22 || (a === 22 && b >= 13); };
 
@@ -54,6 +54,7 @@ function planWindows(argv, env, root, nodeVersion) {
     if (argv[1] !== "setup-code") return { exit: 2, err: "orcie 2fa: use 'orcie 2fa enroll' or 'orcie 2fa setup-code' (or 'orcie 2fa-reset')\n" };
     return { script: path.join(dist, "twofa-setup-code.js"), args: [], env: out, mkdir: true };
   }
+  if (cmd === "connect") return { script: path.join(dist, "connect.js"), args: argv.slice(1), env: out, mkdir: true };
   if (cmd === "2fa-reset") return { script: path.join(dist, "twofa-reset.js"), args: [], env: out, mkdir: true };
   // uninstall and reset must not make the folder they may be asked to delete
   return { script: path.join(dist, "orcie.js"), args: argv, env: out, mkdir: cmd !== "uninstall" && cmd !== "reset" };

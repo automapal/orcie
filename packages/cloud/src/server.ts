@@ -10,6 +10,8 @@ import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
 import type { Activity } from "./activity.js";
 import type { Invites } from "./invites.js";
+import type { LanDns } from "./lan-dns.js";
+import { LAN_DOMAIN } from "./names.js";
 import type { Registry } from "./registry.js";
 import { createWeb, type WebOptions } from "./web.js";
 import { SITE_CSP, type Site } from "./site.js";
@@ -21,6 +23,10 @@ export interface CloudServerOptions {
   readonly names?: Names;
   /** D97(a) slice 3: the certificate orders. Unset (the default) leaves /api/v1/certs closed (404). */
   readonly certs?: CertOrders;
+  /** D144: the home-network A records. Unset leaves /api/v1/names/lan-address closed (404) and refuses home-network certificates. */
+  readonly lanDns?: LanDns;
+  /** D144: the domain home-network names live under. Default LAN_DOMAIN (lan.orcie.automapal.com). */
+  readonly lanDomain?: string;
   /** D98: the invite mailbox and its limits. */
   readonly invites?: Invites;
   /** D135: where the relay's signed report of open tunnels is counted. Unset: the route is closed (404). */
@@ -237,10 +243,14 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
         const a = nm.certAuth(raw, req.headers["orcie-instance-signature"]);
         if (!a.ok) return json(res, a.reply.status, a.reply.body);
-        const csr = a.body["csr"];
-        if (typeof csr !== "string" || !checkCsr(csr, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`).ok) return json(res, 400, { error: "csr_invalid" });
-        const r = certs.start(a.instanceId, `${a.name}.${o.nameDomain ?? NAME_DOMAIN}`, csr); // the order, its limits and its revoke are all keyed by the full address
-        if (r.ok) return json(res, 202, { order_id: r.orderId });
+        const csr = a.body["csr"], lan = a.body["lan"] === true;
+        // D144: `lan: true` orders the home-network name instead, only once the instance has reported an address for it.
+        if (lan && (!o.lanDns || !nm.lanAddresses(a.instanceId)?.addresses.length)) return json(res, 409, { error: "no_lan_address" });
+        const fqdn = `${a.name}.${lan ? o.lanDomain ?? LAN_DOMAIN : o.nameDomain ?? NAME_DOMAIN}`;
+        if (typeof csr !== "string" || !checkCsr(csr, fqdn).ok) return json(res, 400, { error: "csr_invalid" });
+        const r = certs.start(a.instanceId, fqdn, csr); // the order, its limits and its revoke are all keyed by the full address
+        // D144: past the week's cap the order is queued: the instance says "ready by <time>" and keeps polling.
+        if (r.ok) return json(res, 202, { order_id: r.orderId, ...(r.readyBy !== undefined ? { status: "queued", ready_by: Math.ceil(r.readyBy / 1000) } : {}) });
         if (r.why === "order_in_progress") return json(res, 409, { error: "order_in_progress" });
         return json(res, 429, { error: "rate_limited", retry_after: r.retryAfter ?? 60 }, { "retry-after": String(r.retryAfter ?? 60) });
       }
@@ -252,8 +262,24 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const st = certs.get(id as string, cget[1]!);
         if (!st) return json(res, 404, { error: "not_found" });
         if (st.status === "pending") return json(res, 202, { status: "pending" });
+        if (st.status === "queued") return json(res, 202, { status: "queued", ready_by: Math.ceil(st.readyBy! / 1000) });
         if (st.status === "done") return json(res, 200, { chain_pem: st.chain });
         return json(res, st.error === "acme_timeout" ? 504 : 502, { error: st.error, ...(st.acmeType ? { acme_type: st.acmeType } : {}) });
+      }
+      // D144: the instance's signed report of its home-network addresses; the cloud writes the A records when the set changed.
+      // POST only: "lan-address" is a valid name too, so its relay lookup (GET /api/v1/names/{name}) still falls through.
+      if (nm && path === "/api/v1/names/lan-address" && m === "POST") {
+        if (!o.lanDns) return json(res, 404, { error: "not_found" });
+        const raw = await readBody(req, 4096);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        const r = nm.lanReport(raw, req.headers["orcie-instance-signature"]);
+        if (!r.ok) return json(res, r.reply.status, r.reply.body, r.reply.status === 429 ? { "retry-after": "600" } : undefined);
+        const fqdn = `${r.name}.${o.lanDomain ?? LAN_DOMAIN}`;
+        if (r.changed) {
+          try { await o.lanDns.set(fqdn, r.addresses); } catch { return json(res, 502, { error: "dns_failed" }); } // nothing stored: the next report tries again
+          nm.lanWritten(r.instanceId, r.name, r.addresses);
+        }
+        return json(res, 200, { name: fqdn, addresses: r.addresses });
       }
       if (nm && path === "/api/v1/names") {
         if (m !== "POST") return json(res, 405, { error: "method" });

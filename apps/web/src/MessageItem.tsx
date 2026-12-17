@@ -1,4 +1,5 @@
 import { noticeAction, noticeActionLabel, type NoticeAction } from "./noticeActions";
+import { copyText } from "./copyText";
 import { useContext, useEffect, useRef, useState } from "react";
 import { RelaxedHere } from "./CallDetail";
 import { Avatar, hueOf } from "./Avatar";
@@ -40,7 +41,7 @@ export function fileKind(contentType: string): string {
 function replyLabel(n: number): string { return t("msg.replies", { count: n }); }
 
 async function toClipboard(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+  try { await copyText(text); return true; } catch { return false; }
 }
 
 /** One message in the conversation (spec 08 section 1.1). `showHeader` is false for a follow-on in a run. */

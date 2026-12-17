@@ -4,6 +4,8 @@
 // here, approves it at the cloud after signing in with Google there, and this page follows along until it is done. Shown only
 // when this build offers the cloud. The approve address is the server's, shown as a link only when it is plain https.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { tryAgainText, LAN_REFUSAL_TEXT } from "./notEncrypted";
+import { copyText } from "./copyText";
 import type { NameAvailability } from "./api";
 import { ApiError, SignedOutError, type Api, type CloudDisconnectReason, type CloudStatus, type CloudCert } from "./api";
 import { maskAccount } from "./account";
@@ -63,7 +65,7 @@ function refusal(e: unknown): string {
     if (e.code === "cloud_unavailable") return t("settings.cloud.err.unavailable");
     if (e.code === "cloud_refused" || e.status === 409) return t("settings.cloud.err.refused");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** Words for the cloud's name refusals (the server's codes; contract names.ts and server NAME_TEXT). */
@@ -156,9 +158,11 @@ function tunnelText(s: CloudStatus): string {
   return t("settings.cloud.tunnel.notYet");
 }
 
-export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
+export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
   /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
-  account?: string | undefined }) {
+  account?: string | undefined;
+  /** D136: the page came in on the home-network listener, which refuses linking (lan_owner_power): say so before the click. */
+  lan?: boolean }) {
   const tr = useT();
   const [s, setS] = useState<CloudStatus | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -231,7 +235,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
     finally { setBusy(false); }
   }
   async function copy(text: string) {
-    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
+    try { await copyText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setCopied(false); }
   }
 
   const availability = useAvailability(name, nameCheck);
@@ -328,7 +332,8 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account }: { api
           {/* D110: the server's code says why; only our own words for it are shown. */}
           {s.connectError ? <p className="error" role="alert" data-testid="cloud-connect-error">{connectErrorLine(s.connectError)}</p>
             : started ? <p className="error" role="alert" data-testid="cloud-expired">{tr("settings.cloud.expired")}</p> : null}
-          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
+          {lan ? <p className="admin-sub" data-testid="cloud-connect-lan">{LAN_REFUSAL_TEXT.lan_owner_power}</p> : null}
+          <div className="row"><button type="button" className="primary" data-testid="cloud-connect" disabled={busy || lan} onClick={() => void connect()}>{busy ? tr("settings.cloud.connecting") : CLOUD_TEXT.link}</button></div>
         </>
       )}
       {error ? <p className="error" role="alert" data-testid="cloud-error">{error.text}</p> : null}

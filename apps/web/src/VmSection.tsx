@@ -2,6 +2,7 @@
 // disk, so a filling disk is never missed; the sizes, the limits and Resize need two-step sign-in (the server leaves `detail` out
 // otherwise). A resize restarts the VM, so it is confirmed first, naming everything else it stops, then followed until it ends.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { tryAgainText } from "./notEncrypted";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { VmSize, VmStatus, VmWarning } from "./contract";
 import { alsoStopsText } from "./vm";
@@ -37,7 +38,7 @@ function refusal(e: unknown): string {
     if (e.code === "disk_shrink") return t("settings.vm.err.diskShrink");
     if (e.code === "bad_size") return t("settings.vm.err.badSize");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** The warnings as banners; shown in Settings and on Home. Renders nothing without warnings. */

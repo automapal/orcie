@@ -29,6 +29,7 @@ Usage: ./orcie <command>
   upgrade                                       (server install, sudo) download the newest release, check it, restart the service
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link
+  connect [--name=NAME]                         link this server to your Automapal account from the terminal: a code to type on your phone, then your typed y (two-step first)
   2fa enroll                                    set up two-step sign-in here in the terminal (QR as text, secret, one code to confirm); for a server with no screen
   2fa setup-code                                print a one-time code (10 minutes) that lets the owner set up two-step sign-in from the public address
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
@@ -53,7 +54,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|wait|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|uninstall|reset) ;;
+  setup|up|wait|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|connect|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -131,6 +132,10 @@ fi
 
 if [ "$cmd" = "signin" ]; then
   exec node --no-warnings packages/server/dist/cli/signin.js
+fi
+if [ "$cmd" = "connect" ]; then
+  shift
+  exec node --no-warnings packages/server/dist/cli/connect.js "$@"
 fi
 if [ "$cmd" = "2fa" ]; then
   case "${2:-}" in

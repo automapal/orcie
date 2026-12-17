@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { copyText } from "./copyText";
 import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
 import { ago, until } from "./relativeTime";
@@ -6,7 +7,7 @@ import { Invites } from "./Invites";
 import { InviteLinks } from "./InviteLinks";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { PASSWORD_TEXT } from "./Password";
-import { forbiddenText } from "./notEncrypted";
+import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 
 type RoomOpt = { id: string; title: string };
@@ -21,7 +22,7 @@ function ResetLink({ url, onDone }: { url: string; onDone: () => void }) {
       </label>
       <p className="admin-sub" data-testid="person-reset-once">{tr("people.reset.once")}</p>
       <div className="req-options">
-        <button type="button" className="primary" data-testid="person-reset-copy" onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
+        <button type="button" className="primary" data-testid="person-reset-copy" onClick={() => { void Promise.resolve().then(() => copyText(url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
         <button type="button" data-testid="person-reset-done" onClick={onDone}>{tr("people.done")}</button>
       </div>
       {copied ? <p className={copied === "ok" ? "admin-ok" : "error"} role="status" data-testid="person-reset-copied">{tr(copied === "ok" ? "people.copied" : "people.copyFailed")}</p> : null}
@@ -90,7 +91,7 @@ function refusalText(e: unknown): string {
     if (e.code === "not_found" || e.status === 404) return t("people.err.notFound");
     if (e.status === 403) return forbiddenText(e);
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** Owner only (spec 04 section 1): approve or turn off people, and see and end sign-ins. */

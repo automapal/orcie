@@ -58,9 +58,28 @@ export function lanRefusalText(e: unknown): string | undefined {
   return Object.prototype.hasOwnProperty.call(LAN_REFUSAL_TEXT, o.code) ? LAN_REFUSAL_TEXT[o.code as keyof typeof LAN_REFUSAL_TEXT] : undefined;
 }
 
-/** A page's own "not allowed" line, unless the refusal is the LAN listener's, which says why and where to go instead. */
+/** The command named in the two-step line, the same in every language. */
+const ENROLL_CMD = "sudo orcie 2fa enroll";
+
+/**
+ * D143 (#142, lead on af78e973): an owner who skipped two-step at `orcie connect` signs in over the cloud address with the
+ * account alone, but passwords and admin actions still answer 403 `2fa_setup_required` there. Say that plainly, with where to
+ * set it up, instead of a bare refusal.
+ */
+export function twoStepNeededText(e: unknown): string | undefined {
+  const o = e as { status?: unknown; code?: unknown } | null;
+  return o && typeof o === "object" && o.status === 403 && o.code === "2fa_setup_required" ? t("twostep.needed", { cmd: ENROLL_CMD }) : undefined;
+}
+
+/** A page's own "not allowed" line, unless the refusal is the LAN listener's or two-step's, which say why and what to do. */
 export function forbiddenText(e: unknown): string {
-  return lanRefusalText(e) ?? t("settings.lan.forbidden");
+  return lanRefusalText(e) ?? twoStepNeededText(e) ?? t("settings.lan.forbidden");
+}
+
+/** A catch's last resort: the LAN listener's own reason when it is one (D136, commander on the owner's home server), else
+ *  "That didn't work. Try again." Every generic catch uses this, so a home-network refusal never reads as a mystery. */
+export function tryAgainText(e: unknown): string {
+  return lanRefusalText(e) ?? twoStepNeededText(e) ?? t("common.tryAgain");
 }
 
 /** The server said this listener is encrypted or local (`via` other than "lan"): the URL check's banner goes away. */

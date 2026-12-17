@@ -9,7 +9,7 @@ import { codeHostSecretOk, CODE_HOST_DEFAULT_ACCOUNT, VAULT_MIN_GRANTABLE, VAULT
 import { Icon } from "./Icons";
 import { ago } from "./relativeTime";
 import { SecretInput, clearSecret } from "./SecretInput";
-import { forbiddenText } from "./notEncrypted";
+import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 
@@ -35,7 +35,7 @@ export function vaultErrorText(e: unknown, service?: string): string {
     if (e.code === "bad_request") return t("passwords.err.badRequest");
     if (e.status === 403) return forbiddenText(e);
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** D66: GitHub refuses the account password for git over https. */
