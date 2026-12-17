@@ -84,6 +84,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("message-list")).toHaveAttribute("aria-label", "消息");
     await expect(page.getByTestId("conversation-status")).toContainText(/空闲|正在工作|已暂停|未登录/);
     if (w === 1280) await expect(page.getByTestId("header-restart")).toHaveText("重启");
+    if (w === 1280) await expect(page.getByTestId("open-home")).toHaveText("首页");
     const text = `你好 ${w} ${Date.now()}`;
     await input.fill(text);
     await page.getByTestId("composer-send").click();

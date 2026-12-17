@@ -22,6 +22,7 @@ import { noticeActionLabel } from "../src/noticeActions";
 import type { ConversationView, MessageView } from "../src/contract";
 import { ChatHeader } from "../src/ChatHeader";
 import { AgentMenu, type AgentMenuActions } from "../src/AgentMenu";
+import { Sidebar } from "../src/Sidebar";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -75,8 +76,8 @@ describe("D140 catalogs", () => {
 
 describe("D140 guard: no hard-coded words in converted components", () => {
   const ATTRS = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
-  // Names that are the same in every language: the product, the company, and the keys printed on a keyboard.
-  const BRAND = new Set(["Orcie", "Automapal", "Ctrl", "K", "Shift", "Enter"]);
+  // Names that are the same in every language: the product, the company, HR (the agent's name), and keyboard keys.
+  const BRAND = new Set(["Orcie", "Automapal", "HR", "Ctrl", "K", "Shift", "Enter"]);
   const wordy = (s: string) => /\p{L}/u.test(s) && !BRAND.has(s.trim());
   const words = (file: string, fns: readonly string[]): string[] => {
     const src = ts.createSourceFile(file, readFileSync(join(__dirname, "..", file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -240,5 +241,22 @@ describe("D140 agent menu in Chinese", () => {
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("解雇 Ada？");
     expect(screen.getByTestId("layoff-cancel").textContent).toBe("取消");
     expect(screen.getByTestId("layoff-dialog").querySelector("label:not(.check) b")?.textContent).toBe("Ada");
+  });
+});
+
+describe("D140 sidebar in Chinese", () => {
+  it("pages, sections, empty lines, the footer and the account menu", () => {
+    act(() => setLocale("zh-CN"));
+    render(<Sidebar conversations={[]} selectedId={undefined} onSelect={() => undefined} onOpenHome={() => undefined} onNewRoom={() => undefined} onNewAgent={() => undefined}
+      onOpenNeeds={() => undefined} needsCount={2} agents={[{ id: "a", name: "Ada", status: "working", dmId: "d", model: "m", role: "worker" }, { id: "b", name: "Bo", status: "idle", dmId: "e", model: "m", role: "worker" }]}
+      agentsLoaded onSignOut={() => undefined} />);
+    expect(screen.getByTestId("open-home").textContent).toBe("首页");
+    expect(screen.getByTestId("open-needs").getAttribute("aria-label")).toBe("待你处理，2 项在等");
+    expect(screen.getByTestId("toggle-section-rooms").textContent).toContain("房间");
+    expect(screen.getByTestId("section-rooms-empty").textContent).toBe("还没有房间。房间是和多个智能体的群聊。");
+    expect(screen.getByTestId("hire-top").textContent).toBe("招聘");
+    expect(screen.getByTestId("sidebar-footer").textContent).toContain("2 个智能体 · 1 个工作中");
+    fireEvent.click(screen.getByTestId("tools-more"));
+    expect(screen.getByTestId("more-sign-out").textContent).toBe("退出登录");
   });
 });
