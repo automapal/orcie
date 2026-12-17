@@ -352,8 +352,8 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     const pem = readFileSync(k.key, "utf8").split("\n")[1]!;
     expect(`${p.stdout}${p.stderr}`).not.toContain(pem);
     expect(spawnSync("grep", ["-rl", "PRIVATE KEY", dest], { encoding: "utf8" }).status).toBe(1); // no file holds it
-    const i = install(sc, dest, { tools: ["openssl"] });
-    expect(i.installed, i.out).toBe(true);
+    const inst = install(sc, dest, { tools: ["openssl"] });
+    expect(inst.installed, inst.out).toBe(true);
   });
   it("without ORCIE_MIRROR_DEST it uploads nothing and says so; with another key or a Node build that isn't nodejs.org's, nothing is uploaded", () => {
     const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other"), sc = scripts(k.pub), r = release(sc);
@@ -368,6 +368,29 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     const bad = publish(sc, r, { ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: d2 });
     expect(bad.status).not.toBe(0); expect(bad.stderr).toContain("didn't match Node's checksum");
     expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
+  });
+  it("to a host:folder it uploads with rsync, which (as on macOS) makes no missing parent folder itself", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), root = tmp("orcie-host-"), bin = tmp("orcie-bin-"), calls = join(bin, "calls");
+    // A stand-in rsync: the last argument is host:path under $root; like rsync without --mkpath, the destination's parent must exist.
+    writeFileSync(join(bin, "rsync"), `#!/bin/sh
+for a; do last="$a"; done; for a; do case "$a" in -*) ;; *) [ "$a" = "$last" ] || src="$a" ;; esac; done
+echo "$*" >> "${calls}"
+d="${root}/\${last#*:}"; case "$d" in */) d="\${d%/}" ;; esac
+[ -d "$(dirname "$d")" ] || { echo "mkdir failed: No such file or directory" >&2; exit 11; }
+case "$src" in */) mkdir -p "$d"; cp -R "$src." "$d/" ;; *) cp "$src" "$d" ;; esac
+`); chmodSync(join(bin, "rsync"), 0o755);
+    const p = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_NODE_DIST: `file://${r.dist}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
+    mkdirSync(join(root, "srv"), { recursive: true }); // (the first run above had no /srv: it must fail, not half-publish LATEST)
+    expect(p.status).not.toBe(0); expect(existsSync(join(root, "srv/rel/LATEST"))).toBe(false);
+    mkdirSync(join(root, "srv/rel"));
+    const q = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_NODE_DIST: `file://${r.dist}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
+    expect(q.status, q.stderr).toBe(0);
+    expect(existsSync(join(root, "srv/rel/node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`))).toBe(true);
+    expect(readFileSync(join(root, "srv/rel/LATEST"), "utf8")).toBe(`${V}\n`);
+    const lines = readFileSync(calls, "utf8").trim().split("\n");
+    expect(lines.at(-1)).toContain("mirror-host:/srv/rel/LATEST"); // LATEST last
+    const inst = install(sc, join(root, "srv/rel"), { tools: ["openssl"] });
+    expect(inst.installed, inst.out).toBe(true);
   });
   it("refuses an installer not stamped with this version, and release-brew runs it after the GitHub release", () => {
     const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc);

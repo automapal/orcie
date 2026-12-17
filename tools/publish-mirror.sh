@@ -55,14 +55,12 @@ sh "$here/tools/sign-release.sh" "$ver" "$stage/$ver" "$key" "$nd/SHASUMS256.txt
 rm -f "$key"
 cp "$installer" "$stage/install.sh"; printf '%s\n' "$ver" > "$stage/LATEST"
 
-put() { # put <source> <dest under the mirror>
-  case "$dest" in
-    *:*) rsync -a --chmod=D755,F644 "$1" "$dest/$2" ;;
-    *) mkdir -p "$dest/$(dirname "$2")"; cp -R "$1" "$dest/$2" ;;
-  esac
-}
-put "$stage/$ver/" "$ver/"
-put "$nd/" "node/v$node_version/"
-put "$stage/install.sh" "install.sh"
-put "$stage/LATEST" "LATEST"
+# One rsync of the whole tree first (it makes node/v<x>/ itself: macOS's rsync has no --mkpath), then the two files that point
+# at it. Nothing is deleted on the mirror: older versions stay for --version and for a rollback.
+mv "$stage/install.sh" "$stage/LATEST" "$work/"
+case "$dest" in
+  *:*) rsync -a --chmod=D755,F644 "$stage/" "$dest/"
+       rsync -a --chmod=F644 "$work/install.sh" "$dest/install.sh"; rsync -a --chmod=F644 "$work/LATEST" "$dest/LATEST" ;;
+  *) mkdir -p "$dest"; cp -R "$stage/." "$dest/"; cp "$work/install.sh" "$dest/install.sh"; cp "$work/LATEST" "$dest/LATEST" ;;
+esac
 echo "orcie $ver is on the mirror (signed; Node v$node_version)."
