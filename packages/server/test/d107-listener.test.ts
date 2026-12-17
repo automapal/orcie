@@ -97,6 +97,15 @@ describe("D107: the Tailscale listener", () => {
     expect((await b.ts("GET", `${link.pathname}${link.search}`)).status).toBe(401);
     const link2 = await b.mint();
     expect((await fetch(`${srv!.url}${link2.pathname}${link2.search}`, { redirect: "manual" })).status).toBe(404);
+    // The live view's WebSocket asks for the code too, and refuses the wrong Host or Origin first.
+    const up = (h: Record<string, string>) => new Promise<number>((ok, bad) => {
+      const r = request({ host: "127.0.0.1", port: b.port, path: "/api/agents/cy/browser/live", setHost: false,
+        headers: { Host: NAME, "X-Forwarded-For": "100.64.0.7", Origin: `https://${NAME}`, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", cookie, ...h } });
+      r.on("response", (res) => { res.resume(); ok(res.statusCode ?? 0); }); r.on("upgrade", (res, sock) => { sock.destroy(); ok(res.statusCode ?? 0); }); r.on("error", bad); r.end();
+    });
+    expect(await up({})).toBe(403);
+    expect(await up({ Host: "localhost" })).toBe(421);
+    expect(await up({ Origin: "http://localhost" })).toBe(403);
     // Cookies don't cross: the Tailscale one is nobody on the local port, the local one nobody here.
     const onLocal = await fetch(`${srv!.url}/api/session`, { headers: { cookie: cookie.replace("orcie_ts_sid", "orcie_sid") } });
     expect(onLocal.status).toBe(401);
