@@ -17,6 +17,7 @@ import { SETTINGS_SECTIONS, type SettingsSection } from "./routes";
 import { forbiddenText } from "./notEncrypted";
 import { LanSection } from "./LanSection";
 import { TailscaleSection } from "./TailscaleSection";
+import { LanguagePicker } from "./i18n/LanguagePicker";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
 export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hint: string }>> = {
@@ -115,6 +116,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   const listOnPhone = section === undefined && !claudeOpen;
   const sections: Readonly<Record<SettingsSection, () => ReactNode>> = {
     account: () => <>
+      {/* D140: the language here is also kept as this person's setting, for their other browsers. */}
+      <p className="settings-language"><LanguagePicker testId="settings-language" onChange={(l) => { void api.saveLocale(l).catch(() => undefined); }} /></p>
       {account.me ? <>
         <h2>Account</h2>
         <div className="account-lines" data-testid="settings-account">

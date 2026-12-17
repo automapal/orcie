@@ -941,6 +941,11 @@ export class Api {
     return { state: r.status === 202 || r.body["state"] === "pending" ? "pending" : "approved", signedIn: r.body["signedIn"] === true };
   }
   /** D109: sign in with email and password (option B: a full session on every address). 401 bad_credentials, 429 rate_limited, 403 disabled. */
+  /** D140: keep the person's language on the server (PATCH /api/me), so another browser starts in it. Only en or zh-CN. */
+  async saveLocale(locale: "en" | "zh-CN"): Promise<void> {
+    if (locale !== "en" && locale !== "zh-CN") throw new Error("invalid locale");
+    await this.call("PATCH", "/api/me", { locale });
+  }
   async signInWithPassword(email: string, password: string): Promise<void> {
     await this.publicPost("/api/auth/password", { email, password });
   }

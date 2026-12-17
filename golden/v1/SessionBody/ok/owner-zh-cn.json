@@ -1,0 +1,13 @@
+{
+  "personId": "p_owner",
+  "displayName": "Owner",
+  "role": "owner",
+  "secondFactorPassed": true,
+  "csrfToken": "c_0123456789abcdef",
+  "secondFactorRequired": false,
+  "secondFactorEnrolled": false,
+  "personState": "approved",
+  "publicAddress": false,
+  "via": "local",
+  "locale": "zh-CN"
+}

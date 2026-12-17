@@ -119,3 +119,29 @@ describe("D140 the password sign-in box", () => {
   });
 });
 
+
+describe("D140 the person's saved language (backend-dev-2's 26521c9c)", () => {
+  it("adoptServerLocale uses the server's choice only when this browser has none, and never stores it", async () => {
+    const { adoptServerLocale } = await import("../src/i18n");
+    act(() => adoptServerLocale("zh-CN"));
+    expect(getLocale()).toBe("zh-CN");
+    expect(localStorage.getItem("orcie.locale")).toBeNull();
+    act(() => setLocale("en"));
+    act(() => adoptServerLocale("zh-CN"));
+    expect(getLocale()).toBe("en"); // a choice made here wins
+    act(() => adoptServerLocale("fr"));
+    expect(getLocale()).toBe("en");
+  });
+  it("saveLocale sends PATCH /api/me { locale } and refuses anything else", async () => {
+    const { Api } = await import("../src/api");
+    const calls: { method: string; url: string; body: string }[] = [];
+    const api = new Api({ fetch: (async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url: String(url), body: String(init.body ?? "") });
+      return new Response(JSON.stringify(url.toString().endsWith("/api/session") ? { personId: "owner", displayName: "O", role: "owner", secondFactorPassed: true, csrfToken: "t" } : { locale: "zh-CN" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch });
+    await api.session();
+    await api.saveLocale("zh-CN");
+    expect(calls.at(-1)).toEqual({ method: "PATCH", url: "/api/me", body: JSON.stringify({ locale: "zh-CN" }) });
+    await expect(api.saveLocale("fr" as never)).rejects.toThrow();
+  });
+});

@@ -32,6 +32,9 @@ message SessionBody {
   // D136: which listener this request came in on: "local" (this computer), "public" (the relay) or "lan" (the home network). Set from
   // the socket's own listener, never a header. The page shows its not-encrypted banner for "lan". Absent: an older server.
   string via = 11 [(rules) = {allowed: ["local", "public", "lan", "tailscale"]}];
+  // D140: the language this person chose ("en" or "zh-CN"), set with PATCH /api/me { locale }. Absent until they pick one; the page then
+  // keeps its own choice (the browser's language).
+  optional string locale = 12 [(rules) = {allowed: ["en", "zh-CN"]}];
 }
 
 // Route groups that land after the first release. Each flag turns true in the change that serves it.

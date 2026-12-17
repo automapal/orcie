@@ -19,6 +19,7 @@ PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_reques
 SessionBodyRole = Literal["owner", "member", "viewer"]
 SessionBodyPersonState = Literal["pending", "approved", "disabled"]
 SessionBodyVia = Literal["local", "public", "lan", "tailscale"]
+SessionBodyLocale = Literal["en", "zh-CN"]
 TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 VaultEntryViewKind = Literal["login", "code_host"]
@@ -574,6 +575,13 @@ RULES = {
         "public",
         "lan",
         "tailscale"
+      ]
+    },
+    "locale": {
+      "kind": "string",
+      "allowed": [
+        "en",
+        "zh-CN"
       ]
     }
   },

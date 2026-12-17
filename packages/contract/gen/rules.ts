@@ -18,6 +18,7 @@ export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad
 export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
 export type SessionBodyVia = "local" | "public" | "lan" | "tailscale";
+export type SessionBodyLocale = "en" | "zh-CN";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 export type VaultEntryViewKind = "login" | "code_host";
@@ -573,6 +574,13 @@ export const RULES = {
         "public",
         "lan",
         "tailscale"
+      ]
+    },
+    "locale": {
+      "kind": "string",
+      "allowed": [
+        "en",
+        "zh-CN"
       ]
     }
   },
