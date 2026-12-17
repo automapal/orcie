@@ -28,6 +28,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/PasswordsPage.tsx": ["PasswordsPage", "FitName", "VaultForm", "GrantToggles", "CodeHostForm", "CodeHostShareForm"],
   "src/AgentsSudoSection.tsx": ["AgentsSudoSection"],
   "src/SafetySection.tsx": ["SafetySection"],
+  "src/HireForm.tsx": ["HireForm"],
   "src/HostAgentsSection.tsx": ["HostAgentsSection"],
   "src/CloudSection.tsx": ["NameField", "KeyLine", "CloudSection"],
   "src/Pairing.tsx": ["CodePanel", "PastePanel", "FingerprintPanel", "PeerRow", "PairingSection"],
