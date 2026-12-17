@@ -9,9 +9,8 @@ invite and mailbox routes are JSON APIs with error codes, with no text for peopl
 The instance's own web app is translated separately.
 
 - **Choice:** `langOf` (packages/cloud/src/i18n.ts) reads Accept-Language in the browser's order (q, then position) and
-  takes the first language the cloud has. zh, zh-CN, zh-SG, zh-MY and zh-Hans* get zh-CN. Traditional tags (zh-TW, zh-HK,
-  zh-MO, zh-Hant) are passed over to the next preference, so nobody gets a script they didn't ask for. Anything else gets
-  English. The pages send `Vary: Accept-Language` (they are `no-store` anyway).
+  takes the first language the cloud has. Any zh tag (zh-TW too) gets zh-CN, the same rule as the web app
+  ([d140-i18n.md](d140-i18n.md)), so a person sees one language from sign-in into the app. Anything else gets English. The pages send `Vary: Accept-Language` (they are `no-store` anyway).
 - **Text:** `ZH` maps each English text to its Chinese. A text with no entry shows in English, and a test checks that every
   text web.ts passes has an entry with the same `{slots}`. Values from a request or the registry (an email address, the
   Orcie's address, a key fingerprint) are escaped first, then fill the slots.

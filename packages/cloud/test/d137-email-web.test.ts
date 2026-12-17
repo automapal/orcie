@@ -398,7 +398,7 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
       const t = await boot();
       const inst = instance(t);
       for (const [al, want] of [["zh-CN,zh;q=0.9,en;q=0.8", "zh-CN"], ["zh", "zh-CN"], ["en-US,en;q=0.9,zh-CN;q=0.8", "en"], ["fr-FR, zh-Hans;q=0.5", "zh-CN"],
-        ["zh-TW", "en"], ["en;q=0.2, zh-CN;q=0.7", "zh-CN"], ["zh-CN;q=0", "en"], [undefined, "en"]] as const) {
+        ["zh-TW", "zh-CN"], ["fr", "en"], ["en;q=0.2, zh-CN;q=0.7", "zh-CN"], ["zh-CN;q=0", "en"], [undefined, "en"]] as const) {
         const r = await get(t, signinUrl(inst), undefined, al);
         expect(r.status).toBe(200);
         expect(r.headers.get("vary")).toBe("accept-language");

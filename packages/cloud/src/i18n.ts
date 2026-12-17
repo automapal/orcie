@@ -7,9 +7,8 @@ export type Lang = "en" | "zh-CN";
 
 /**
  * The page language for an Accept-Language header: the first language in the browser's order (by q, then position) that
- * this server has. zh, zh-CN, zh-SG, zh-MY and zh-Hans* get zh-CN. Traditional Chinese tags (zh-TW, zh-HK, zh-MO,
- * zh-Hant*) are skipped rather than shown Simplified Chinese they did not ask for. en* and * get English; nothing usable
- * gets English too.
+ * this server has. Every zh tag gets zh-CN, as in the web app (docs/design/d140-i18n.md): Simplified Chinese is the only
+ * Chinese there is, and a zh-TW browser reads it better than English. en* and * get English; nothing usable gets English too.
  */
 export function langOf(header: string | string[] | undefined): Lang {
   const raw = Array.isArray(header) ? header.join(",") : header;
@@ -26,7 +25,7 @@ export function langOf(header: string | string[] | undefined): Lang {
     return { tag: tag.trim().toLowerCase(), q, i };
   }).filter((t) => t.tag && t.q > 0 && t.q <= 1).sort((a, b) => b.q - a.q || a.i - b.i);
   for (const { tag } of tags) {
-    if (tag === "zh" || /^zh-(cn|sg|my|hans)(-|$)/.test(tag)) return "zh-CN";
+    if (tag === "zh" || tag.startsWith("zh-")) return "zh-CN";
     if (tag === "*" || tag === "en" || tag.startsWith("en-")) return "en";
   }
   return "en";

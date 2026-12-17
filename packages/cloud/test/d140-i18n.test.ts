@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { EMAIL_MESSAGES, langOf, tr, ZH } from "../src/i18n.js";
 
 describe("D140 cloud page language", () => {
-  it("langOf follows the browser's order and q values; Simplified Chinese only for the tags that mean it", () => {
+  it("langOf follows the browser's order and q values; any zh tag gets Simplified Chinese, as in the web app", () => {
     const cases: [string | string[] | undefined, string][] = [
       ["zh-CN", "zh-CN"], ["zh", "zh-CN"], ["ZH-cn", "zh-CN"], ["zh-SG", "zh-CN"], ["zh-Hans-CN", "zh-CN"], ["zh-hans", "zh-CN"],
-      ["zh-TW", "en"], ["zh-HK,zh;q=0.5", "zh-CN"], ["zh-Hant", "en"], ["zh-cnx", "en"],
+      ["zh-TW", "zh-CN"], ["zh-Hant-HK", "zh-CN"], ["zhx", "en"], ["zh_CN", "en"],
       ["en-US,zh-CN;q=0.9", "en"], ["de,zh-CN;q=0.9,en;q=0.8", "zh-CN"], ["de,en;q=0.9,zh-CN;q=0.8", "en"],
       ["en;q=0.5,zh-CN", "zh-CN"], ["zh-CN;q=0.5,en;q=0.5", "zh-CN"], ["en;q=0.5,zh-CN;q=0.5", "en"],
       ["zh-CN;q=0", "en"], ["zh-CN;q=2", "en"], ["*", "en"], ["", "en"], [undefined, "en"], [["fr", "zh-CN"], "zh-CN"],
