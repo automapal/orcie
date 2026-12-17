@@ -69,7 +69,8 @@ describe("D107: orcie public tailscale", () => {
     expect(readSettings(w.deps)).toMatchObject({ tailscalePort: 7798, tailscaleName: NAME });
     expect(calls()).toEqual(["status --json", "serve status --json", "serve --bg --https=443 http://127.0.0.1:7798", "serve status --json"]);
     expect(w.sudo).toEqual([]);
-    expect(w.text()).toMatch(/never Funnel[\s\S]*orcie restart/);
+    expect(w.text()).toMatch(/never Funnel[\s\S]*Applied now/);
+    expect(w.posted).toContain("http://127.0.0.1:8089/api/listeners");
     serve({ TCP: { "443": { HTTPS: true } }, Web: proxyTo(7798) });
     expect(await publicCommand(w.deps, ["tailscale", "status"])).toBe(0);
     expect(w.out.at(-1)).toContain(`https://${NAME} -> 127.0.0.1:7798`);
