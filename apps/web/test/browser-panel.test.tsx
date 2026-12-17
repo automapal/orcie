@@ -157,10 +157,14 @@ describe("BrowserPanel (B3)", () => {
     expect(screen.queryByTestId("browser-shot")).toBeNull();
     expect(api.browserView).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"), { timeout: DOWN * 10 });
-    const answered = api.browserView.mock.calls.length;
-    expect(answered).toBeGreaterThanOrEqual(2);
+    expect(api.browserView.mock.calls.length).toBeGreaterThanOrEqual(2);
+    // Under a loaded full run one more slow tick can already be queued when the answer lands (release flake on 0e1ea49:
+    // 3 calls, not 2). Let that one settle, then the slow retry must have stopped: no more calls over three of its periods.
+    await sleep(DOWN * 1.5);
+    const settled = api.browserView.mock.calls.length;
+    expect(settled).toBeLessThanOrEqual(4);
     await sleep(DOWN * 3);
-    expect(api.browserView).toHaveBeenCalledTimes(answered);
+    expect(api.browserView).toHaveBeenCalledTimes(settled);
   });
 
   it("a running browser that isn't answering says so with no Restart in the head, and clears itself when it answers again", async () => {
