@@ -127,6 +127,20 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     expect(screen.queryByTestId("provider-signin-openai")).toBeNull();
     expect(screen.getByTestId("provider-state-claude")).toHaveTextContent("Signed in");
   });
+  it("DeepSeek (D138) shows its row with the CLI hint for the user's own key, no key field, and no hint once signed in", async () => {
+    const providers = vi.fn(async () => [{ id: "claude", label: "claude", signedIn: true }, { id: "deepseek", label: "deepseek", signedIn: false }]);
+    const api = mk({ providers });
+    const { unmount } = render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-deepseek")).toHaveTextContent("DeepSeek");
+    expect(screen.getByTestId("provider-state-deepseek")).toHaveTextContent("Not signed in");
+    expect(screen.getByTestId("provider-hint-deepseek")).toHaveTextContent("orcie provider signin deepseek");
+    expect(document.querySelector("input[type=password], input[type=text]")).toBeNull();
+    unmount();
+    providers.mockImplementation(async () => [{ id: "deepseek", label: "deepseek", signedIn: true }]);
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-state-deepseek")).toHaveTextContent("Signed in");
+    expect(screen.queryByTestId("provider-hint-deepseek")).toBeNull();
+  });
   it("offers Sign in with ChatGPT for OpenAI only, and no API-key field anywhere", async () => {
     const { container } = render(<ProvidersSection api={mk()} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-signin-openai")).toHaveTextContent("Sign in with ChatGPT");
