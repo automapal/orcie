@@ -41,6 +41,11 @@ describe("D144 setup waits for the HTTPS name", () => {
     expect(await ensureLanTls(w.deps, { timeoutS: 9 })).toBe(false);
     expect(w.out.join("\n")).toContain("isn't ready yet; the http link works meanwhile"); expect(w.polls()).toBeGreaterThan(2); expect(w.sleeps()).toBeGreaterThan(2);
   });
+  it("the certificate is in but the listener never serves it: setup waits only as long as the limit, then says so (never hangs)", async () => {
+    const w = mk(() => ({ on: true, https: false, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
+    expect(await ensureLanTls(w.deps, { timeoutS: 9 })).toBe(false);
+    expect(w.out.join("\n")).toContain("isn't ready yet; the http link works meanwhile"); expect(w.polls()).toBeLessThan(10);
+  });
   it("an error, an unlinked server and the certificate being in but not yet served each say the right thing", async () => {
     const e = mk(() => ({ on: true, https: false, tls: { state: "error", error: "no_lan_address" } }));
     expect(await ensureLanTls(e.deps)).toBe(false); expect(e.out.join("\n")).toContain("isn't ready (no_lan_address)");

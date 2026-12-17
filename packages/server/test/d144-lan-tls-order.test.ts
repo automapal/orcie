@@ -112,6 +112,23 @@ describe("D144 the home-network certificate, instance side", () => {
       expect([existsSync(join(dir, LAN_CHAIN_FILE)), existsSync(join(dir, LAN_KEY_FILE))], why).toEqual([false, false]);
     }
   });
+  it("refuses a certificate that is not valid now (ended, or not yet begun) and writes nothing", async () => {
+    for (const [why, shift] of [["expired", 3 * 86_400_000], ["not yet valid", -2 * 86_400_000]] as const) {
+      rmSync(dir, { recursive: true, force: true });
+      const f = fake({ poll: (_i, csr) => { const pem = issue(csr, FQDN, 1); clockMs += shift; return { kind: "done", chainPem: pem }; } });
+      const t0 = clockMs;
+      expect(await make(f).ensure(), why).toMatchObject({ error: "cert_mismatch" });
+      expect(existsSync(join(dir, LAN_CHAIN_FILE)), why).toBe(false); clockMs = t0;
+    }
+  });
+  it("a rename while an order is queued drops it: the next step orders for the new name, and never installs the old name's certificate", async () => {
+    let n = NAME;
+    const f = fake({ order: () => ({ kind: "accepted", orderId: "00000000-0000-4000-8000-000000000003", readyBy: 1_800_000_000 }), poll: () => ({ kind: "queued", readyBy: 1_800_000_000 }) });
+    const o = make(f, { name: () => n });
+    expect((await o.ensure()).state).toBe("queued");
+    n = "newname"; await o.ensure();
+    expect(f.orders.map((x) => x.name)).toEqual([NAME, "newname"]); // a second order, for the new name
+  });
   it("without an address there is no report and no order; without a name nothing happens", async () => {
     const f = fake(); expect(await make(f, { addresses: () => [] }).ensure()).toMatchObject({ state: "no_address" });
     expect(await make(f, { name: () => undefined }).ensure()).toMatchObject({ state: "none" });

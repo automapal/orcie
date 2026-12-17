@@ -219,3 +219,11 @@ describe("D144 main.ts wiring (source pins: main.ts isn't importable in a test)"
     expect(main).toContain('dir: join(dataDir, "lan-tls")');
   });
 });
+
+describe("D144 unlink and a lost name take the HTTPS key and chain with them (source pin: the server's Disconnect isn't driven here)", () => {
+  it("c1CertForget also forgets the lan orderer", () => {
+    const srvSrc = readFileSync(join(import.meta.dirname, "..", "src", "adapters", "http", "server.ts"), "utf8");
+    const line = srvSrc.split("\n").find((l) => l.includes("const c1CertForget = "))!;
+    expect(line).toContain("lanTlsOrderer?.forget()");
+  });
+});
