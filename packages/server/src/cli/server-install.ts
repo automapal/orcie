@@ -168,14 +168,27 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   io.remove(`${SERVER_DATA}/stopped`); // `down` leaves the owner-stopped mark, and the watchdog would then never start the server
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
-  // D143: link this server to the owner's Automapal account, from this terminal (two-step first, a code typed on a phone, a typed y here).
-  // Skipped without a terminal or with --yes (nothing but a person's typed y may bind the owner); a refusal or a skip never fails setup.
-  if (flags.yes === true || !io.interactive) say("\nTo link this server to your Automapal account, run `sudo orcie connect` in a terminal.");
+  // D136 setup question, then D143: who should reach Orcie. Asked only with a terminal and no --yes (nothing but a person's typed
+  // answer widens access, and nothing but a typed y binds the owner). Without one: this machine only, and the later commands are named.
+  // A refusal or a skip never fails setup.
+  if (flags.yes === true || !io.interactive) say("\nOrcie answers on this machine only for now. To reach it from your home network run `sudo orcie lan on`; to link it to your Automapal account run `sudo orcie connect`.");
   else {
-    say("\nNow link this server to your Automapal account (Google or email), so you can sign in from anywhere...");
-    await asUser(["wait"]);
-    if ((await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code !== 0) {
-      say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+    say("\nWho should reach Orcie?\n  1  This machine only\n  2  My home network\n  3  Anywhere (link your Automapal account, Google or email)");
+    let pick = "";
+    for (let tries = 0; tries < 3 && !/^[123]$/.test(pick); tries++) {
+      pick = (await io.ask("Choose 1, 2 or 3 [1]")).trim() || "1";
+      if (!/^[123]$/.test(pick)) say("Please type 1, 2 or 3.");
+    }
+    if (!/^[123]$/.test(pick)) pick = "1";
+    if (pick === "1") say("Orcie answers on this machine only (127.0.0.1). Later: `sudo orcie lan on` for your home network, or `sudo orcie connect` to link your account.");
+    else {
+      await asUser(["wait"]);
+      if (pick === "2") {
+        if ((await asUser(["lan", "on"])).code !== 0) say("Home network access is not on. The server answers on this machine only (127.0.0.1); run `sudo orcie lan on` when you are ready.");
+        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (two-step)
+      } else if ((await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code !== 0) {
+        say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+      }
     }
   }
   say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, \`sudo orcie provider signin claude --paste\`.`);

@@ -281,7 +281,7 @@ describe("D117 the launcher re-runs commands as orcie", () => {
 
 describe("D143 setup ends by linking the account", () => {
   it("interactive: after the service starts it waits for the server, then runs `connect` as orcie; the name flag is passed on", async () => {
-    const w = world();
+    const w = world({ typed: "3" });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
     const enable = w.ran.indexOf("systemctl enable --now orcie.service");
     const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
@@ -298,9 +298,30 @@ describe("D143 setup ends by linking the account", () => {
     expect(n.ran.some((c) => c.includes(" connect"))).toBe(false);
   });
   it("a refused or skipped link never fails setup: it says the server answers on this machine only and names the command", async () => {
-    const w = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
+    const w = world({ typed: "3", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
     expect(await serverSetup(w.io, {})).toBe(0);
     expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
     expect(w.ran.at(-1)).toContain(" connect");
+  });
+  it("the question: 1 or Enter keeps this machine only (no wait, lan or connect); a bad answer three times is 1", async () => {
+    for (const typed of ["1", "", "9"]) {
+      const w = world({ typed });
+      expect(await serverSetup(w.io, {})).toBe(0);
+      expect(w.ran.some((c) => c.startsWith("runuser") && / (wait|lan|connect)\b/.test(c))).toBe(false);
+      expect(w.out.join("\n")).toContain("Who should reach Orcie?");
+      expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
+    }
+  });
+  it("2: home network turns `lan on` then `lan link` on as orcie, and never connects; a failed `lan on` never fails setup", async () => {
+    const w = world({ typed: "2" });
+    expect(await serverSetup(w.io, {})).toBe(0);
+    const on = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" lan on"));
+    const link = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" lan link"));
+    expect(on).toBeGreaterThan(-1); expect(link).toBeGreaterThan(on);
+    expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
+    const f = world({ typed: "2", fail: (c, a) => c === "runuser" && a.at(-1) === "on" });
+    expect(await serverSetup(f.io, {})).toBe(0);
+    expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
+    expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
   });
 });
