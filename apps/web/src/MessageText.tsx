@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { copyText } from "./copyText";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useContext } from "react";
@@ -31,7 +32,7 @@ function textOf(n: ReactNode): string {
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {
-    try { await navigator.clipboard.writeText(textOf(children).replace(/\n$/, "")); setState("copied"); }
+    try { await copyText(textOf(children).replace(/\n$/, "")); setState("copied"); }
     catch { setState("failed"); }
     window.setTimeout(() => setState("idle"), 1500);
   }

@@ -2,6 +2,7 @@
 // Claude Code session on another machine) over the separate listener; it is not a hire, has no container and no vault (D43:
 // everything it posts is untrusted). The token lives only in this component's state: never in storage, the URL or logs.
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { copyText } from "./copyText";
 import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
 import { AGENT_NAME_PATTERN, EXTERNAL_BASE } from "./contract";
@@ -29,7 +30,7 @@ export function TokenPanel({ name, token, endpoint, onClose }: { name: string; t
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { done.current?.focus(); }, []);
   async function copy() {
-    try { await navigator.clipboard.writeText(token); setCopied("yes"); } catch { setCopied("no"); }
+    try { await copyText(token); setCopied("yes"); } catch { setCopied("no"); }
   }
   const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
   return (

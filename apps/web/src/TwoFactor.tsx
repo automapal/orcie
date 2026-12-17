@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { copyText } from "./copyText";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
 
@@ -142,7 +143,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   }
   const codesText = codes.join("\n");
   async function copy() {
-    try { await navigator.clipboard.writeText(codesText); setCopied(true); } catch { /* clipboard may be unavailable */ }
+    try { await copyText(codesText); setCopied(true); } catch { /* clipboard may be unavailable */ }
   }
   function download() {
     const url = URL.createObjectURL(new Blob([`Orcie recovery codes. Each works once.\n\n${codesText}\n`], { type: "text/plain" }));

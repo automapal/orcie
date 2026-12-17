@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { getLocale, t, useT } from "./i18n";
+import { tryAgainText } from "./notEncrypted";
 
 export const HOST_TEXT = {
   get label() { return t("settings.host.label"); },
@@ -34,7 +35,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
     if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: HOST_TEXT.needs2fa }); return; }
     if (e instanceof ApiError && e.code === "first_owner_only") { setNote({ ok: false, text: HOST_TEXT.firstOwner }); return; }
     if (e instanceof ApiError && e.code === "host_agents_unavailable") { setUnavailable(true); setConfirming(false); return; }
-    setNote({ ok: false, text: t("common.tryAgain") });
+    setNote({ ok: false, text: tryAgainText(e) });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;

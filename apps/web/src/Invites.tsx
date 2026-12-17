@@ -2,6 +2,8 @@
 // approval, starting with nothing ticked. Email addresses are the owner's own typing or Google text: shown as plain text only.
 // The backend enforces everything (two-step, one open invite per email, grants must exist); this page asks for the right thing.
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { tryAgainText } from "./notEncrypted";
+import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteRow } from "./api";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
@@ -18,7 +20,7 @@ export function inviteErrorText(e: unknown, when: "load" | "act" = "act"): strin
     if (e.code === "invite_not_open") return t("people.invite.err.notOpen");
     if (e.status === 404) return t("people.invite.err.gone");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 const WORD_KEY = { open: "people.invite.status.open", used: "people.invite.status.used", expired: "people.invite.status.expired" } as const satisfies Record<InviteRow["status"], string>;
@@ -80,7 +82,7 @@ export function Invites({ api, rooms, onSignedOut, agents }: {
           <p className="admin-sub">{tr("people.invite.passwordHint")}</p>
           <div className="row">
             <input id="invite-join-url" data-testid="invite-join-url" type="text" readOnly value={made.url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className="primary" data-testid="invite-join-copy" onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(made.url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
+            <button type="button" className="primary" data-testid="invite-join-copy" onClick={() => { void Promise.resolve().then(() => copyText(made.url)).then(() => setCopied("ok"), () => setCopied("fail")); }}>{tr("common.copy")}</button>
           </div>
           <p className="admin-sub" data-testid="invite-join-once">{tr("people.invite.once")}</p>
           {copied ? <p className={copied === "ok" ? "admin-ok" : "error"} role="status" data-testid="invite-join-copied">{tr(copied === "ok" ? "people.copied" : "people.copyFailed")}</p> : null}

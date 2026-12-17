@@ -6,6 +6,7 @@
 // masked field (SecretInput). The token goes to the server once, by fetch, and is cleared from the field and from memory on
 // send, Cancel, Escape and leaving; it is never put in the address, browser storage or the page's text.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { copyText } from "./copyText";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo } from "./api";
 import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
@@ -109,14 +110,14 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   }
   async function copy() {
     if (!flow) return;
-    try { await navigator.clipboard.writeText(flow.userCode); setCopied(true); } catch { setShown(true); } // can't copy: show it to type
+    try { await copyText(flow.userCode); setCopied(true); } catch { setShown(true); } // can't copy: show it to type
   }
 
   // Copy the code and open OpenAI's code page in one tap: the window opens in the click itself (a popup blocker allows that),
   // and the copy runs alongside. The owner's report: "how am I supposed to use that 8 char string?"
   function go() {
     if (!flow) return;
-    void navigator.clipboard?.writeText(flow.userCode).then(() => setCopied(true), () => setShown(true));
+    void copyText(flow.userCode).then(() => setCopied(true), () => setShown(true));
     window.open(flow.verificationUrl, "_blank", "noopener,noreferrer");
   }
 

@@ -1,6 +1,7 @@
 // D77: a tool call's input and output, fetched only when the owner asks for them. Everything here is plain text in a <pre>
 // (never markdown, links or HTML): it is what a tool or a web page said, not something Orcie checked.
 import { createContext, useContext, useState } from "react";
+import { copyText } from "./copyText";
 import { SignedOutError, type ActivityDetail } from "./api";
 
 /** How the page fetches a call's detail; App provides it for the owner. Without it no "Input and output" button shows. */
@@ -28,7 +29,7 @@ function Block({ label, text, size, cut, lines, testId }: { label: string; text:
   const long = rows.length > lines;
   const shown = long && !all ? rows.slice(0, lines).join("\n") : text;
   async function copy() {
-    try { await navigator.clipboard.writeText(text ?? ""); setCopied("yes"); } catch { setCopied("no"); }
+    try { await copyText(text ?? ""); setCopied("yes"); } catch { setCopied("no"); }
     setTimeout(() => setCopied(""), 2000);
   }
   return (

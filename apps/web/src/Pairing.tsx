@@ -3,12 +3,13 @@
 // only when both said it matches. The code is a secret: it lives only in this component's state, never in storage or the URL,
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
 import { InviteSection } from "./PeerInvites";
+import { copyText } from "./copyText";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
 import { ago } from "./relativeTime";
-import { forbiddenText } from "./notEncrypted";
+import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 
@@ -38,7 +39,7 @@ export function pairingErrorText(e: unknown): string {
     if (e.status === 403) return forbiddenText(e);
     if (e.status === 501) return t("settings.pairing.err.unsupported");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 /** Checks a pasted code locally before anything is sent. Undefined when it looks usable. */
@@ -95,7 +96,7 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
     onClose();
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(made.code); setCopied("yes"); } catch { setCopied("no"); }
+    try { await copyText(made.code); setCopied("yes"); } catch { setCopied("no"); }
   }
   return (
     <div className="pair-panel" data-testid="pair-code-panel">

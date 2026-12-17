@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { tryAgainText } from "./notEncrypted";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
@@ -30,7 +31,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
   const [confirming, setConfirming] = useState<{ agent: AgentView; grants: readonly string[] } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
-  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: t("common.tryAgain") }); }, [onSignedOut]);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: tryAgainText(e) }); }, [onSignedOut]);
   const load = useCallback(async () => {
     try { setAgents((await api.agents()).filter((a) => a.kind === "container")); } catch (e) { fail(e); }
     // The tokens beside each card; without the vault (or if it can't be read) the cards simply show none.
