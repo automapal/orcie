@@ -21,8 +21,8 @@ const owner = async () => {
   const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
   return async (path: string) => (await (await fetch(`${srv!.url}${path}`, { headers: { cookie } })).json()) as Record<string, any>;
 };
-async function boot() {
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
+async function boot(extra: { idp?: null } = {}) {
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) }, ...extra });
   return { get: await owner(), names: srv.testCloudNames! };
 }
 const poll = async () => { nowMs += 2500; return dev("poll"); };
@@ -188,6 +188,29 @@ describe("D143: the device routes", () => {
       w.names.approveConnect({ idp: true, sub: "uid-1", email: "owner@example.com" });
       expect((await poll()).json).toEqual({ state: "failed", code: "owner_linked_elsewhere" });
       expect(w.names.registered("inst_test")).toBe(false);
+    });
+
+    it("with no Identity Platform project set up, an email account is refused (email_unavailable): nothing bound, registration deleted", async () => {
+      const w = await boot({ idp: null });
+      await dev("start", { name: "alice" });
+      w.names.approveConnect({ idp: true, sub: "uid-1", email: "owner@example.com" });
+      expect((await poll()).json).toEqual({ state: "failed", code: "email_unavailable" });
+      expect(w.names.registered("inst_test")).toBe(false);
+      expect((await w.get("/api/session"))["owner"]).toBeUndefined();
+    });
+    it("the browser's Connect never takes an email token (it has no nonce): nothing bound, registration deleted, whoever holds the approve link", async () => {
+      const w = await boot();
+      const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+      const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
+      const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+      const start = await fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ name: "alice" }) });
+      expect(start.status).toBe(200);
+      w.names.approveConnect({ idp: true, sub: "uid-evil", email: "eve@example.com" });
+      nowMs += 2500;
+      const c = (await (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie } })).json()) as Record<string, unknown>;
+      expect(c).toMatchObject({ registered: false, connectError: "email_unavailable" });
+      expect(w.names.registered("inst_test")).toBe(false);
+      expect((await w.get("/api/session"))["owner"]).toBeUndefined();
     });
   });
 });

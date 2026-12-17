@@ -244,7 +244,7 @@ export interface ServerOptions {
   /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
   readonly googleKeys?: GoogleKeys;
   /** D143: Identity Platform (email account) ID-token checker; tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's. Default: the pinned project's, none if unset. */
-  readonly idp?: IdpChecker;
+  readonly idp?: IdpChecker | null;
   /** Tests: the in-process cloud's instances and names, kept by the caller so they survive a restart of this server. */
   readonly testCloudKeep?: InProcessCloudKeep;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
@@ -1021,6 +1021,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // is the signed poll that fetched it, once, and the terminal question). Its owner is `idp:<uid>`, never matched by email.
       let who: { sub: string; email: string };
       if (isIdpToken(out.idToken)) {
+        // An email token carries no nonce, so only the terminal flow (the owner's typed yes) may take one. The browser's Connect relies on
+        // the nonce to know the sign-in is its own session's: it refuses an email token, whoever holds the approve link (QA-2, QA-1).
+        if (!f.device) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email account on a browser Connect");
         if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
         const i = await emailIdp.check(out.idToken);
         if (!i) return await undoConnect(f, out.instanceId, "token_invalid", "token: idp");
@@ -1039,7 +1042,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     } finally { f.polling = false; }
   };
   const idpProject = profile?.idpProject ?? IDP_PROJECT;
-  const emailIdp: IdpChecker | undefined = opts.idp ?? testCloud?.idp ?? (idpProject ? createIdpChecker({ project: idpProject }) : undefined);
+  const emailIdp: IdpChecker | undefined = opts.idp === null ? undefined : opts.idp ?? testCloud?.idp ?? (idpProject ? createIdpChecker({ project: idpProject }) : undefined);
   const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? (localCloud ? openGoogleKeys({ fetch: localCloudCerts(localCloud) }) : openGoogleKeys());
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
   cloudRefresh.unref();
