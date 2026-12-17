@@ -28,6 +28,7 @@ Usage: ./orcie <command>
   upgrade                                       (server install, sudo) download the newest release, check it, restart the service
   watch                                         the watchdog autostart runs: starts Orcie, restarts it after 3 failed checks
   signin                                        print a fresh one-time sign-in link
+  2fa enroll                                    set up two-step sign-in here in the terminal (QR as text, secret, one code to confirm); for a server with no screen
   2fa setup-code                                print a one-time code (10 minutes) that lets the owner set up two-step sign-in from the public address
   2fa-reset                                     lost phone: remove the owner's 2FA and sign out everywhere
   provider list | signin claude [--paste] | signin openai [--browser] | remove claude|openai
@@ -132,7 +133,8 @@ fi
 if [ "$cmd" = "2fa" ]; then
   case "${2:-}" in
     setup-code) exec node --no-warnings packages/server/dist/cli/twofa-setup-code.js ;;
-    *) echo "orcie 2fa: use 'orcie 2fa setup-code' (or 'orcie 2fa-reset')" >&2; exit 2 ;;
+    enroll) exec node --no-warnings packages/server/dist/cli/twofa-enroll.js ;;
+    *) echo "orcie 2fa: use 'orcie 2fa enroll' or 'orcie 2fa setup-code' (or 'orcie 2fa-reset')" >&2; exit 2 ;;
   esac
 fi
 if [ "$cmd" = "2fa-reset" ]; then

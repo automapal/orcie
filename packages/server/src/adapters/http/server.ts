@@ -418,7 +418,7 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
  * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
  * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
  */
-export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/local/stop", "/api/owner/password/reset"];
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/local/stop", "/api/owner/password/reset"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
@@ -2340,7 +2340,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/2fa/local-enroll" || hit.policy.pattern === "/api/2fa/local-confirm" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -2450,7 +2450,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const link = mintLanSignInLink();
             if (!link) return send(res, 409, { error: "home network access is off", code: "lan_off" });
             audit.record({ kind: "lan.signin_link", detail: "a one-time link for the home network was made" }, clock.now());
-            return send(res, 200, { link });
+            return send(res, 200, { link, twofa: twofa.enrolled() }); // `orcie lan link` words its note by whether a code will be asked
           }
           if (url.searchParams.get("public") === "1") {
             if (!publicHost) return send(res, 409, { error: "public mode is off", code: "public_off" });
@@ -3669,6 +3669,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           enrollingSession = undefined;
           audit.record({ kind: "2fa.setup_code_issued", detail: "" }, clock.now());
           return send(res, 200, { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: new Date(until).toISOString() });
+        }
+        case "POST /api/2fa/local-enroll":
+        case "POST /api/2fa/local-confirm": {
+          // D141, `orcie 2fa enroll`: the owner sets up two-step at this machine's terminal, so the secret never crosses a network.
+          // A local request with the service token, never from a browser; the same enrolment as the page's, minus the session.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          if (twofa.enrolled()) { req.resume(); return send(res, 409, { error: "already_enrolled", code: "already_enrolled" }); }
+          if (key === "POST /api/2fa/local-enroll") {
+            req.resume();
+            const r = twofa.enroll();
+            audit.record({ kind: "2fa.local_enroll_started", detail: "orcie 2fa enroll" }, clock.now());
+            return r.ok ? send(res, 200, { secret: r.secret, otpauthUri: r.otpauthUri }) : twofaRefuse(res, r.refusal);
+          }
+          const body = await readJson(req);
+          const b = body.ok && typeof body.value === "object" && body.value !== null && !Array.isArray(body.value) ? (body.value as Record<string, unknown>) : undefined;
+          const code = b && Object.keys(b).join() === "code" ? b["code"] : undefined;
+          const r = twofa.confirm(code, { session: "local-enroll", client: "local" });
+          if (!r.ok) return twofaRefuse(res, r.refusal);
+          sessions.deleteOthers("", false); // enrolling signs out every other session, as on the page
+          audit.record({ kind: "2fa.local_enrolled", detail: "orcie 2fa enroll" }, clock.now());
+          return send(res, 200, { recoveryCodes: r.recoveryCodes });
         }
         case "POST /api/local/stop": {
           // `orcie down` on every OS (on Windows a signal ends the process at once, with no handler): a local request with the

@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@orcie/contract": "*",
-    "@orcie/relay": "*"
+    "@orcie/relay": "*",
+    "qrcode-generator": "2.0.4"
   },
   "main": "dist/main.js"
 }
