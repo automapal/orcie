@@ -1077,6 +1077,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     hits.set(key, list);
     return count ? list.length > max : list.length >= max;
   };
+  const twoStepSkipFile = join(opts.dataDir, "twofa-skipped");
   const twofa = createTwoFactor({
     store: twofaStore, clock, audit, alwaysRequired: opts.require2fa === true, // public mode will also require it; it is refused at start until L2.5
     key: serverKey,
@@ -2346,13 +2347,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
       if ((pub || lan || ts) && session && session.person.id === OWNER_ID) {
+        if (twofa.enrolled() && existsSync(twoStepSkipFile)) rmSync(twoStepSkipFile, { force: true }); // enrolled any way: the choice is over
+        const cloudNoTwoStep = pub && !twofa.enrolled() && existsSync(twoStepSkipFile); // #142: chosen at `orcie connect`; gone once enrolled
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
         const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
         // Owner's decision (D136): on the home network the one-time `orcie lan link` alone signs the owner in while two-step isn't set up.
         // Once it is set up, the code is asked as everywhere else. Secret and owner-power routes stay refused either way (lan-routes.ts).
-        const lanLinkOnly = lan && !twofa.enrolled();
+        const lanLinkOnly = (lan && !twofa.enrolled()) || cloudNoTwoStep;
         if (!twofa.enrolled() && !before2fa && !setupRoute && !lanLinkOnly) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
         if (!session.passed && !before2fa && !lanLinkOnly && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
@@ -3752,6 +3755,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (flow.failed || !cf) return send(res, 409, { error: "not_ready", code: "not_ready" });
           if (clock.now().getTime() - flow.created > CONNECT_MS) { await undoConnect(flow, cf.instanceId, "request_expired", "expired before confirm"); return send(res, 409, { error: "request_expired", code: "request_expired" }); }
           flow.device!.confirm = undefined;
+          // Owner decision #142: two-step is optional. A typed skip at the terminal is kept (a file in the data folder), and the cloud
+          // address then lets that owner in on the account alone, until they enrol; enrolling deletes it (see local-confirm).
+          const cb = await readJson(req);
+          if (cb.ok && typeof cb.value === "object" && cb.value !== null && (cb.value as Record<string, unknown>)["twoStep"] === "skip" && !twofa.enrolled()) {
+            writeFileSync(twoStepSkipFile, "skip\n", { mode: 0o600 });
+            audit.record({ kind: "2fa.skipped_at_connect", detail: "owner chose cloud sign-in without two-step" }, clock.now());
+          }
           await bindConnected(flow, cf.instanceId, cf.name, cf.sub, cf.email);
           if (flow.failed) return send(res, 409, { error: flow.failed, code: flow.failed });
           return send(res, 200, { state: "done", name: cf.name });
@@ -3785,6 +3795,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = twofa.confirm(code, { session: "local-enroll", client: "local" });
           if (!r.ok) return twofaRefuse(res, r.refusal);
           sessions.deleteOthers("", false); // enrolling signs out every other session, as on the page
+          rmSync(twoStepSkipFile, { force: true });
           audit.record({ kind: "2fa.local_enrolled", detail: "orcie 2fa enroll" }, clock.now());
           return send(res, 200, { recoveryCodes: r.recoveryCodes });
         }
