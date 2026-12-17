@@ -79,7 +79,9 @@ else
   local_src="fresh run"
   # Its e2e server stays off the ports a running Orcie uses here (8088 and its listeners), as a busy port fails the run.
   e2e=1; [ "$fast" = 1 ] && e2e=0
-  ( cd "$work/check" && ORCIE_CI_E2E=$e2e ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
+  # The release's own switches must not reach the tests: release-live-host.test.ts runs release-brew.sh itself and expects the
+  # full gates (0.1.120 was held when ORCIE_RELEASE_FAST leaked in).
+  ( cd "$work/check" && env -u ORCIE_RELEASE_FAST -u ORCIE_MIRROR_DEST ORCIE_CI_E2E=$e2e ORCIE_PORT=18188 ORCIE_EXTERNAL_PORT=17891 ORCIE_PEER_PORT=17893 tools/local-ci.sh ) > "$work/local-ci.log" 2>&1 || true
 fi
 # D60/D69 (lead): the live browser check on this host's engine (CI's engine can't load the orcie-browser profile), for the
 # release commit. A red line refuses the release. It needs the commit's packages installed and built: a fresh local-ci run
