@@ -48,10 +48,10 @@ describe("public surface", () => {
     expect(r.status).toBe(200);
     expect(await j(r)).toEqual({ ok: true });
   });
-  it("answers status to a local request with the service token, version and build only", async () => {
+  it("answers status to a local request with the service token, version, build and whether two-step is set up, nothing else", async () => {
     const r = await fetch(`${srv.url}/api/status`, { headers: { authorization: `Bearer ${serviceToken()}` } });
     expect(r.status).toBe(200);
-    expect(Object.keys(await j(r)).sort()).toEqual(["build", "version"]);
+    expect(Object.keys(await j(r)).sort()).toEqual(["build", "twoStep", "version"]);
   });
   it("refuses a forwarded status request", async () => {
     const r = await fetch(`${srv.url}/api/status`, { headers: { "x-forwarded-for": "1.2.3.4", authorization: `Bearer ${serviceToken()}` } });
