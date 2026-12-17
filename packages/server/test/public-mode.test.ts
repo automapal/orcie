@@ -189,6 +189,9 @@ describe("signing in on the public address", () => {
     writeFileSync(join(dir, "twofa-skipped"), "skip\n", { mode: 0o600 }); // what POST /api/cloud/device/confirm {twoStep:"skip"} leaves
     const s = await publicSession(srv!);
     expect((await pub("GET", "/api/conversations", [["Cookie", s.cookie]])).status).toBe(200);
+    // Signing in alone is not the second step: an admin action still answers with its own code, never a bare refusal.
+    const ex = await pub("POST", "/api/exports", [["Cookie", s.cookie], ["Origin", ORIGIN], ["x-csrf-token", s.csrf], ["content-type", "application/json"]], "{}");
+    expect([ex.status, JSON.parse(ex.body).code]).toEqual([403, "2fa_setup_required"]);
     const key = await enrolLocally(srv!);
     const half = await publicSession(srv!);
     const j = await pub("GET", "/api/conversations", [["Cookie", half.cookie]]);

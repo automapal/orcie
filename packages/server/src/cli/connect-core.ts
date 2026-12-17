@@ -50,7 +50,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
     if (yn === "y" || yn === "yes") {
       if ((await io.enroll()) !== 0) { io.log("\nTwo-step sign-in was not set up. Nothing is linked yet; run `orcie connect` again."); return 1; }
       io.log("");
-    } else { skippedTwoStep = true; io.log("Skipped: the cloud address will sign you in with your account alone. Turn two-step on later in Settings or with `sudo orcie 2fa enroll`.\n"); }
+    } else { skippedTwoStep = true; io.log("Skipped: the cloud address will sign you in with your account alone. Passwords and admin actions (export, host agents, relaxed mode) need two-step sign-in. Turn two-step on later in Settings or with `sudo orcie 2fa enroll`.\n"); }
   }
   let name = opts.name;
   let started: { userCode: string; linkUrl: string; keyPrefix: string } | undefined;

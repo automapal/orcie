@@ -95,6 +95,7 @@ describe("orcie connect", () => {
     expect(w.questions[0]).toMatch(/Set up two-step sign-in now\?.*\[y\/N\]/);
     expect(text(w)).toMatch(/Settings/);
     expect(text(w)).toMatch(/account alone/);
+    expect(text(w)).toMatch(/Passwords and admin actions .* need two-step sign-in/);
     expect(existsSync(join(dir, "twofa-skipped"))).toBe(true); // the confirm carried the skip
   });
   it("a code nobody approves in 10 minutes ends with nothing linked", async () => {
