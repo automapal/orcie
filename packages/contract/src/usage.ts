@@ -16,10 +16,11 @@ export const USAGE_PRICES: Readonly<Record<string, Readonly<Record<string, { rea
     "openai/gpt-5": { input: 1.25, output: 10 },
     "deepseek/deepseek-chat-v3.1": { input: 0.25, output: 0.95 },
   },
-  // D138: DeepSeek's own prices (cache-miss input), USD per million tokens.
+  // D138: DeepSeek's own prices from its pricing page on 2026-12-17: cache-miss input and output at the PEAK rate (the dearer one, so
+  // the estimate never under-reports), USD per million tokens.
   deepseek: {
-    "deepseek-chat": { input: 0.28, output: 0.42 },
-    "deepseek-reasoner": { input: 0.28, output: 0.42 },
+    "deepseek-flash": { input: 0.3, output: 1.2 },
+    "deepseek-v4-pro": { input: 1.32, output: 3.96 },
   },
 };
 /** Providers whose tokens are billed per use (so a cost can be shown); every other one is a subscription sign-in. */
