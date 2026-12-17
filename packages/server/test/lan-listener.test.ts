@@ -85,7 +85,17 @@ describe("D136 LAN listener", () => {
     expect(JSON.parse(take.body).code).toBe("needs_encrypted_connection");
     const power = await send("PUT", "/api/safety/relaxed");
     expect([power.status, JSON.parse(power.body).code]).toEqual([403, "lan_owner_power"]);
-    expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(200);
+    expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(403); // not enrolled: two-step first (enrolling is refused here)
+  });
+  it("two-step is required on the LAN: an owner who hasn't enrolled gets 2fa_setup_required on everything but the session; local-only routes are 404", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const get = (path: string) => lanReq("GET", path, [hostH(), ["Cookie", w.cookie]]);
+    const r = await get("/api/agents");
+    expect([r.status, JSON.parse(r.body).code]).toEqual([403, "2fa_setup_required"]);
+    expect((await get("/api/session")).status).toBe(200);
+    expect((await get("/api/status")).status).toBe(404); // a local-only route, classed OK for the LAN but not on the remote route list
+    expect((await get("/api/local-signin")).status).toBe(404);
   });
   it("Host must be exactly one bound address on this port, else 421", async () => {
     await start(true);

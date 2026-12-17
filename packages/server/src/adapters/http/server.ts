@@ -2209,7 +2209,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         res.once("finish", () => { try { reconcileManagers(before); } catch (e) { console.error("manager audit failed:", e instanceof Error ? e.message : "unknown error"); } });
       }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
-      if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
+      // D136 (QA on 4d9fa55f): the home network sees the same route list, so a local-only, host-agent or hook route is a 404 there too.
+      if ((pub || lan) && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // D136: the home network. Secrets and owner-power actions are refused whoever asks; only owners may use it at all.
       if (lan && hit) {
         const ref = lanRefusal(method, hit.policy.pattern, session?.person);
@@ -2254,8 +2255,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!(memberRoute && memberOk)) { req.resume(); return send(res, 404, { error: "not_found" }); }
         }
       }
-      // Public listener: two-step sign-in is required, and enrolling happens only on this computer's own page.
-      if (pub && session && session.person.id === OWNER_ID) {
+      // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
+      if ((pub || lan) && session && session.person.id === OWNER_ID) {
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
@@ -2269,7 +2270,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       if (!hit) return session ? notFound(res) : send(res, 401);
 
-      const local = !pub && isLocalRequest({
+      const local = !pub && !lan && isLocalRequest({
         remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
         rawHeaders: req.rawHeaders, requestTarget: target,
       });
