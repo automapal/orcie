@@ -5,18 +5,20 @@ import { ApiError } from "./api";
 import type { PauseState } from "./contract";
 import { Icon } from "./Icons";
 import { forbiddenText } from "./notEncrypted";
+import { getLocale, t, useT } from "./i18n";
 
 export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   if (e instanceof ApiError) {
     if (e.status === 403 || e.status === 401) return forbiddenText(e);
-    if (e.status === 501) return "This server can't do that yet.";
+    if (e.status === 501) return t("pause.err.unsupported");
   }
-  return what === "pause" ? "Could not pause. Try again, or stop agents one by one." : "Could not resume. Try again.";
+  return what === "pause" ? t("pause.err.pause") : t("pause.err.resume");
 }
 
-const since = (iso: string | undefined) => (iso ? new Date(iso).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }) : undefined);
+const since = (iso: string | undefined) => (iso ? new Date(iso).toLocaleString(getLocale(), { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }) : undefined);
 
 export function PauseBanner({ state, onResume }: { state: PauseState; onResume: () => Promise<void> }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   if (!state.paused) return null;
@@ -29,27 +31,28 @@ export function PauseBanner({ state, onResume }: { state: PauseState; onResume: 
     <div className="pause-banner" role="status" data-testid="pause-banner">
       <span className="pause-icon" aria-hidden="true">⏸</span>
       <span className="pause-text">
-        <b>All agents are paused{at ? ` since ${at}` : ""}.</b>
-        <small>Messages are kept, and nothing wakes until you resume. Agents with unread messages answer them then.</small>
+        <b>{at ? tr("pause.banner.since", { at }) : tr("pause.banner")}</b>
+        <small>{tr("pause.banner.detail")}</small>
       </span>
       {error ? <span className="pause-error" role="alert" data-testid="pause-error">{error}</span> : null}
-      <button type="button" className="pause-resume" data-testid="resume-all" disabled={busy} onClick={() => void resume()}>{busy ? "Resuming…" : "Resume"}</button>
+      <button type="button" className="pause-resume" data-testid="resume-all" disabled={busy} onClick={() => void resume()}>{busy ? tr("pause.resuming") : tr("pause.resume")}</button>
     </div>
   );
 }
 
 export function PauseButton({ paused, onPause }: { paused: boolean; onPause: () => Promise<void> }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   async function pause() {
     setBusy(true); setError(undefined);
     try { await onPause(); } catch (e) { setError(pauseErrorText(e, "pause")); } finally { setBusy(false); }
   }
-  if (paused) return <span className="side-btn pause-on" data-testid="paused-tag" title="All agents are paused. Resume from the banner at the top." role="img" aria-label="Paused"><Icon name="pause" /><span>Paused</span></span>;
+  if (paused) return <span className="side-btn pause-on" data-testid="paused-tag" title={tr("pause.tag.title")} role="img" aria-label={tr("header.paused")}><Icon name="pause" /><span>{tr("header.paused")}</span></span>;
   return (
     <>
       <button type="button" className="side-btn pause-all" data-testid="pause-all" disabled={busy} onClick={() => void pause()}
-        title="Emergency stop: every agent stops now, and nothing wakes until you resume. Messages are kept." aria-label={busy ? "Pausing…" : "Pause all agents"}><Icon name="pause" /><span>{busy ? "Pausing…" : "Pause all"}</span></button>
+        title={tr("pause.button.title")} aria-label={busy ? tr("pause.pausing") : tr("pause.button.aria")}><Icon name="pause" /><span>{busy ? tr("pause.pausing") : tr("gs.tip.pause.name")}</span></button>
       {error ? <span className="sidebar-error" role="alert" data-testid="pause-error">{error}</span> : null}
     </>
   );

@@ -59,6 +59,8 @@ export interface CloudConfig {
   readonly nameDomain: string;
   /** D74: the folder the official website is served from (the repo's `site/`, copied to the VM). Absent: no site. */
   readonly siteDir?: string;
+  /** D139(b): ORCIE_CLOUD_RELEASES_DIR, the release mirror's folder. */
+  readonly releasesDir?: string;
   /** D97(a) slice 3: ordering certificates for instance names. Absent (the default): /api/v1/certs stays closed. */
   readonly certs?: { readonly cloudflareTokenPath: string; readonly zoneId: string; readonly acmeDirectory: string; readonly accountKeyPath: string; readonly contact?: string };
   /**
@@ -92,6 +94,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
   if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/.test(nameDomain)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_NAME_DOMAIN");
   const siteDir = env["ORCIE_CLOUD_SITE_DIR"] ? resolve(env["ORCIE_CLOUD_SITE_DIR"]) : undefined;
   if (siteDir) { let ok = false; try { ok = statSync(siteDir).isDirectory(); } catch { /* missing */ } if (!ok) throw new ConfigError("config_invalid", "ORCIE_CLOUD_SITE_DIR"); }
+  const releasesDir = env["ORCIE_CLOUD_RELEASES_DIR"] ? resolve(env["ORCIE_CLOUD_RELEASES_DIR"]) : undefined;
+  if (releasesDir) { let ok = false; try { ok = statSync(releasesDir).isDirectory(); } catch { /* missing */ } if (!ok) throw new ConfigError("config_invalid", "ORCIE_CLOUD_RELEASES_DIR"); }
   let certs: CloudConfig["certs"];
   if (env["ORCIE_CLOUD_CERTS"] === "1") {
     const tokenPath = resolve(need("ORCIE_CLOUD_CLOUDFLARE_TOKEN_FILE")); checkSecretFile(tokenPath);
@@ -112,5 +116,5 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
     if (!idpKey || !/^[A-Za-z0-9_-]{30,64}$/.test(idpKey)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_IDP_API_KEY");
     idp = { project: idpProject, apiKey: idpKey };
   }
-  return { ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  return { ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), ...(releasesDir ? { releasesDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

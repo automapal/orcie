@@ -10,6 +10,8 @@ import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -54,19 +56,20 @@ export interface AgentMenuActions {
 /** Text for a refused action, written here; the server's words are never shown. */
 export function agentActionErrorText(e: unknown, what: "restart" | "layoff"): string {
   if (e instanceof ApiError) {
-    if (e.code === "confirm_mismatch") return "The name doesn't match. Type the agent's name exactly.";
-    if (e.code === "hr") return "HR can't be laid off.";
-    if (e.status === 404) return "That agent was not found. It may already have been laid off.";
+    if (e.code === "confirm_mismatch") return t("agent.err.mismatch");
+    if (e.code === "hr") return t("agent.err.hr");
+    if (e.status === 404) return t("agent.err.notFound");
     if (e.status === 403 || e.status === 401) return forbiddenText(e);
-    if (e.status === 503) return "The agent's container could not be restarted. Check that Docker is running, then try again.";
-    if (e.status === 500 && what === "layoff") return "The archive could not be made, so nothing was changed.";
+    if (e.status === 503) return t("agent.err.container");
+    if (e.status === 500 && what === "layoff") return t("agent.err.archive");
   }
-  return what === "restart" ? "Could not restart. Try again." : "Could not lay off. Try again.";
+  return what === "restart" ? t("agent.err.restart") : t("agent.err.layoff");
 }
 
 export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
   agent: MenuAgent; onLayoff: AgentMenuActions["onLayoff"]; onClose: () => void; onDone: (archive: string | undefined) => void;
 }) {
+  const tr = useT();
   const [typed, setTyped] = useState("");
   const external = agent.kind === "external";
   // D114: a host agent has no container, so there are no files of its own to archive; its folder is the owner's and stays.
@@ -92,27 +95,27 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
   return (
     <div className="modal-backdrop" data-testid="layoff-dialog">
       <form className="modal" role="dialog" aria-modal="true" aria-labelledby="layoff-title" onSubmit={(e) => void submit(e)}>
-        <h2 id="layoff-title">Lay off {agent.name}?</h2>
+        <h2 id="layoff-title">{tr("agent.layoff.title", { name: agent.name })}</h2>
         {external ? (
-          <p>This revokes {agent.name}'s token now, so the remote client can't connect again, and removes it from every room. Its messages stay. This can't be undone.</p>
+          <p>{tr("agent.layoff.external", { name: agent.name })}</p>
         ) : host ? (
-          <p data-testid="layoff-host">{agent.name}'s session on this Mac ends at once and it is removed from every room. Its messages stay, and its folder is left as it is. This can't be undone.</p>
+          <p data-testid="layoff-host">{tr("agent.layoff.host", { name: agent.name })}</p>
         ) : (
           <>
-            <p>{agent.name} stops working at once and is removed from every room. Its messages stay, and it is never woken again. This can't be undone.</p>
+            <p>{tr("agent.layoff.body", { name: agent.name })}</p>
             <label className="check">
               <input type="checkbox" data-testid="layoff-archive" checked={archive} onChange={(e) => setArchive(e.target.checked)} />
-              Keep a copy of its files (an archive in Orcie's data folder)
+              {tr("agent.layoff.archive")}
             </label>
           </>
         )}
-        <label>Type <b>{agent.name}</b> to confirm
+        <label>{rich(tr("agent.layoff.confirm"), { name: <b>{agent.name}</b> })}
           <input ref={input} data-testid="layoff-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
         {error ? <p className="error" role="alert" data-testid="layoff-error">{error}</p> : null}
         <div className="modal-actions">
-          <button type="button" data-testid="layoff-cancel" onClick={onClose} disabled={busy}>Cancel</button>
-          <button type="submit" className="danger" data-testid="layoff-submit" disabled={!matches || busy}>{busy ? "Laying off…" : "Lay off"}</button>
+          <button type="button" data-testid="layoff-cancel" onClick={onClose} disabled={busy}>{tr("common.cancel")}</button>
+          <button type="submit" className="danger" data-testid="layoff-submit" disabled={!matches || busy}>{busy ? tr("agent.layoff.busy") : tr("agent.layoff")}</button>
         </div>
       </form>
     </div>
@@ -122,6 +125,7 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
 /** The "⋯" button with the menu. HR gets Profile and Restart only. */
 /** In a DM header the menu reads "Manage" with Restart beside it, as the earlier Orcie header (L2); on org chart cards it is a compact "⋯". */
 export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, compact = false }: { agent: MenuAgent; actions: AgentMenuActions; onLaidOff: (archive: string | undefined) => void; showRestart?: boolean; compact?: boolean }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [layoff, setLayoff] = useState(false);
   const [resources, setResources] = useState(false);
@@ -171,12 +175,12 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   }, [open]);
   async function autonomy(level: "off" | "supervised") {
     setOpen(false); setNote(undefined);
-    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? `${agent.name} acts only when asked.` : `${agent.name} is set to Supervised. Tasks it starts on its own come in a later version.`, error: false }); }
-    catch { setNote({ text: "Could not change autonomy. Try again.", error: true }); }
+    try { await actions.onAutonomy!(agent.id, level); setNote({ text: level === "off" ? t("agent.autonomy.offNote", { name: agent.name }) : t("agent.autonomy.supNote", { name: agent.name }), error: false }); }
+    catch { setNote({ text: t("agent.autonomy.failed"), error: true }); }
   }
   async function rotate() {
     setOpen(false); setNote(undefined);
-    if (!window.confirm(`Issue a new token for ${agent.name}? The current token stops working at once.`)) return;
+    if (!window.confirm(t("agent.token.confirm", { name: agent.name }))) return;
     try {
       const token = await actions.external!.rotate(agent.id);
       const endpoint = await actions.external!.endpoint().catch(() => null);
@@ -185,64 +189,64 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   }
   async function revoke() {
     setOpen(false); setNote(undefined); setRevoking(false);
-    try { await actions.external!.revoke(agent.id); setNote({ text: `${agent.name}'s token was revoked. Issue a new token to let it connect again.`, error: false }); }
+    try { await actions.external!.revoke(agent.id); setNote({ text: t("agent.token.revoked", { name: agent.name }), error: false }); }
     catch (e) { setNote({ text: externalErrorText(e), error: true }); }
   }
   async function restart() {
     setOpen(false); setRestarting(true); setNote(undefined);
-    try { await actions.onRestart(agent.id); setNote({ text: `${agent.name} was restarted.`, error: false }); }
+    try { await actions.onRestart(agent.id); setNote({ text: t("agent.restarted", { name: agent.name }), error: false }); }
     catch (e) { setNote({ text: agentActionErrorText(e, "restart"), error: true }); }
     finally { setRestarting(false); }
   }
   return (
     <div className="agent-menu" ref={box}>
       {showRestart && !external ? (
-        <button type="button" className="hdr-btn" data-testid="header-restart" title="Restart this agent's process: running work stops, memory and files stay" onClick={() => void restart()} disabled={restarting}>
-          {restarting ? "Restarting…" : "Restart"}
+        <button type="button" className="hdr-btn" data-testid="header-restart" title={tr("agent.restart.title")} onClick={() => void restart()} disabled={restarting}>
+          {restarting ? tr("agent.restarting") : tr("agent.restart")}
         </button>
       ) : null}
       <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
-        ref={button} aria-label={`Manage ${agent.name}`} title={`Manage ${agent.name}`} onClick={() => setOpen((o) => !o)} disabled={restarting}>
-        {compact ? "⋯" : <><span className="manage-word">Manage</span><span className="manage-dots" aria-hidden="true">⋯</span></>}
+        ref={button} aria-label={tr("agent.manage.aria", { name: agent.name })} title={tr("agent.manage.aria", { name: agent.name })} onClick={() => setOpen((o) => !o)} disabled={restarting}>
+        {compact ? "⋯" : <><span className="manage-word">{tr("agent.manage")}</span><span className="manage-dots" aria-hidden="true">⋯</span></>}
       </button>
       {open ? (
-        <div className="agent-menu-list" role="menu" aria-label={`Manage ${agent.name}`} ref={list} data-placed={place ? "true" : "false"}
+        <div className="agent-menu-list" role="menu" aria-label={tr("agent.manage.aria", { name: agent.name })} ref={list} data-placed={place ? "true" : "false"}
           style={place ?? { visibility: "hidden", position: "fixed", left: 0, top: 0, right: "auto", maxWidth: 420 }}>
-          {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>Profile</button> : null}
-          {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>Reminders and promises</button> : null}
+          {actions.onProfile ? <button type="button" role="menuitem" data-testid="menu-profile" onClick={() => { setOpen(false); actions.onProfile!(); }}>{tr("header.profile")}</button> : null}
+          {actions.onReminders ? <button type="button" role="menuitem" data-testid="menu-reminders" onClick={() => { setOpen(false); actions.onReminders!(agent.id); }}>{tr("agent.menu.reminders")}</button> : null}
           {actions.onAutonomy && !external ? (
-            <div className="agent-menu-group" role="group" aria-label="Autonomy">
-              <span className="agent-menu-label">Autonomy</span>
+            <div className="agent-menu-group" role="group" aria-label={tr("agent.autonomy")}>
+              <span className="agent-menu-label">{tr("agent.autonomy")}</span>
               {(["off", "supervised"] as const).map((l) => (
                 <button key={l} type="button" role="menuitemradio" aria-checked={(agent.autonomy ?? "off") === l} data-testid={`autonomy-${l}`}
-                  onClick={() => void autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{l === "off" ? "Off: acts only when asked" : "Supervised: acts on its own, asks before risky steps"}</button>
+                  onClick={() => void autonomy(l)}>{(agent.autonomy ?? "off") === l ? "✓ " : ""}{l === "off" ? tr("agent.autonomy.off") : tr("agent.autonomy.sup")}</button>
               ))}
-              <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">Autonomous (later)</button>
+              <button type="button" role="menuitemradio" aria-checked={false} disabled data-testid="autonomy-autonomous">{tr("agent.autonomy.auto")}</button>
             </div>
           ) : null}
           {actions.onResources && actions.loadResources && agent.size && !external && agent.kind !== "host" ? (
             <button type="button" role="menuitem" data-testid="menu-resources" onClick={() => { setOpen(false); setNote(undefined); setResources(true); }}>
-              Resources and model ({agent.size.cpus} CPU, {Math.round((agent.size.memoryMb / 1024) * 100) / 100} GB, {agent.size.model})…
+              {tr("agent.menu.resources", { cpus: agent.size.cpus, gb: Math.round((agent.size.memoryMb / 1024) * 100) / 100, model: agent.size.model })}
             </button>
           ) : null}
           {actions.limits ? (
-            <button type="button" role="menuitem" data-testid="menu-limits" onClick={() => { setOpen(false); setNote(undefined); setLimits(true); }}>Pause and daily limits…</button>
+            <button type="button" role="menuitem" data-testid="menu-limits" onClick={() => { setOpen(false); setNote(undefined); setLimits(true); }}>{tr("agent.menu.limits")}</button>
           ) : null}
           {external && actions.external ? (
             <>
-              <button type="button" role="menuitem" data-testid="external-deny-edit" onClick={() => { setOpen(false); setNote(undefined); setDenyOpen(true); }}>Agents it can't see…</button>
-              <button type="button" role="menuitem" data-testid="external-token-rotate" onClick={() => void rotate()}>New token…</button>
+              <button type="button" role="menuitem" data-testid="external-deny-edit" onClick={() => { setOpen(false); setNote(undefined); setDenyOpen(true); }}>{tr("agent.menu.deny")}</button>
+              <button type="button" role="menuitem" data-testid="external-token-rotate" onClick={() => void rotate()}>{tr("agent.menu.newToken")}</button>
               {revoking
-                ? <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke-confirm" onClick={() => void revoke()}>Click again to revoke the token</button>
-                : <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke" onClick={() => setRevoking(true)}>Revoke token</button>}
+                ? <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke-confirm" onClick={() => void revoke()}>{tr("agent.menu.revokeConfirm")}</button>
+                : <button type="button" role="menuitem" className="danger-text" data-testid="external-token-revoke" onClick={() => setRevoking(true)}>{tr("agent.menu.revoke")}</button>}
             </>
           ) : null}
           {actions.onSharedRooms ? (
             <button type="button" role="menuitemcheckbox" aria-checked={agent.noSharedRooms === true} data-testid="menu-no-shared-rooms"
               onClick={() => { setOpen(false); setNote(undefined); void shared.toggle(); }}>{agent.noSharedRooms ? "✓ " : ""}{NO_SHARED_TEXT.menu}</button>
           ) : null}
-          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>Restart</button> : null}
-          {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>Lay off…</button> : null}
+          {!external ? <button type="button" role="menuitem" data-testid="menu-restart" onClick={() => void restart()}>{tr("agent.restart")}</button> : null}
+          {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>{tr("agent.menu.layoff")}</button> : null}
         </div>
       ) : null}
       {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
@@ -250,11 +254,11 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
         <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
-            if ("diskGb" in c) { setNote({ text: `${agent.name}'s disk is now ${c.diskGb} GB.`, error: false }); return; }
+            if ("diskGb" in c) { setNote({ text: t("agent.res.disk", { name: agent.name, gb: c.diskGb }), error: false }); return; }
             const s = { ...agent.size!, ...c };
-            const moved = c.providerId !== undefined ? ` It moves to ${s.model} once its current reply is done, then restarts; memory and work carry over.` : "";
+            const moved = c.providerId !== undefined ? t("agent.res.moves", { model: s.model }) : "";
             const size = `${s.cpus} CPU, ${s.memoryMb / 1024} GB`;
-            setNote({ text: `${agent.name} now has ${moved ? size : `${size} and ${s.model}`}.${moved}${r.warning ? ` ${r.warning}` : ""}`, error: false });
+            setNote({ text: `${moved ? t("agent.res.now", { name: agent.name, what: size }) : t("agent.res.nowModel", { name: agent.name, what: size, model: s.model })}${moved}${r.warning ? ` ${r.warning}` : ""}`, error: false });
           }} />
       ) : null}
       {limits && actions.limits ? (

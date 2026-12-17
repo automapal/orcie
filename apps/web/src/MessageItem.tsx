@@ -10,6 +10,7 @@ import { INLINE_IMAGE_TYPES } from "./contract";
 import { sizeText } from "./MessageBox";
 import type { MessageView } from "./contract";
 import { ToolCalls } from "./ToolCalls";
+import { t, useT } from "./i18n";
 import { Icon } from "./Icons";
 import { retriable } from "./contract";
 import { unsentReason } from "./unsent";
@@ -17,10 +18,10 @@ import { attachmentHref, displayFileName } from "./fileName";
 import type { ActivityEntry } from "./contract";
 
 /** The owner's word for a tainted message (never the internal "tainted"): what it means and what to do. */
-const TAINTED_TITLE = "Written after it read outside content (a web page, a file or someone else's message). Check it before you act on it.";
+const taintedTitle = () => t("msg.tainted.title");
 
 // As the earlier Orcie: agents need no tag (their colour and avatar say who they are); people other than the owner are marked.
-const ROLE_WORD: Readonly<Record<MessageView["senderRole"], string>> = { owner: "", member: "Contributor", agent: "", system: "" };
+const roleWord = (r: MessageView["senderRole"]): string => (r === "member" ? t("msg.role.member") : "");
 const LONG_PRESS_MS = 450;
 
 
@@ -36,7 +37,7 @@ export function fileKind(contentType: string): string {
   return KIND_OF_TYPE.get(contentType.split(";")[0]!.trim().toLowerCase()) ?? "FILE";
 }
 
-function replyLabel(n: number): string { return n === 1 ? "1 reply" : `${n} replies`; }
+function replyLabel(n: number): string { return t("msg.replies", { count: n }); }
 
 async function toClipboard(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
@@ -56,6 +57,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
   onDeliveryRetry?: ((m: MessageView) => Promise<void>) | undefined;
   onDeliveryDelete?: ((m: MessageView) => Promise<void>) | undefined;
 }) {
+  const tr = useT();
   const showTainted = isOwner && m.tainted === true && !useContext(RelaxedHere); // D134: no warning while relaxed here
   const [touchOpen, setTouchOpen] = useState(false);
   const [copied, setCopied] = useState<"text" | "link" | undefined>(undefined);
@@ -96,9 +98,9 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
             <span className={`post-author name-hue-${hueOf(m.senderName)}`}>{m.senderName}</span>
             {m.senderOrg ? <span className="post-org" data-testid="post-org"> · {m.senderOrg}</span> : ownOrg ? <span className="post-org" data-testid="post-own-org"> · {ownOrg}</span> : null}
             {/* D105: a person from another Orcie holds no role in this org, so the org label stands alone. */}
-            {ROLE_WORD[m.senderRole] && !m.senderOrg ? <span className="post-role" data-testid="post-role">{ROLE_WORD[m.senderRole]}</span> : null}
+            {roleWord(m.senderRole) && !m.senderOrg ? <span className="post-role" data-testid="post-role">{roleWord(m.senderRole)}</span> : null}
             <time dateTime={m.createdAt}>{time}</time>
-            {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
+            {showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
           </div>
         ) : null}
         {system
@@ -107,7 +109,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               onClick={() => onNoticeAction(action)}>{noticeActionLabel(action, m.noticeCode, "agentId" in action ? agentName?.(action.agentId) : undefined)}</button> : null}</>
           : <div className="post-body"><MessageText text={m.text} /></div>}
         {isOwner && (m.delivery === "pending" || m.delivery === "failed") ? <DeliveryState m={m} onRetry={onDeliveryRetry} onDelete={onDeliveryDelete} /> : null}
-        {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={TAINTED_TITLE}>read outside content</span> : null}
+        {!showHeader && showTainted ? <span className="post-tainted" data-testid="post-tainted" title={taintedTitle()}>{tr("msg.tainted")}</span> : null}
         {m.attachments.length > 0 ? (
           <ul className="post-files">
             {m.attachments.map((a, i) => {
@@ -118,7 +120,7 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const size = typeof a.size === "number" ? sizeText(a.size) : undefined;
               if (inline) return (
                 <li key={i} className="post-file-image" data-testid="attachment">
-                  <a href={href} target="_blank" rel="noopener noreferrer" title={`Open ${name} full size`}><img src={href} alt={name} loading="lazy" /></a>
+                  <a href={href} target="_blank" rel="noopener noreferrer" title={tr("msg.openFull", { name })}><img src={href} alt={name} loading="lazy" /></a>
                   <span className="file-cap"><a href={href} target="_blank" rel="noopener noreferrer" className="file-name">{name}</a>{size ? <span className="post-file-size">{size}</span> : null}</span>
                 </li>
               );
@@ -126,11 +128,11 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
               const body = <>
                 <span className="file-ic" aria-hidden="true">{fileKind(a.contentType)}</span>
                 <span className="file-meta"><span className="file-name">{name}</span>
-                  <span className="post-file-size">{[size, href ? "Download" : "Not available"].filter(Boolean).join(" · ")}</span></span>
+                  <span className="post-file-size">{[size, href ? tr("msg.download") : tr("msg.unavailable")].filter(Boolean).join(" · ")}</span></span>
               </>;
               return (
                 <li key={i} className="post-file" data-testid="attachment">
-                  {href ? <a className="file-card" href={href} rel="noopener" download="" title={`Download ${name}`}>{body}</a> : <span className="file-card">{body}</span>}
+                  {href ? <a className="file-card" href={href} rel="noopener" download="" title={tr("msg.downloadName", { name })}>{body}</a> : <span className="file-card">{body}</span>}
                 </li>
               );
             })}
@@ -139,50 +141,52 @@ export function MessageItem({ message: m, showHeader, isOwner, focused, onOpenTh
         {isOwner && calls && calls.length > 0 ? <ToolCalls calls={calls} /> : null}
         {isOwner && m.workLog && m.workLog.length > 0 && !(calls && calls.length > 0) ? (
           <details className="post-worklog">
-            <summary>How this was done ({m.workLog.length})</summary>
+            <summary>{tr("msg.worklog", { count: m.workLog.length })}</summary>
             <ol>{m.workLog.map((w, i) => <li key={i}>{w.kind === "tool" && w.tool ? <code>{w.tool}</code> : null} {w.text}</li>)}</ol>
           </details>
         ) : null}
         {replies > 0 ? (onOpenThread ? (
           <button type="button" className="post-thread-link" data-testid="open-thread" onClick={() => onOpenThread(m.seq)}>
-            {replyLabel(replies)}{m.lastReplyAt ? <span className="post-thread-when"> · last {shortTime(m.lastReplyAt)}</span> : null}
+            {replyLabel(replies)}{m.lastReplyAt ? <span className="post-thread-when"> · {tr("msg.lastReply", { time: shortTime(m.lastReplyAt) })}</span> : null}
           </button>
         ) : <span className="post-thread-link">{replyLabel(replies)}</span>) : null}
       </div>
       {!system ? (
-        <div className="post-tools" role="group" aria-label="Message actions">
+        <div className="post-tools" role="group" aria-label={tr("msg.actions")}>
           {onOpenThread && isOwner ? (
-            <button type="button" {...(replies > 0 ? { "data-testid": "reply-action" } : { "data-testid": "open-thread" })} onClick={() => onOpenThread(m.seq)}>Reply in thread</button>
+            <button type="button" {...(replies > 0 ? { "data-testid": "reply-action" } : { "data-testid": "open-thread" })} onClick={() => onOpenThread(m.seq)}>{tr("msg.replyThread")}</button>
           ) : null}
-          <button type="button" data-testid="copy-text" onClick={() => void copy("text")}>{copied === "text" ? "Copied" : "Copy text"}</button>
-          <button type="button" data-testid="copy-link" onClick={() => void copy("link")}>{copied === "link" ? "Copied" : "Copy link"}</button>
+          <button type="button" data-testid="copy-text" onClick={() => void copy("text")}>{copied === "text" ? tr("common.copied") : tr("msg.copyText")}</button>
+          <button type="button" data-testid="copy-link" onClick={() => void copy("link")}>{copied === "link" ? tr("common.copied") : tr("msg.copyLink")}</button>
         </div>
       ) : null}
     </li>
   );
 }
 
-export const DELIVERY_DELETE_CONFIRM = "Delete this post? It goes from your copy of the room. If the host's Orcie got it after all, it keeps its copy.";
+/** English, for tests; the dialog asks in the current language. */
+export const DELIVERY_DELETE_CONFIRM = t("delivery.confirmDelete", undefined, "en");
 
 /** D128: the owner's post to a shared room while the host hasn't stored it: a clock while pending; "Not sent", why, Retry, Delete. */
 export function DeliveryState({ m, onRetry, onDelete }: { m: MessageView; onRetry?: ((m: MessageView) => Promise<void>) | undefined; onDelete?: ((m: MessageView) => Promise<void>) | undefined }) {
+  const tr = useT();
   const [busy, setBusy] = useState<"retry" | "delete" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const act = (kind: "retry" | "delete", f: (m: MessageView) => Promise<void>) => {
-    if (kind === "delete" && !window.confirm(DELIVERY_DELETE_CONFIRM)) return;
+    if (kind === "delete" && !window.confirm(t("delivery.confirmDelete"))) return;
     setBusy(kind); setError(undefined);
-    f(m).catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : "That didn't work. Try again.")).finally(() => setBusy(undefined));
+    f(m).catch((e: unknown) => setError(e instanceof Error && e.message ? e.message : t("common.tryAgain"))).finally(() => setBusy(undefined));
   };
   if (m.delivery === "pending") return (
-    <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>Sending to the host's Orcie…</span></div>
+    <div className="post-delivery" data-testid="delivery-pending" role="status"><Icon name="clock" /><span>{tr("delivery.sending")}</span></div>
   );
   const why = m.deliveryFailure ? unsentReason(m.deliveryFailure) : "";
   const canRetry = m.deliveryFailure !== undefined && retriable(m.deliveryFailure);
   return (
     <div className="post-delivery post-unsent" data-testid="delivery-failed" data-failure={m.deliveryFailure ?? ""}>
-      <span role="alert" className="pending-reason" data-testid="delivery-reason">{why ? `Not sent. ${why}` : "Not sent."}</span>
-      {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" disabled={busy !== undefined} onClick={() => act("retry", onRetry)}>{busy === "retry" ? "Sending…" : "Retry"}</button> : null}
-      {onDelete ? <button type="button" data-testid="delivery-delete" disabled={busy !== undefined} onClick={() => act("delete", onDelete)}>{busy === "delete" ? "Deleting…" : "Delete"}</button> : null}
+      <span role="alert" className="pending-reason" data-testid="delivery-reason">{why ? tr("pending.notSentWhy", { why }) : tr("pending.notSent")}</span>
+      {canRetry && onRetry ? <button type="button" data-testid="delivery-retry" disabled={busy !== undefined} onClick={() => act("retry", onRetry)}>{busy === "retry" ? tr("pending.sending") : tr("common.retry")}</button> : null}
+      {onDelete ? <button type="button" data-testid="delivery-delete" disabled={busy !== undefined} onClick={() => act("delete", onDelete)}>{busy === "delete" ? tr("delivery.deleting") : tr("common.delete")}</button> : null}
       {error ? <span className="error" role="alert" data-testid="delivery-error">{error}</span> : null}
     </div>
   );
