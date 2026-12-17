@@ -2,6 +2,7 @@
 // FileIO (the container has no route to the server): fetch pushes a file into the agent's /data/files, share pulls one from its
 // storage. Everything that decides is here, on the server; the agent service only checks the folder it writes and reads.
 import { randomBytes } from "node:crypto";
+import { guarded } from "./taint-guard.js";
 import { FILE_ID_PATTERN, FILE_LIMITS } from "@orcie/contract";
 import type { AuditLog, Clock, FileIO, StoredFile, ToolContext } from "../ports.js";
 import type { FileDisk } from "../adapters/file-disk.js";
@@ -84,7 +85,7 @@ export function createFileTools(d: FileToolDeps): FileTools {
 
   async function shareFile(ctx: ToolContext, args: unknown, io: FileIO): Promise<string> {
     // Defence in depth: the gate refuses it in a tainted turn already (GATED).
-    if (ctx.tainted && ctx.relaxed !== true) throw new Error("not available while handling untrusted input"); // D102: not in relaxed mode
+    if (guarded(ctx)) throw new Error("not available while handling untrusted input"); // D102: not in relaxed mode
     const path = arg(args, "path", 1000)!;
     const caption = arg(args, "caption", 2000, false);
     const now = d.clock.now();

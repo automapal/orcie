@@ -50,12 +50,19 @@ describe("tasks: autonomy and pull rules", () => {
     r.close();
   });
 
+  it("D102: in relaxed mode a tainted turn can take a task (owner bug, 0.1.117)", () => {
+    const r = rig();
+    expect(r.tools.call(r.ctx(), "task_add", { title: "Now", text: "t" })).toContain("queued");
+    expect(r.tools.call({ ...r.ctx(true), relaxed: true }, "task_next", {})).toContain("attempt 1");
+    r.close();
+  });
   it("a clean turn's task is queued; task_next is refused in a tainted turn, when paused or over budget, and before the due time", () => {
     const r = rig();
     expect(r.tools.call(r.ctx(), "task_add", { title: "Later", text: "t", dueAt: "2026-12-06T13:00Z" })).toContain("queued");
     expect(r.tools.call(r.ctx(), "task_next", {})).toMatch(/nothing queued and due/);
     r.tick(2 * 3600_000);
     expect(r.tools.call(r.ctx(true), "task_next", {})).toMatch(/member or the web/);
+    expect(r.audit.at(-1)).toBe("task.refused task_next: tainted"); // D102: every taint refusal is audited
     r.state.blocked = "you are paused";
     expect(r.tools.call(r.ctx(), "task_next", {})).toBe("no task: you are paused");
     r.state.blocked = undefined;
