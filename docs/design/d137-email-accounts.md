@@ -128,7 +128,9 @@ second factor. For the owner both change: the owner may have a password, and it 
   Audited `owner.password_reset`.
 - **Changing it:** `PUT /api/me/password` (D109) is extended to the owner. It needs the **current password** (as D109 members do) and a
   passed two-step; the first password is set with `PUT /api/owner/password`, which needs the passed two-step only (there is no
-  current password yet).
+  current password yet). **`PUT /api/owner/password` is refused once a password exists: 409 `already_set`** (QA on 5c5e584b), so a session
+  that passed two-step can never replace the password without the current one; a test sets it twice and checks the second gets 409 and
+  the first password still signs in.
 - **Google stays:** Google sign-in remains available. **Owner decision** (suggested default, the lead's): Google stays on unless the
   owner turns it off; turning it off is only from the CLI (`orcie signin google off|on`), refused unless the owner has a password,
   two-step enrolled and a password sign-in already used once (so nobody locks themselves out), and the one-time local link always
