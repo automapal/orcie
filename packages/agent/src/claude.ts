@@ -228,7 +228,19 @@ export function installEnv(src: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const NODE_BIN = process.execPath;
 
 /**
- * The environment the CLI gets: PATH (agentPath), HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
+ * D66: git's credential helpers, as command-line config (read after the system, global and repository files). The empty value
+ * clears every helper named before it, so only ours is left. Without this, a tainted turn could write `credential.helper=store`
+ * (or a `!command` helper) into /data/.gitconfig or a repository's .git/config, and git would hand the token to it after the
+ * next clean turn's authentication succeeded: git passes a working credential to every helper it knows. Needs git >= 2.31.
+ */
+export const GIT_HELPER_ENV: Readonly<Record<string, string>> = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "",
+  GIT_CONFIG_KEY_1: "credential.helper", GIT_CONFIG_VALUE_1: "/usr/local/bin/git-credential-orcie",
+};
+
+/**
+ * The environment the CLI gets: PATH (agentPath), HOME, LANG, TERM and GIT_TERMINAL_PROMPT (D66), git's helper list (GIT_HELPER_ENV), the install locations (INSTALL_ENV), the hook's port and per-turn token, and (D46) the tunnel's base URL
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
@@ -237,7 +249,7 @@ export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: Mod
   for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
-  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; Object.assign(env, GIT_HELPER_ENV); }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   // D112: on another provider's models the CLI's own family names (and its small model for titles) all mean the hired model: the tunnel allows no other.
   if (only !== undefined) for (const k of ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"]) env[k] = only;
