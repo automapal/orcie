@@ -30,7 +30,7 @@ const agentReplies = async (owner: S, room: string) =>
   ((await json(await call(owner, "GET", `/api/conversations/${room}/messages`))).messages as any[]).filter((m) => m.senderRole === "agent");
 
 describe("D88: no daily member budget", () => {
-  it("a member starts more than 100 agent turns in one UTC day, with no member_budget refusal or audit", async () => {
+  it("a member starts more than 100 agent turns in one UTC day, with no member_budget refusal or audit", { timeout: 60_000 }, async () => { // ~7 s alone; over 20 s once under the full parallel suite
     const dir = mkdtempSync(join(tmpdir(), "orcie-b-")); dirs.push(dir);
     let nowMs = Date.parse("2026-12-08T00:00:00Z");
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
