@@ -320,6 +320,22 @@ describe("D143 setup ends by linking the account", () => {
     expect(at(" 2fa enroll")).toBeGreaterThan(-1); expect(at(" lan on")).toBeGreaterThan(at(" 2fa enroll")); expect(at(" lan link")).toBeGreaterThan(at(" lan on"));
     expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
   });
+  it("2: the two-step question defaults to no: Enter, a stray word or n starts no enrolment, lan on still runs, no link", async () => {
+    for (const a of ["", "maybe", "n"]) {
+      const w = world({ ask: seq("2", a) });
+      expect(await serverSetup(w.io, {})).toBe(0);
+      expect(w.ran.some((c) => c.endsWith(" 2fa enroll"))).toBe(false);
+      expect(w.ran.some((c) => c.endsWith(" lan on"))).toBe(true);
+      expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
+    }
+  });
+  it("--yes on a terminal asks no question at all and widens nothing", async () => {
+    const asked: string[] = [];
+    const w = world({ ask: async (q) => { asked.push(q); return "3"; } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(asked).toEqual([]);
+    expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
+  });
   it("2 then n or a failed enrol: lan on, no link, and it says the link needs two-step until the HTTPS address is ready", async () => {
     for (const w of [world({ ask: seq("2", "n") }), world({ ask: seq("2", "y"), fail: (c, a) => c === "runuser" && a.at(-1) === "enroll" })]) {
       expect(await serverSetup(w.io, {})).toBe(0);
