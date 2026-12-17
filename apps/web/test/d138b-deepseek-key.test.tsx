@@ -67,6 +67,23 @@ describe("DeepSeek key box", () => {
     expect(field.value).toBe("");
     expect(screen.queryByTestId("deepseek-key-card")).toBeNull();
   });
+  it("Escape in the field empties it and closes the card", async () => {
+    const field = await open(mk(async () => undefined));
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field.value).toBe("");
+    expect(screen.queryByTestId("deepseek-key-card")).toBeNull();
+  });
+  it("signing out over the plain-http home network says why and where to go, not a bare refusal", async () => {
+    const api = {
+      providers: vi.fn(async () => [{ id: "deepseek", label: "deepseek", signedIn: true, kind: "key" }]),
+      signOutProvider: vi.fn(async () => { throw new ApiError(403, "lan_owner_power"); }),
+    } as unknown as Api;
+    render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("provider-state-deepseek")).toHaveTextContent("Signed in");
+    fireEvent.click(screen.getByTestId("provider-signout-deepseek"));
+    fireEvent.click(await screen.findByTestId("provider-signout-confirm-deepseek"));
+    expect(await screen.findByTestId("providers-note")).toHaveTextContent("Not over the home network");
+  });
   it("in Chinese: the button, the hint and each refusal are in zh-CN", async () => {
     act(() => setLocale("zh-CN"));
     const api = mk(async () => { throw new ApiError(400, "token_invalid"); });

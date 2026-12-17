@@ -309,7 +309,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
                   {p.notSetUp ? "Not set up" : p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
                 </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
               </p>
               {p.signedIn && confirming === p.id ? (
                 <div className="provider-confirm" role="alertdialog" aria-label={`Sign out of ${nameOf(p)}?`} data-testid={`provider-signout-ask-${p.id}`}>
