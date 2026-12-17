@@ -34,6 +34,14 @@ describe("Profile: its rooms (D106 part 4)", () => {
     expect(screen.getByTestId("profile-rooms-dirty")).toHaveTextContent("Save or cancel your changes to open a room.");
   });
 
+  it("shows a room's purpose under its name as plain text, none when unset", () => {
+    form({ rooms: [{ id: "r1", title: "general", purpose: "Ship the <i>launch</i>" }, { id: "r2", title: "misc" }], onOpenRoom: vi.fn() });
+    const p = screen.getAllByTestId("profile-room-purpose");
+    expect(p.map((x) => x.textContent)).toEqual(["Ship the <i>launch</i>"]);
+    expect(p[0]).toHaveAttribute("title", "Ship the <i>launch</i>");
+    expect(screen.getByTestId("profile-rooms").querySelector("i")).toBeNull();
+  });
+
   it("without a list the section is not shown", () => {
     form({});
     expect(screen.queryByTestId("profile-rooms")).toBeNull();

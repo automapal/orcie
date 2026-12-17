@@ -14,7 +14,7 @@ export interface AgentChange { profile?: Partial<AgentProfile>; org?: { team: st
  * The browser (agent-browser B2) needs web: it is disabled while web is off, and turning web off turns it off.
  */
 /** D106 part 4: a room the agent is a member of, as the conversation list already has it. */
-export interface ProfileRoom { readonly id: string; readonly title: string }
+export interface ProfileRoom { readonly id: string; readonly title: string; readonly purpose?: string | undefined }
 
 /** D125: the fields a manager may write, as the owner reads them. */
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
@@ -132,6 +132,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
                   {onOpenRoom && !dirty
                     ? <button type="button" className="link" data-testid="profile-room" data-id={r.id} onClick={() => onOpenRoom(r.id)}># {r.title}</button>
                     : <span data-testid="profile-room" data-id={r.id}># {r.title}</span>}
+                  {r.purpose ? <span className="hint profile-room-purpose" data-testid="profile-room-purpose" title={r.purpose}>{r.purpose}</span> : null}
                 </li>
               ))}
             </ul>
