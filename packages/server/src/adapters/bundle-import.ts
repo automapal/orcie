@@ -123,6 +123,7 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
     if (srcConvs.size !== src.conversations.length) refuse("conversations.id repeats");
     const outAgents: Row[] = [], preview: ImportPreview["agents"] = [], result: ImportPlan["result"]["agents"] = [];
     const warnings = new Set<ImportPreview["warnings"][number]>();
+    const budgetOf = new Map(src.agent_budget.map((r) => [str(r, "agent_id"), r["daily_tokens"]]));
     const autonomyOf = new Map(src.agent_autonomy.map((r) => [str(r, "agent_id"), str(r, "level")]));
     for (const a of agentRows) {
       const t = "agents", sourceId = str(a, "id");
@@ -157,7 +158,13 @@ export function planImport(dataDir: string, workspaceId: string, unpacked: strin
       outAgents.push({ ...a, id, name: newName, dm_id: convMap.get(dmSrc)!, role: "worker", retired: 0, created_at: str(a, "created_at"),
         cpus: Math.min(Number(a["cpus"] ?? 1), h.host.cpus), memory_mb: Math.min(Number(a["memory_mb"] ?? 2048), Math.floor(h.host.memoryMb * 0.75)) });
       const raised: ImportPreview["agents"][number]["raised"] = {};
+      // QA on c2278c3d: every switch that arrives on is shown, web and the browser included (a fresh hire has them on too, but
+      // the owner should see what the bundle turns on), and a daily budget the bundle sets.
       if (a["sudo_on"] === 1) raised.sudo = true;
+      if (a["web_on"] === 1) raised.web = true;
+      if (a["browser_on"] === 1) raised.browser = true;
+      const budget = budgetOf.get(sourceId);
+      if (typeof budget === "number") raised.dailyBudget = budget;
       if (a["disk_gb"] !== undefined && a["disk_gb"] !== null) raised.diskGb = a["disk_gb"] as number;
       const lvl = autonomyOf.get(sourceId);
       if (lvl !== undefined && lvl !== "off") raised.autonomy = true;
