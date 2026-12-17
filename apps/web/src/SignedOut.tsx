@@ -131,7 +131,7 @@ export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { o
       <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
       <p data-testid="setup-two-step-lead">{SETUP_TWO_STEP_TEXT.lead}</p>
       {lan ? <p data-testid="setup-two-step-lan">{SETUP_TWO_STEP_TEXT.lan}</p> : null}
-      <p data-testid="setup-two-step-how">On that computer, run <code>orcie signin</code> and open the link it prints in a browser there. Then choose Set up two-factor in the sidebar.</p>
+      <p data-testid="setup-two-step-how">On that computer, run <code>orcie signin</code> (<code>sudo orcie signin</code> on a server install) and open the link it prints in a browser there. Then choose Set up two-factor in the sidebar.</p>
       <p className="admin-sub">On a server without a screen, forward its port over SSH from your own computer (<code>ssh -L PORT:127.0.0.1:PORT you@server</code>, with the port from the link) and open the link there.</p>
       <p>{SETUP_TWO_STEP_TEXT.after}</p>
       <div className="row">
