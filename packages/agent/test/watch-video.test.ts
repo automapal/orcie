@@ -12,7 +12,7 @@ const ff = (...a: string[]) => { const r = spawnSync("ffmpeg", ["-v", "error", "
 const run = (args: string[], env: Record<string, string> = {}) => spawnSync(script, args, { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", ...env } });
 const frames = (f: string) => readdirSync(`${f}.watch/frames`);
 
-describe.skipIf(!haveFfmpeg)("watch-video", () => {
+describe.skipIf(!haveFfmpeg)("watch-video", { timeout: 60_000 }, () => { // every case runs ffmpeg synchronously (fixed work: 8 s once under load, over the 5 s default)
   const withAudio = join(dir, "a.mp4");
   const silent = join(dir, "s.mp4");
   const long = join(dir, "long.mp4");

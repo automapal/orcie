@@ -51,7 +51,7 @@ describe("in the app (QA on d984a3b7)", () => {
     } as never;
     window.history.pushState({}, "", "/c/room-1");
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("notice-action", {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId("notice-action", {}, { timeout: 15_000 }));
     expect((await screen.findByTestId("flash")).textContent).toContain("That agent isn't on this Orcie any more.");
   });
 });

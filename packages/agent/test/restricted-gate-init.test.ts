@@ -260,7 +260,7 @@ describe("a restricted turn never waits long: idle and total limits (lead's rule
       expect(pid).toBeGreaterThan(0);
       expect(() => process.kill(pid, 0), `restricted=${restricted}`).toThrow();
     }
-  });
+  }, 30_000); // two rounds of about 1.5-5 s each (300 ms, the kill grace, 900 ms) plus two process starts: over the 5 s default under load
   it("the folder is removed when the turn ends even if the CLI's pipes never close (a grandchild keeps stderr open)", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "orcie-close-"));
     const old = process.env.TMPDIR; process.env.TMPDIR = tmp;
