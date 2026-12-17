@@ -40,5 +40,14 @@ describe("D138 retired DeepSeek model names, at start-up", () => {
     expect(await notes(chat.dmId)).toHaveLength(1);
     expect(await notes(reasoner.dmId)).toHaveLength(1);
     expect(await notes(pro.dmId)).toHaveLength(0);
+    // A second start finds nothing left to move: no new audit row, no second note.
+    await srv.stop();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude" });
+    const again = await ownerSession(srv.url, dir, false);
+    const call2 = (path: string) => fetch(`${srv!.url}${path}`, { headers: { cookie: again.cookie, "x-csrf-token": again.csrf } });
+    const r2 = (await (await call2("/api/audit?limit=200")).json()) as { entries?: Array<{ kind: string }> };
+    expect((r2.entries ?? []).filter((e) => e.kind === "agent.model_reset")).toHaveLength(2);
+    const dm = ((await (await call2(`/api/conversations/${chat.dmId}/messages?limit=50`)).json()) as { messages: Array<{ senderRole: string; text: string }> }).messages;
+    expect(dm.filter((m) => m.senderRole === "system" && /no longer accepted by DeepSeek/.test(m.text))).toHaveLength(1);
   });
 });
