@@ -1,0 +1,173 @@
+// D144: the home network's TLS listener. A real server with faked interfaces (as lan-listener.test.ts), a self-signed certificate made
+// with openssl, and real TLS connections. Author: automapal-backend-dev-2.
+import { execFileSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { connect as tlsConnect } from "node:tls";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import type { Ifaces } from "../src/domain/lan-net.js";
+import { loadLanTls } from "../src/domain/lan-tls-creds.js";
+
+const IP = "192.168.1.20";
+const NAME = "h4k2xq.lan.orcie.automapal.com";
+const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "IPv4", internal: false, cidr: `${IP}/24` }] };
+let dir = "", keyDir = "", tlsDir = "", srv: RunningServer | undefined, port = 0;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-tls-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-tlskey-")); tlsDir = mkdtempSync(join(tmpdir(), "orcie-tlspem-"));
+  const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); port = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok()));
+});
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, keyDir, tlsDir]) rmSync(d, { recursive: true, force: true }); });
+
+/** A self-signed ECDSA certificate for `name`, valid `days` days from `startDays` days ago, with its key (mode 0600). */
+function makeCert(name: string, prefix = "k", days = 2, mode = 0o600): { key: string; cert: string } {
+  const key = join(tlsDir, `${prefix}.key`), cert = join(tlsDir, `${prefix}.crt`);
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", key, "-out", cert, "-subj", `/CN=${name}`, "-addext", `subjectAltName=DNS:${name}`, "-days", String(days)], { stdio: "ignore" });
+  chmodSync(key, mode);
+  return { key, cert };
+}
+const start = (tls: { keyFile: string; certFile: string; twoStep?: "required" | "skip" } | undefined, names?: string[]) => startServer({
+  port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
+  lan: { on: true, port, ...(names ? { names } : {}), test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: () => ({ ok: true }) }, ...(tls ? { tls: { name: NAME, reloadMs: 100, ...tls } } : {}) },
+}).then((s) => { srv = s; return s; });
+
+interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
+const send = (secure: boolean, method: string, path: string, headers: Array<[string, string]>, body?: string): Promise<Res> => new Promise((ok, bad) => {
+  const o = { host: "127.0.0.1", port, method, path, setHost: false, ...(secure ? { rejectUnauthorized: false } : {}) };
+  const cb = (res: import("node:http").IncomingMessage) => { let b = ""; res.setEncoding("utf8"); res.on("data", (d: string) => { b += d; }); res.on("end", () => ok({ status: res.statusCode ?? 0, headers: res.headers, body: b })); };
+  const r = secure ? httpsRequest(o, cb) : request(o, cb);
+  r.on("error", bad);
+  for (const [k, v] of headers) r.appendHeader(k, v);
+  if (body !== undefined) { r.setHeader("Content-Length", Buffer.byteLength(body)); r.end(body); } else r.end();
+});
+const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+const mint = async () => (await (await fetch(`${srv!.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }).link;
+const waitFor = async (f: () => boolean | Promise<boolean>) => { for (let i = 0; i < 60; i++) { if (await f()) return; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out"); };
+const hostName = (): [string, string] => ["Host", `${NAME}:${port}`];
+const hostIp = (): [string, string] => ["Host", `${IP}:${port}`];
+/** The leaf certificate's fingerprint a fresh TLS connection to the listener sees. */
+const seen = () => new Promise<string>((ok, bad) => { const s = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => { const f = s.getPeerCertificate().fingerprint256; s.destroy(); ok(f); }); s.on("error", bad); });
+
+describe("D144 key and certificate loading", () => {
+  const ok = (extra: Partial<Parameters<typeof loadLanTls>[0]> = {}, c = makeCert(NAME)) => loadLanTls({ keyFile: c.key, certFile: c.cert, name: NAME, now: Date.now(), ...extra });
+  it("accepts a 0600 key of the running user with a matching certificate for the name", () => {
+    const r = ok(); expect(r.ok).toBe(true);
+  });
+  it("refuses a key with any group or other permission bit", () => {
+    for (const mode of [0o644, 0o640, 0o604, 0o660, 0o666, 0o610]) {
+      const c = makeCert(NAME, `m${mode.toString(8)}`, 2, mode);
+      expect(ok({}, c), mode.toString(8)).toEqual({ ok: false, why: "key_permissions" });
+    }
+  });
+  it("refuses a key that belongs to another user, a symlink, a missing file and a file that is not a key", () => {
+    const c = makeCert(NAME);
+    expect(ok({ uid: (process.getuid?.() ?? 0) + 1 }, c)).toEqual({ ok: false, why: "key_owner" });
+    symlinkSync(c.key, join(tlsDir, "link.key")); expect(ok({}, { key: join(tlsDir, "link.key"), cert: c.cert })).toEqual({ ok: false, why: "key_not_a_file" });
+    expect(ok({}, { key: join(tlsDir, "none.key"), cert: c.cert })).toEqual({ ok: false, why: "key_missing" });
+    writeFileSync(join(tlsDir, "junk.key"), "not a key", { mode: 0o600 }); expect(ok({}, { key: join(tlsDir, "junk.key"), cert: c.cert })).toEqual({ ok: false, why: "key_invalid" });
+  });
+  it("refuses a certificate that is for another name, expired, not parseable, or not this key's", () => {
+    expect(ok({}, makeCert("other.lan.orcie.automapal.com", "o"))).toEqual({ ok: false, why: "cert_name" });
+    const c = makeCert(NAME, "e", 1);
+    expect(ok({ now: Date.now() + 3 * 86_400_000 }, c)).toEqual({ ok: false, why: "cert_expired" });
+    writeFileSync(join(tlsDir, "bad.crt"), "nope"); expect(ok({}, { key: c.key, cert: join(tlsDir, "bad.crt") })).toEqual({ ok: false, why: "cert_invalid" });
+    const other = makeCert(NAME, "x"); expect(ok({}, { key: c.key, cert: other.cert })).toEqual({ ok: false, why: "cert_key_mismatch" });
+  });
+  it("a refusal carries a code and no byte of either file", () => {
+    const c = makeCert(NAME, "s", 2, 0o644); const r = ok({}, c);
+    expect(JSON.stringify(r)).not.toContain("PRIVATE KEY"); expect(JSON.stringify(r)).not.toContain(readFileSync(c.key, "utf8").split("\n")[1]!);
+  });
+});
+
+describe("D144 the TLS listener", () => {
+  it("answers TLS on the LAN port, with the one-time link at the certificate's name, a Secure cookie of its own, HSTS, and via=public", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const link = await mint();
+    expect(link.startsWith(`https://${NAME}:${port}/api/lan-signin?token=`)).toBe(true);
+    const u = new URL(link);
+    const first = await send(true, "GET", u.pathname + u.search, [hostName()]);
+    expect(first.status).toBe(303);
+    expect(first.headers["strict-transport-security"]).toBe("max-age=31536000");
+    const sc = String([first.headers["set-cookie"]].flat()[0]);
+    expect(sc).toMatch(/^orcie_lan_tls_sid=/); expect(sc).toContain("Secure"); expect(sc).toContain("HttpOnly"); expect(sc).toContain("SameSite=Strict");
+    expect((await send(true, "GET", u.pathname + u.search, [hostName()])).status).toBe(401); // once
+    const me = await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc.split(";")[0]!]]);
+    expect(me.headers["strict-transport-security"]).toBe("max-age=31536000");
+    expect(JSON.parse(me.body).via).toBe("public");
+  });
+  it("accepts its name and the bound address as Host, nothing else", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    expect((await send(true, "GET", "/api/health", [hostName()])).status).not.toBe(421);
+    expect((await send(true, "GET", "/api/health", [hostIp()])).status).not.toBe(421);
+    for (const h of [`evil.example:${port}`, `${NAME}:${port + 1}`, `other.lan.orcie.automapal.com:${port}`]) expect((await send(true, "GET", "/api/health", [["Host", h]])).status, h).toBe(421);
+  });
+  it("without a valid certificate it is plain http, and the certificate's name is no Host there", async () => {
+    const c = makeCert(NAME, "k", 2, 0o644); await start({ keyFile: c.key, certFile: c.cert }); // key mode refused
+    expect((await mint()).startsWith(`http://${IP}:${port}/`)).toBe(true);
+    expect((await send(false, "GET", "/api/health", [hostIp()])).status).not.toBe(421);
+    expect((await send(false, "GET", "/api/health", [hostName()])).status).toBe(421); // https-only name
+    expect(JSON.stringify((await send(false, "GET", "/api/health", [hostIp()])).headers)).not.toContain("strict-transport-security");
+  });
+  it("the certificate's name is https-only even when it is also a configured name: plain http never accepts it as a Host", async () => {
+    const c = makeCert(NAME, "k", 2, 0o644); await start({ keyFile: c.key, certFile: c.cert }, [NAME, "orcie.home.example"]);
+    expect((await send(false, "GET", "/api/health", [hostName()])).status).toBe(421);
+    expect((await send(false, "GET", "/api/health", [["Host", `orcie.home.example:${port}`]])).status).not.toBe(421); // other configured names stay
+  });
+  it("applies the public address's route policy: secrets are not refused as unencrypted, two-step is required first", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const u = new URL(await mint());
+    const sc = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    const csrf = JSON.parse((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).body).csrfToken;
+    const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], "{}");
+    expect([r.status, r.body]).toEqual([403, expect.stringContaining("2fa_setup_required")]); // required (the default); never needs_encrypted_connection
+  });
+  it("with twoStep=skip the one-time link alone signs the owner in while two-step isn't enrolled", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert, twoStep: "skip" });
+    const u = new URL(await mint());
+    const sc = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    const csrf = JSON.parse((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).body).csrfToken;
+    const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ name: "x" }));
+    expect(r.status).not.toBe(403); expect(r.body).not.toContain("2fa_setup_required"); expect(r.body).not.toContain("needs_encrypted_connection"); expect(r.body).not.toContain("bad_origin");
+  });
+  it("swaps a renewed certificate in without a restart", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const before = await seen();
+    const n = makeCert(NAME, "n"); writeFileSync(c.key, readFileSync(n.key)); writeFileSync(c.cert, readFileSync(n.cert)); chmodSync(c.key, 0o600);
+    await waitFor(async () => (await seen()) !== before);
+    expect((await send(true, "GET", "/api/health", [hostName()])).status).not.toBe(421);
+  });
+});
+
+describe("D144 the plain and TLS listeners share nothing a sniffer could replay (QA on 625dafc5)", () => {
+  it("a session made on plain-http LAN is no session on TLS, and a one-time link made for http fails there without being spent", async () => {
+    const c = makeCert(NAME, "k", 2, 0o644); await start({ keyFile: c.key, certFile: c.cert }); // plain until the key is fixed
+    const plainLink = new URL(await mint());
+    const plainCookie = String([(await send(false, "GET", plainLink.pathname + plainLink.search, [hostIp()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", plainCookie]])).status).toBe(200);
+    const spare = new URL(await mint()); // a second http link, not used yet
+    chmodSync(c.key, 0o600); await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+    // The sniffed cookie, under its own name or the TLS one, with either Host
+    const val = plainCookie.slice(plainCookie.indexOf("=") + 1);
+    for (const n of ["orcie_lan_sid", "orcie_lan_tls_sid"]) for (const h of [hostName(), hostIp()]) expect((await send(true, "GET", "/api/session", [h, ["Cookie", `${n}=${val}`]])).status, `${n} ${h[1]}`).toBe(401);
+    expect((await send(true, "GET", spare.pathname + spare.search, [hostName()])).status).toBe(401); // the http link is no link on TLS
+  });
+  it("a one-time link made for TLS fails on plain http", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const tlsLink = new URL(await mint());
+    chmodSync(c.key, 0o644); await waitFor(async () => { try { await seen(); return false; } catch { return true; } }); // refused now: plain http
+    expect((await send(false, "GET", tlsLink.pathname + tlsLink.search, [hostIp()])).status).toBe(401);
+  });
+  it("a session made on TLS is no session on plain http either", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const u = new URL(await mint());
+    const tlsCookie = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    const val = tlsCookie.slice(tlsCookie.indexOf("=") + 1);
+    chmodSync(c.key, 0o644); await waitFor(async () => { try { await seen(); return false; } catch { return true; } });
+    for (const n of ["orcie_lan_sid", "orcie_lan_tls_sid"]) expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", `${n}=${val}`]])).status, n).toBe(401);
+  });
+});

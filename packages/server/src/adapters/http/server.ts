@@ -44,6 +44,7 @@ import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteI
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
 import { lanRefusal } from "../../domain/lan-routes.js";
+import { loadLanTls, type TlsCreds } from "../../domain/lan-tls-creds.js";
 import { createLanManager, type LanManager } from "./lan-manager.js";
 import { networkInterfaces } from "node:os";
 import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
@@ -212,7 +213,7 @@ export interface ServerOptions {
    * status --json` (undefined on any failure); tests pass a fake. `statusEveryMs` defaults to 60 s.
    */
   readonly tailscale?: { readonly on: boolean; readonly port: number; readonly name: string; readonly statusRead?: () => Promise<unknown>; readonly statusEveryMs?: number };
-  readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
+  readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** D144: TLS on the same port once a certificate for `name` is in `certFile` (its key in `keyFile`, mode 0600). `twoStep` "required" (default) asks for the two-step code as the public address does; "skip" signs in on the one-time link alone while two-step isn't enrolled. */ readonly tls?: { readonly name: string; readonly keyFile: string; readonly certFile: string; readonly twoStep?: "required" | "skip"; /** How often the files are re-read (default 60 s). */ readonly reloadMs?: number }; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
   /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
@@ -349,6 +350,10 @@ const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
 const LAN_COOKIE = "orcie_lan_sid";
 /** The `host` a LAN session is stored with: not a valid host name, so it can never equal a public name. */
 const LAN_SESSION_HOST = "\u0001lan";
+/** D144: the home network's TLS listener has its own cookie and session host, so a session made on the plain-http LAN listener (whose
+ * cookie anyone on the network could read) is no session there, and the reverse. */
+const LAN_TLS_COOKIE = "orcie_lan_tls_sid";
+const LAN_TLS_SESSION_HOST = "\u0001lan-tls";
 /** D107: the Tailscale listener's own cookie (Secure, host-only on the tailnet name) and the session host it binds to. */
 const TS_COOKIE = "orcie_ts_sid";
 const tsSessionHost = (name: string) => `\u0001ts:${name}`;
@@ -522,6 +527,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D136: requests that came in on a home-network listener. Membership is the only thing that makes a request LAN. */
   const lanReqs = new WeakSet<IncomingMessage>();
   const isLan = (req: IncomingMessage) => lanReqs.has(req);
+  /** D144: the subset of LAN requests that arrived on the TLS listener. Encrypted, so it follows the public address's route policy. */
+  const lanTlsReqs = new WeakSet<IncomingMessage>();
+  const isLanTls = (req: IncomingMessage) => lanTlsReqs.has(req);
   /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
   /** D107: requests that came in on the Tailscale listener (127.0.0.1, behind `tailscale serve`). Membership alone makes one. */
   const tsReqs = new WeakSet<IncomingMessage>();
@@ -532,7 +540,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   let tsGate = createStatusGate({ port: opts.tailscale?.port ?? 0, name: tsName ?? "" });
   const tsCap = createSigninCap();
   /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
-  const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLan(req) ? "lan" : isPub(req) ? "public" : "local");
+  const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLanTls(req) ? "public" : isLan(req) ? "lan" : isPub(req) ? "public" : "local"); // D144: the page treats the encrypted home address like the public one
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
@@ -541,9 +549,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   // D136: the LAN cookie is plain http (no Secure, no __Host-), Strict, and lasts 2 hours at most.
   const lanCookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
+  const lanTlsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
   // D107: Secure (https at tailscale serve), host-only on the tailnet name, Lax (the one-time link is a top-level navigation).
   const tsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
-  const cookieAttrsOf = (req: IncomingMessage) => (isTs(req) ? tsCookieAttrs : isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
+  const cookieAttrsOf = (req: IncomingMessage) => (isTs(req) ? tsCookieAttrs : isLanTls(req) ? lanTlsCookieAttrs : isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
   const workspaceId = opts.workspaceId ?? "default";
   // D131 slice 2: exports in flight or ready, in memory; their files under <data>/exports, all removed at start-up (a file whose
   // record was lost with a restart could no longer be listed or deleted from the page).
@@ -1752,9 +1761,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
-  const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
+  const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLanTls(req) ? LAN_TLS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
   /** The session host a request's sessions bind to: one per listener (and per name), so a cookie works only where it was made. */
-  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
+  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
   /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
   const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
@@ -2107,7 +2116,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLanTls(req) ? LAN_TLS_SESSION_HOST : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -2147,16 +2156,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return `https://${tsName}/api/tailscale-signin?token=${token}`;
   };
   /** D136: a one-time link for the home-network listener only (`orcie signin --lan`). The two-step code still follows. */
-  const lanSignInTokens = new Map<string, number>();
+  // D144: each token records the listener class it was minted for; one made for plain http signs nobody in on TLS, and the reverse.
+  const lanSignInTokens = new Map<string, { exp: number; tls: boolean }>();
   const mintLanSignInLink = (): string | undefined => {
-    const first = lanManager?.status().addresses[0];
-    if (!first) return undefined;
+    const st = lanManager?.status();
+    const first = st?.addresses[0];
+    if (!st || !first) return undefined;
+    const tls = !!st.tls;
     const now = clock.now().getTime();
-    for (const [k, exp] of lanSignInTokens) if (exp < now) lanSignInTokens.delete(k);
+    for (const [k, t] of lanSignInTokens) if (t.exp < now) lanSignInTokens.delete(k);
     while (lanSignInTokens.size >= MAX_PENDING_LINKS) lanSignInTokens.delete(lanSignInTokens.keys().next().value as string);
     const token = randomBytes(32).toString("base64url");
-    lanSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
-    return `${first}/api/lan-signin?token=${token}`;
+    lanSignInTokens.set(hash(token), { exp: now + PUBLIC_SIGNIN_TTL_MS, tls });
+    // On TLS the link is the certificate's name (the address would show a certificate warning).
+    const base = tls ? `https://${st.tls!.name}:${st.port}` : first;
+    return `${base}/api/lan-signin?token=${token}`;
   };
   let linkHost = () => "127.0.0.1";
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
@@ -2182,6 +2196,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // D136: exactly one Host, a bound address or the configured name, on this port; anything else is a rebinding try. The
         // source was checked when the connection was made. X-Forwarded-For and the like are never read here.
         if (!target.startsWith("/") || target.startsWith("//") || !lanManager?.hostOk(req)) { req.resume(); return send(res, 421, { error: "bad_host" }); }
+        // D144: the TLS listener's name is https-only for good: browsers that have seen it never go back to http for it.
+        if (isLanTls(req)) res.setHeader("Strict-Transport-Security", "max-age=31536000");
         if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
       } else if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
@@ -2241,7 +2257,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;
-      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
+      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
@@ -2270,7 +2286,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D136 (QA on 4d9fa55f): the home network sees the same route list, so a local-only, host-agent or hook route is a 404 there too.
       if ((pub || lan || ts) && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // D136: the home network. Secrets and owner-power actions are refused whoever asks; only owners may use it at all.
-      if (lan && hit) {
+      if (lan && !isLanTls(req) && hit) {
         const ref = lanRefusal(method, hit.policy.pattern, session?.person);
         if (ref) { req.resume(); audit.record({ kind: "lan.refused", detail: `${method} ${hit.policy.pattern}: ${ref.code}` }, clock.now()); return send(res, ref.status, { error: ref.code, code: ref.code }); }
       }
@@ -2321,7 +2337,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
         // Owner's decision (D136): on the home network the one-time `orcie lan link` alone signs the owner in while two-step isn't set up.
         // Once it is set up, the code is asked as everywhere else. Secret and owner-power routes stay refused either way (lan-routes.ts).
-        const lanLinkOnly = lan && !twofa.enrolled();
+        // D144: on the TLS listener two-step is required as on the public address, unless `lan.tls.twoStep` is "skip".
+        const lanLinkOnly = lan && !twofa.enrolled() && (!isLanTls(req) || opts.lan?.tls?.twoStep === "skip");
         if (!twofa.enrolled() && !before2fa && !setupRoute && !lanLinkOnly) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
         if (!session.passed && !before2fa && !lanLinkOnly && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
@@ -2486,8 +2503,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!lan) return notFound(res);
           const token = url.searchParams.get("token") ?? "";
           const k = hash(token);
-          const expiry = lanSignInTokens.get(k);
-          if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
+          const minted = lanSignInTokens.get(k);
+          if (token === "" || minted === undefined || minted.exp < clock.now().getTime()) return send(res, 401);
+          // D144: a link for the other class of listener is no link here, and is not spent by trying it (a sniffed http link can't be used up or replayed on TLS).
+          if (minted.tls !== isLanTls(req)) return send(res, 401);
           lanSignInTokens.delete(k);
           const sid = randomBytes(32).toString("base64url");
           addSession(req, sid, randomBytes(24).toString("base64url"));
@@ -5269,7 +5288,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (pub && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
-      if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
+      if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `${isLanTls(req) ? "https" : "http"}://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
@@ -5288,7 +5307,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
       // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
       // sends input, even while the owner holds control from this computer: its keys, pointer and clipboard are always dropped.
-      const filter = new RfbClientFilter(() => !lan && browserHolder.get(a.id) === "owner");
+      const filter = new RfbClientFilter(() => (!lan || isLanTls(req)) && browserHolder.get(a.id) === "owner");
       let checking = false;
       const check = setInterval(() => {
         if (checking) return;
@@ -5345,16 +5364,30 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // D136: the home-network listener, off until `orcie lan on` (opts.lan.on). Never the loopback server's business. It opens and
   // closes live when the CLI asks (POST /api/listeners), so `orcie lan on|off` needs no restart.
   let lanPort: number | undefined;
+  // D144: the TLS key and certificate, re-read every minute (a renewal swaps in without a restart). A key that fails the file rules, or a
+  // certificate that is wrong, expired or not for this name, means plain http, and the reason (never a byte of either file) goes to the audit log once per change.
+  let lanTlsTimer: NodeJS.Timeout | undefined;
+  let lanTlsWhy: string | undefined;
+  const lanTlsCreds = (): TlsCreds | undefined => {
+    const t = opts.lan?.tls;
+    if (!t) return undefined;
+    const r = loadLanTls({ keyFile: t.keyFile, certFile: t.certFile, name: t.name, now: clock.now().getTime() });
+    const why = r.ok ? undefined : r.why;
+    if (why !== lanTlsWhy) { lanTlsWhy = why; if (why) audit.record({ kind: "lan.tls_refused", detail: why }, clock.now()); }
+    return r.ok ? r.creds : undefined;
+  };
   const startLan = async (port: number) => {
     const m = createLanManager({
       ifaces: opts.testLogin && opts.lan?.test ? opts.lan.test.ifaces : () => networkInterfaces() as never, ...(opts.testLogin && opts.lan?.test ? { sourceCheck: opts.lan.test.sourceCheck, listenOn: opts.lan.test.listenOn as never } : {}), port, names: opts.lan?.names,
-      tag: (req) => { lanReqs.add(req); },
+      tag: (req, tls) => { lanReqs.add(req); if (tls) lanTlsReqs.add(req); },
+      ...(opts.lan?.tls ? { tls: { name: opts.lan.tls.name, creds: lanTlsCreds } } : {}),
       handle: (req, res) => { void handle(req, res); },
       upgrade: (req, sock, head) => upgrade(req, sock, head),
       keepAlive,
     });
     await m.start();
     lanManager = m; lanPort = port;
+    if (opts.lan?.tls) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, opts.lan.tls.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };
   const stopLan = async (why: string) => {
@@ -5363,6 +5396,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     lanManager = undefined; lanPort = undefined;
     lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
     cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
+    cutStreams(sessions.deleteHost(LAN_TLS_SESSION_HOST));
+    if (lanTlsTimer) { clearInterval(lanTlsTimer); lanTlsTimer = undefined; }
     await m.stop();
     audit.record({ kind: "lan.off", detail: why }, clock.now());
   };
