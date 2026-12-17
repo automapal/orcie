@@ -1,0 +1,154 @@
+// D139(b): the release mirror at /releases/* (releases.ts). Author: automapal-backend-dev.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ConfigError, loadConfig } from "../src/config.js";
+import { createReleases, parseRange, releasePath } from "../src/releases.js";
+import { createCloudServer } from "../src/server.js";
+import { generateKeyPairSync } from "node:crypto";
+import { chmodSync } from "node:fs";
+import { makeCloud, rawX, writeSecret } from "./helpers.js";
+
+const closers: (() => void)[] = [];
+afterEach(() => { for (const f of closers.splice(0)) f(); });
+
+function folder() {
+  const root = mkdtempSync(join(tmpdir(), "orcie-rel-"));
+  const dir = join(root, "releases"), outside = join(root, "outside");
+  mkdirSync(join(dir, "0.1.108"), { recursive: true }); mkdirSync(join(dir, "node", "v26.14.0"), { recursive: true }); mkdirSync(outside);
+  writeFileSync(join(dir, "LATEST"), "0.1.108\n");
+  const tar = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+  writeFileSync(join(dir, "0.1.108", "orcie-0.1.108.tar.gz"), tar);
+  writeFileSync(join(dir, "0.1.108", "orcie-0.1.108.tar.gz.sha256"), "ab".repeat(32) + "  orcie-0.1.108.tar.gz\n");
+  writeFileSync(join(dir, "0.1.108", "SHA256SUMS"), "sums\n");
+  writeFileSync(join(dir, "0.1.108", "SHA256SUMS.sig"), Buffer.alloc(64, 7));
+  writeFileSync(join(dir, "0.1.108", "notes.txt"), "not in the layout\n");
+  writeFileSync(join(dir, "node", "v26.14.0", "SHASUMS256.txt"), "node sums\n");
+  writeFileSync(join(dir, "node", "v26.14.0", "node-v26.14.0-linux-arm64.tar.gz"), "node");
+  writeFileSync(join(outside, "SHA256SUMS"), "secret\n");
+  symlinkSync(outside, join(dir, "9.9.9")); // a symlinked version folder pointing out
+  mkdirSync(join(dir, "0.1.107", "SHA256SUMS"), { recursive: true }); // a folder where a file is expected
+  symlinkSync(join(outside, "SHA256SUMS"), join(dir, "0.1.108", "SHA256SUMS.sig2"));
+  closers.push(() => rmSync(root, { recursive: true, force: true }));
+  return { dir, tar };
+}
+
+let served = 0;
+async function serve(dir: string) {
+  const r = createReleases({ dir, onBytes: (n) => { served += n; } });
+  const s = createServer((req, res) => { void r.handle(req, res, new URL(req.url ?? "/", "http://x").pathname, req.method ?? "GET").then((done) => { if (!done) { res.writeHead(418); res.end(); } }); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+  closers.push(() => s.close());
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+}
+
+/** The smallest valid cloud config, as config.test.ts builds it. */
+function minimal(): NodeJS.ProcessEnv {
+  const d = mkdtempSync(join(tmpdir(), "orcie-relcfg-"));
+  chmodSync(d, 0o700);
+  closers.push(() => rmSync(d, { recursive: true, force: true }));
+  return { ORCIE_CLOUD_DATA_DIR: d, ORCIE_CLOUD_WRAPPING_KEY: writeSecret(d, "wrap.pem", "x"), ORCIE_CLOUD_ROOT_PUBLIC: rawX(generateKeyPairSync("ed25519").publicKey), ORCIE_CLOUD_GOOGLE_CLIENT_ID: "id", ORCIE_CLOUD_GOOGLE_CLIENT_SECRET_FILE: writeSecret(d, "g.txt", "s") };
+}
+
+describe("D139(b): the release mirror", () => {
+  it("serves exactly the layout's names, with type, length and caching; anything else is a bare 404 with no listing", async () => {
+    const { dir, tar } = folder();
+    const base = await serve(dir);
+    const t = await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`);
+    expect(t.status).toBe(200);
+    expect(Buffer.from(await t.arrayBuffer())).toEqual(tar);
+    expect(Object.fromEntries(["content-type", "content-length", "accept-ranges", "cache-control", "x-content-type-options"].map((h) => [h, t.headers.get(h)]))).toEqual({
+      "content-type": "application/gzip", "content-length": "1000", "accept-ranges": "bytes", "cache-control": "public, max-age=86400, immutable", "x-content-type-options": "nosniff",
+    });
+    const latest = await fetch(`${base}/releases/LATEST`);
+    expect([latest.status, await latest.text(), latest.headers.get("cache-control")]).toEqual([200, "0.1.108\n", "public, max-age=60"]);
+    for (const p of ["/releases/0.1.108/SHA256SUMS", "/releases/0.1.108/SHA256SUMS.sig", "/releases/0.1.108/orcie-0.1.108.tar.gz.sha256", "/releases/node/v26.14.0/SHASUMS256.txt", "/releases/node/v26.14.0/node-v26.14.0-linux-arm64.tar.gz"]) {
+      expect((await fetch(base + p)).status, p).toBe(200);
+    }
+    expect((await fetch(`${base}/releases/0.1.108/SHA256SUMS.sig`)).headers.get("content-type")).toBe("application/octet-stream");
+    for (const p of ["/releases", "/releases/", "/releases/0.1.108", "/releases/0.1.108/", "/releases/node/", "/releases/0.1.108/notes.txt", "/releases/0.1.108/orcie-0.1.107.tar.gz",
+      "/releases/0.1.108/orcie-0.1.108.tar.gz/", "/releases/01.1.108/SHA256SUMS", "/releases/0.1.109/SHA256SUMS",
+      "/releases/node/v26.14.0/node-v26.14.1-linux-arm64.tar.gz", "/releases/node/v26.14.0/node-v26.14.0-win-x64.zip", "/releases/node/26.14.0/SHASUMS256.txt",
+      "/releases/9.9.9/SHA256SUMS", "/releases/0.1.108/SHA256SUMS.sig2", "/releases/LATEST/", "/releases/0.1.107/SHA256SUMS"]) {
+      const r = await fetch(base + p);
+      expect([p, r.status, await r.text()]).toEqual([p, 404, "not found\n"]);
+    }
+  });
+
+  it("a path that climbs out, sent as written (fetch would tidy it first), never reaches a file outside the folder", async () => {
+    const { dir } = folder();
+    const base = new URL(await serve(dir));
+    const raw = (path: string) => new Promise<{ status: number; body: string }>((ok, fail) => {
+      request({ host: base.hostname, port: base.port, path, method: "GET" }, (r) => { let b = ""; r.on("data", (d: Buffer) => { b += d.toString(); }); r.on("end", () => ok({ status: r.statusCode ?? 0, body: b })); }).on("error", fail).end();
+    });
+    // The outside folder holds a file named SHA256SUMS ("secret"); a symlinked version folder (9.9.9) points at it.
+    for (const p of ["/releases/9.9.9/SHA256SUMS", "/releases/0.1.108/../9.9.9/SHA256SUMS", "/releases/../outside/SHA256SUMS", "/releases/0.1.108/../../outside/SHA256SUMS",
+      "/releases/%2e%2e/outside/SHA256SUMS", "/releases/0.1.108/%2e%2e/%2e%2e/outside/SHA256SUMS", "/releases/0.1.108/SHA256SUMS.sig2", "/releases/0.1.108%2f..%2f..%2foutside/SHA256SUMS"]) {
+      const r = await raw(p);
+      expect([p, r.body]).not.toEqual([p, "secret\n"]);
+      expect([p, r.status]).not.toEqual([p, 200]);
+    }
+    // Dot segments are resolved before the name is matched, so this is just /releases/LATEST.
+    expect(await raw("/releases/0.1.108/../LATEST")).toEqual({ status: 200, body: "0.1.108\n" });
+  });
+
+  it("is read-only: only GET and HEAD; HEAD gives the length with no body", async () => {
+    const { dir } = folder();
+    const base = await serve(dir);
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+      const r = await fetch(`${base}/releases/LATEST`, { method, body: method === "DELETE" ? undefined : "x" });
+      expect([method, r.status, r.headers.get("allow")]).toEqual([method, 405, "GET, HEAD"]);
+    }
+    const before = served;
+    const h = await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { method: "HEAD" });
+    expect([h.status, h.headers.get("content-length"), (await h.arrayBuffer()).byteLength]).toEqual([200, "1000", 0]);
+    expect(served).toBe(before); // HEAD reads nothing (and counts no bytes out)
+    await (await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { headers: { range: "bytes=0-9" } })).arrayBuffer();
+    expect(served).toBe(before + 10);
+  });
+
+  it("ranges: one range gives 206 with Content-Range; past the end is 416; several ranges give the whole file", async () => {
+    const { dir, tar } = folder();
+    const base = await serve(dir);
+    const get = (range: string) => fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { headers: { range } });
+    for (const [range, start, end] of [["bytes=0-99", 0, 99], ["bytes=900-", 900, 999], ["bytes=-10", 990, 999], ["bytes=990-5000", 990, 999]] as const) {
+      const r = await get(range);
+      expect([range, r.status, r.headers.get("content-range"), r.headers.get("content-length")]).toEqual([range, 206, `bytes ${start}-${end}/1000`, String(end - start + 1)]);
+      expect(Buffer.from(await r.arrayBuffer())).toEqual(tar.subarray(start, end + 1));
+    }
+    for (const range of ["bytes=1000-", "bytes=5-4", "bytes=-0"]) {
+      const r = await get(range);
+      expect([range, r.status, r.headers.get("content-range")]).toEqual([range, 416, "bytes */1000"]);
+    }
+    const all = await get("bytes=0-1,5-9");
+    expect([all.status, (await all.arrayBuffer()).byteLength]).toEqual([200, 1000]);
+    expect(parseRange("items=0-1", 10)).toBeUndefined();
+    expect(parseRange("bytes=-", 10)).toBeUndefined();
+  });
+
+  it("the layout names: a version inside a file name must be its folder's", () => {
+    expect(releasePath("/releases/LATEST")).toEqual(["LATEST"]);
+    expect(releasePath("/releases/1.2.3/orcie-1.2.3.tar.gz")).toEqual(["1.2.3", "orcie-1.2.3.tar.gz"]);
+    expect(releasePath("/releases/1.2.3/orcie-1.2.4.tar.gz")).toBeUndefined();
+    expect(releasePath("/releases/node/v1.2.3/node-v1.2.3-darwin-x64.tar.gz")).toEqual(["node", "v1.2.3", "node-v1.2.3-darwin-x64.tar.gz"]);
+    expect(releasePath("/releases/node/v1.2.3/node-v1.2.4-darwin-x64.tar.gz")).toBeUndefined();
+  });
+
+  it("the cloud serves it only with ORCIE_CLOUD_RELEASES_DIR, which must be a folder", async () => {
+    const { dir } = folder();
+    const boot = async (releasesDir?: string) => {
+      const c = makeCloud();
+      const { server } = createCloudServer({ store: c.store, ...(releasesDir ? { releasesDir } : {}) });
+      await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+      closers.push(() => { server.close(); c.store.close(); });
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    };
+    expect((await fetch(`${await boot(dir)}/releases/LATEST`)).status).toBe(200);
+    expect((await fetch(`${await boot()}/releases/LATEST`)).status).toBe(404);
+    expect(() => loadConfig({ ...minimal(), ORCIE_CLOUD_RELEASES_DIR: join(dir, "missing") })).toThrow(ConfigError);
+    expect(loadConfig({ ...minimal(), ORCIE_CLOUD_RELEASES_DIR: dir }).releasesDir).toBe(dir);
+  });
+});
