@@ -585,6 +585,9 @@ RULES = {
     },
     "invites": {
       "kind": "bool"
+    },
+    "exports": {
+      "kind": "bool"
     }
   },
   "orcie.v1.TooManyAttempts": {

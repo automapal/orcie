@@ -13,8 +13,8 @@ import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
-import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView, type ImportPreview } from "./contract";
-import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone } from "./exportImport";
+import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contract";
+import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
 import {
   AGENT_NAME_PATTERN, EXTERNAL_BASE, ORG_LIMITS, PROFILE_LIMITS, ROOM_TITLE_MAX, isValidId, isValidSeq, type AgentOrg, type AgentProfile, type AuditEntry, type AutonomyLevel, type PauseState, type ActivityEntry, type RequestView, type RequestAnswer, REQUEST_LIMITS, type ResourceHostView, type AgentLimitsView, type PromiseView, type ReminderView, type TaskView, TASK_LIMITS,
   type AgentView, type ConversationView, type CreateAgentBody, type CreateRoomBody, type HostAgentView,
@@ -1633,7 +1633,7 @@ export class Api {
     });
     return { done, abort: () => x.abort() };
   }
-  async previewImport(id: string, passphrase: string): Promise<ImportPreview> {
+  async previewImport(id: string, passphrase: string): Promise<Preview> {
     const v = normalizePreview(await this.call<unknown>("POST", `/api/imports/${Api.id(id)}/preview`, { passphrase }));
     if (!v) throw new Error("bad preview answer");
     return v;

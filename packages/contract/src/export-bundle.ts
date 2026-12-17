@@ -41,6 +41,9 @@ export interface BundleHeader {
   includes: { browser: boolean; vault: boolean };
 }
 
+/** GET /api/exports: the exports kept now (running, ready or failed), latest first. */
+export interface ExportList { exports: ExportView[] }
+
 export type ExportState = "running" | "ready" | "failed" | "expired";
 export interface ExportView {
   id: string;
@@ -62,7 +65,7 @@ export interface ImportPreview {
   id: string;
   agents: Array<{ name: string; newName?: string /* when the name is taken here */; conversations: number; messages: number; notes: number; dataBytes: number; browser: boolean;
     /** QA on f79adf80 (slice 3): every setting above a fresh hire's default, so a handed-over bundle can't add a sudo agent unseen. */
-    raised: { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyBudget?: number; vaultGrants?: number } }>;
+    raised: { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyBudget?: number /* money only */; dailyTokens?: number; dailyActions?: number; vaultGrants?: number } }>;
   rooms: Array<{ title: string; agents: number; linked: boolean /* some members stay on the source: a linked shared room */ }>;
   vaultEntries: number;
   people: number; // workspace only: members come back as invited, never signed in
@@ -75,7 +78,7 @@ export type ImportFailure =
   | "bad_entry" /* a path, link or row that fails the checks */ | "too_many_attempts" | "expired" | "disk_full";
 
 export interface ImportResult {
-  agents: Array<{ sourceId: string; id: string; name: string }>;
+  agents: Array<{ sourceId: string; id: string; name: string; dmId: string /* its DM here, for the page to link */ }>;
   rooms: number;
   messages: number;
   vaultEntries: number;
