@@ -10,7 +10,7 @@ import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
 import type { Invites } from "./invites.js";
 import type { Registry } from "./registry.js";
-import { createWeb } from "./web.js";
+import { createWeb, type WebOptions } from "./web.js";
 import { SITE_CSP, type Site } from "./site.js";
 
 export interface CloudServerOptions {
@@ -46,9 +46,11 @@ export interface CloudServerOptions {
   readonly relayPerMinute?: number;
   /** D74: the official website, served on the cloud's own host for GET and HEAD of its paths (`loadSite`). */
   readonly site?: Site;
+  /** D137: email and password sign-in (idp.ts's checker and the public web key). Absent: the email pages are 404. */
+  readonly idp?: WebOptions["idp"];
 }
 
-const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link"]);
+const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link", "/signin/google", "/signin/email", "/auth/email/complete"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -110,7 +112,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}) }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}), ...(o.idp ? { idp: o.idp } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {

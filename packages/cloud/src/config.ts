@@ -61,6 +61,11 @@ export interface CloudConfig {
   readonly siteDir?: string;
   /** D97(a) slice 3: ordering certificates for instance names. Absent (the default): /api/v1/certs stays closed. */
   readonly certs?: { readonly cloudflareTokenPath: string; readonly zoneId: string; readonly acmeDirectory: string; readonly accountKeyPath: string; readonly contact?: string };
+  /**
+   * D137: email sign-in through Identity Platform, on only with both set. The key is the public, referrer-restricted web key,
+   * fetched at deploy (`gcloud services api-keys get-key-string`); it is never committed or logged.
+   */
+  readonly idp?: { readonly project: string; readonly apiKey: string };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
@@ -100,5 +105,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): CloudConfig {
     if (contact !== undefined && !/^mailto:[^\s@]+@[^\s@]+$/.test(contact)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_ACME_CONTACT");
     certs = { cloudflareTokenPath: tokenPath, zoneId, acmeDirectory, accountKeyPath, ...(contact ? { contact } : {}) };
   }
-  return { ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
+  let idp: CloudConfig["idp"];
+  const idpProject = env["ORCIE_CLOUD_IDP_PROJECT"], idpKey = env["ORCIE_CLOUD_IDP_API_KEY"];
+  if (idpProject || idpKey) {
+    if (!idpProject || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(idpProject)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_IDP_PROJECT");
+    if (!idpKey || !/^[A-Za-z0-9_-]{30,64}$/.test(idpKey)) throw new ConfigError("config_invalid", "ORCIE_CLOUD_IDP_API_KEY");
+    idp = { project: idpProject, apiKey: idpKey };
+  }
+  return { ...(idp ? { idp } : {}), ...(certs ? { certs } : {}), ...(siteDir ? { siteDir } : {}), publicOrigin, nameDomain, ...(relayX ? { relayPublic: ed25519Public(relayX) } : {}), dataDir, wrappingKeyPath, root: ed25519Public(rootX), host: env["ORCIE_CLOUD_HOST"] ?? "127.0.0.1", port, googleClientId, googleClientSecretPath: resolve(googleClientSecretPath) };
 }

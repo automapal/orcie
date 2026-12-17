@@ -79,12 +79,16 @@ person picks "Sign in with email" on the page the Orcie sent them to (`/signin?.
 
 ### Personal data
 
-New data stored: the Identity Platform **uid and the email** of someone who links an Orcie (in `instances.owner` as `idp:<uid>` and in
-the registry's signed-in record, as for Google today). D135's tables (`activity_days` and the rest) stay email-free; a test asserts no
-D135 table has an email or uid column. The privacy page gets one owner-approved line **in the same PR**; suggested wording, for the
-owner to edit: "If you sign in with an email address, Google (Identity Platform) holds your password and sends the verification and
-reset mails; we keep your email address and Google's account id for as long as the Orcie is connected." The owner's OK on that line
-gates the deploy, like the D135 sentence.
+New data stored: only the Identity Platform **uid**, as `idp:<uid>` in `instances.owner`, and only when someone registers an Orcie
+they own. **Never the email address**, exactly as for Google today (the registry has no email column, and `site/privacy.html` already
+promises the cloud keeps the Google account ID only). The email goes to the Orcie being signed in to inside the same signed,
+short-lived assertion as for Google, and is not kept. (Corrected by automapal-backend-dev in cloud slice 2; the lead's row fix is
+`fcfb73a0`.) D135's tables (`activity_days` and the rest) stay email-free; a test asserts no D135 table has an email or uid column.
+The privacy page gets one owner-approved line **in the same PR**; the draft, posted in #automapal for the owner:
+"Email sign-in: if you sign in with an email address and password, Google (Identity Platform) holds your password and sends the
+verification and reset emails. We never receive your password. As with Google sign-in, the cloud stores only your account ID, and
+only when you register a Mac you own. It never stores your email address, and it sends your email to the Mac you sign in to only in
+the same signed, short-lived message." The owner's OK on that line gates the merge and the deploy, like the D135 sentence.
 
 ### Cloud slices
 

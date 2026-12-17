@@ -64,6 +64,14 @@ describe("the real entry point", () => {
     expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_ACME_DIRECTORY: "http://acme.example/dir" }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_CLOUDFLARE_ZONE_ID: "../x" }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...on, ORCIE_CLOUD_ACME_CONTACT: "ops@example.com" }))).toBe("config_invalid");
+    // D137: email sign-in is on only with both the project and the web key; either alone, or a malformed one, refuses to start.
+    expect(loadConfig(good).idp).toBeUndefined();
+    const key = "AIza" + "y".repeat(35);
+    expect(loadConfig({ ...good, ORCIE_CLOUD_IDP_PROJECT: "orcie-test-project", ORCIE_CLOUD_IDP_API_KEY: key }).idp).toEqual({ project: "orcie-test-project", apiKey: key });
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_IDP_PROJECT: "orcie-test-project" }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_IDP_API_KEY: key }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_IDP_PROJECT: "Bad/Project", ORCIE_CLOUD_IDP_API_KEY: key }))).toBe("config_invalid");
+    expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_IDP_PROJECT: "orcie-test-project", ORCIE_CLOUD_IDP_API_KEY: "short\"><script>" }))).toBe("config_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: "short" }))).toBe("root_public_invalid");
     expect(code(() => loadConfig({ ...good, ORCIE_CLOUD_ROOT_PUBLIC: undefined }))).toBe("config_missing");
     writeFileSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, "x"); chmodSync(good["ORCIE_CLOUD_WRAPPING_KEY"]!, 0o644);
