@@ -19,7 +19,8 @@ import type { Pending } from "../src/outbox";
 import { MessageItem } from "../src/MessageItem";
 import { headingFor } from "../src/timeline";
 import { noticeActionLabel } from "../src/noticeActions";
-import type { MessageView } from "../src/contract";
+import type { ConversationView, MessageView } from "../src/contract";
+import { ChatHeader } from "../src/ChatHeader";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -203,5 +204,23 @@ describe("D140 message rows, day headings and notices in Chinese", () => {
     act(() => setLocale("en"));
     expect(screen.getByTestId("post-role").textContent).toBe("Contributor");
     expect(headingFor(new Date())).toBe("Today");
+  });
+});
+
+describe("D140 chat header in Chinese", () => {
+  it("a DM header: status, tags, Profile; a room's member line and who answers", () => {
+    act(() => setLocale("zh-CN"));
+    const dm = { id: "d", kind: "dm", title: "Ada" } as unknown as ConversationView;
+    const { unmount } = render(<ChatHeader conversation={dm} agent={{ name: "Ada", status: "idle", model: "claude-opus-5-5", web: true }} working={false} onEditProfile={() => undefined} onBack={() => undefined} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("空闲");
+    expect(screen.getByTestId("web-tag").textContent).toBe("网络");
+    expect(screen.getByTestId("edit-profile").getAttribute("aria-label")).toBe("资料");
+    expect(screen.getByTestId("back").getAttribute("aria-label")).toBe("返回对话");
+    unmount();
+    const room = { id: "r", kind: "room", title: "general" } as unknown as ConversationView;
+    render(<ChatHeader conversation={room} working={false} isOwner roster={{ people: [{ name: "Lin", you: true }], agents: [{ name: "Ada", answersYou: true }, { name: "Bo", answersYou: false }] }} />);
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Ada 会回复你");
+    expect(screen.getByTestId("member-stack").getAttribute("aria-label")).toBe("这个房间里有 3 位");
+    expect(screen.getAllByTestId("roster-agent")[1]).toHaveTextContent("智能体，不回复你");
   });
 });
