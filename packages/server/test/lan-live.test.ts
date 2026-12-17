@@ -65,7 +65,7 @@ describe("D136 LAN live view", () => {
 
     // The LAN view: signed in by the one-time link, same agent, same held control; its key never reaches the browser.
     const link = new URL((await (await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` } })).json() as { link: string }).link);
-    const sc = await new Promise<string>((ok, bad) => { const r = request({ host: "127.0.0.1", port, path: link.pathname + link.search, setHost: false, headers: { Host: `${IP}:${port}` } }, (res) => { res.resume(); ok(String(res.headers["set-cookie"]?.[0]).split(";")[0]); }); r.on("error", bad); r.end(); });
+    const sc = await new Promise<string>((ok, bad) => { const r = request({ host: "127.0.0.1", port, path: link.pathname + link.search, setHost: false, headers: { Host: `${IP}:${port}` } }, (res) => { res.resume(); ok(String(res.headers["set-cookie"]?.[0]).split(";")[0]!); }); r.on("error", bad); r.end(); });
     const lan = await ws(`http://127.0.0.1:${port}/api/agents/cy/browser/live`, { Host: `${IP}:${port}`, origin: `http://${IP}:${port}`, cookie: sc });
     expect(lan.status).toBe(101);
     lan.send(HS); lan.send(KEY); await tick(250);
