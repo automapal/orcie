@@ -26,7 +26,10 @@ const rl = tty ? createInterface({ input: process.stdin, output: process.stdout 
 let closed = false; rl?.on("close", () => { closed = true; });
 const ask = async (q: string) => { if (closed || !rl) return undefined; try { return await rl.question(q); } catch { return undefined; } };
 // Ctrl-C leaves nothing half-linked: a pending request is dropped, and a checked-but-unconfirmed one is deleted at the cloud.
-process.on("SIGINT", () => { void post("/api/cloud/device/cancel").catch(() => undefined).finally(() => { console.log("\nCancelled. Nothing was linked."); process.exit(130); }); });
+const onInt = () => { void post("/api/cloud/device/cancel").catch(() => undefined).finally(() => { console.log("\nCancelled. Nothing was linked."); process.exit(130); }); };
+process.on("SIGINT", onInt);
+// While readline holds the terminal, the first Ctrl-C goes to it, not to the process: treat it the same way.
+rl?.on("SIGINT", onInt);
 try {
   process.exitCode = await runConnect({
     post, ask, log: (l) => console.log(l), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(), tty,

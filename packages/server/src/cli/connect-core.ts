@@ -13,6 +13,8 @@ export interface ConnectIo {
   now(): number;
   /** Whether stdin and stdout are a real terminal. Nothing binds without one. */
   tty: boolean;
+  /** The QR as terminal text (default: qrText); a test passes one that records what it was asked to encode. */
+  qr?(text: string): string;
   /** `orcie 2fa enroll`, inline: its exit code. */
   enroll(): Promise<number>;
 }
@@ -65,7 +67,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
   if (!started) { io.log("No usable name. Nothing was changed."); return 1; }
   io.log(`Open ${started.linkUrl} on your phone or laptop, sign in (Google or an email address), and type this code there:\n`);
   io.log(`    ${started.userCode}\n`);
-  io.log(qrText(started.linkUrl));
+  io.log((io.qr ?? qrText)(started.linkUrl));
   io.log(`\nThe code works for 10 minutes. The page shows this Orcie's key starting ${started.keyPrefix}; compare it, and only go on if you just ran this command yourself.`);
   io.log("Waiting for you to approve it there...");
   const until = io.now() + LIFE_MS;

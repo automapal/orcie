@@ -16,7 +16,9 @@ async function world(o: { enrolled?: boolean; tty?: boolean; answers?: Array<str
   const calls: string[] = [], out: string[] = [], questions: string[] = [];
   const answers = [...(o.answers ?? ["alice", "y"])];
   let approved = false;
+  const qrs: string[] = [];
   const io: ConnectIo = {
+    qr: (t) => { qrs.push(t); return "QR"; },
     post: async (path, body) => {
       calls.push(path);
       if (path === "/api/2fa/local-status" && o.enrolled !== undefined) return { status: 200, json: { enrolled: o.enrolled } };
@@ -34,7 +36,7 @@ async function world(o: { enrolled?: boolean; tty?: boolean; answers?: Array<str
     const cookie = (l.headers.get("set-cookie") ?? "").split(";")[0]!;
     return (await (await fetch(`${srv!.url}${path}`, { headers: { cookie } })).json()) as Record<string, any>;
   };
-  return { io, calls, out, questions, get, names: srv.testCloudNames! };
+  return { io, calls, out, questions, qrs, get, names: srv.testCloudNames! };
 }
 const text = (w: { out: string[] }) => w.out.join("\n");
 
@@ -58,6 +60,10 @@ describe("orcie connect", () => {
   it("the code is not in any link or QR: the page address is plain", async () => {
     const w = await world({ enrolled: true });
     await runConnect(w.io);
+    // The QR encodes exactly the plain /link address: no code, no flow token, no query.
+    expect(w.qrs).toHaveLength(1);
+    expect(w.qrs[0]).toMatch(/^https:\/\/[^?#]+\/link$/);
+    expect(w.qrs[0]).not.toMatch(/[BCDFGHJKMNPQRSTVWXZ]{4}-?[BCDFGHJKMNPQRSTVWXZ]{4}/);
     const code = /\b([BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4})\b/.exec(text(w))![1]!;
     for (const l of w.out) if (/https?:\/\//.test(l)) expect(l).not.toContain(code);
   });
