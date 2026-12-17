@@ -1,4 +1,5 @@
 import { ago } from "./relativeTime";
+import { t } from "./i18n";
 
 /** report_status: the one-line status an agent last reported. The agent writes it, so the page shows it as plain text only. */
 export interface AgentReport { readonly text: string; readonly at: string }
@@ -23,5 +24,5 @@ export function agentReport(a: object | undefined): AgentReport | undefined {
 
 /** "Reported 5 min ago", for a title or a line under the text. */
 export function reportedWhen(r: AgentReport, now: number = Date.now()): string {
-  return `Reported ${ago(r.at, now)}`;
+  return t("profile.reported", { when: ago(r.at, now) });
 }

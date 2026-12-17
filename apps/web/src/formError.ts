@@ -2,26 +2,25 @@ import { ApiError } from "./api";
 import type { AgentCreateRefusal, AgentProfile } from "./contract";
 import { PROFILE_LIMITS } from "./contract";
 import { forbiddenText } from "./notEncrypted";
-
-const FIELD_NAME: Readonly<Record<keyof AgentProfile, string>> = { role: "Role", description: "Description", instructions: "Instructions", skills: "Skills", startingMemory: "Starting memory" };
+import { getLocale, t } from "./i18n";
 
 function tooLongText(field: keyof AgentProfile | undefined): string {
   return field
-    ? `${FIELD_NAME[field]} is too long. The most it can be is ${PROFILE_LIMITS[field].toLocaleString("en")} characters.`
-    : "The profile is too long. Role can be up to 60 characters, description 200 and instructions 4,000.";
+    ? t("profile.err.field", { field: t(`profile.errField.${field}`), max: PROFILE_LIMITS[field].toLocaleString(getLocale()) })
+    : t("profile.err.long");
 }
 
 /** Text for a failed profile save (PATCH). Written here, never taken from the server. */
 export function profileErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "profile_too_long") return tooLongText(e.field);
-    if (e.code === "browser_unavailable") return "The browser isn't available in this version yet.";
-    if (e.code === "needs_web") return "The browser needs web access. Turn web access on first.";
-    if (e.status === 400) return "The server did not accept that profile.";
-    if (e.status === 404) return "That agent was not found.";
+    if (e.code === "browser_unavailable") return t("profile.err.browserUnavailable");
+    if (e.code === "needs_web") return t("profile.err.needsWeb");
+    if (e.status === 400) return t("profile.err.rejected");
+    if (e.status === 404) return t("profile.err.notFound");
     if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
-  return "Could not save the profile. Try again.";
+  return t("profile.err.save");
 }
 
 const AGENT_REFUSAL_TEXT: Readonly<Record<AgentCreateRefusal, string>> = {
