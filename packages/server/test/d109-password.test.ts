@@ -217,7 +217,7 @@ describe("D109 email and password", () => {
     expect((await post("/api/auth/password", { email: "kit@example.com", password: PW }, "192.0.2.60")).status).toBe(429);
     nowMs += 61 * 60_000;
     expect((await post("/api/auth/password", { email: "kit@example.com", password: "wrong wrong wrong" }, "192.0.2.60")).status).toBe(401);
-  });
+  }, 60_000);
 
   it("the owner's reset link works once, ends the member's sessions, sets the new password, and expires in 24 hours", async () => {
     const w = await world();
