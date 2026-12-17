@@ -5067,7 +5067,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
-      if (pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      const lan = isLan(req);
+      if (lan ? !lanManager?.hostOk(req) : pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
       // D80: a paired (or pairing) Orcie through the relay. Not a browser: no Origin check, no cookie read or set. A bad or
       // missing orcie-peer-auth gets exactly what any unknown upgrade path gets, below.
@@ -5091,7 +5092,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!ws) return pipe.close();
       const viewKey = `${session.key}\u0000${a.id}`;
       liveViews.get(viewKey)?.ws.close(BROWSER_LIVE_REPLACED);
-      const filter = new RfbClientFilter(() => browserHolder.get(a.id) === "owner");
+      // D136: taking control is a secret route on the home network (the owner types site passwords there), so a LAN view never
+      // sends input, even while the owner holds control from this computer: its keys, pointer and clipboard are always dropped.
+      const filter = new RfbClientFilter(() => !lan && browserHolder.get(a.id) === "owner");
       let checking = false;
       const check = setInterval(() => {
         if (checking) return;
