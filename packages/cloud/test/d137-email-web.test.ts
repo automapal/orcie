@@ -5,6 +5,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { Activity } from "../src/activity.js";
 import { createGoogleClient } from "../src/google.js";
 import { createIdpChecker, IDP_KEYS_URL } from "../src/idp.js";
 import { Names, SIGN_CLAIM } from "../src/names.js";
@@ -34,7 +35,7 @@ const idToken = (over: Record<string, unknown> = {}) => {
   return `${h}.${sign("RSA-SHA256", Buffer.from(h), idpKey.privateKey).toString("base64url")}`;
 };
 
-async function boot(o: { idp?: boolean } = { idp: true }) {
+async function boot(o: { idp?: boolean; adminSub?: string } = { idp: true }) {
   const c = makeCloud();
   const g = makeFakeGoogle({ clientId: "cid.apps.googleusercontent.com", secret: "s", nowS: () => now });
   const registry = new Registry({ dbPath: join(c.dir, "cloud.db"), nowMs: () => now * 1000 });
@@ -46,9 +47,10 @@ async function boot(o: { idp?: boolean } = { idp: true }) {
     return Response.json({ keys: [{ ...idpKey.publicKey.export({ format: "jwk" }), kid: "s1", kty: "RSA", alg: "RS256" }] });
   }) as typeof fetch;
   const idp = o.idp ? { check: createIdpChecker({ project: PROJECT, doFetch: keyFetch, nowMs: () => now * 1000 }).check, apiKey: API_KEY } : undefined;
-  const { server } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(idp ? { idp } : {}) });
+  const activity = o.adminSub ? new Activity({ dbPath: join(c.dir, "cloud.db"), nowMs: () => now * 1000 }) : undefined;
+  const { server } = createCloudServer({ store: c.store, registry, names, google, subSecret, publicOrigin: ORIGIN, nowMs: () => now * 1000, ...(idp ? { idp } : {}), ...(activity ? { activity, adminSub: o.adminSub! } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  closers.push(() => { server.close(); names.close(); registry.close(); c.store.close(); });
+  closers.push(() => { server.close(); activity?.close(); names.close(); registry.close(); c.store.close(); });
   const k = macKey(c.wrappingPub, "k1", TEST_NOW + 6 * DAY);
   const list = c.root.signList({ version: TEST_NOW * 100, iat: TEST_NOW, keys: [{ kid: "k1", x: k.x, exp: k.exp }] });
   expect(c.store.importRun({ wrapping_key_id: c.wrap.id, keys: [k], lists: [list] })).toMatchObject({ ok: true });
@@ -104,6 +106,26 @@ function exchange(t: T, inst: { id: string; key: ReturnType<typeof instance>["ke
 const claimsOf = (assertion: string) => JSON.parse(Buffer.from(assertion.split(".")[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
 
 describe("D137: email sign-in at the cloud", () => {
+  it("an email sign-in never opens /admin, even when its uid equals the admin's Google sub; an admin flow can't be finished by email", async () => {
+    const t = await boot({ idp: true, adminSub: "uid-1" }); // the email account below is uid-1
+    const inst = instance(t);
+    const p = await emailPage(t, inst);
+    const r = await complete(t, p.cookie, { idToken: idToken(), csrf: p.csrf });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("set-cookie") ?? "").not.toContain("__Host-orcie-admin");
+    expect((await get(t, "/admin", p.cookie)).status).toBe(404);
+    // The admin sign-in goes to Google only; its flow is refused on every email route.
+    const start = await get(t, "/admin/signin");
+    expect(start.status).toBe(302);
+    expect(start.headers.get("location")).toMatch(/^https:\/\/accounts\.google\.com\//);
+    const flow = cookieFrom(start)!;
+    expect((await get(t, "/signin/email", flow)).status).toBe(400);
+    const done = await complete(t, flow, { idToken: idToken(), csrf: "x".repeat(43) });
+    expect(done.status).toBe(400);
+    expect(done.headers.get("set-cookie") ?? "").not.toContain("__Host-orcie-admin");
+    expect((await fetch(`${t.base}/admin/data.json`, { redirect: "manual" })).status).toBe(404);
+  });
+
   it("off without the config: /signin goes straight to Google and the email routes are 404", async () => {
     const t = await boot({ idp: false });
     const inst = instance(t);

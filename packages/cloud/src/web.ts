@@ -477,7 +477,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const f = cur.f;
         if (f.kind === "admin") {
           flows.delete(cur.id);
-          if (!o.admin || !same(who.sub, o.admin.sub)) { notFound(res); return true; } // any other Google account: the bare 404
+          // Google accounts only: an email account's sub is an Identity Platform uid, never compared with the admin's Google sub.
+          if (!o.admin || (who as Who).idp === true || !same(who.sub, o.admin.sub)) { notFound(res); return true; } // any other account: the bare 404
           const exp = Math.floor(o.nowMs() / 1000) + ADMIN_TTL_S;
           res.writeHead(302, { location: "/admin", "set-cookie": [setCookie("", 0), `${ADMIN_COOKIE}=${exp}.${adminMac(exp)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${ADMIN_TTL_S}`], "content-length": 0, ...adminHeaders });
           res.end();
