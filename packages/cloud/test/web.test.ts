@@ -342,7 +342,8 @@ describe("C0 /approve at the cloud", () => {
     expect(reg.status).toBe(200);
     const r = await reg.json() as Record<string, string | number>;
     expect(r.user_code).toMatch(/^[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}$/);
-    expect(r.link_url).toMatch(new RegExp(`^${ORIGIN}/link\\?f=[A-Za-z0-9_-]{43}$`));
+    // D143: the printed address is /device (the same page and counters as /link).
+    expect(r.link_url).toMatch(new RegExp(`^${ORIGIN}/device\\?f=[A-Za-z0-9_-]{43}$`));
     expect(r).toMatchObject({ expires_in: 600, interval: 5 });
     const approve = new URL(String(r.approve_url));
     expect(approve.origin + approve.pathname).toBe(`${ORIGIN}/approve`);
@@ -404,13 +405,16 @@ describe("C0 /approve at the cloud", () => {
   async function enterWithFlow(t: T, linkUrl: string, code: string, ip = "203.0.113.9") {
     const open = await fetch(`${t.base}${new URL(linkUrl).pathname}${new URL(linkUrl).search}`, { redirect: "manual", headers: { "orcie-client-ip": ip } });
     expect(open.status).toBe(302);
-    expect(open.headers.get("location")).toBe("/link");
+    const at = new URL(linkUrl).pathname;
+    expect(open.headers.get("location")).toBe(at); // the address it was opened at, /device for D143's printed link
     expect(open.headers.get("referrer-policy")).toBe("no-referrer");
     const flow = /__Host-orcie-link-flow=([^;]+)/.exec(open.headers.get("set-cookie")!)![1]!;
-    const form = await fetch(`${t.base}/link`, { redirect: "manual", headers: { cookie: `__Host-orcie-link-flow=${flow}`, "orcie-client-ip": ip } });
-    const csrf = /name="csrf" value="([^"]+)"/.exec(await form.text())![1]!;
+    const form = await fetch(`${t.base}${at}`, { redirect: "manual", headers: { cookie: `__Host-orcie-link-flow=${flow}`, "orcie-client-ip": ip } });
+    const html = await form.text();
+    expect(html).toContain(`action="${at}"`);
+    const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
     const c = /__Host-orcie-link=([^;]+)/.exec(form.headers.get("set-cookie")!)![1]!;
-    return fetch(`${t.base}/link`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `__Host-orcie-link=${c}; __Host-orcie-link-flow=${flow}`, origin: ORIGIN, "orcie-client-ip": ip }, body: new URLSearchParams({ csrf, code }).toString() });
+    return fetch(`${t.base}${at}`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: `__Host-orcie-link=${c}; __Host-orcie-link-flow=${flow}`, origin: ORIGIN, "orcie-client-ip": ip }, body: new URLSearchParams({ csrf, code }).toString() });
   }
   /** Types a code at /link from an address: the form (its cookie and CSRF), then the post. */
   async function enter(t: T, code: string, ip = "198.51.100.7") {

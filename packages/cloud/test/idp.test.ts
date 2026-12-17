@@ -81,6 +81,9 @@ describe("checkIdpToken", () => {
     expect(check(tok(good({ auth_time: NOW - 299 })))).toBeDefined();
     expect(check(tok(good({ auth_time: NOW + 31 })))).toBeUndefined();
     expect(check(tok(good({ auth_time: undefined })))).toBeUndefined();
+    // D143 (lead): issued at most 10 minutes ago, as in the server's copy (auth_time alone would allow an old refreshed token).
+    expect(check(tok(good({ iat: NOW - 601, auth_time: NOW - 20 })))).toBeUndefined();
+    expect(check(tok(good({ iat: NOW - 599, auth_time: NOW - 20 })))).toBeDefined();
   });
 
   it("refuses a sub that is empty, too long or not the user_id", () => {
