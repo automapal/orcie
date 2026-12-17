@@ -96,6 +96,7 @@ import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "
 import { codeHostSudoScopeOk } from "@orcie/contract";
 import { safeReturn } from "../../domain/return-path.js";
 import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
+import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../idp-checker.js";
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
@@ -242,6 +243,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
   readonly googleKeys?: GoogleKeys;
+  /** D143: Identity Platform (email account) ID-token checker; tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's. Default: the pinned project's, none if unset. */
+  readonly idp?: IdpChecker | null;
   /** Tests: the in-process cloud's instances and names, kept by the caller so they survive a restart of this server. */
   readonly testCloudKeep?: InProcessCloudKeep;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
@@ -328,7 +331,7 @@ export interface RunningServer {
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
   readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean; idp?: true; authAgeS?: number }): boolean };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -418,7 +421,7 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
  * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
  * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
  */
-export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/2fa/local-status", "/api/local/stop", "/api/owner/password/reset"];
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/2fa/local-status", "/api/cloud/device", "/api/local/stop", "/api/owner/password/reset"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
@@ -965,12 +968,43 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * can't pass the check below, so a stranger's Google sign-in can't become the owner.
    */
   let connectFlow: { sessionKey: string; nonce: string; name: string; created: number; approveUrl: string; lastPoll: number; polling: boolean;
+    /** D143: a flow started at this machine's terminal (the owner types the code at the cloud's /link). It stops at `confirm` until the terminal says yes. */
+    device?: { userCode: string; linkUrl: string; confirm?: { sub: string; email: string; instanceId: string; name: string } };
     finish: () => ReturnType<Extract<Awaited<ReturnType<CloudSignIn["connect"]>>, { ok: true }>["finish"]>; failed?: string } | undefined;
   const CONNECT_MS = 10 * 60_000;
+  /** Text from a token or the cloud, as the terminal may print it: ANSI sequences and control characters removed. */
+  const plainText = (v: string) => v.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "").slice(0, 200);
+  /** A Connect that can't be kept: the registration is deleted at the cloud again (queued when the cloud can't be reached), nothing is bound. */
+  const undoConnect = async (f: { failed?: string }, instanceId: string, code: string, detail: string) => {
+    f.failed = code;
+    audit.record({ kind: "cloud.connect_failed", detail }, clock.now());
+    const d = await cloud!.deregister(instanceId).catch(() => ({ result: "retry" as const }));
+    if (d.result === "retry") { cloudStore.setPendingDelete(instanceId); c1DeregisterLater(); }
+  };
+  /** The tail of a Connect once the token is checked: bind the owner, keep the registration, claim the name. */
+  const bindConnected = async (f: { failed?: string }, instanceId: string, name: string, sub: string, email: string) => {
+    const owner = people.get(OWNER_ID)!;
+    // D110: bound first, so a refusal (a member's or a blocked person's account) undoes the registration before it is kept.
+    const bound = bindOwnerTo(sub, email, "cloud connect");
+    if (!bound.ok) return await undoConnect(f, instanceId, bound.code, bound.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
+    cloudStore.setRegistration({ instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
+    void cloud!.refreshKeys();
+    // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
+    if (owner.googleSub && owner.googleSub !== sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
+    cloudStore.setAccountEmail(email);
+    audit.record({ kind: "owner.linked", detail: email }, clock.now());
+    audit.record({ kind: "cloud.registered", detail: instanceId }, clock.now());
+    connectFlow = undefined;
+    // The registration carries the name the owner saw, but the cloud's `names` row (what the relay looks up) is written only by a
+    // claim: the instance's first claim for exactly that name is approved at once (D84 first-name grant). Marking it active
+    // without the claim left a public address the relay answered with name_unknown. Active only once the claim is approved.
+    const c = await c1ClaimName(name).catch(() => ({ ok: false as const, code: "cloud_unreachable" as const }));
+    if (!c.ok) { const prev = cloudStore.nameState(); cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), error: c.code }); }
+  };
   /** D94: one poll of the Connect in flight, from its own session only. Registered: the token is checked and the owner bound. */
   const pollConnect = async (): Promise<void> => {
     const f = connectFlow;
-    if (!f || f.failed || f.polling || !cloud) return;
+    if (!f || f.failed || f.polling || !cloud || f.device?.confirm) return;
     const now = clock.now().getTime();
     if (now - f.created > CONNECT_MS) { f.failed = "request_expired"; audit.record({ kind: "cloud.connect_failed", detail: "expired" }, clock.now()); return; }
     if (now - f.lastPoll < 2000) return;
@@ -982,36 +1016,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (out.kind !== "registered") { f.failed = out.kind === "expired" ? "request_expired" : out.kind; audit.record({ kind: "cloud.connect_failed", detail: out.kind }, clock.now()); return; }
       // Registered at the cloud. Nothing is kept unless Google's own token passes every check with this session's nonce, and the
       // account may own this Orcie; any failure deletes the registration at the cloud again (signed delete), binding nothing.
-      const undo = async (code: string, detail: string) => {
-        f.failed = code;
-        audit.record({ kind: "cloud.connect_failed", detail }, clock.now());
-        const d = await cloud.deregister(out.instanceId).catch(() => ({ result: "retry" as const }));
-        if (d.result === "retry") { cloudStore.setPendingDelete(out.instanceId); c1DeregisterLater(); }
-      };
       const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
-      const t = await googleKeys.check(out.idToken, { clientId: googleClientId, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
-      if (!t.ok) return await undo(t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+      // D143: an email account's token is Identity Platform's, checked here by its own rules (no nonce in it: what ties it to this flow
+      // is the signed poll that fetched it, once, and the terminal question). Its owner is `idp:<uid>`, never matched by email.
+      let who: { sub: string; email: string };
+      if (isIdpToken(out.idToken)) {
+        // An email token carries no nonce, so only the terminal flow (the owner's typed yes) may take one. The browser's Connect relies on
+        // the nonce to know the sign-in is its own session's: it refuses an email token, whoever holds the approve link (QA-2, QA-1).
+        if (!f.device) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email account on a browser Connect");
+        if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
+        const i = await emailIdp.check(out.idToken);
+        if (!i) return await undoConnect(f, out.instanceId, "token_invalid", "token: idp");
+        who = { sub: `idp:${i.uid}`, email: i.email };
+      } else {
+        const t = await googleKeys.check(out.idToken, { clientId: googleClientId, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+        if (!t.ok) return await undoConnect(f, out.instanceId, t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+        who = { sub: t.value.sub, email: t.value.email };
+      }
       const owner = people.get(OWNER_ID)!;
-      // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
-      if (owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) return await undo("owner_linked_elsewhere", "another Google account");
-      // D110: bound first, so a refusal (a member's or a blocked person's account) undoes the registration before it is kept.
-      const bound = bindOwnerTo(t.value.sub, t.value.email, "cloud connect");
-      if (!bound.ok) return await undo(bound.code, bound.code === "google_account_disabled" ? "a blocked person's Google account" : "a member's Google account");
-      cloudStore.setRegistration({ instanceId: out.instanceId, registeredAt: new Date(clock.now().getTime()).toISOString() });
-      void cloud.refreshKeys();
-      // Lead (D94 b): a re-bind is recorded with the old sub's kind only, never its value.
-      if (owner.googleSub && owner.googleSub !== t.value.sub) audit.record({ kind: "owner.rebound", detail: "from a cloud pairwise sub to Google's sub" }, clock.now());
-      cloudStore.setAccountEmail(t.value.email);
-      audit.record({ kind: "owner.linked", detail: t.value.email }, clock.now());
-      audit.record({ kind: "cloud.registered", detail: out.instanceId }, clock.now());
-      connectFlow = undefined;
-      // The registration carries the name the owner saw, but the cloud's `names` row (what the relay looks up) is written only by a
-      // claim: the instance's first claim for exactly that name is approved at once (D84 first-name grant). Marking it active
-      // without the claim left a public address the relay answered with name_unknown. Active only once the claim is approved.
-      const c = await c1ClaimName(out.name).catch(() => ({ ok: false as const, code: "cloud_unreachable" as const }));
-      if (!c.ok) { const prev = cloudStore.nameState(); cloudStore.setNameState({ ...(prev.active ? { active: prev.active } : {}), error: c.code }); }
+      // Bound once, by Google's sub (or `idp:<uid>`). A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
+      if (owner.googleSub && owner.googleSub !== who.sub && !owner.googleSub.startsWith("cloud:")) return await undoConnect(f, out.instanceId, "owner_linked_elsewhere", "another account");
+      // D143 (D86): a flow from the terminal waits here for the owner's typed yes. The token is checked and spent; nothing is bound.
+      if (f.device) { f.device.confirm = { sub: who.sub, email: who.email, instanceId: out.instanceId, name: out.name }; return; }
+      await bindConnected(f, out.instanceId, out.name, who.sub, who.email);
     } finally { f.polling = false; }
   };
+  const idpProject = profile?.idpProject ?? IDP_PROJECT;
+  const emailIdp: IdpChecker | undefined = opts.idp === null ? undefined : opts.idp ?? testCloud?.idp ?? (idpProject ? createIdpChecker({ project: idpProject }) : undefined);
   const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? (localCloud ? openGoogleKeys({ fetch: localCloudCerts(localCloud) }) : openGoogleKeys());
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
   cloudRefresh.unref();
@@ -2340,7 +2371,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/2fa/local-enroll" || hit.policy.pattern === "/api/2fa/local-confirm" || hit.policy.pattern === "/api/2fa/local-status" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/2fa/local-enroll" || hit.policy.pattern === "/api/2fa/local-confirm" || hit.policy.pattern === "/api/2fa/local-status" || hit.policy.pattern.startsWith("/api/cloud/device/") || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -3669,6 +3700,61 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           enrollingSession = undefined;
           audit.record({ kind: "2fa.setup_code_issued", detail: "" }, clock.now());
           return send(res, 200, { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, expiresAt: new Date(until).toISOString() });
+        }
+        case "POST /api/cloud/device/start":
+        case "POST /api/cloud/device/poll":
+        case "POST /api/cloud/device/confirm":
+        case "POST /api/cloud/device/cancel": {
+          // D143 (D86's instance side): `orcie connect` and `setup --server` link this server to the owner's Automapal account from the
+          // terminal. A local request with the service token, never from a browser. The code is typed at the cloud's /link; the token
+          // that comes back is checked here and binds nothing until the terminal sends `confirm` (the owner's typed yes).
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          if (!cloud) { req.resume(); return send(res, 409, { error: "cloud_unavailable", code: "cloud_unavailable" }); }
+          const flow = connectFlow?.device ? connectFlow : undefined;
+          if (key === "POST /api/cloud/device/start") {
+            const body = await readJson(req);
+            const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;
+            if (!rb || typeof rb !== "object" || Array.isArray(rb) || Object.keys(rb).some((k) => k !== "name") || typeof rb["name"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
+            if (cloud.instanceId()) return send(res, 409, { error: "already_registered", code: "already_registered" });
+            if (staticPublic) return send(res, 409, { error: "public_fixed", code: "public_fixed" });
+            const check = checkName(rb["name"]);
+            if (check !== "ok") return send(res, 400, { error: check, code: check });
+            if (cloudStore.pendingDelete() && await c1Deregister() === "pending") return send(res, 409, { error: "disconnect_pending", code: "disconnect_pending" });
+            const nonce = randomBytes(32).toString("base64url");
+            const c = await cloud.connect(rb["name"], nonce);
+            if (!c.ok) { audit.record({ kind: "cloud.register_failed", detail: c.reason }, clock.now()); return send(res, c.reason === "cloud_unreachable" ? 502 : c.reason === "rate_limited" ? 429 : 409, { error: c.reason, code: c.reason }); }
+            if (!c.userCode || !c.linkUrl) return send(res, 409, { error: "cloud_not_updated", code: "cloud_not_updated" });
+            connectFlow = { sessionKey: "device", nonce, name: rb["name"], created: clock.now().getTime(), approveUrl: c.approveUrl, lastPoll: -Infinity, polling: false, finish: c.finish, device: { userCode: c.userCode, linkUrl: c.linkUrl } };
+            cloudPending = undefined;
+            audit.record({ kind: "cloud.device_started", detail: rb["name"] }, clock.now());
+            return send(res, 200, { userCode: c.userCode, linkUrl: c.linkUrl, keyPrefix: peerKeyPrefix, expiresIn: 600 });
+          }
+          req.resume();
+          if (key === "POST /api/cloud/device/cancel") {
+            const f = flow;
+            connectFlow = f ? undefined : connectFlow;
+            if (f?.device?.confirm) await undoConnect(f, f.device.confirm.instanceId, "cancelled", "cancelled at the terminal");
+            audit.record({ kind: "cloud.device_cancelled", detail: "" }, clock.now());
+            return send(res, 200, { ok: true });
+          }
+          if (!flow) return key === "POST /api/cloud/device/confirm" ? send(res, 409, { error: "not_ready", code: "not_ready" }) : send(res, 200, cloud.instanceId() ? { state: "done" } : { state: "none" });
+          if (key === "POST /api/cloud/device/poll") {
+            await pollConnect();
+            if (flow.failed) return send(res, 200, { state: "failed", code: flow.failed });
+            const cf = flow.device!.confirm;
+            if (cf) return send(res, 200, { state: "confirm", email: plainText(cf.email), name: plainText(cf.name) });
+            return send(res, 200, connectFlow === flow ? { state: "waiting" } : { state: "done" });
+          }
+          // confirm: the owner typed yes at the terminal.
+          const cf = flow.device!.confirm;
+          if (flow.failed || !cf) return send(res, 409, { error: "not_ready", code: "not_ready" });
+          if (clock.now().getTime() - flow.created > CONNECT_MS) { await undoConnect(flow, cf.instanceId, "request_expired", "expired before confirm"); return send(res, 409, { error: "request_expired", code: "request_expired" }); }
+          flow.device!.confirm = undefined;
+          await bindConnected(flow, cf.instanceId, cf.name, cf.sub, cf.email);
+          if (flow.failed) return send(res, 409, { error: flow.failed, code: flow.failed });
+          return send(res, 200, { state: "done", name: cf.name });
         }
         case "POST /api/2fa/local-status": {
           // `orcie lan on` asks whether two-step is set up, so it can say what the home network will ask. Read-only; the same local
