@@ -177,4 +177,48 @@ describe("D136 LAN listener", () => {
     const lan = await (await fetch(`${srv!.url}/api/lan`, { headers: { cookie: owner } })).json() as any;
     expect(lan.on).toBe(true); expect(lan.dropped).toBeGreaterThanOrEqual(1); expect(lan.addresses).toEqual([`http://${IP}:${port}`]);
   });
+
+  it("D142 owner bug: a message posted in an agent's DM over the LAN is stored, and the page's event stream on the LAN delivers it", async () => {
+    await start(true);
+    const local = await ownerSession(srv!.url, dir, false);
+    const made = await fetch(`${srv!.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: local.cookie, "x-csrf-token": local.csrf }, body: JSON.stringify({ name: "Cy", providerId: "fake" }) });
+    expect(made.status).toBe(201);
+    const dm = ((await made.json()) as { dmId: string }).dmId;
+    const lan = await lanOwner();
+    // The page's live stream, on the LAN listener, as the browser opens it.
+    const seen: string[] = [];
+    let open!: () => void; const opened = new Promise<void>((ok) => { open = ok; });
+    const sse = request({ host: "127.0.0.1", port, method: "GET", path: "/api/events", setHost: false, headers: { Host: `${IP}:${port}`, Cookie: lan.cookie, Accept: "text/event-stream" } }, (res) => {
+      expect(res.statusCode).toBe(200); res.setEncoding("utf8"); res.on("data", (d: string) => { seen.push(d); open(); });
+    });
+    sse.end(); await opened;
+    const post = await lanReq("POST", `/api/conversations/${dm}/messages`, [hostH(), ["Origin", `http://${IP}:${port}`], ["Cookie", lan.cookie], ["X-CSRF-Token", lan.csrf], ["Content-Type", "application/json"]], JSON.stringify({ text: "hi from the home network", clientMessageId: "m_lan_0123456789abcdef" }));
+    expect(post.status, post.body).toBeLessThan(300);
+    const deadline = Date.now() + 5000;
+    while (!seen.join("").includes("hi from the home network") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    sse.destroy();
+    expect(seen.join("")).toContain("hi from the home network");
+    const list = JSON.parse((await lanReq("GET", `/api/conversations/${dm}/messages`, [hostH(), ["Cookie", lan.cookie]])).body) as { messages?: Array<{ text: string }> } | Array<{ text: string }>;
+    expect(JSON.stringify(list)).toContain("hi from the home network");
+  });
+
+  it("D142 owner bug: after `orcie 2fa enroll`, the owner passes the code over the LAN and then posts in an agent's DM", async () => {
+    await start(true);
+    const local = await ownerSession(srv!.url, dir, false);
+    const made = await fetch(`${srv!.url}/api/agents`, { method: "POST", headers: { "content-type": "application/json", cookie: local.cookie, "x-csrf-token": local.csrf }, body: JSON.stringify({ name: "Cy", providerId: "fake" }) });
+    const dm = ((await made.json()) as { dmId: string }).dmId;
+    const auth = { authorization: `Bearer ${token()}`, "content-type": "application/json" };
+    const post = async (p: "/api/2fa/local-enroll" | "/api/2fa/local-confirm", body?: unknown) => { const r = await fetch(`${srv!.url}${p}`, { method: "POST", headers: auth, body: JSON.stringify(body ?? {}) }); return { status: r.status, json: await r.json().catch(() => ({})) } as never; };
+    const lines: string[] = [];
+    expect(await runEnroll({ post, log: (l) => lines.push(l), ask: async () => codeAt(base32Decode(lines.join("\n").match(/by hand: ([A-Z2-7]+)/)![1]!), Math.floor(Date.now() / 30_000)) })).toBe(0);
+    const secret = base32Decode(lines.join("\n").match(/by hand: ([A-Z2-7]+)/)![1]!);
+    const w = await lanOwner();
+    const hdr = (extra: Array<[string, string]> = []): Array<[string, string]> => [hostH(), ["Origin", `http://${IP}:${port}`], ["Cookie", w.cookie], ["X-CSRF-Token", w.csrf], ["Content-Type", "application/json"], ...extra];
+    const ver = await lanReq("POST", "/api/2fa/verify", hdr(), JSON.stringify({ code: codeAt(secret, Math.floor(Date.now() / 30_000) + 1) }));
+    expect(ver.status, ver.body).toBe(204);
+    const cookie2 = String([ver.headers["set-cookie"]].flat().find((c) => String(c).startsWith("orcie_lan_sid=")) ?? w.cookie).split(";")[0]!;
+    const me = JSON.parse((await lanReq("GET", "/api/session", [hostH(), ["Cookie", cookie2]])).body);
+    const r = await lanReq("POST", `/api/conversations/${dm}/messages`, [hostH(), ["Origin", `http://${IP}:${port}`], ["Cookie", cookie2], ["X-CSRF-Token", me.csrfToken], ["Content-Type", "application/json"]], JSON.stringify({ text: "hi after the code", clientMessageId: "m_lan_0123456789abcdef" }));
+    expect(r.status, r.body).toBeLessThan(300);
+  });
 });
