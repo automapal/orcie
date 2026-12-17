@@ -894,6 +894,16 @@ describe("taint (D30, spec 04.5)", () => {
     const clean = calls.filter((c) => c.agentId === "ada").at(-1)!;
     expect(clean.prompt).toContain(`- #Team (id ${room.id}): agents Ada, Bo, Cy`);
   });
+  it("D145: in relaxed mode a tainted turn's prompt has the room list too", async () => {
+    const { room } = world();
+    relaxedOn = true;
+    store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "@Ada which rooms are you in?" });
+    router.onMessage(room.id, { senderId: "pat", senderRole: "member", text: "@Ada which rooms are you in?" }); await router.idle();
+    const t = calls.filter((c) => c.agentId === "ada").at(-1)!;
+    expect(t.prompt).toContain("which rooms are you in");
+    expect(t.prompt).toContain(`- #Team (id ${room.id}): agents Ada, Bo, Cy`);
+    relaxedOn = false;
+  });
   it("a member's message is always tainted, even if the caller says otherwise; ordinary messages are not", () => {
     const { room } = world();
     store.append({ conversationId: room.id, senderId: "pat", senderName: "Pat", senderRole: "member", text: "hi", tainted: false });
