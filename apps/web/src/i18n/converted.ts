@@ -1,0 +1,7 @@
+// D140: the components already on t(). The guard (test/d140-i18n.test.tsx) fails on any hard-coded UI words in them: JSX text
+// with a letter, or a literal aria-label, title, placeholder, alt or label. Add a component here once it is converted.
+export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
+  "src/SignedOut.tsx": ["SignedOut"],
+  "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
+  "src/Password.tsx": ["PasswordSignIn"],
+};
