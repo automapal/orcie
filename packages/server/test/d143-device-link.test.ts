@@ -77,7 +77,9 @@ describe("D143: the device routes", () => {
     await dev("start", { name: "alice" });
     w.names.approveConnect({ sub: "111", email: "owner@example.com" });
     expect((await poll()).json["state"]).toBe("confirm");
+    expect(w.names.registered("inst_test")).toBe(true); // the cloud holds it until the terminal says no
     expect((await dev("cancel")).status).toBe(200);
+    expect(w.names.registered("inst_test")).toBe(false); // the signed delete went out
     expect(w.names.lookup("alice")).toBeUndefined();
     expect((await w.get("/api/session"))["owner"]).toBeUndefined();
     expect((await w.get("/api/cloud"))["registered"]).toBe(false);
@@ -98,6 +100,7 @@ describe("D143: the device routes", () => {
       w.names.approveConnect(p);
       expect((await poll()).json).toEqual({ state: "failed", code });
       expect(w.names.lookup("alice")).toBeUndefined();
+      expect(w.names.registered("inst_test")).toBe(false);
       expect((await dev("confirm")).status).toBe(409);
       expect((await w.get("/api/session"))["owner"]).toBeUndefined();
     });
@@ -120,6 +123,7 @@ describe("D143: the device routes", () => {
     expect((await poll()).json["state"]).toBe("confirm");
     nowMs += 11 * 60_000;
     expect(await dev("confirm")).toMatchObject({ status: 409, json: { code: "request_expired" } });
+    expect(w.names.registered("inst_test")).toBe(false);
     expect(w.names.lookup("alice")).toBeUndefined();
     expect((await w.get("/api/session"))["owner"]).toBeUndefined();
   });
