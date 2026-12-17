@@ -1177,6 +1177,8 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const st = tok ? await d.post(`${url(s.port)}/api/2fa/local-status`, { authorization: `Bearer ${tok}` }) : undefined;
       const enrolled = st?.status === 200 ? (st.body as { enrolled?: boolean }).enrolled : undefined;
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
+      // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
+      if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
       d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
       return 0;
     }
@@ -1214,7 +1216,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       return 0;
     }
     default:
-      d.log("Usage: orcie lan on [--port=N] | off | status | link");
+      d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link");
       return 1;
   }
 }
