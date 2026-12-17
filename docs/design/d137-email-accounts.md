@@ -105,6 +105,11 @@ second factor. For the owner both change: the owner may have a password, and it 
   email is only a login name (lower-cased, unique among all people, never verified or mailed). Audited `owner.password_set` (no value).
   Refused over the home network (`needs_encrypted_connection`; the route is in the LAN secret class, with `POST /api/auth/password`
   which already is) and works on the local address and the public address (HTTPS).
+- **Two-step must be enrolled, every time (QA on 55e2e70d):** the owner gate only asks for the code while two-step is enrolled, so a
+  password sign-in is **refused whenever the owner has no two-step enrolled**: 403 `2fa_setup_required`, no session, and the stored
+  password is kept. Resetting two-step (`POST /api/2fa/reset` or the CLI) therefore never turns the password into a one-factor
+  sign-in; the owner signs in with Google or `orcie signin`, enrols again, and the password works again. A test resets two-step and
+  checks that a password sign-in gets no session (and that it works again after re-enrolling).
 - **Signing in:** `POST /api/auth/password` accepts the owner's email. The answer for a wrong email, a wrong password and an unknown
   email stays identical (same 401 `bad_credentials`, same work: the dummy hash). After a right password the session is created with
   `passed=false` and the answer is `{secondFactor: "verify"}`; **every route except the session, sign-out and `/api/2fa/*` answers
@@ -121,7 +126,9 @@ second factor. For the owner both change: the owner may have a password, and it 
   password hash and the email login name, ends every session of the owner that came in by password, and prints that the owner can
   sign in with Google or `orcie signin` and set a new one. There is no mail and no reset link; a reset over the web does not exist.
   Audited `owner.password_reset`.
-- **Changing it:** `PUT /api/me/password` (D109) is extended to the owner with the same extra two-step requirement.
+- **Changing it:** `PUT /api/me/password` (D109) is extended to the owner. It needs the **current password** (as D109 members do) and a
+  passed two-step; the first password is set with `PUT /api/owner/password`, which needs the passed two-step only (there is no
+  current password yet).
 - **Google stays:** Google sign-in remains available. **Owner decision** (suggested default, the lead's): Google stays on unless the
   owner turns it off; turning it off is only from the CLI (`orcie signin google off|on`), refused unless the owner has a password,
   two-step enrolled and a password sign-in already used once (so nobody locks themselves out), and the one-time local link always
@@ -153,4 +160,4 @@ second factor. For the owner both change: the owner may have a password, and it 
 
 Cloud: alg none, wrong issuer, wrong audience, expired, stale `auth_time`, unverified email, a Google-provider token, a replayed token,
 any other page's CSP allowing script. Own Orcie: a password sign-in with no second step, an owner password set over the home
-network, a lock that blocks `orcie signin`, a permanent lock, a reset that keeps sessions.
+network, a lock that blocks `orcie signin`, a permanent lock, a reset that keeps sessions, a password sign-in after two-step was reset.
