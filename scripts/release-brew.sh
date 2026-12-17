@@ -182,6 +182,12 @@ rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
   && gh release create "v$ver" --repo "$REL_REPO" --verify-tag --latest --title "orcie $ver" --notes "Built from $SRC_REPO $short." \
        "assets/orcie-$ver.tar.gz" "assets/orcie-$ver.tar.gz.sha256" assets/LATEST >/dev/null ) \
   || echo "note: the GitHub release files for v$ver (Linux install) weren't made; make them by hand."
+# D139(b): the same files on the Orcie mirror, signed with the release key from this Mac's keychain (tools/publish-mirror.sh:
+# a 0600 temp file for this run only; ORCIE_MIRROR_DEST names the mirror folder). A failure never undoes the release above.
+if [ -x "$work/src/tools/publish-mirror.sh" ] && [ -f "$work/assets/orcie-$ver.tar.gz" ]; then
+  "$work/src/tools/publish-mirror.sh" "$ver" "$work/assets" "$work/pkg/install.sh" 2>&1 | shown \
+    || echo "note: orcie $ver is not on the mirror; run tools/publish-mirror.sh $ver by hand."
+else echo "note: no mirror upload for $ver (no tools/publish-mirror.sh at $short, or no release tarball)."; fi
 git worktree remove --force "$work/src"
 
 gh repo clone "$TAP_REPO" "$work/tap" -- -q

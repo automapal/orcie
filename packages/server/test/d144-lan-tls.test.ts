@@ -193,3 +193,13 @@ describe("D144 the plain and TLS listeners share nothing a sniffer could replay 
     for (const n of ["orcie_lan_sid", "orcie_lan_tls_sid"]) expect((await send(false, "GET", "/api/session", [hostIp(), ["Cookie", `${n}=${val}`]])).status, n).toBe(401);
   });
 });
+
+describe("D144 main.ts wiring (source pins: main.ts isn't importable in a test)", () => {
+  const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
+  it("ORCIE_LAN_TLS_TWOSTEP=required forces two-step, anything else leaves it not forced; the files live in <data>/lan-tls", () => {
+    expect(main).toContain('env["ORCIE_LAN_TLS_TWOSTEP"] === "required" ? "required" as const : "skip" as const');
+    expect(main).toContain('join(dataDir, "lan-tls", "key.pem")');
+    expect(main).toContain('join(dataDir, "lan-tls", "chain.pem")');
+    expect(main).toContain('env["ORCIE_LAN_TLS_NAME"]');
+  });
+});

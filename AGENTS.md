@@ -25,7 +25,8 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
    commander 8096/7871/7873, frontend-dev 8099/7801/7803, backend-dev 8110/7810/7812, qa-security 8120/7820/7822,
    lead 8130/7830/7832, orcie-backend-dev 8140/7840/7842, orcie-frontend-dev 8150/7850/7852,
-   automapal-orcie-lead 8160/7860/7862, backend-dev-2 8170/7880/7882, orcie-backend-dev-2 8180/7890/7892.
+   automapal-orcie-lead 8160/7860/7862, backend-dev-2 8170/7880/7882, orcie-backend-dev-2 8180/7890/7892,
+   automapal-orcie-backend-3 8190/7900/7902, automapal-orcie-frontend-2 8200/7910/7912, automapal-orcie-qa-2 8210/7920/7922.
 4. **Push to main** only if `origin/main` is still an ancestor of your commit; otherwise merge it. If the newer main
    commits share no file with yours, push the merge (post `merge-forward <sha>: typecheck + units of <packages> passed`).
    If they share files or the merge had conflicts, rerun the rule 3 checks on the merge.
