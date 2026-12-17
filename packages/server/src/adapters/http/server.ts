@@ -5155,6 +5155,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       keepAlive,
     });
     await lanManager.start();
+    audit.record({ kind: "lan.on", detail: `port ${opts.lan.port}, ${lanManager.status().addresses.length} address(es)` }, clock.now());
   }
   // C1: this instance's name and its tunnel to the relay.
   const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
@@ -5485,7 +5486,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      if (lanManager) await lanManager.stop();
+      if (lanManager) { await lanManager.stop(); audit.record({ kind: "lan.off", detail: "stopped" }, clock.now()); }
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
