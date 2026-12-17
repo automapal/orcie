@@ -289,4 +289,21 @@ describe("orcie doctor", () => {
     expect(t).toMatch(/FAIL {2}Disk: 1\.0 GB free/);
     expect(t).toMatch(/3 problems to fix, 3 warnings\./);
   });
+  it("a Linux server with no AppArmor profile loaded: the hint names apparmor_parser, not Colima", async () => {
+    settings("docker");
+    const w = world({
+      buildId: "0.0.71+bbb", statuses: [["idle"]],
+      run: async (cmd, args) => {
+        if (cmd === "docker" && args[0] === "image") return { code: 0, stdout: "0.0.71+bbb\n", stderr: "" };
+        if (cmd === "docker" && args[0] === "run") return { code: 125, stdout: "", stderr: "apparmor profile not found" };
+        if (cmd === "df") return { code: 0, stdout: "F\n/dev/x 1 1 52428800\n", stderr: "" };
+        return { code: 0, stdout: "1.0\n", stderr: "" };
+      },
+    });
+    w.deps = { ...w.deps, os: "linux" };
+    await doctor(w.deps);
+    const t = w.out.join("\n");
+    expect(t).toContain("sudo apparmor_parser -r /etc/apparmor.d/orcie-browser");
+    expect(t).not.toMatch(/Colima; Docker Desktop and OrbStack/);
+  });
 });

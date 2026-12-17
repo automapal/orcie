@@ -11,7 +11,7 @@ import { up, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { serverStartRefusal } from "../src/cli/server-install.js";
-import { HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
+import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string } = {}) {
@@ -350,4 +350,32 @@ describe("D143 setup ends by linking the account", () => {
     expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
   });
 
+});
+
+describe("the browser's AppArmor profile on a Linux server", () => {
+  const real = readFileSync(new URL("../../browser/apparmor/orcie-browser", import.meta.url), "utf8");
+  const src = "/opt/orcie/packages/browser/apparmor/orcie-browser";
+  it("with AppArmor: the shipped profile is written to /etc/apparmor.d and loaded with apparmor_parser -r, before the service starts", async () => {
+    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.get(APPARMOR_FILE)).toBe(real);
+    const load = w.ran.indexOf(`apparmor_parser -r ${APPARMOR_FILE}`);
+    expect(load).toBeGreaterThan(-1); expect(load).toBeLessThan(w.ran.indexOf("systemctl enable --now orcie.service"));
+  });
+  it("a profile that differs from the shipped hash is never written or loaded", async () => {
+    const w = world({ files: { "/sys/kernel/security/apparmor": "", [src]: real + "\n# extra" } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.has(APPARMOR_FILE)).toBe(false);
+    expect(w.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
+    expect(w.out.join("\n")).toMatch(/refused.*differs from the shipped profile/);
+  });
+  it("no AppArmor on the host: nothing is written or run", async () => {
+    const w = world({ files: { [src]: real } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(w.files.has(APPARMOR_FILE)).toBe(false);
+    expect(w.ran.some((c) => c.startsWith("apparmor_parser"))).toBe(false);
+  });
+  it("the unit reloads it at every start, with full privileges and without failing the start", () => {
+    expect(serverUnit("/opt/orcie/orcie", "/usr/bin:/bin").split("\n")).toContain(`ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}`);
+  });
 });

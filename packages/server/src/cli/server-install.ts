@@ -3,6 +3,8 @@
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
 // Author: automapal-backend-dev-2.
+import { createHash } from "node:crypto";
+import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
 
 export const SERVER_USER = "orcie";
@@ -60,6 +62,9 @@ export function serverEnvFile(port: number, workspace = "default"): string {
 }
 
 /** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
+/** Where the browser's AppArmor profile lives on a Linux server (Ubuntu loads /etc/apparmor.d at boot). */
+export const APPARMOR_FILE = "/etc/apparmor.d/orcie-browser";
+
 export function serverUnit(launcher: string, path: string): string {
   return `[Unit]
 Description=Orcie (team server)
@@ -74,6 +79,7 @@ EnvironmentFile=${SERVER_ENV_FILE}
 Environment="HOME=${SERVER_HOME}"
 Environment="XDG_CONFIG_HOME=${SERVER_CONFIG}"
 Environment="PATH=${path}"
+ExecStartPre=-+/usr/sbin/apparmor_parser -r ${APPARMOR_FILE}
 ExecStart="${launcher}" watch
 Restart=always
 RestartSec=10
@@ -157,6 +163,17 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     io.write(SERVER_UNIT_FILE, unitText, 0o644);
     return sh("systemctl", ["daemon-reload"]);
   }))) return 1;
+
+  // The agent's browser runs only under the orcie-browser AppArmor profile (D58). On a Linux host with AppArmor, load it now (root, the
+  // file checked against the shipped hash first); the unit reloads it at every start. No AppArmor: nothing to do, doctor says so.
+  if (io.exists("/sys/kernel/security/apparmor") && !(await step(`browser AppArmor profile ${APPARMOR_FILE}`, async () => {
+    const src = `${io.root}/${BROWSER_PROFILE_FILE}`;
+    const bytes = io.read(src);
+    if (bytes === undefined) return "missing  (the browser stays off; reinstall Orcie)";
+    if (createHash("sha256").update(bytes).digest("hex") !== BROWSER_PROFILE_SHA256) return "refused  (differs from the shipped profile; reinstall Orcie)";
+    if (io.read(APPARMOR_FILE) !== bytes) io.write(APPARMOR_FILE, bytes, 0o644);
+    return (await sh("apparmor_parser", ["-r", APPARMOR_FILE])) ? "loaded  " : "failed  (the browser stays off; run `sudo apparmor_parser -r " + APPARMOR_FILE + "`)";
+  }))) say("The browser profile was not loaded; agents answer with their browser off.");
 
   // (5) the D86 headless steps, as the service user: AI sign-in, the build check, and the name when given
   const asUser = (args: string[]) => io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, ...args], { inherit: true });
