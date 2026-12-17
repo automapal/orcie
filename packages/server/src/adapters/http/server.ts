@@ -3739,6 +3739,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/cloud/device/start":
         case "POST /api/cloud/device/poll":
         case "POST /api/cloud/device/confirm":
+        case "POST /api/cloud/device/name-check":
         case "POST /api/cloud/device/cancel": {
           // D143 (D86's instance side): `orcie connect` and `setup --server` link this server to the owner's Automapal account from the
           // terminal. A local request with the service token, never from a browser. The code is typed at the cloud's /link; the token
@@ -3748,6 +3749,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
           if (!cloud) { req.resume(); return send(res, 409, { error: "cloud_unavailable", code: "cloud_unavailable" }); }
           const flow = connectFlow?.device ? connectFlow : undefined;
+          if (key === "POST /api/cloud/device/name-check") {
+            // Before the 10-minute code is spent: is the typed name free? Only the cloud's own public answer (free, taken, held, reserved,
+            // invalid), or "unknown" when it can't say; approval re-checks, and that stays the real guard.
+            const body = await readJson(req);
+            const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;
+            if (!rb || typeof rb !== "object" || Array.isArray(rb) || Object.keys(rb).some((k) => k !== "name") || typeof rb["name"] !== "string") return send(res, 400, { error: "bad_request", code: "bad_request" });
+            const local0 = checkName(rb["name"]);
+            if (local0 !== "ok") return send(res, 200, { status: local0 === "name_reserved" ? "reserved" : "invalid" });
+            const a = await cloud.nameAvailable(rb["name"], { anonymous: true }).catch(() => undefined);
+            return send(res, 200, { status: a === undefined ? "unknown" : a.available ? "free" : a.reason });
+          }
           if (key === "POST /api/cloud/device/start") {
             const body = await readJson(req);
             const rb = body.ok ? body.value as Record<string, unknown> | null : undefined;

@@ -59,6 +59,15 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
       name = ((await io.ask("Pick a name for this Orcie (3 to 32 characters: a-z, 0-9 and inner -): ")) ?? "").trim().toLowerCase();
       if (name === "") { io.log("No name given. Nothing was changed."); return 1; }
     }
+    // Before the 10-minute code is spent: is the name free? An answer we can't get (cloud down, an older server) just goes on:
+    // approval at the cloud re-checks, and that is the real guard.
+    const nc = await io.post("/api/cloud/device/name-check", { name }).catch(() => ({ status: 0, json: undefined as unknown }));
+    const ncs = nc.status === 200 ? plain((nc.json as Record<string, unknown> | undefined)?.["status"]) : "";
+    if (ncs === "taken" || ncs === "held" || ncs === "reserved" || ncs === "invalid") {
+      io.log(ncs === "held" ? `${plain(name)} is being held; pick another.` : ncs === "taken" ? `${plain(name)} is taken; pick another.` : ncs === "reserved" ? "That name is reserved. Pick another." : "Names are 3 to 32 characters: a-z, 0-9 and inner -. Pick another.");
+      name = undefined;
+      continue;
+    }
     const r = await io.post("/api/cloud/device/start", { name });
     const j = r.json as Record<string, unknown> | undefined;
     if (r.status === 200 && typeof j?.["userCode"] === "string" && typeof j["linkUrl"] === "string") { started = { userCode: plain(j["userCode"]), linkUrl: plain(j["linkUrl"]), keyPrefix: plain(j["keyPrefix"]) }; break; }

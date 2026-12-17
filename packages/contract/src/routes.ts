@@ -110,6 +110,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/device/poll", access: "local" },
   { method: "POST", pattern: "/api/cloud/device/confirm", access: "local" },
   { method: "POST", pattern: "/api/cloud/device/cancel", access: "local" },
+  /** Before the code is spent: is the typed name free (the cloud's public answer, or unknown). */
+  { method: "POST", pattern: "/api/cloud/device/name-check", access: "local" },
   /** `orcie lan on`: whether two-step is set up (read-only, service token), so the CLI can say what the home network will ask. */
   { method: "POST", pattern: "/api/2fa/local-status", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },

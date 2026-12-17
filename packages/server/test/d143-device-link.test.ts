@@ -12,7 +12,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d143-")); nowMs = Dat
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
-const dev = async (what: "start" | "poll" | "confirm" | "cancel", body: unknown = {}, auth: string | null = token()) => {
+const dev = async (what: "start" | "poll" | "confirm" | "cancel" | "name-check", body: unknown = {}, auth: string | null = token()) => {
   const r = await fetch(`${srv!.url}/api/cloud/device/${what}`, { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${auth}` } : {}) }, body: JSON.stringify(body) });
   return { status: r.status, json: (await r.json().catch(() => ({}))) as Record<string, any> };
 };
@@ -81,6 +81,18 @@ describe("D143: the device routes", () => {
     await poll();
     expect((await dev("confirm", body)).status).toBe(200);
     expect(existsSync(join(dir, "twofa-skipped"))).toBe(kept);
+  });
+
+  it("name-check: free, taken, reserved, invalid; service token only; nothing is started", async () => {
+    const w = await boot();
+    w.names.take("walktest");
+    expect((await dev("name-check", { name: "freename" })).json).toEqual({ status: "free" });
+    expect((await dev("name-check", { name: "walktest" })).json).toEqual({ status: "taken" });
+    expect((await dev("name-check", { name: "admin" })).json["status"]).toMatch(/reserved|invalid/);
+    expect((await dev("name-check", { name: "A!" })).json["status"]).toBe("invalid");
+    expect((await dev("name-check", { name: "freename", extra: 1 })).status).toBe(400);
+    expect((await dev("name-check", { name: "freename" }, null)).status).toBe(401);
+    expect((await dev("poll")).json).toEqual({ state: "none" }); // no flow was started
   });
 
   it("cancel after the cloud approved: nothing is bound and the registration is deleted at the cloud", async () => {

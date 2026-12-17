@@ -98,6 +98,28 @@ describe("orcie connect", () => {
     expect(text(w)).toMatch(/Passwords and admin actions .* need two-step sign-in/);
     expect(existsSync(join(dir, "twofa-skipped"))).toBe(true); // the confirm carried the skip
   });
+  it("a taken name is refused right after it is typed, before any code: asks again, then goes on with the free one (#name-check)", async () => {
+    const w = await world({ enrolled: true, answers: ["bob", "alice", "y"] });
+    w.names.take("bob");
+    expect(await runConnect(w.io)).toBe(0);
+    expect(text(w)).toContain("bob is taken; pick another.");
+    expect(w.calls.filter((c) => c === "/api/cloud/device/start").length).toBe(1);
+    expect(w.calls.indexOf("/api/cloud/device/name-check")).toBeLessThan(w.calls.indexOf("/api/cloud/device/start"));
+    expect(w.questions.filter((q) => q.startsWith("Pick a name")).length).toBe(2);
+  });
+  it("a --name that is taken asks for another instead of spending a code", async () => {
+    const w = await world({ enrolled: true, answers: ["alice", "y"] });
+    w.names.take("bob");
+    expect(await runConnect(w.io, { name: "bob" })).toBe(0);
+    expect(text(w)).toContain("bob is taken; pick another.");
+  });
+  it("when the check can't be answered the flow goes on: approval at the cloud decides", async () => {
+    const w = await world({ enrolled: true });
+    const post = w.io.post;
+    w.io.post = async (path, body) => path === "/api/cloud/device/name-check" ? { status: 502, json: undefined } : post(path, body);
+    expect(await runConnect(w.io)).toBe(0);
+    expect(w.calls).toContain("/api/cloud/device/start");
+  });
   it("a code nobody approves in 10 minutes ends with nothing linked", async () => {
     const w = await world({ enrolled: true, approve: null });
     expect(await runConnect(w.io)).toBe(1);
