@@ -1,0 +1,207 @@
+// D139(b): install.sh through the Orcie mirror, and tools/sign-release.sh that signs what the mirror serves. Runs the real
+// scripts (a copy with a test key pinned) against a local mirror folder: a fake release, a fake Node build, and a PATH that
+// holds only the tools named per case. Author: automapal-backend-dev.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const repo = join(__dirname, "../../..");
+const NODE_VERSION = /^NODE_VERSION="\$\{ORCIE_NODE_VERSION:-([0-9.]+)\}"/m.exec(readFileSync(join(repo, "scripts/install.sh"), "utf8"))![1]!;
+const plat = process.platform === "darwin" ? "darwin" : "linux";
+const narch = process.arch === "arm64" ? "arm64" : "x64";
+const NODE_NAME = `node-v${NODE_VERSION}-${plat}-${narch}`;
+const V = "0.9.1";
+const tmps: string[] = [];
+afterEach(() => { for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); tmps.push(d); return d; };
+const sha = (f: string) => createHash("sha256").update(readFileSync(f)).digest("hex");
+const which = (c: string) => { const r = spawnSync("sh", ["-c", `command -v ${c}`], { encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : undefined; };
+const BASE_TOOLS = ["sh", "cp", "mkdir", "rm", "mv", "cat", "tar", "gzip", "grep", "cut", "tr", "sed", "mktemp", "uname", "chmod", "id", "printf", "head", "sha256sum", "shasum", "dirname", "ln", "wc", "env", "perl", "curl"];
+
+function keypair(d: string, name: string) {
+  const key = join(d, `${name}.pem`);
+  execFileSync("openssl", ["genpkey", "-algorithm", "ed25519", "-out", key]);
+  const pub = execFileSync("openssl", ["pkey", "-in", key, "-pubout"], { encoding: "utf8" }).split("\n").filter((l) => l && !l.startsWith("-----")).join("");
+  return { key, pub };
+}
+
+/** A repo copy holding install.sh (with `pub` pinned, and GitHub replaced by a host that refuses at once) and sign-release.sh. */
+function scripts(pub: string | undefined) {
+  const d = tmp("orcie-scripts-");
+  mkdirSync(join(d, "scripts")); mkdirSync(join(d, "tools"));
+  let s = readFileSync(join(repo, "scripts/install.sh"), "utf8");
+  expect(s).toContain('RELEASE_PUBKEY=""');
+  if (pub) s = s.replace('RELEASE_PUBKEY=""', `RELEASE_PUBKEY="${pub}"`);
+  s = s.replace("https://github.com/automapal/orcie-releases/releases", "http://127.0.0.1:9/unreachable");
+  writeFileSync(join(d, "scripts/install.sh"), s);
+  copyFileSync(join(repo, "tools/sign-release.sh"), join(d, "tools/sign-release.sh"));
+  return d;
+}
+
+/** The mirror folder: a release tarball (RELEASE + orcie), a Node build that only answers -v, and Node's SHASUMS256.txt. */
+function mirror() {
+  const m = tmp("orcie-mirror-"), work = tmp("orcie-build-");
+  const rel = join(work, `orcie-${V}`);
+  mkdirSync(rel); writeFileSync(join(rel, "RELEASE"), `${V}\n`); writeFileSync(join(rel, "orcie"), "#!/bin/sh\necho orcie\n"); chmodSync(join(rel, "orcie"), 0o755);
+  mkdirSync(join(m, V)); execFileSync("tar", ["-czf", join(m, V, `orcie-${V}.tar.gz`), "-C", work, `orcie-${V}`]);
+  const nd = join(work, NODE_NAME, "bin");
+  mkdirSync(nd, { recursive: true }); writeFileSync(join(nd, "node"), `#!/bin/sh\necho v${NODE_VERSION}\n`); chmodSync(join(nd, "node"), 0o755);
+  mkdirSync(join(m, "node", `v${NODE_VERSION}`), { recursive: true });
+  const nodeTar = join(m, "node", `v${NODE_VERSION}`, `${NODE_NAME}.tar.gz`);
+  execFileSync("tar", ["-czf", nodeTar, "-C", work, NODE_NAME]);
+  const sums = join(work, "SHASUMS256.txt");
+  writeFileSync(sums, ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => {
+    const n = `node-v${NODE_VERSION}-${p}.tar.gz`;
+    return `${n === `${NODE_NAME}.tar.gz` ? sha(nodeTar) : "0".repeat(64)}  ${n}`;
+  }).join("\n") + "\n");
+  writeFileSync(join(m, "LATEST"), `${V}\n`);
+  return { m, sums, nodeTar };
+}
+
+/** A PATH holding only these tools (and node or openssl when asked), so a case decides what the machine has. */
+function pathWith(extra: string[]) {
+  const b = tmp("orcie-path-");
+  for (const t of [...BASE_TOOLS, ...extra]) { const w = which(t); if (w) symlinkSync(w, join(b, t)); }
+  return b;
+}
+
+function install(sc: string, m: string, o: { tools?: string[]; env?: Record<string, string>; args?: string[] } = {}) {
+  const home = tmp("orcie-home-");
+  const r = spawnSync("sh", [join(sc, "scripts/install.sh"), "--yes", ...(o.args ?? [])], {
+    encoding: "utf8", timeout: 60_000,
+    env: { PATH: pathWith(o.tools ?? ["openssl"]), HOME: home, ORCIE_SKIP_DOCKER: "1", ORCIE_MIRROR_BASE: m, ORCIE_INSTALL_DIR: join(home, "install"), ORCIE_BIN_DIR: join(home, "bin"), ...(o.env ?? {}) },
+  });
+  return { ...r, out: `${r.stdout}${r.stderr}`, installed: existsSync(join(home, "bin", "orcie")), home };
+}
+
+const sign = (sc: string, m: string, key: string, sums: string) => spawnSync("sh", [join(sc, "tools/sign-release.sh"), V, join(m, V), key, sums], { encoding: "utf8" });
+
+describe("D139(b): sign-release.sh", () => {
+  it("signs SHA256SUMS (the release and the four Node tarballs) only with the pinned key, and checks it like install.sh will", () => {
+    const k = keypair(tmp("orcie-k-"), "release"), other = keypair(tmp("orcie-k-"), "other");
+    const { m, sums } = mirror();
+    const sc = scripts(k.pub);
+    const r = sign(sc, m, k.key, sums);
+    expect(r.status, r.stderr).toBe(0);
+    const lines = readFileSync(join(m, V, "SHA256SUMS"), "utf8").trim().split("\n");
+    expect(lines[0]).toBe(`${sha(join(m, V, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz`);
+    expect(lines.slice(1).map((l) => l.split("  ")[1])).toEqual(["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map((p) => `node-v${NODE_VERSION}-${p}.tar.gz`));
+    expect(readFileSync(join(m, V, "SHA256SUMS.sig")).length).toBe(64);
+    // Another key, no pinned key, or a Node list missing a platform: nothing signed.
+    rmSync(join(m, V, "SHA256SUMS")); rmSync(join(m, V, "SHA256SUMS.sig"));
+    expect(sign(sc, m, other.key, sums).stderr).toContain("isn't the release key pinned");
+    expect(sign(scripts(undefined), m, k.key, sums).stderr).toContain("pins no release key yet");
+    const short = join(dirname(sums), "short.txt");
+    writeFileSync(short, readFileSync(sums, "utf8").split("\n").slice(0, 2).join("\n") + "\n");
+    expect(sign(sc, m, k.key, short).stderr).toContain("darwin-x64");
+    expect(existsSync(join(m, V, "SHA256SUMS"))).toBe(false);
+    expect(existsSync(join(m, V, "SHA256SUMS.sig"))).toBe(false);
+  });
+});
+
+describe("D139(b): install.sh through the mirror", () => {
+  function signedMirror() {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    const sc = scripts(k.pub);
+    expect(sign(sc, mm.m, k.key, mm.sums).status).toBe(0);
+    return { ...mm, k, sc };
+  }
+
+  it("GitHub unreachable: falls back to the mirror, checks the signature, installs the release and Node from the signed list", () => {
+    const { m, sc } = signedMirror();
+    const r = install(sc, m); // no node on PATH: Node comes from the mirror too
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).toContain("GitHub can't be reached from here; using the Orcie mirror");
+    expect(r.installed).toBe(true);
+    expect(existsSync(join(r.home, "install", "releases", V, "RELEASE"))).toBe(true);
+    expect(readFileSync(join(r.home, "bin", "orcie"), "utf8")).toContain(join(r.home, "install", "node", "bin"));
+  });
+
+  it("ORCIE_MIRROR=automapal uses it straight away, and with --version too; any other value is refused", () => {
+    const { m, sc } = signedMirror();
+    const r = install(sc, m, { env: { ORCIE_MIRROR: "automapal", ORCIE_RELEASES: "http://127.0.0.1:9/never" }, args: ["--version", V] });
+    expect(r.status, r.out).toBe(0);
+    expect(r.out).not.toContain("GitHub can't be reached");
+    expect(install(sc, m, { env: { ORCIE_MIRROR: "github" } }).out).toContain("ORCIE_MIRROR can only be automapal");
+  });
+
+  it("with ORCIE_RELEASES set, an unreachable host is an error, never a quiet switch to the mirror", () => {
+    const { m, sc } = signedMirror();
+    const r = install(sc, m, { env: { ORCIE_RELEASES: "http://127.0.0.1:9/chosen" } });
+    expect(r.status).not.toBe(0);
+    expect(r.installed).toBe(false);
+    expect(r.out).not.toContain("using the Orcie mirror");
+  });
+
+  it("refuses, installing nothing: a changed tarball, a changed or re-signed list, a missing signature, and no pinned key", () => {
+    const fresh = () => signedMirror();
+    let x = fresh();
+    writeFileSync(join(x.m, V, `orcie-${V}.tar.gz`), "tampered");
+    let r = install(x.sc, x.m);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("didn't match its checksum")]);
+
+    // A mirror that swaps the tarball and fixes the list to match: the signature no longer holds.
+    x = fresh();
+    writeFileSync(join(x.m, V, `orcie-${V}.tar.gz`), "tampered");
+    const list = readFileSync(join(x.m, V, "SHA256SUMS"), "utf8").split("\n");
+    list[0] = `${sha(join(x.m, V, `orcie-${V}.tar.gz`))}  orcie-${V}.tar.gz`;
+    writeFileSync(join(x.m, V, "SHA256SUMS"), list.join("\n"));
+    r = install(x.sc, x.m);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("isn't signed by the Orcie release key")]);
+
+    // Re-signed with a key of the mirror's own.
+    x = fresh();
+    const theirs = keypair(tmp("orcie-k-"), "theirs");
+    execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", theirs.key, "-rawin", "-in", join(x.m, V, "SHA256SUMS"), "-out", join(x.m, V, "SHA256SUMS.sig")]);
+    expect(install(x.sc, x.m).out).toContain("isn't signed by the Orcie release key");
+
+    // Another release's list, really signed, served under this version (a version swap): it names no orcie-<V>.tar.gz.
+    x = fresh();
+    const swapped = readFileSync(join(x.m, V, "SHA256SUMS"), "utf8").replace(`orcie-${V}.tar.gz`, "orcie-0.9.0.tar.gz");
+    writeFileSync(join(x.m, V, "SHA256SUMS"), swapped);
+    execFileSync("openssl", ["pkeyutl", "-sign", "-inkey", x.k.key, "-rawin", "-in", join(x.m, V, "SHA256SUMS"), "-out", join(x.m, V, "SHA256SUMS.sig")]);
+    r = install(x.sc, x.m);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining(`doesn't name orcie-${V}.tar.gz`)]);
+
+    x = fresh();
+    rmSync(join(x.m, V, "SHA256SUMS.sig"));
+    expect(install(x.sc, x.m).out).toContain("couldn't get the checksum list's signature");
+
+    x = fresh();
+    r = install(scripts(undefined), x.m);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("no release key pinned yet")]);
+  });
+
+  it("Node from the mirror must match the signed list (a SHASUMS256.txt beside it is never read); another Node version is refused", () => {
+    let x = signedMirror();
+    writeFileSync(x.nodeTar, "tampered");
+    writeFileSync(join(dirname(x.nodeTar), "SHASUMS256.txt"), `${sha(x.nodeTar)}  ${NODE_NAME}.tar.gz\n`);
+    let r = install(x.sc, x.m);
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("the Node.js download didn't match its checksum")]);
+    x = signedMirror();
+    r = install(x.sc, x.m, { env: { ORCIE_NODE_VERSION: "26.0.0" } });
+    expect([r.installed, r.out]).toEqual([false, expect.stringContaining("doesn't name node-v26.0.0")]);
+  });
+
+  it("no curl and no wget: says so, instead of exiting without a word", () => {
+    const x = signedMirror();
+    const b = pathWith(["openssl"]);
+    rmSync(join(b, "curl"), { force: true });
+    const home = tmp("orcie-home-");
+    const r = spawnSync("sh", [join(x.sc, "scripts/install.sh"), "--yes"], { encoding: "utf8", env: { PATH: b, HOME: home, ORCIE_MIRROR_BASE: x.m } });
+    expect([r.status, r.stderr]).toEqual([1, "orcie install: needs curl or wget to download the release.\n"]);
+  });
+
+  it("checks the signature with Node.js when OpenSSL can't, and refuses when neither is there", () => {
+    const x = signedMirror();
+    const r = install(x.sc, x.m, { tools: ["node"] }); // a real Node 22+ here, and no openssl
+    expect(r.status, r.out).toBe(0);
+    const y = signedMirror();
+    const none = install(y.sc, y.m, { tools: [] });
+    expect([none.installed, none.out]).toEqual([false, expect.stringContaining("neither OpenSSL 3 nor Node.js 22")]);
+  });
+});

@@ -1,0 +1,40 @@
+# D139(b): the release mirror
+
+Author: automapal-backend-dev. Decided by the commander, with the lead's two rules: a mirror is only a transport, and serving
+downloads (egress) needs the owner's approval before the first upload.
+
+## Serving (cloud)
+
+The cloud serves `/releases/*` from `ORCIE_CLOUD_RELEASES_DIR` (`packages/cloud/src/releases.ts`). It is read-only (GET and
+HEAD), has no listing, serves only names in the layout below, and never follows a symlink. It sends Content-Length and
+answers single-range requests.
+
+```
+/releases/LATEST
+/releases/<X.Y.Z>/orcie-<X.Y.Z>.tar.gz   (+ .sha256)
+/releases/<X.Y.Z>/SHA256SUMS             the Orcie tarball and the four Node tarballs install.sh may fetch
+/releases/<X.Y.Z>/SHA256SUMS.sig         ed25519 over SHA256SUMS, by the release key
+/releases/node/v<A.B.C>/node-v<A.B.C>-<linux|darwin>-<x64|arm64>.tar.gz, SHASUMS256.txt
+```
+
+The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<A.B.C>/` can be placed there unchanged.
+
+## Installing (install.sh)
+
+- **When the mirror is used:** with `ORCIE_MIRROR=automapal`, or when GitHub doesn't answer within a short timeout and
+  `ORCIE_RELEASES` isn't set. A host the owner chose explicitly never switches quietly to the mirror.
+- **What is checked:** from the mirror, install.sh first checks `SHA256SUMS.sig` against `RELEASE_PUBKEY`, the release key's
+  public half pinned in install.sh. It does this with OpenSSL 3, or with Node.js 22+ if one is already on the machine. It then
+  installs only files whose sha256 that list names: the Orcie tarball and Node. Node's `SHASUMS256.txt` on the mirror is never
+  read. With no pinned key, mirror installs refuse.
+- **Fix in passing:** a machine with neither curl nor wget used to exit silently. install.sh now says so first.
+
+## Signing (release step)
+
+1. **Key, once (commander, with the owner's OK):** on the Mac, run
+   `openssl genpkey -algorithm ed25519 -out release.pem && openssl pkey -in release.pem -pubout`. The private key goes to the
+   vault. The public base64 line is pinned as `RELEASE_PUBKEY` in `scripts/install.sh`, in one reviewed commit.
+2. **Each release:** run `tools/sign-release.sh <version> <folder with orcie-<version>.tar.gz> <private-key.pem> <Node's SHASUMS256.txt>`.
+   Node's `SHASUMS256.txt` is fetched from nodejs.org over TLS. The script refuses a key that isn't the pinned one, checks its own
+   signature with the pinned key, and only then writes `SHA256SUMS` and `SHA256SUMS.sig`.
+3. **Upload (commander):** upload `LATEST`, the version folder and `node/v<NODE_VERSION>/` to `/var/lib/orcie-cloud/releases`.

@@ -5,13 +5,19 @@ main() { # Everything is in main(), called on the very last line: a download cut
 #   curl -fsSL <release-host>/install.sh | sh
 #   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes]
 # What it does, and nothing else:
-#   0. Downloads one release and checks it against its sha256 (required) before writing anything.
+#   0. Downloads one release and checks it against its sha256 (required) before writing anything. Where GitHub can't be
+#      reached (or with ORCIE_MIRROR=automapal), from the Orcie mirror, checked against the release's signed checksum list.
 #   1. Node.js 22.13 or newer: uses yours, or puts the official build in Orcie's own folder (never system-wide).
 #   2. Docker: uses yours; on Debian or Ubuntu it can install the distro's docker.io (it asks first, and prints the command).
 #   3. The release: unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
 # Your data lives in ~/.local/share/automapal-orcie (Linux) and is never touched here. Uninstall: `orcie uninstall`.
 
 RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases}"   # see step 3 for the layout
+# D139(b): the mirror, for where GitHub can't be reached (China). Used with ORCIE_MIRROR=automapal, or when GitHub doesn't
+# answer and ORCIE_RELEASES wasn't set. From the mirror, only what the release's SHA256SUMS lists is installed, and only if
+# SHA256SUMS is signed by this key (ed25519, base64 of the public key's DER): a mirror can't serve what the release didn't publish.
+MIRROR="${ORCIE_MIRROR_BASE:-https://orcie.automapal.com/releases}"
+RELEASE_PUBKEY=""
 VERSION="${ORCIE_VERSION_WANTED:-}"
 DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
 BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
@@ -24,7 +30,7 @@ while [ $# -gt 0 ]; do
     --dir) DIR="$2"; shift 2 ;;
     --dir=*) DIR="${1#*=}"; shift ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '4,13p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '4,14p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "orcie install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -51,8 +57,20 @@ fetch() { # fetch URL-or-path OUT
     *) cp "$1" "$2" ;;
   esac
 }
+# For "can GitHub be reached at all": a short connect timeout, so a blocked host fails fast instead of hanging.
+probe() { if have curl; then curl -fsSL --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
+# Checks SHA256SUMS.sig against RELEASE_PUBKEY: OpenSSL 3 first, then Node.js 22+ if one is already here.
+verify_sig() { # verify_sig FILE SIG
+  [ -n "$RELEASE_PUBKEY" ] || die "this install.sh has no release key pinned yet, so it can't install from the mirror. Use GitHub, or a newer install.sh."
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' "$RELEASE_PUBKEY" > "$tmp/release.pub"
+  if have openssl && openssl pkeyutl -verify -pubin -inkey "$tmp/release.pub" -rawin -in "$1" -sigfile "$2" >/dev/null 2>&1; then return 0; fi
+  if have node && node -e 'const c=require("crypto"),f=require("fs");process.exit(c.verify(null,f.readFileSync(process.argv[1]),f.readFileSync(process.argv[3],"utf8"),f.readFileSync(process.argv[2]))?0:1)' "$1" "$2" "$tmp/release.pub" 2>/dev/null; then return 0; fi
+  die "the mirror's checksum list isn't signed by the Orcie release key (or this machine has neither OpenSSL 3 nor Node.js 22 to check it); nothing installed."
+}
 sha256_of() { if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
+# Checked here, not inside fetch: fetch's errors are hidden where a missing file is expected, which hid this message too.
+have curl || have wget || die "needs curl or wget to download the release."
 os="$(uname -s)"; arch="$(uname -m)"
 case "$os" in Linux) plat=linux ;; Darwin) plat=darwin ;; *) die "Orcie runs on Linux and macOS; this is $os." ;; esac
 case "$arch" in x86_64|amd64) narch=x64 ;; aarch64|arm64) narch=arm64 ;; *) die "unsupported CPU: $arch" ;; esac
@@ -60,15 +78,40 @@ tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT INT TERM
 
 # 1. The release, first: downloaded and checked before anything is written. The host is laid out like GitHub releases: latest/download/LATEST names the newest version, and
 #    download/vX.Y.Z/ holds orcie-X.Y.Z.tar.gz with its orcie-X.Y.Z.tar.gz.sha256. The checksum is required (lead's rule).
-if [ -z "$VERSION" ]; then
-  fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
-  VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
+USE_MIRROR=""
+case "${ORCIE_MIRROR:-}" in automapal) USE_MIRROR=1 ;; "") ;; *) die "ORCIE_MIRROR can only be automapal" ;; esac
+# GitHub first, unless the mirror was asked for. If it doesn't answer and nobody chose another host, the mirror instead.
+if [ -z "$USE_MIRROR" ] && [ -z "${ORCIE_RELEASES:-}" ]; then
+  case "$VERSION" in *[!0-9.]*) die "not a version: $VERSION" ;; esac
+  if [ -z "$VERSION" ]; then probe "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || USE_MIRROR=1
+  else probe "$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz.sha256" "$tmp/sum" 2>/dev/null || USE_MIRROR=1; fi
+  [ -z "$USE_MIRROR" ] || say "GitHub can't be reached from here; using the Orcie mirror ($MIRROR)."
 fi
-case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
-url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
-say "Downloading Orcie $VERSION ..."
-fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."
-sum="$(cut -d' ' -f1 < "$tmp/sum")"
+if [ -n "$USE_MIRROR" ]; then
+  if [ -z "$VERSION" ]; then
+    fetch "$MIRROR/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at the mirror ($MIRROR). Pass --version."
+    VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
+  fi
+  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+  say "Downloading Orcie $VERSION from the mirror ..."
+  fetch "$MIRROR/$VERSION/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null || die "couldn't get the checksum list for $VERSION from the mirror; nothing installed."
+  fetch "$MIRROR/$VERSION/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" 2>/dev/null || die "couldn't get the checksum list's signature for $VERSION from the mirror; nothing installed."
+  verify_sig "$tmp/SHA256SUMS" "$tmp/SHA256SUMS.sig"
+  signed() { grep -E "^[0-9a-f]{64}  $1\$" "$tmp/SHA256SUMS" | cut -d' ' -f1; } # the signed sha256 of a file, or nothing
+  sum="$(signed "orcie-$VERSION.tar.gz")"
+  [ "${#sum}" -eq 64 ] || die "the signed checksum list for $VERSION doesn't name orcie-$VERSION.tar.gz; nothing installed."
+  url="$MIRROR/$VERSION/orcie-$VERSION.tar.gz"
+else
+  if [ -z "$VERSION" ] && [ ! -s "$tmp/latest" ]; then
+    fetch "$RELEASES/latest/download/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at $RELEASES (is it reachable without signing in?). Pass --version."
+  fi
+  [ -n "$VERSION" ] || VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
+  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+  url="$RELEASES/download/v$VERSION/orcie-$VERSION.tar.gz"
+  say "Downloading Orcie $VERSION ..."
+  [ -s "$tmp/sum" ] || fetch "$url.sha256" "$tmp/sum" 2>/dev/null || die "couldn't get the checksum for $VERSION; nothing installed."
+  sum="$(cut -d' ' -f1 < "$tmp/sum")"
+fi
 case "$sum" in *[!0-9a-f]*|"") die "the checksum file for $VERSION isn't a sha256; nothing installed." ;; esac
 [ "${#sum}" -eq 64 ] || die "the checksum file for $VERSION isn't a sha256; nothing installed."
 fetch "$url" "$tmp/orcie.tgz" || die "couldn't download $url"
@@ -85,10 +128,18 @@ if have node && node_ok node; then
 elif [ -x "$DIR/node/bin/node" ] && node_ok "$DIR/node/bin/node"; then NODE_DIR="$DIR/node/bin"; say "Node.js (Orcie's own copy): OK"
 else
   say "Node.js 22.13 or newer is needed; installing v$NODE_VERSION into $DIR/node (only Orcie uses it)."
-  base="${ORCIE_NODE_MIRROR:-https://nodejs.org/dist}/v$NODE_VERSION"; name="node-v$NODE_VERSION-$plat-$narch"
-  fetch "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
+  name="node-v$NODE_VERSION-$plat-$narch"
+  if [ -n "$USE_MIRROR" ]; then
+    # From the mirror, Node's checksum is the one in the release's signed list, never a file the mirror serves beside it.
+    base="${ORCIE_NODE_MIRROR:-$MIRROR/node}/v$NODE_VERSION"
+    want="$(signed "$name.tar.gz")"
+    [ -n "$want" ] || die "the signed checksum list for $VERSION doesn't name $name.tar.gz (a different ORCIE_NODE_VERSION?); nothing installed."
+  else
+    base="${ORCIE_NODE_MIRROR:-https://nodejs.org/dist}/v$NODE_VERSION"
+    fetch "$base/SHASUMS256.txt" "$tmp/SHASUMS256.txt"
+    want="$(grep " $name.tar.gz\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
+  fi
   fetch "$base/$name.tar.gz" "$tmp/node.tgz"
-  want="$(grep " $name.tar.gz\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
   [ -n "$want" ] && [ "$want" = "$(sha256_of "$tmp/node.tgz")" ] || die "the Node.js download didn't match its checksum; nothing installed."
   rm -rf "$DIR/node"; mkdir -p "$DIR/node"; tar -xzf "$tmp/node.tgz" -C "$DIR/node" --strip-components=1
   NODE_DIR="$DIR/node/bin"
