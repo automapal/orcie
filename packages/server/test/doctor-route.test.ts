@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DOCTOR_CHECK_IDS, type DoctorBody } from "@orcie/contract";
+import { DOCTOR_CHECK_IDS, DOCTOR_CODES, type DoctorBody } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
 import { doctorChecks, type DoctorFacts } from "../src/domain/doctor.js";
@@ -12,6 +12,43 @@ import { trackStarts } from "../src/domain/start-tracking.js";
 const facts = (over: Partial<DoctorFacts> = {}): DoctorFacts => ({
   containers: true, signedIn: ["Claude"], signedOutAgents: [], startFailed: [], agentCount: 2, browserOff: [],
   diskFreeBytes: 50 * 1024 ** 3, logBytes: 1024, ...over,
+});
+
+describe("doctorChecks codes (D140d: the web says each sentence in the person's language)", () => {
+  const code = (o: Partial<DoctorFacts>, id: string) => doctorChecks(facts(o)).find((x) => x.id === id);
+  it("every row carries a code from the contract list, with the words it is built from", () => {
+    const rows = [
+      ...doctorChecks(facts({ signedIn: [] })), ...doctorChecks(facts({ signedOutAgents: [{ name: "Bella", provider: "Claude" }] })),
+      ...doctorChecks(facts({ startFailed: [{ id: "a1", name: "Bella" }], browserOff: [{ name: "Bella", why: "start_failed" }], logBytes: 300 * 1024 ** 2, diskFreeBytes: 3 * 1024 ** 3,
+        hostBlock: { waiting: ["Cy"], failed: [], reachable: [] } })),
+      ...doctorChecks(facts({ hostBlock: { waiting: [], failed: [], reachable: [] } })), ...doctorChecks(facts()),
+    ];
+    expect(rows.length).toBeGreaterThan(10);
+    for (const r of rows) expect(DOCTOR_CODES).toContain(r.code);
+  });
+  it("each situation has its own code, and the level agrees with it (a failing row never carries an ok code)", () => {
+    const at = (o: Partial<DoctorFacts>, id: string) => { const c = code(o, id)!; return [c.code, c.level]; };
+    expect(at({ signedIn: [] }, "providers")).toEqual(["providers.none_signed_in", "fail"]);
+    expect(at({ signedOutAgents: [{ name: "Bella", provider: "Claude" }] }, "providers")).toEqual(["providers.agents_signed_out", "fail"]);
+    expect(at({}, "providers")).toEqual(["providers.ok", "ok"]);
+    expect(at({ startFailed: [{ id: "a1", name: "Bella" }] }, "agents")).toEqual(["agents.start_failed", "fail"]);
+    expect(at({}, "agents")).toEqual(["agents.ok", "ok"]);
+    expect(at({ hostBlock: { waiting: [], failed: [], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.ok", "ok"]);
+    expect(at({ hostBlock: { waiting: [], failed: ["Cy"], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.problem", "fail"]);
+    expect(at({ hostBlock: { waiting: ["Cy"], failed: [], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.problem", "warn"]);
+    expect(at({ browserOff: [{ name: "A", why: "wrong_profile" }] }, "browser-sandbox")).toEqual(["browser-sandbox.off", "warn"]);
+    expect(at({ diskFreeBytes: 50 * 1024 ** 3 }, "disk")).toEqual(["disk.free", "ok"]);
+    expect(at({ diskFreeBytes: 1 * 1024 ** 3 }, "disk")).toEqual(["disk.free", "fail"]);
+    expect(at({ logBytes: 300 * 1024 ** 2 }, "server-log")).toEqual(["server-log.big", "warn"]);
+  });
+  it("params are the names and sizes, not sentences", () => {
+    expect(code({ signedOutAgents: [{ name: "Bella", provider: "Claude" }] }, "providers")).toMatchObject({ code: "providers.agents_signed_out", params: { providers: ["Claude"], agents: ["Bella"] } });
+    expect(code({ startFailed: [{ id: "a1", name: "Bella" }] }, "agents")).toMatchObject({ code: "agents.start_failed", params: { agents: ["Bella"] } });
+    expect(code({ agentCount: 3 }, "agents")).toMatchObject({ code: "agents.ok", params: { count: 3 } });
+    expect(code({ diskFreeBytes: 3.04 * 1024 ** 3 }, "disk")).toMatchObject({ code: "disk.free", params: { gb: 3 } });
+    expect(code({ logBytes: 300 * 1024 ** 2 }, "server-log")).toMatchObject({ code: "server-log.big", params: { mb: 300 } });
+    expect(code({ browserOff: [{ name: "A", why: "wrong_profile" }, { name: "B", why: "start_failed" }] }, "browser-sandbox")).toMatchObject({ params: { noBrowser: ["A"], notStarted: ["B"] } });
+  });
 });
 
 describe("doctorChecks", () => {
