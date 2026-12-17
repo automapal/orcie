@@ -77,6 +77,8 @@ export interface Deps {
   /** D107: the `tailscale` binary (tests give a fake one); unset finds it on PATH or in the macOS app. */
   readonly tailscaleBin?: () => string | undefined;
   readonly sleep: (ms: number) => Promise<void>;
+  /** D142: a server install (ORCIE_SERVER_MODE=1): the system unit starts the server, a moment after `systemctl restart` returns. */
+  readonly serverMode?: boolean;
   readonly nodeVersion: string;
   readonly credentials: CredentialStore;
   readonly runtime: ContainerRuntime;
@@ -606,6 +608,32 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   return 0;
 }
 
+/** D142: polls /api/health until the server answers (up to `ms`). The settings port is the one `up` started it on. */
+export async function awaitServer(d: Deps, ms = 60_000): Promise<boolean> {
+  const s = readSettings(d);
+  if (!s) return false;
+  for (let waited = 0; ; waited += 1000) {
+    if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) return true;
+    if (waited >= ms) return false;
+    await d.sleep(1000);
+  }
+}
+
+/** D142: `orcie wait [--timeout=SECONDS]`: waits until the server answers and prints its address (the launcher runs it after `systemctl restart`). */
+export async function waitCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const t = args.find((a) => a.startsWith("--timeout="));
+  const secs = t ? Number(t.slice(10)) : 60;
+  if (!Number.isInteger(secs) || secs < 1 || secs > 600) { d.log("--timeout must be 1 to 600 seconds."); return 1; }
+  if (!(await awaitServer(d, secs * 1000))) {
+    d.log(`Orcie did not answer within ${secs} seconds. See why with: journalctl -u orcie.service -n 50 --no-pager`);
+    return 1;
+  }
+  d.log(`Orcie is running: ${url(s.port)}`);
+  return 0;
+}
+
 /** A fresh one-time sign-in link from the running server (the service token never leaves this machine). */
 export async function signInLink(d: Deps): Promise<string | undefined> {
   const s = readSettings(d);
@@ -1083,9 +1111,11 @@ export async function ownerPasswordCommand(d: Deps, args: readonly string[]): Pr
  * Says what happened: applied, nothing running (the next start reads the settings), or the restart still needed and why.
  */
 async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", want: { port: number; name?: string } | null): Promise<void> {
-  let token = "";
-  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* not set up to run: the next start reads the settings */ }
-  const r = token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
+  const readToken = () => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; /* not set up to run: the next start reads the settings */ } };
+  const post = async (token: string) => token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
+  let r = await post(readToken());
+  // D142: on a server install the unit may still be starting (`sudo orcie up` returns before the server answers): wait for it and apply live.
+  if (!r && d.serverMode === true && !existsSync(stoppedMark(d)) && await awaitServer(d)) r = await post(readToken());
   if (!r) { d.log("Orcie isn't running: it applies this at the next start (`orcie up`)."); return; }
   if (r.status === 200) { d.log(want ? "Applied now: the running Orcie opened it (no restart needed)." : "Applied now: the running Orcie closed it and signed out its sessions there (no restart needed)."); return; }
   if (r.status === 409) {

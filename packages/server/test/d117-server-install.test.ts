@@ -233,12 +233,16 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     expect(run({ envFile: true, user: "alex", id: "1000", args: ["help"] }).err).not.toContain("sudo");
     expect(run({ envFile: false, user: "alex", id: "1000", args: ["status"] }).err).not.toContain("system service");
   });
-  it("down stops the unit first, then the containers as orcie; up only restarts the unit, after clearing the stopped mark", () => {
+  it("down stops the unit first, then the containers as orcie; up restarts the unit and then waits for it, after clearing the stopped mark", () => {
     const down = run({ envFile: true, user: "root", id: "0", args: ["down"] }).out.trim().split("\n");
     expect(down[0]).toBe("SYSTEMCTL stop orcie.service");
     expect(down[1]).toMatch(/^RUNUSER -u orcie -- env .* down$/);
     const up = run({ envFile: true, user: "root", id: "0", args: ["up"], stopMark: true });
-    expect(up.out.trim()).toBe("SYSTEMCTL restart orcie.service"); // nothing started in the caller's session
+    // D142: then it waits for the server as orcie (`wait`); nothing else is started in the caller's session
+    const upLines = up.out.trim().split("\n");
+    expect(upLines[0]).toBe("SYSTEMCTL restart orcie.service");
+    expect(upLines[1]).toMatch(/^RUNUSER -u orcie -- env .* wait$/);
+    expect(upLines.length).toBe(2);
     expect(up.markGone).toBe(true);
   });
   it("the service user's own down and up fall through to the normal path (what root's re-run lands on), not the sudo refusal", () => {
@@ -253,8 +257,11 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     const r = run({ envFile: true, user: "root", id: "0", args: ["down"], nothing: true });
     expect(r.code).toBe(0); expect(r.out).toContain("Nothing was running");
   });
-  it("restart is systemctl restart, as root", () => {
-    expect(run({ envFile: true, user: "root", id: "0", args: ["restart"] }).out.trim()).toBe("SYSTEMCTL restart orcie.service");
+  it("restart is systemctl restart, as root, then a wait for the server as orcie (D142)", () => {
+    const lines = run({ envFile: true, user: "root", id: "0", args: ["restart"] }).out.trim().split("\n");
+    expect(lines[0]).toBe("SYSTEMCTL restart orcie.service");
+    expect(lines[1]).toMatch(/^RUNUSER -u orcie -- env .* wait$/);
+    expect(lines.length).toBe(2);
   });
   it("down, up and upgrade are for root only, and a launcher path the installer set is kept for the unit", () => {
     for (const c of ["down", "up", "restart", "upgrade"]) { const r = run({ envFile: true, user: "alex", id: "1000", args: [c] }); expect(r.code).toBe(1); expect(r.err).toContain(`use sudo orcie ${c}.`); expect(r.out).toBe(""); }
@@ -265,7 +272,8 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     const lines = r.out.trim().split("\n");
     expect(lines[0]).toMatch(/^INSTALLER \.\/install\.sh --yes --dir \S+ --version 1\.2\.3 BIN=\/usr\/local\/bin$/);
     expect(lines[1]).toBe("SYSTEMCTL restart orcie.service");
-    expect(r.out).not.toContain("RUNUSER");
+    expect(lines[2]).toMatch(/^RUNUSER -u orcie -- env .* wait$/); // D142: the installer and the restart run as root; only the wait is orcie's
+    expect(lines.length).toBe(3);
     const plain = run({ envFile: false, user: "alex", id: "1000", args: ["upgrade"] });
     expect(plain.code).toBe(1); expect(plain.err).toMatch(/server install/);
   });
