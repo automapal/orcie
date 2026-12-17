@@ -116,8 +116,12 @@ describe("live listeners: on and off without a restart", () => {
     // Not a local request (a proxy header): refused even with the right token (QA on 01631c1d).
     const proxied = await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: { authorization: `Bearer ${b.token}`, "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ lan: { port: b.lanPort } }) });
     expect(proxied.status).toBe(401);
-    // An owner session doesn't stand in for being on this computer: the same request with the owner's cookie is refused too.
-    const owner = await ownerSession(srv!.url, dir, false);
+    // An owner session that passed two-step doesn't stand in for the token, nor for being on this computer (QA on 95aba16c: the
+    // route is CSRF-exempt, so the token and the local check are the real guards).
+    const owner = await ownerSession(srv!.url, dir, true);
+    const asOwner = (auth: string, extra: Record<string, string> = {}) => fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: { ...(auth ? { authorization: auth } : {}), cookie: owner.cookie, "content-type": "application/json", ...extra }, body: JSON.stringify({ lan: { port: b.lanPort } }) });
+    expect((await asOwner("")).status).toBe(401);
+    expect((await asOwner("Bearer wrong")).status).toBe(401);
     const proxiedOwner = await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: { authorization: `Bearer ${b.token}`, cookie: owner.cookie, "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ lan: { port: b.lanPort } }) });
     expect(proxiedOwner.status).toBe(401);
     expect(await raw(b.lanPort, "/api/session", { Host: `${IP}:${b.lanPort}` })).toBe("refused"); // and nothing opened
