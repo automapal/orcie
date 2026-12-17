@@ -54,7 +54,7 @@ week (to be verified against their current documentation before launch; I'm quot
 exempt from that limit, so what it caps is **new servers per week: about 50**, not servers in total.
 
 Plan: (1) the cloud keeps a queue and spends no more than 40 orders a week on first certificates (headroom for the other
-certificates under the domain); past that, the server stays on plain http, says so, and retries daily; (2) an order is never repeated
+certificates under the domain); past that, the server is queued: setup says "your HTTPS name is queued; it's ready by <time>; the http link works meanwhile", and the order goes out when the week has room (the cloud alerts the team at 35 first orders in a week, and then we file the CA's free limit-increase request; a second free ACME CA is the fallback; nothing paid); (2) an order is never repeated
 for the same name in a week; (3) if demand exceeds 40 a week, the fixes are a CA rate-limit increase request (free) or a separate
 registered domain for `lan.*` names (a domain purchase). **Both are the owner's decision; I ask before either.** No paid CA or DNS
 plan is assumed.
@@ -63,10 +63,17 @@ plan is assumed.
 
 - A new listener class `lan-tls`: the LAN listener serves TLS on the same `lanPort` when a valid certificate is loaded, plain http
   otherwise (D136 unchanged). The cookie is `Secure` on `lan-tls`.
+- **Its own session host and cookie (QA on 625dafc5, must).** `lan-tls` sessions are stored under their own host marker
+  (`"\u0001lan-tls"`) with their own cookie name, never `LAN_SESSION_HOST` / `orcie_lan_sid`. A session made on the plain-http LAN
+  listener can be read off the wire; it must not be replayable with `Host=<name>.lan...` to reach secret routes. The same split holds
+  for one-time links: a link minted for http signs in only on http, a link minted for `lan-tls` only on `lan-tls` (the token records
+  its class). Tests in section 8.
+- **HSTS** on every `lan-tls` response (`Strict-Transport-Security: max-age=31536000`), so a browser that has seen the https name
+  never falls back to http for it.
 - Route policy on `lan-tls`: the same as the public address (`publicRouteAllowed`), because it is encrypted: SECRET and owner-power
-  routes are allowed for the owner, local-only routes stay 404. Two-step: as the public address (required once enrolled; the
-  owner's open question is whether to skip it on the LAN https address because the cloud account already signs in; the code is one
-  switch).
+  routes are allowed for the owner, local-only routes stay 404. Two-step: **required** on `lan-tls` and enrolled inside setup, as
+  the lead ruled at 6c408d00, until the owner answers whether to skip it on the LAN https address (the cloud account already signs
+  in). The code is one setting, `lan.tls.twoStep` (`required` default, `skip`); the owner's answer flips only the default.
 - The one printed link is the existing one-time LAN sign-in (`/api/lan-signin?token=`, 10 minutes, once), minted over the https name.
 - The Host check accepts `<name>.lan.orcie.automapal.com:<lanPort>` as well as the bound IPs; Origin must equal it on writes.
 
@@ -80,7 +87,10 @@ plan is assumed.
 3. **Rebinding as a service.** Any linked owner can point their name at any private address, and a visitor's browser who opens
    their page would then talk to that address under the attacker's origin. This is how every service of this kind (plex.direct,
    local-ip.sh) works. Mitigations: records are private addresses only; our listener checks Host; routers that check Host or block
-   rebinding refuse it; browsers' Private Network Access narrows it. It cannot be removed while the address is the owner's word.
+   rebinding refuse it; browsers' Private Network Access narrows it. The names are https-only (HSTS, and the plain-http listener
+   never accepts the `lan.*` Host), so another machine at the pointed-to address has no certificate for the name and the TLS
+   handshake fails: the attacker can reach only a server that holds a valid certificate for that exact name, which is the owner's own.
+   What stays is the address leak and the redirect of a visitor to a closed port. It cannot be removed while the address is the owner's word.
    Accepted and recorded in GAPS.
 4. **Resolvers that drop private answers** (many routers, Pi-hole, corporate DNS): the name doesn't resolve; plain http stays.
 5. **Cloud compromise** could point names at other hosts or order certificates for them (the key stays on each server, so it can't
@@ -91,10 +101,10 @@ plan is assumed.
 Cloud: accepted and refused address classes (each of the refused ones fails a test); signature binds the name; report rate limit;
 record deleted on unlink and after 30 days; CSR with a second SAN, a wrong key type, or a bad self-signature refused; the order
 queue's weekly cap; the key never in any request body the cloud receives. Instance: key file mode 600 and never sent; renewal timing;
-setup prints plain http after 90 s; listener serves the certificate and swaps it without a restart; `lan-tls` route policy table.
+setup prints the queued line after 90 s; a session made on plain-http LAN is refused on `lan-tls` with `Host=<name>.lan...`, and the reverse; a one-time link minted for http fails on `lan-tls` and the reverse; HSTS present on every `lan-tls` response and absent on http; the 35 alert; listener serves the certificate and swaps it without a restart; `lan-tls` route policy table.
 
 ## 9. Questions for the owner and lead
 
-- Skip the forced two-step on the LAN https address? (Section 6; one switch, default is "as the public address".)
-- The fleet cap in section 5: confirm "about 40 new servers a week, then plain http" is acceptable for the demo, and that I ask
-  before any CA request or domain purchase.
+- Skip the forced two-step on the LAN https address? (Section 6; one setting; built as "required" until the owner answers.)
+- Fleet cap: settled by the commander: 50 a week at Let's Encrypt, queue past 40, alert at 35, free increase request, second free CA.
+  I still ask before filing any request or buying a domain.
