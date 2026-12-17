@@ -9,6 +9,10 @@
 // Author: automapal-backend-dev-2.
 
 export const LAN_SECRET: ReadonlySet<string> = new Set([
+  "POST /api/exports",
+  "GET /api/exports/:id/file",
+  "POST /api/imports",
+  "POST /api/imports/:id/preview",
   "GET /api/reset/:token",
   "PATCH /api/vault/:id",
   "POST /api/2fa/confirm",
@@ -36,6 +40,7 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_POWER: ReadonlySet<string> = new Set([
+  "POST /api/imports/:id/apply",
   "DELETE /api/agents/:id/report",
   "DELETE /api/agents/:id/token",
   "DELETE /api/cloud",
@@ -100,6 +105,10 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_OK: ReadonlySet<string> = new Set([
+  "GET /api/exports",
+  "GET /api/exports/:id",
+  "DELETE /api/exports/:id",
+  "DELETE /api/imports/:id",
   "GET /api/health",
   "GET /api/status",
   "GET /api/version",
