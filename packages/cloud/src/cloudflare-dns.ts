@@ -22,14 +22,14 @@ export function cloudflareDns(o: { token: string; zoneId: string; base?: string;
       if (!j?.success || typeof id !== "string" || !ID.test(id)) throw new Error("dns provider gave no record id");
       return id;
     },
-    // D144: the home-network A records (TTL 300: an address change shows within minutes).
+    // D144: the home-network A records (TTL 60, as the design says: an address change shows within a minute).
     async listA(fqdn) {
       const j = await call("GET", `?type=A&name=${encodeURIComponent(fqdn)}&per_page=50`) as { success?: boolean; result?: Array<{ id?: unknown; type?: unknown; content?: unknown; name?: unknown }> };
       if (!j?.success || !Array.isArray(j.result)) throw new Error("dns provider gave no record list");
       return j.result.filter((r) => typeof r.id === "string" && ID.test(r.id) && r.type === "A" && r.name === fqdn && typeof r.content === "string").map((r) => ({ id: r.id as string, ip: r.content as string }));
     },
     async addA(fqdn, ip) {
-      const j = await call("POST", "", { type: "A", name: fqdn, content: ip, ttl: 300, proxied: false }) as { success?: boolean; result?: { id?: unknown } };
+      const j = await call("POST", "", { type: "A", name: fqdn, content: ip, ttl: 60, proxied: false }) as { success?: boolean; result?: { id?: unknown } };
       const id = j?.result?.id;
       if (!j?.success || typeof id !== "string" || !ID.test(id)) throw new Error("dns provider gave no record id");
       return id;

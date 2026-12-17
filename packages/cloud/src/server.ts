@@ -276,7 +276,8 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         if (!r.ok) return json(res, r.reply.status, r.reply.body, r.reply.status === 429 ? { "retry-after": "600" } : undefined);
         const fqdn = `${r.name}.${o.lanDomain ?? LAN_DOMAIN}`;
         if (r.changed) {
-          try { await o.lanDns.set(fqdn, r.addresses); } catch { return json(res, 502, { error: "dns_failed" }); }
+          try { await o.lanDns.set(fqdn, r.addresses); } catch { return json(res, 502, { error: "dns_failed" }); } // nothing stored: the next report tries again
+          nm.lanWritten(r.instanceId, r.name, r.addresses);
         }
         return json(res, 200, { name: fqdn, addresses: r.addresses });
       }

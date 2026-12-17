@@ -40,7 +40,7 @@ describe("cloudflareDns", () => {
     try { await expect(cloudflareDns({ token: "t", zoneId: "z", base: f.base }).addTxt("x", "y")).rejects.toThrow("no record id"); } finally { f.close(); }
   });
   // D144: the home-network A records. Author: automapal-backend-dev.
-  it("lists only A records for exactly that name, adds an unproxied A with TTL 300", async () => {
+  it("lists only A records for exactly that name, adds an unproxied A with TTL 60", async () => {
     const FQ = "ann.lan.orcie.automapal.com";
     const f = await fake((m) => m === "GET"
       ? { status: 200, body: { success: true, result: [
@@ -55,7 +55,7 @@ describe("cloudflareDns", () => {
       expect(await d.listA(FQ)).toEqual([{ id: "r1", ip: "192.168.1.20" }]);
       expect(await d.addA(FQ, "10.0.0.5")).toBe("r9");
       expect(f.seen.map((s) => `${s.m} ${s.url}`)).toEqual([`GET /client/v4/zones/zone1/dns_records?type=A&name=${encodeURIComponent(FQ)}&per_page=50`, "POST /client/v4/zones/zone1/dns_records"]);
-      expect(JSON.parse(f.seen[1]!.body)).toEqual({ type: "A", name: FQ, content: "10.0.0.5", ttl: 300, proxied: false });
+      expect(JSON.parse(f.seen[1]!.body)).toEqual({ type: "A", name: FQ, content: "10.0.0.5", ttl: 60, proxied: false });
     } finally { f.close(); }
   });
   it("a list answer that isn't a success with a list is an error", async () => {
