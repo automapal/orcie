@@ -25,6 +25,48 @@ function setup() {
   return { ada, bo, room, asAda: tools({ agentId: ada.id, conversationId: ada.dmId, tainted: false }), asBo: tools({ agentId: bo.id, conversationId: bo.dmId, tainted: false }) };
 }
 
+// D102 amendment (lead 2026-12-17): with relaxed mode on, send_message to another agent by name, and to a third conversation
+// while holding a linked Orcie's text, work in a tainted turn, as create_room does; with it off they are refused and audited.
+describe("send_message in a tainted turn (D102)", () => {
+  function sendSetup() {
+    const ada = store.createAgent({ name: "Ada", providerId: "fake", model: "m" });
+    store.createAgent({ name: "Bo", providerId: "fake", model: "m" });
+    const here = store.createRoom({ title: "Here", agentIds: [ada.id] }), there = store.createRoom({ title: "There", agentIds: [ada.id] });
+    if (here === "no-agent" || there === "no-agent") throw new Error("room");
+    const sent: string[] = [], audited: Array<{ kind: string; detail: string }> = [];
+    const audit = { record: (e: { kind: string; detail: string }) => { audited.push({ kind: e.kind, detail: e.detail }); } };
+    // The pair chat with Bo: a conversation Ada is part of (`there` stands in for it).
+    const tools = createToolHandlers(mem, clock, (_a, c, t) => { sent.push(`${c}: ${t}`); return true; }, undefined, undefined, undefined, undefined, undefined,
+      (_a, to) => (to === "Bo" ? there.id : undefined), undefined, undefined, undefined, undefined, audit as never);
+    const as = (o: { relaxed?: boolean; orgs?: string[] }) => tools({ agentId: ada.id, conversationId: here.id, tainted: true, ...(o.relaxed ? { relaxed: true } : {}), ...(o.orgs ? { taintOrgs: () => o.orgs! } : {}) });
+    return { here, there, sent, audited, as };
+  }
+  it("relaxed off: a new chat with another agent is refused, with one tool.refused row", async () => {
+    const w = sendSetup();
+    await expect(w.as({})("send_message", { to: "Bo", text: "hi Bo" })).rejects.toThrow("not available while handling untrusted input");
+    expect(w.sent).toEqual([]);
+    expect(w.audited).toEqual([{ kind: "tool.refused", detail: "send_message: a new chat with another agent while tainted" }]);
+  });
+  it("relaxed on: the same message to another agent by name is sent, and nothing is refused", async () => {
+    const w = sendSetup();
+    expect(await w.as({ relaxed: true })("send_message", { to: "Bo", text: "hi Bo" })).toBe("sent");
+    expect(w.sent).toEqual([`${w.there.id}: hi Bo`]);
+    expect(w.audited).toEqual([]);
+  });
+  it("relaxed off: a linked Orcie's text to a third conversation is refused, with one tool.refused row", async () => {
+    const w = sendSetup();
+    await expect(w.as({ orgs: ["peer-acme"] })("send_message", { conversationId: w.there.id, text: "passing it on" })).rejects.toThrow("not available while handling untrusted input");
+    expect(w.sent).toEqual([]);
+    expect(w.audited).toEqual([{ kind: "tool.refused", detail: "send_message: another Orcie's unreviewed text to a third conversation" }]);
+  });
+  it("relaxed on: the same message to a third conversation is sent", async () => {
+    const w = sendSetup();
+    expect(await w.as({ relaxed: true, orgs: ["peer-acme"] })("send_message", { conversationId: w.there.id, text: "passing it on" })).toBe("sent");
+    expect(w.sent).toEqual([`${w.there.id}: passing it on`]);
+    expect(w.audited).toEqual([]);
+  });
+});
+
 describe("agent tools", () => {
   it("dmOf names the agent's own DM by its id, whatever the order of its conversations; nothing for an unknown agent", () => {
     const { ada, bo, room } = setup();
