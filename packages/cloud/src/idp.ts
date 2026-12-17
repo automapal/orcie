@@ -15,6 +15,8 @@ export const IDP_KEYS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/
 const DRIFT_S = 30;
 /** The person must have just typed the password: a token from an older sign-in is refused, however long it has left. */
 export const IDP_MAX_AUTH_AGE_S = 5 * 60;
+/** D143 (lead): a token is also refused when it was issued more than 10 minutes ago (the server's copy has the same rule). */
+export const IDP_MAX_IAT_AGE_S = 10 * 60;
 
 const part = (s: string): Record<string, unknown> | undefined => {
   try { const v: unknown = JSON.parse(Buffer.from(s, "base64url").toString("utf8")); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { return undefined; }
@@ -28,7 +30,7 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
  * 1. three parts; header alg exactly RS256 and a kid in the key set (never `none`, `HS*` or a key carried by the token);
  * 2. an RS256 signature by that key;
  * 3. iss `https://securetoken.google.com/<project>` and aud `<project>`, exact strings (aud never an array);
- * 4. exp in the future, iat and auth_time not in the future (30 s drift), auth_time no older than 5 minutes;
+ * 4. exp in the future, iat and auth_time not in the future (30 s drift), auth_time no older than 5 minutes, iat no older than 10;
  * 5. sub 1 to 128 characters and equal to user_id;
  * 6. email a string of at most 254 characters, email_verified exactly true;
  * 7. firebase.sign_in_provider exactly "password".
@@ -47,7 +49,7 @@ export function checkIdpToken(token: string, o: { keys: ReadonlyMap<string, KeyO
   try { if (!verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2]!, "base64url"))) return undefined; } catch { return undefined; }
   if (b["iss"] !== `https://securetoken.google.com/${o.project}` || b["aud"] !== o.project) return undefined;
   if (!num(b["exp"]) || b["exp"] <= o.nowS - DRIFT_S) return undefined;
-  if (!num(b["iat"]) || b["iat"] > o.nowS + DRIFT_S) return undefined;
+  if (!num(b["iat"]) || b["iat"] > o.nowS + DRIFT_S || b["iat"] < o.nowS - IDP_MAX_IAT_AGE_S) return undefined; // D143 (lead): at most 10 minutes old
   if (!num(b["auth_time"]) || b["auth_time"] > o.nowS + DRIFT_S || b["auth_time"] < o.nowS - IDP_MAX_AUTH_AGE_S) return undefined;
   const sub = b["sub"];
   if (typeof sub !== "string" || sub.length < 1 || sub.length > 128 || b["user_id"] !== sub) return undefined;
