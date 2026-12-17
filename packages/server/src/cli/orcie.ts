@@ -1,6 +1,7 @@
 // `./orcie setup | up | down | status | signin | provider`: the operator entry point. Thin wiring over ops.ts.
 import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-login.js";
 import { createGeminiSignIns } from "../adapters/gemini-login.js";
+import { cleanDeepSeekKey } from "../adapters/deepseek-provider.js";
 import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
 import { execFileSync, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
@@ -188,6 +189,11 @@ const deps: Deps = {
     if (!key) throw new Error("that is not an OpenRouter key; nothing was saved");
     credentials.put("provider", "openrouter", key);
   },
+  signInDeepSeek: async () => {
+    const key = cleanDeepSeekKey((await askHidden("DeepSeek API key (starts with sk-): ")) ?? "");
+    if (!key) throw new Error("that is not a DeepSeek key; nothing was saved");
+    credentials.put("provider", "deepseek", key);
+  },
   signInClaude: (paste) => createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
     askToken: () => askHidden(),
@@ -324,7 +330,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N]|off|status|link | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };
