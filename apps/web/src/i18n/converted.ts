@@ -10,4 +10,5 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/MessagePane.tsx": ["MessagePane", "PendingItem"],
   "src/MessageItem.tsx": ["MessageItem", "DeliveryState"],
   "src/ChatHeader.tsx": ["ChatHeader", "PurposeLine", "ManagerAdd"],
+  "src/AgentMenu.tsx": ["AgentMenu", "LayoffDialog"],
 };

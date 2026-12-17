@@ -21,6 +21,7 @@ import { headingFor } from "../src/timeline";
 import { noticeActionLabel } from "../src/noticeActions";
 import type { ConversationView, MessageView } from "../src/contract";
 import { ChatHeader } from "../src/ChatHeader";
+import { AgentMenu, type AgentMenuActions } from "../src/AgentMenu";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -222,5 +223,22 @@ describe("D140 chat header in Chinese", () => {
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Ada 会回复你");
     expect(screen.getByTestId("member-stack").getAttribute("aria-label")).toBe("这个房间里有 3 位");
     expect(screen.getAllByTestId("roster-agent")[1]).toHaveTextContent("智能体，不回复你");
+  });
+});
+
+describe("D140 agent menu in Chinese", () => {
+  it("Restart and Manage in the DM header, the menu, and the lay-off dialog", () => {
+    act(() => setLocale("zh-CN"));
+    const actions = { onProfile: () => undefined, onAutonomy: async () => undefined, onRestart: async () => undefined, onLayoff: async () => ({}) } as unknown as AgentMenuActions;
+    render(<AgentMenu agent={{ id: "a1", name: "Ada", role: "worker" }} actions={actions} onLaidOff={() => undefined} showRestart />);
+    expect(screen.getByTestId("header-restart").textContent).toBe("重启");
+    expect(screen.getByTestId("agent-menu").getAttribute("aria-label")).toBe("管理 Ada");
+    fireEvent.click(screen.getByTestId("agent-menu"));
+    expect(screen.getByTestId("menu-profile").textContent).toBe("资料");
+    expect(screen.getByTestId("autonomy-off").textContent).toContain("关闭：只在被要求时行动");
+    fireEvent.click(screen.getByTestId("menu-layoff"));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("解雇 Ada？");
+    expect(screen.getByTestId("layoff-cancel").textContent).toBe("取消");
+    expect(screen.getByTestId("layoff-dialog").querySelector("label:not(.check) b")?.textContent).toBe("Ada");
   });
 });
