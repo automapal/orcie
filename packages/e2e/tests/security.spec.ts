@@ -68,11 +68,11 @@ test.describe("default deny", () => {
 });
 
 test.describe("status route (09 5b)", () => {
-  test("a local request with the service token gets version and build and nothing else; without it, 401 (D121 head 3)", async () => {
+  test("a local request with the service token gets version, build and twoStep and nothing else; without it, 401 (D121 head 3)", async () => {
     expect((await raw("GET", "/api/status")).status).toBe(401);
     const r = await raw("GET", "/api/status", { authorization: `Bearer ${serviceToken()}` });
     expect(r.status).toBe(200);
-    expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(["build", "version"]);
+    expect(Object.keys(JSON.parse(r.body)).sort()).toEqual(["build", "twoStep", "version"]);
   });
 
   test("a forwarded, a tunnel-header or a public-Host request is not treated as local (scenario 18)", async () => {
