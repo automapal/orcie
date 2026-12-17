@@ -1140,13 +1140,23 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   function signInClaude() { setClaudeOpen(true); openPage("settings", "providers"); }
   // D59: on every page while Claude is signed out, owner only (Settings has the card itself; the 2FA page covers its own screen).
   // QA on 44743cb9: with another provider signed in, the banner speaks only for the agents on Claude, and goes when none is.
-  const otherProviderIn = realProviders.some((p) => p.id !== "claude" && p.signedIn);
-  const agentsOnClaude = allAgents.some((a) => a.kind !== "external" && (a.providerId ?? "claude") === "claude");
-  const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
+  // Commander on 9b0be359 (the China demo, DeepSeek only): the banner names the signed-out provider that agents actually use,
+  // and which agents can't answer; a provider no agent uses never raises it. With no agent on a real provider and none signed
+  // in (a fresh install), it asks for Claude as before.
+  const outIds = new Set([...realProviders.filter((p) => !p.signedIn).map((p) => p.id), ...(claudeSignedIn === false ? ["claude"] : [])]);
+  const providerOf = (a: { providerId?: string | undefined }) => a.providerId ?? "claude";
+  const onReal = allAgents.filter((a) => a.kind !== "external" && providerOf(a) !== "fake");
+  const stuck = onReal.filter((a) => outIds.has(providerOf(a)));
+  const bannerProvider = stuck.length > 0 ? (stuck.some((a) => providerOf(a) === "claude") ? "claude" : providerOf(stuck[0]!))
+    : claudeSignedIn === false && !realProviders.some((p) => p.signedIn) ? "claude" : undefined;
+  const bannerStuck = stuck.filter((a) => providerOf(a) === bannerProvider);
+  const bannerLabel = bannerProvider === "claude" ? "Claude" : realProviders.find((p) => p.id === bannerProvider)?.label ?? bannerProvider ?? "";
+  const showClaudeBanner = isOwner && bannerProvider !== undefined && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
-    <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>{otherProviderIn ? t("banner.claude.some") : t("banner.claude")}</span>
-      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>{t("banner.signIn")}</button>
+    <p className="notice claude-banner" role="status" data-testid={testId} data-provider={bannerProvider}>
+      <span>{bannerStuck.length === 0 || bannerStuck.length === onReal.length ? t("banner.provider.all", { provider: bannerLabel })
+        : t("banner.provider.some", { provider: bannerLabel, names: bannerStuck.slice(0, 3).map((a) => a.name).join(t("status.listSep")) + (bannerStuck.length > 3 ? t("banner.more", { count: bannerStuck.length - 3 }) : "") })}</span>
+      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={bannerProvider === "claude" ? signInClaude : () => openPage("settings", "providers")}>{t("banner.signIn")}</button>
     </p>
   );
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).

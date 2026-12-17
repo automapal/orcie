@@ -135,8 +135,8 @@ describe("Claude banner (owner only) and Home step", () => {
   it("QA on 44743cb9: with another provider signed in, the banner speaks for the agents on Claude, and goes when none is", async () => {
     const gemini = { id: "gemini", label: "Gemini", signedIn: true };
     const agent = (id: string, providerId: string) => ({ id, name: id, kind: "native", providerId, dmId: `dm-${id}`, profile: {}, org: {} });
-    const { unmount } = render(<App api={appApi({ v: false }, "owner", { others: [gemini], agents: [agent("ada", "claude")] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
-    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so your agents on Claude can't answer.");
+    const { unmount } = render(<App api={appApi({ v: false }, "owner", { others: [gemini], agents: [agent("ada", "claude"), agent("gem", "gemini")] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("Claude isn't signed in, so ada can't answer.");
     unmount();
     const api = appApi({ v: false }, "owner", { others: [gemini], agents: [agent("gem", "gemini")] });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
@@ -205,5 +205,16 @@ describe("Claude token card, leaving", () => {
     fireEvent.change(f, { target: { value: TOKEN } });
     unmount();
     expect(f.value).toBe("");
+  });
+  it("commander on 9b0be359: only DeepSeek is used and signed in, so no banner; DeepSeek signed out names DeepSeek and opens AI providers", async () => {
+    const agent = (id: string, providerId: string) => ({ id, name: id, kind: "native", providerId, dmId: `dm-${id}`, profile: {}, org: {} });
+    const { unmount } = render(<App api={appApi({ v: false }, "owner", { others: [{ id: "deepseek", label: "DeepSeek", signedIn: true }], agents: [agent("hr", "deepseek"), agent("ada", "deepseek")] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    await waitFor(() => expect(screen.getByTestId("get-started").querySelector('[data-step="provider"]')).toHaveAttribute("data-done", "true"));
+    expect(screen.queryByTestId("claude-banner")).toBeNull();
+    unmount();
+    render(<App api={appApi({ v: true }, "owner", { others: [{ id: "deepseek", label: "DeepSeek", signedIn: false }], agents: [agent("hr", "claude"), agent("ada", "deepseek")] })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+    expect(await screen.findByTestId("claude-banner")).toHaveTextContent("DeepSeek isn't signed in, so ada can't answer.");
+    fireEvent.click(screen.getByTestId("claude-banner-signin"));
+    expect(window.location.pathname).toBe("/settings/providers");
   });
 });
