@@ -14,6 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { checkName, INVITE_REQUEST_SKEW_S, INVITE_SIGN_DOMAIN, inviteRequestMessage } from "@orcie/contract";
 import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
+import type { Activity } from "./activity.js";
 
 export const SIGN_INVITES = INVITE_SIGN_DOMAIN;
 export const FRAME_KINDS = ["invite", "respond", "reveal", "confirm", "ack", "ready"] as const;
@@ -47,7 +48,7 @@ export class Invites {
   private readonly db: DatabaseSync;
   private readonly nowMs: () => number;
 
-  constructor(private readonly o: { dbPath: string; registry: Registry; names: Names; nowMs?: () => number }) {
+  constructor(private readonly o: { dbPath: string; registry: Registry; names: Names; /** D135: told which instance checked in, once its signature and rate limit passed. */ activity?: Activity; nowMs?: () => number }) {
     this.nowMs = o.nowMs ?? Date.now;
     this.db = new DatabaseSync(o.dbPath);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
@@ -116,6 +117,8 @@ export class Invites {
     const wait = charge?.(a.inst) ?? 0;
     if (wait > 0) return { status: 429, body: { error: "rate_limited", retry_after: wait } };
     this.sweep();
+    const hdr = (k: string) => { const v = r.headers[k]; return typeof v === "string" ? v : undefined; };
+    try { this.o.activity?.note(a.inst, "poll", { version: hdr("orcie-version"), os: hdr("orcie-os") }); } catch { /* counting never fails a call */ }
     if (r.method === "POST" && r.path === "/api/v1/invites") return this.frame(a, r.raw);
     if (r.method === "GET" && r.path === "/api/v1/mailbox") return this.read(a);
     if (r.method === "POST" && r.path === "/api/v1/mailbox/received") return this.received(a, r.raw);

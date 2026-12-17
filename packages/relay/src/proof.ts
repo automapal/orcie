@@ -4,6 +4,7 @@ import { createPublicKey, sign, verify, type KeyObject } from "node:crypto";
 
 export const LABEL_TUNNEL = "orcie-c1-tunnel\n";
 export const LABEL_LOOKUP = "orcie-c1-lookup\n";
+export const LABEL_SEEN = "orcie-c1-seen\n";
 
 /** An Ed25519 public key from its raw 32 bytes (base64url), or undefined. */
 export function rawKey(x: unknown): KeyObject | undefined {
@@ -14,6 +15,9 @@ export const rawOf = (k: KeyObject): string => k.export({ format: "jwk" }).x as 
 
 export const tunnelMessage = (challenge: string): Buffer => Buffer.from(LABEL_TUNNEL + challenge);
 export const lookupMessage = (name: string, iat: number): Buffer => Buffer.from(`${LABEL_LOOKUP}${name}\n${iat}`);
+
+/** D135: the relay tells the cloud which instances have an open tunnel. Signed over the issue time and the body's SHA-256. */
+export const seenMessage = (iat: number, bodySha256Hex: string): Buffer => Buffer.from(`${LABEL_SEEN}${iat}\n${bodySha256Hex}`);
 
 export function signWith(key: KeyObject, msg: Buffer): string { return sign(null, msg, key).toString("base64url"); }
 export function verifyWith(key: KeyObject, msg: Buffer, sig: unknown): boolean {

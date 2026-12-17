@@ -40,7 +40,8 @@ const REG_REQUEST = /^[A-Za-z0-9_-]{22}$/;
 type Purpose = "signin" | "link";
 type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
-  | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" };
+  | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" }
+  | { kind: "admin" };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
 interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string }
 
@@ -56,6 +57,8 @@ export interface WebOptions {
   /** The cloud-only secret the per-instance `sub` is keyed with. */
   readonly subSecret: Buffer;
   readonly nowMs: () => number;
+  /** D135: the owner's growth page. Only this Google `sub` (not an email) opens it; every other request for it gets the bare 404. Unset: no such page. */
+  readonly admin?: { readonly sub: string; summary(): unknown };
   /** One operational line (the /link lockout starting); default stderr. */
   readonly log?: (line: string) => void;
 }
@@ -290,11 +293,45 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     return true;
   };
 
+  // D135 /admin: a stateless 30-minute session (expiry + HMAC under the cloud-only secret), Lax so the redirect back from Google carries it.
+  const ADMIN_COOKIE = "__Host-orcie-admin", ADMIN_TTL_S = 1800;
+  const adminMac = (exp: number): string => createHmac("sha256", o.subSecret).update(`orcie-admin\n${exp}`).digest("base64url");
+  const adminOk = (req: IncomingMessage): boolean => {
+    if (!o.admin) return false;
+    const c = cookieOf(req, ADMIN_COOKIE), m = c ? /^(\d{1,12})\.([A-Za-z0-9_-]{43})$/.exec(c) : null;
+    return !!m && Number(m[1]) * 1000 > o.nowMs() && same(m[2]!, adminMac(Number(m[1])));
+  };
+  const notFound = (res: ServerResponse): void => h.json(res, 404, { error: "not_found" }, { "cache-control": "no-store", "x-robots-tag": "noindex" });
+  const adminHeaders = { "cache-control": "no-store", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
+  const cell = (v: number | null): string => v === null ? "&lt;5" : String(v);
+  const adminPage = (res: ServerResponse): void => {
+    const d = o.admin!.summary() as { generatedFor: string; linked: number | null; days: Array<{ day: string; newLinks: number | null; active1: number | null; active7: number | null; active30: number | null; folded: boolean }>; weeks: Array<{ week: string; newLinks: number | null }>; cohorts: Array<{ linkWeek: string; weekOffset: number; active: number | null; of: number | null }>; clients: Array<{ version: string; os: string; dayCount: number | null }> };
+    const t = (head: string[], rows: string[][]) => `<table><thead><tr>${head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const body = `<p>Linked Orcies now: <b>${cell(d.linked)}</b>. Counts under 5 show as &lt;5. As of ${esc(d.generatedFor)} (UTC).</p>`
+      + `<h2>Per day (last 60)</h2>${t(["day", "new links", "active 1d", "active 7d", "active 30d"], d.days.slice().reverse().map((r) => [esc(r.day), cell(r.newLinks), r.folded ? cell(r.active1) : "-", r.folded ? cell(r.active7) : "-", r.folded ? cell(r.active30) : "-"]))}`
+      + `<h2>New links per week</h2>${t(["week of", "new links"], d.weeks.slice().reverse().map((r) => [esc(r.week), cell(r.newLinks)]))}`
+      + `<h2>Retention by week of first link</h2>${t(["linked week", "weeks later", "active", "of"], d.cohorts.map((r) => [esc(r.linkWeek), String(r.weekOffset), cell(r.active), cell(r.of)]))}`
+      + `<h2>Version and OS (Orcie-days, last 7 days)</h2>${t(["version", "os", "n"], d.clients.map((r) => [esc(r.version), esc(r.os), cell(r.dayCount)]))}`;
+    h.send(res, 200, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Growth</title>`
+      + `<style>body{font:15px/1.4 system-ui,sans-serif;margin:1.5rem;color:#222}table{border-collapse:collapse;margin:.5rem 0 1.5rem}th,td{border:1px solid #ccc;padding:.2rem .6rem;text-align:right}th:first-child,td:first-child{text-align:left}</style></head><body><h1>Growth</h1>${body}</body></html>`,
+      "text/html; charset=utf-8", { ...adminHeaders, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
+  };
+
   return {
     /** Handles the C0 web routes; false for any other path. */
     async handle(req: IncomingMessage, res: ServerResponse, url: URL, m: string): Promise<boolean> {
       const path = url.pathname;
       const q = (k: string): string | undefined => { const v = url.searchParams.getAll(k); return v.length === 1 ? v[0] : undefined; };
+
+      if (path === "/admin" || path === "/admin/signin" || path === "/admin/data.json") {
+        // D135: nothing here unless the owner's `sub` is configured, and a stranger gets the same 404 as any unknown path.
+        if (!o.admin || m !== "GET") { notFound(res); return true; }
+        if (path === "/admin/signin") { toGoogle(req, res, { kind: "admin" }); return true; }
+        if (!adminOk(req)) { notFound(res); return true; }
+        if (path === "/admin") { adminPage(res); return true; }
+        h.send(res, 200, JSON.stringify(o.admin.summary()), "application/json; charset=utf-8", adminHeaders);
+        return true;
+      }
 
       if (path === "/signin") {
         if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
@@ -332,6 +369,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const clear = { "set-cookie": setCookie("", 0) };
         if (!who) { flows.delete(cur.id); refuse(res, 400, "Google sign-in did not succeed. Start again."); return true; }
         const f = cur.f;
+        if (f.kind === "admin") {
+          flows.delete(cur.id);
+          if (!o.admin || !same(who.sub, o.admin.sub)) { notFound(res); return true; } // any other Google account: the bare 404
+          const exp = Math.floor(o.nowMs() / 1000) + ADMIN_TTL_S;
+          res.writeHead(302, { location: "/admin", "set-cookie": [setCookie("", 0), `${ADMIN_COOKIE}=${exp}.${adminMac(exp)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${ADMIN_TTL_S}`], "content-length": 0, ...adminHeaders });
+          res.end();
+          return true;
+        }
         if (f.kind === "signin") {
           if (!o.registry.instance(f.instanceId)) { flows.delete(cur.id); refuse(res, 400, "This Orcie is no longer registered."); return true; }
           if (isLoopback(f.redirectUri)) { flows.delete(cur.id); issueCode(res, f, who, clear); return true; }
