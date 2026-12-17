@@ -159,7 +159,7 @@ describe("D137 owner password", () => {
     expect(await fail()).toBe(429);
     nowMs += 16 * 60_000; // back to 15 minutes, not 60
     expect(await fail()).toBe(401);
-  });
+  }, 60_000); // about 30 sign-ins with password hashing: well over the 20 s default on a loaded box
 
   it("the owner's lock never blocks this computer's own sign-in link", async () => {
     const s = await boot();

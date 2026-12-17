@@ -166,7 +166,8 @@ describe("the disk size through the server", () => {
       let calls = 0;
       runtime.inspect = async (id: string) => { if (++calls === 2) started ??= containers.ensure("dee"); return inspect(id); };
       const shrink = put("dee", { diskGb: 10 }, s);
-      await new Promise((r) => setTimeout(r, 30));
+      for (let i = 0; i < 400 && runtime.log.length < 2; i++) await new Promise((r) => setTimeout(r, 25)); // wait for the log, not a fixed pause: a loaded box is slow
+      await new Promise((r) => setTimeout(r, 30)); // then give a start that slipped in a moment to show
       expect(runtime.log).toEqual(["remove dee", "resize dee 10"]); // the start did not slip in before the remove
       release();
       expect((await shrink).status).toBe(200);
@@ -178,8 +179,9 @@ describe("the disk size through the server", () => {
       const s = await login(); await hire(s);
       let release!: () => void; runtime.hold = new Promise((r) => { release = r; });
       const shrink = put("dee", { diskGb: 10 }, s);
-      await new Promise((r) => setTimeout(r, 30));
+      for (let i = 0; i < 400 && runtime.log.length < 2; i++) await new Promise((r) => setTimeout(r, 25));
       await post("/api/conversations/dm-dee/messages", { text: "hi", clientMessageId: "w1" }, s);
+      for (let i = 0; i < 400 && runtime.log.length < 2; i++) await new Promise((r) => setTimeout(r, 25));
       await new Promise((r) => setTimeout(r, 30));
       expect(runtime.log).toEqual(["remove dee", "resize dee 10"]); // the turn's start is waiting
       release();
