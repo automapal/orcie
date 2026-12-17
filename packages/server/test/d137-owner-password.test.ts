@@ -176,6 +176,10 @@ describe("D137 owner password", () => {
     const { who } = await enroll(s);
     await setPw(s, who);
     expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: h(who) })).status).toBe(401); // a session alone is not enough
+    // An owner session that passed two-step is let past the route gate from anywhere, so the handler's own "this computer only" check
+    // is what refuses the right token on a forwarded request.
+    expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "x-forwarded-for": "203.0.113.9", cookie: who.cookie, "x-csrf-token": who.csrf } })).status).toBe(401);
+    expect((await fetch(`${s.url}/api/session`, { headers: { cookie: who.cookie } })).status).toBe(200); // and nothing was reset
     // The right token on a request that was forwarded (not from this computer) is refused too.
     expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "x-forwarded-for": "203.0.113.9" } })).status).toBe(401);
     expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: "Bearer not-the-token" } })).status).toBe(401);
