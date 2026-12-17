@@ -169,9 +169,10 @@ npm_tgz="$("$work/src/scripts/package-npm.sh" --from "$work/pkg" "$ver" "$work/n
 npm_keep="${XDG_CACHE_HOME:-$HOME/.cache}/orcie-release/npm"; mkdir -p "$npm_keep"; cp "$npm_tgz" "$npm_keep/"
 rm -rf "$work/npm"
 fi
-( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && cp "$work/src/scripts/install.sh" install.sh && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
+( cd "$work/rel" && git rm -rq . && cp -R "$work/pkg/." . && printf '%s\n%s\n' "$ver" "$sha" > RELEASE \
   && git add -A && git commit -q -s -m "orcie $ver (built from $SRC_REPO $short)" -m "CI: local CI from $local_src; Docker CI fresh run." \
   && git tag "v$ver" && git push -q origin HEAD:main "v$ver" )
+# install.sh comes from the package (package-release.sh), stamped with this version as its mirror floor (D139(b)).
 # The cask pins the release commit as well as the tag: Homebrew refuses the download if the tag was moved since.
 rel_sha="$(cd "$work/rel" && git rev-parse HEAD)"
 # D86: the Linux installer (install.sh) downloads a release file and its required sha256, and LATEST for the newest version.
