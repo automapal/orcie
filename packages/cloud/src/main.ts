@@ -5,6 +5,8 @@ import { createPrivateKey, randomBytes } from "node:crypto";
 import { acmeClient } from "./acme.js";
 import { CertOrders } from "./cert-orders.js";
 import { cloudflareDns } from "./cloudflare-dns.js";
+import { lanDns as makeLanDns, lanSweep, type LanDns } from "./lan-dns.js";
+import { LAN_DOMAIN } from "./names.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { checkSecretFile, ConfigError, loadConfig } from "./config.js";
 import { createGoogleClient } from "./google.js";
@@ -41,17 +43,21 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const cfg = loadConfig(env);
   const store = new KeyStore({ dbPath: `${cfg.dataDir}/cloud.db`, wrappingPrivatePem: readFileSync(cfg.wrappingKeyPath, "utf8"), root: cfg.root, issuer: cfg.publicOrigin });
   const registry = new Registry({ dbPath: `${cfg.dataDir}/cloud.db` });
-  let certs: CertOrders | undefined;
+  let certs: CertOrders | undefined, lanDns: LanDns | undefined;
   let revokeTimer: NodeJS.Timeout | undefined;
-  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(`${n}.${cfg.nameDomain}`); }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
+  const log = (l: string) => process.stderr.write(`${l}\n`);
+  const sweep = () => { if (lanDns) void lanSweep(names, lanDns, LAN_DOMAIN, log).catch(() => undefined); };
+  const names = new Names({ dbPath: `${cfg.dataDir}/cloud.db`, registry, onNameGone: (n) => { void certs?.revokeName(`${n}.${cfg.nameDomain}`); void certs?.revokeName(`${n}.${LAN_DOMAIN}`); setImmediate(sweep); /* D144: its A records, retried by the timer until they go */ }, origin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.relayPublic ? { relayPublic: cfg.relayPublic } : {}) });
   if (cfg.certs) {
+    const cf = cloudflareDns({ token: readFileSync(cfg.certs.cloudflareTokenPath, "utf8").trim(), zoneId: cfg.certs.zoneId });
+    lanDns = makeLanDns(cf); // D144: the home-network A records use the same zone and credential as DNS-01
     certs = new CertOrders({
       dbPath: `${cfg.dataDir}/cloud.db`,
-      dns: cloudflareDns({ token: readFileSync(cfg.certs.cloudflareTokenPath, "utf8").trim(), zoneId: cfg.certs.zoneId }),
+      dns: cf,
       acme: acmeClient({ directory: cfg.certs.acmeDirectory, accountKey: createPrivateKey(readFileSync(cfg.certs.accountKeyPath, "utf8")), ...(cfg.certs.contact ? { contact: cfg.certs.contact } : {}) }),
     });
     registry.onRevoke = (id) => names.instanceRevoked(id);
-    revokeTimer = setInterval(() => { void certs?.retryRevokes(); }, 10 * 60_000); revokeTimer.unref();
+    revokeTimer = setInterval(() => { void certs?.retryRevokes(); sweep(); }, 10 * 60_000); revokeTimer.unref();
   }
   const activity = new Activity({ dbPath: `${cfg.dataDir}/cloud.db` });
   const activityTimer = setInterval(() => { try { activity.nightly(); } catch { /* tried again next hour */ } }, 3_600_000); activityTimer.unref();
@@ -62,7 +68,7 @@ export function start(env: NodeJS.ProcessEnv): { close(): void } {
   const googleSecret = readFileSync(cfg.googleClientSecretPath, "utf8").trim();
   if (!googleSecret) throw new ConfigError("google_not_configured");
   const google = createGoogleClient({ clientId: cfg.googleClientId, clientSecret: () => googleSecret });
-  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, apiKey: cfg.idp.apiKey } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}) });
+  const { server } = createCloudServer({ store, registry, names, invites, activity, ...(certs ? { certs } : {}), ...(lanDns ? { lanDns } : {}), google, ...(cfg.idp ? { idp: { check: createIdpChecker({ project: cfg.idp.project }).check, apiKey: cfg.idp.apiKey } } : {}), subSecret: subSecret(cfg.dataDir), ...(adminSub ? { adminSub } : {}), publicOrigin: cfg.publicOrigin, nameDomain: cfg.nameDomain, ...(cfg.siteDir ? { site: loadSite(cfg.siteDir) } : {}), ...(cfg.releasesDir ? { releasesDir: cfg.releasesDir } : {}) });
   server.listen(cfg.port, cfg.host);
   return { close: () => { server.close(); store.close(); registry.close(); names.close(); invites.close(); activity.close(); clearInterval(activityTimer); clearTimeout(revokeTimer); certs?.close(); } };
 }

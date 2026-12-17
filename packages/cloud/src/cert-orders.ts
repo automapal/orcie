@@ -18,11 +18,16 @@ export class AcmeError extends Error { constructor(readonly type: string) { supe
 
 export const ORDER_TIMEOUT_MS = 15 * 60_000;
 export const PER_INSTANCE_PER_DAY = 3;
-export const NEW_NAMES_PER_WEEK = 30;
+/** First certificates a week across the fleet, public and (D144) home-network names together: every name sits under
+ *  automapal.com, so one CA limit covers them all (Let's Encrypt: about 50 a week). A log line at NEW_NAMES_ALERT. */
+export const NEW_NAMES_PER_WEEK = 40, NEW_NAMES_ALERT = 35;
+/** D144: past the weekly cap a first order waits in a queue (FIFO) and goes out when the week has room; at most this many wait.
+ *  The queue is memory only: after a restart a queued order's poll is a 404 and the instance orders again. */
+export const MAX_QUEUED = NEW_NAMES_PER_WEEK;
 const DAY = 86_400_000, WEEK = 7 * DAY;
 
-export type OrderState = { id: string; instanceId: string; name: string; status: "pending" | "done" | "error"; chain?: string; error?: "acme_failed" | "acme_timeout" | "name_gone"; acmeType?: string; startedAt: number };
-export type StartResult = { ok: true; orderId: string } | { ok: false; why: "order_in_progress" | "rate_limited"; retryAfter?: number };
+export type OrderState = { id: string; instanceId: string; name: string; status: "queued" | "pending" | "done" | "error"; /** queued: when its slot opens (ms), at the latest */ readyBy?: number; chain?: string; error?: "acme_failed" | "acme_timeout" | "name_gone"; acmeType?: string; startedAt: number };
+export type StartResult = { ok: true; orderId: string; readyBy?: number } | { ok: false; why: "order_in_progress" | "rate_limited"; retryAfter?: number };
 
 export class CertOrders {
   private orders = new Map<string, OrderState>();
@@ -32,9 +37,10 @@ export class CertOrders {
   /** Every unexpired chain issued for a name that has not been revoked yet: a renewal adds one, it never replaces. Kept until its revoke succeeds. */
   private chains = new Map<string, Array<{ chain: string; notAfter: number; gone: boolean }>>();
   private cancelled = new Set<string>();             // order ids whose name went while they ran
+  private queue: Array<{ st: OrderState; csr: string }> = []; // D144: first orders waiting for room in the week, oldest first
   private db?: DatabaseSync;
   /** `dbPath`: keeps the issued chains (so a restart can still revoke them) and the order starts (so a restart doesn't reset the limits). No private key is ever here. */
-  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string }) {
+  constructor(private o: { dns: DnsProvider; acme: AcmeClient; now?: () => number; timeoutMs?: number; dbPath?: string; log?: (line: string) => void }) {
     if (!o.dbPath) return;
     const db = this.db = new DatabaseSync(o.dbPath);
     db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000");
@@ -60,19 +66,45 @@ export class CertOrders {
   start(instanceId: string, name: string, csrPem: string): StartResult {
     const t = this.now();
     this.expire();
-    for (const s of this.orders.values()) if (s.instanceId === instanceId && s.status === "pending") return { ok: false, why: "order_in_progress" };
+    for (const s of this.orders.values()) if (s.instanceId === instanceId && (s.status === "pending" || s.status === "queued")) return { ok: false, why: "order_in_progress" };
     const mine = (this.starts.get(instanceId) ?? []).filter((x) => t - x < DAY);
     if (mine.length >= PER_INSTANCE_PER_DAY) return { ok: false, why: "rate_limited", retryAfter: Math.ceil((mine[0]! + DAY - t) / 1000) };
     const isNew = !this.issuedNames.has(name);
     this.newNames = this.newNames.filter((x) => t - x < WEEK);
-    if (isNew && this.newNames.length >= NEW_NAMES_PER_WEEK) return { ok: false, why: "rate_limited", retryAfter: Math.ceil((this.newNames[0]! + WEEK - t) / 1000) };
+    if (isNew && (this.queue.length > 0 || this.newNames.length >= NEW_NAMES_PER_WEEK)) {
+      // D144: the week is full. Queued behind the others; its slot is the one the i-th oldest first order of the week frees.
+      if (this.queue.length >= MAX_QUEUED) return { ok: false, why: "rate_limited", retryAfter: Math.ceil((this.newNames[0]! + WEEK - t) / 1000) };
+      const i = this.queue.length, len = this.newNames.length;
+      const readyBy = len ? this.newNames[i % len]! + WEEK * (Math.floor(i / len) + 1) : t;
+      mine.push(t); this.starts.set(instanceId, mine);
+      const st: OrderState = { id: randomUUID(), instanceId, name, status: "queued", readyBy, startedAt: t };
+      this.orders.set(st.id, st); this.queue.push({ st, csr: csrPem });
+      return { ok: true, orderId: st.id, readyBy };
+    }
     mine.push(t); this.starts.set(instanceId, mine);
-    if (isNew) this.newNames.push(t);
-    this.db?.prepare("INSERT INTO cert_starts (instance_id, at, is_new) VALUES (?, ?, ?)").run(instanceId, t, isNew ? 1 : 0);
     const st: OrderState = { id: randomUUID(), instanceId, name, status: "pending", startedAt: t };
-    this.orders.set(st.id, st);
-    void this.run(st, csrPem);
+    this.launch(st, csrPem, isNew);
     return { ok: true, orderId: st.id };
+  }
+  private launch(st: OrderState, csr: string, isNew: boolean): void {
+    const t = this.now();
+    if (isNew) {
+      this.newNames.push(t);
+      if (this.newNames.length === NEW_NAMES_ALERT) (this.o.log ?? ((l: string) => process.stderr.write(`${l}\n`)))(`orcie-cloud: ${NEW_NAMES_ALERT} first certificates in 7 days (cap ${NEW_NAMES_PER_WEEK}); ask the CA for a higher limit`);
+    }
+    this.db?.prepare("INSERT INTO cert_starts (instance_id, at, is_new) VALUES (?, ?, ?)").run(st.instanceId, t, isNew ? 1 : 0);
+    st.status = "pending"; st.startedAt = t; delete st.readyBy;
+    this.orders.set(st.id, st);
+    void this.run(st, csr);
+  }
+  /** D144: sends queued first orders, oldest first, while the week has room. Runs on every start, poll and revoke retry. */
+  pump(): void {
+    const t = this.now();
+    this.newNames = this.newNames.filter((x) => t - x < WEEK);
+    while (this.queue.length && this.newNames.length < NEW_NAMES_PER_WEEK) {
+      const q = this.queue.shift()!;
+      this.launch(q.st, q.csr, !this.issuedNames.has(q.st.name));
+    }
   }
 
   private async run(st: OrderState, csr: string): Promise<void> {
@@ -94,6 +126,7 @@ export class CertOrders {
 
   /** Pending orders older than the timeout end in error/acme_timeout, freeing the instance's slot. */
   private expire(): void {
+    this.pump();
     const t = this.now(), lim = this.o.timeoutMs ?? ORDER_TIMEOUT_MS;
     for (const s of this.orders.values()) if (s.status === "pending" && t - s.startedAt > lim) { s.status = "error"; s.error = "acme_timeout"; }
   }
@@ -110,6 +143,8 @@ export class CertOrders {
   async revokeName(name: string): Promise<void> {
     this.issuedNames.delete(name);
     for (const o of this.orders.values()) if (o.name === name && o.status === "pending") this.cancelled.add(o.id);
+    for (const q of this.queue) if (q.st.name === name) { q.st.status = "error"; q.st.error = "name_gone"; delete q.st.readyBy; } // never sent
+    this.queue = this.queue.filter((q) => q.st.status === "queued");
     for (const c of this.chains.get(name) ?? []) c.gone = true;
     this.db?.prepare("UPDATE cert_chains2 SET gone = 1 WHERE name = ?").run(name);
     await this.revokeChains(name);
@@ -126,5 +161,5 @@ export class CertOrders {
     if (keep.length) this.chains.set(name, keep); else this.chains.delete(name);
   }
   /** Tries again every certificate whose name is gone and whose revoke failed. Called on a timer. */
-  async retryRevokes(): Promise<void> { for (const name of [...this.chains.keys()]) await this.revokeChains(name); }
+  async retryRevokes(): Promise<void> { this.pump(); for (const name of [...this.chains.keys()]) await this.revokeChains(name); }
 }
