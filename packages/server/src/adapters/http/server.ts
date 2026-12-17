@@ -41,6 +41,9 @@ import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlit
 import { hashToken, LINK_DAYS_DEFAULT, LINK_DAYS_MAX, LINK_USES_MAX, openSqliteInviteLinks, TOKEN_SHAPE } from "../sqlite-invite-links.js";
 import { openFileCredentials } from "../file-credentials.js";
 import { createFakeIdp, createGoogleIdp, pkceChallenge, verifyIdToken, type IdentityProvider } from "../google-idp.js";
+import { lanRefusal } from "../../domain/lan-routes.js";
+import { createLanManager, type LanManager } from "./lan-manager.js";
+import { networkInterfaces } from "node:os";
 import { deviceCookie, deviceCookieName, preSigninCookie, preSigninCookieName, readCookie, sessionCookieAttrs, sessionCookieName } from "./cookies.js";
 import { openSqliteNotices } from "../sqlite-notices.js";
 import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
@@ -201,6 +204,8 @@ export interface ServerOptions {
    */
   readonly publicHost?: string;
   readonly publicPort?: number;
+  /** D136: the home-network listener. Off unless `on`; `orcie lan on` writes it to the config. Owners only, plain http, private addresses. */
+  readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
   /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
@@ -334,6 +339,11 @@ export interface RunningServer {
 }
 
 const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
+const LAN_COOKIE = "orcie_lan_sid";
+/** The `host` a LAN session is stored with: not a valid host name, so it can never equal a public name. */
+const LAN_SESSION_HOST = "\u0001lan";
+const LAN_SESSION_MAX_MS = 2 * 3600_000;
+const LAN_SESSION_IDLE_MS = 20 * 60_000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** The local listener's 421: a tunnel (cloudflared) pointed at the UI port carries the public name and lands here. */
 export const LOCAL_PORT_ONLY = "this is the local port, for 127.0.0.1 and localhost only; point the tunnel at ORCIE_PUBLIC_PORT instead";
@@ -495,13 +505,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** Requests that came in on the public listener (L2.5). Only membership in this set makes a request public. */
   const publicReqs = new WeakSet<IncomingMessage>();
   const isPub = (req: IncomingMessage) => publicReqs.has(req);
+  /** D136: requests that came in on a home-network listener. Membership is the only thing that makes a request LAN. */
+  const lanReqs = new WeakSet<IncomingMessage>();
+  const isLan = (req: IncomingMessage) => lanReqs.has(req);
+  /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
+  const viaOf = (req: IncomingMessage): "local" | "public" | "lan" => (isLan(req) ? "lan" : isPub(req) ? "public" : "local");
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
   // Cookies follow the listener: __Host- and Secure on the public one (HTTPS at the tunnel), plain host-only on the local one.
   const localCookieAttrs = sessionCookieAttrs({ publicMode: false, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
-  const cookieAttrsOf = (req: IncomingMessage) => (isPub(req) ? publicCookieAttrs : localCookieAttrs);
+  // D136: the LAN cookie is plain http (no Secure, no __Host-), Strict, and lasts 2 hours at most.
+  const lanCookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
+  const cookieAttrsOf = (req: IncomingMessage) => (isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
   const workspaceId = opts.workspaceId ?? "default";
   // D131 slice 2: exports in flight or ready, in memory; their files under <data>/exports, all removed at start-up (a file whose
   // record was lost with a restart could no longer be listed or deleted from the page).
@@ -1709,7 +1726,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
-  const sidOf = (req: IncomingMessage) => sessionCookieName(isPub(req));
+  const sidOf = (req: IncomingMessage) => (isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
@@ -1719,10 +1736,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!s) return undefined;
     // C1 (QA): only on the Host it was made on. A cookie from an old name fails at the new one even if the instance never heard
     // of the rename; sign-ins from before C1 (no Host) work only on the local address.
-    if ((s.host ?? "") !== (isPub(req) ? publicHost ?? "\u0000" : "")) return undefined;
+    // D136: a LAN session belongs to the LAN listener alone, so its token is no session anywhere else (and the reverse).
+    if ((s.host ?? "") !== (isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "")) return undefined;
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
-    if (now - s.last > sessionIdleMs || now - s.created > sessionMaxMs) { sessions.delete(key); return undefined; }
+    const lan = isLan(req);
+    if (now - s.last > (lan ? Math.min(sessionIdleMs, LAN_SESSION_IDLE_MS) : sessionIdleMs) || now - s.created > (lan ? Math.min(sessionMaxMs, LAN_SESSION_MAX_MS) : sessionMaxMs)) { sessions.delete(key); return undefined; }
     // A disabled or removed person has no session (spec 04 section 1).
     const person = people.get(s.personId);
     if (!person || person.state === "disabled") { sessions.delete(key); return undefined; }
@@ -2052,7 +2071,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       deviceNew = !sessions.knownDevice(personId, hash(dev), now, !isPub(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -2081,6 +2100,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publicSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
     return `https://${publicHost}/api/public-signin?token=${token}`;
   };
+  /** D136: a one-time link for the home-network listener only (`orcie signin --lan`). The two-step code still follows. */
+  const lanSignInTokens = new Map<string, number>();
+  const mintLanSignInLink = (): string | undefined => {
+    const first = lanManager?.status().addresses[0];
+    if (!first) return undefined;
+    const now = clock.now().getTime();
+    for (const [k, exp] of lanSignInTokens) if (exp < now) lanSignInTokens.delete(k);
+    while (lanSignInTokens.size >= MAX_PENDING_LINKS) lanSignInTokens.delete(lanSignInTokens.keys().next().value as string);
+    const token = randomBytes(32).toString("base64url");
+    lanSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
+    return `${first}/api/lan-signin?token=${token}`;
+  };
   let linkHost = () => "127.0.0.1";
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     baseHeaders(res);
@@ -2088,7 +2119,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const target = req.url ?? "";
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
-      if (pub) {
+      const lan = isLan(req);
+      if (lan) {
+        // D136: exactly one Host, a bound address or the configured name, on this port; anything else is a rebinding try. The
+        // source was checked when the connection was made. X-Forwarded-For and the like are never read here.
+        if (!target.startsWith("/") || target.startsWith("//") || !lanManager?.hostOk(req)) { req.resume(); return send(res, 421, { error: "bad_host" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+      } else if (pub) {
         // The public listener (L2.5): exactly one Host, equal to the public name; never a loopback name.
         if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost) return send(res, 421, { error: "bad_host" });
         // HTTPS ends at the tunnel; browsers keep to it from then on.
@@ -2173,6 +2210,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       if (pub && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
+      // D136: the home network. Secrets and owner-power actions are refused whoever asks; only owners may use it at all.
+      if (lan && hit) {
+        const ref = lanRefusal(method, hit.policy.pattern, session?.person);
+        if (ref) { req.resume(); audit.record({ kind: "lan.refused", detail: `${method} ${hit.policy.pattern}: ${ref.code}` }, clock.now()); return send(res, ref.status, { error: ref.code, code: ref.code }); }
+      }
       // Who reads a response: `tainted` and other owner-only fields are dropped for anyone else (spec 04 section 5).
       const reqViewer = (): Viewer => viewerFor(session?.person);
       // The 2FA gate (spec 04 section 2): a session that must pass the second factor and has not gets only the refusal, on
@@ -2311,12 +2353,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
+          if (url.searchParams.get("lan") === "1") {
+            const link = mintLanSignInLink();
+            if (!link) return send(res, 409, { error: "home network access is off", code: "lan_off" });
+            audit.record({ kind: "lan.signin_link", detail: "a one-time link for the home network was made" }, clock.now());
+            return send(res, 200, { link });
+          }
           if (url.searchParams.get("public") === "1") {
             if (!publicHost) return send(res, 409, { error: "public mode is off", code: "public_off" });
             audit.record({ kind: "signin.public_link", detail: "a one-time link for the public address was made" }, clock.now());
             return send(res, 200, { link: mintPublicSignInLink() });
           }
           return send(res, 200, { link: mintSignInLink() });
+        }
+        case "GET /api/lan-signin": {
+          // Only on the LAN listener, only with a token minted locally for it. Wrong, expired and reused tokens look the same.
+          if (!lan) return notFound(res);
+          const token = url.searchParams.get("token") ?? "";
+          const k = hash(token);
+          const expiry = lanSignInTokens.get(k);
+          if (token === "" || expiry === undefined || expiry < clock.now().getTime()) return send(res, 401);
+          lanSignInTokens.delete(k);
+          const sid = randomBytes(32).toString("base64url");
+          addSession(req, sid, randomBytes(24).toString("base64url"));
+          audit.record({ kind: "lan.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`], "Content-Length": 0 });
+          return res.end();
         }
         case "GET /api/public-signin": {
           // Only on the public listener, only with a token minted locally for it. Wrong, expired and reused tokens look the same.
@@ -3359,9 +3421,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && lanManager ? { lan: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
+            via: viaOf(req),
             // D94: who is signed in, for everyone; who owns this Orcie and how it is connected, for the owner only. A member's or
             // viewer's body carries no address but their own (the keys are left out, never sent empty).
             ...(me.email ? { me: { email: me.email, role: me.role } } : {}),
@@ -4907,6 +4970,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = imports.delete(id!);
           return r.ok ? send(res, 200, r.value) : r.code === "not_found" ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
         }
+        case "GET /api/lan": {
+          const st = lanManager?.status();
+          return send(res, 200, st ?? { on: false, port: opts.lan?.port ?? 0, addresses: [], names: [], skipped: [], dropped: 0 });
+        }
         case "GET /api/exports": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
           sweepExports();
@@ -5067,6 +5134,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   linkHost = () => `${urlHost}:${addr.port}`;
   uiPort = addr.port;
   // L2.5: the public listener, loopback only, for the tunnel. The same handlers; requests on it are marked public.
+  let lanManager: LanManager | undefined;
   let publicServer: ReturnType<typeof createServer> | undefined;
   let publicPortBound: number | undefined;
   if (publicHost !== undefined) {
@@ -5076,6 +5144,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const ps = publicServer;
     await new Promise<void>((ok, bad) => { ps.once("error", bad); ps.listen(opts.publicPort, host, ok); });
     publicPortBound = (ps.address() as AddressInfo).port;
+  }
+  // D136: the home-network listener, off until `orcie lan on` (opts.lan.on). Never the loopback server's business.
+  if (opts.lan?.on) {
+    lanManager = createLanManager({
+      ifaces: opts.testLogin && opts.lan.test ? opts.lan.test.ifaces : () => networkInterfaces() as never, ...(opts.testLogin && opts.lan.test ? { sourceCheck: opts.lan.test.sourceCheck, listenOn: opts.lan.test.listenOn as never } : {}), port: opts.lan.port, names: opts.lan.names,
+      tag: (req) => { lanReqs.add(req); },
+      handle: (req, res) => { void handle(req, res); },
+      upgrade: (req, sock, head) => upgrade(req, sock, head),
+      keepAlive,
+    });
+    await lanManager.start();
   }
   // C1: this instance's name and its tunnel to the relay.
   const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
@@ -5406,6 +5485,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
+      if (lanManager) await lanManager.stop();
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;

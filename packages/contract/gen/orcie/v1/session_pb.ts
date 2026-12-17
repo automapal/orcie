@@ -11,7 +11,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orcie/v1/session.proto.
  */
 export const file_orcie_v1_session: GenFile = /*@__PURE__*/
-  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSKcAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgigAEKD1Nlc3Npb25GZWF0dXJlcxIQCghyZXF1ZXN0cxgBIAEoCBINCgVmaWxlcxgCIAEoCBIPCgdicm93c2VyGAMgASgIEg0KBXZhdWx0GAQgASgIEgoKAnZtGAUgASgIEg8KB2ludml0ZXMYBiABKAgSDwoHZXhwb3J0cxgHIAEoCCJbCg9Ub29NYW55QXR0ZW1wdHMSKAoFZXJyb3IYASABKAlCGYq1GBUKEXRvb19tYW55X2F0dGVtcHRzIAESHgoLcmV0cnlfYWZ0ZXIYAiABKA1CCYq1GAUYhAcgAWIGcHJvdG8z", [file_orcie_v1_options]);
+  fileDesc("ChZvcmNpZS92MS9zZXNzaW9uLnByb3RvEghvcmNpZS52MSLOAwoLU2Vzc2lvbkJvZHkSMAoJcGVyc29uX2lkGAEgASgJQh2KtRgZEhVeW0EtWmEtejAtOV8tXXsxLDY0fSQgARIcCgxkaXNwbGF5X25hbWUYAiABKAlCBoq1GAIgARIrCgRyb2xlGAMgASgJQh2KtRgZCgVvd25lcgoGbWVtYmVyCgZ2aWV3ZXIgARIkChRzZWNvbmRfZmFjdG9yX3Bhc3NlZBgEIAEoCEIGirUYAiABEhoKCmNzcmZfdG9rZW4YBSABKAlCBoq1GAIgARImChZzZWNvbmRfZmFjdG9yX3JlcXVpcmVkGAYgASgIQgaKtRgCIAESJgoWc2Vjb25kX2ZhY3Rvcl9lbnJvbGxlZBgHIAEoCEIGirUYAiABEjkKDHBlcnNvbl9zdGF0ZRgIIAEoCUIjirUYHwoHcGVuZGluZwoIYXBwcm92ZWQKCGRpc2FibGVkIAESKwoIZmVhdHVyZXMYCSABKAsyGS5vcmNpZS52MS5TZXNzaW9uRmVhdHVyZXMSFgoOcHVibGljX2FkZHJlc3MYCiABKAgSMAoDdmlhGAsgASgJQiOKtRgfCgVsb2NhbAoGcHVibGljCgNsYW4KCXRhaWxzY2FsZSKNAQoPU2Vzc2lvbkZlYXR1cmVzEhAKCHJlcXVlc3RzGAEgASgIEg0KBWZpbGVzGAIgASgIEg8KB2Jyb3dzZXIYAyABKAgSDQoFdmF1bHQYBCABKAgSCgoCdm0YBSABKAgSDwoHaW52aXRlcxgGIAEoCBIPCgdleHBvcnRzGAcgASgIEgsKA2xhbhgIIAEoCCJbCg9Ub29NYW55QXR0ZW1wdHMSKAoFZXJyb3IYASABKAlCGYq1GBUKEXRvb19tYW55X2F0dGVtcHRzIAESHgoLcmV0cnlfYWZ0ZXIYAiABKA1CCYq1GAUYhAcgAWIGcHJvdG8z", [file_orcie_v1_options]);
 
 /**
  * GET /api/session: who am I. Callable before the second factor. A revoked, expired or unknown
@@ -88,6 +88,14 @@ export type SessionBody = Message<"orcie.v1.SessionBody"> & {
    * @generated from field: bool public_address = 10;
    */
   publicAddress: boolean;
+
+  /**
+   * D136: which listener this request came in on: "local" (this computer), "public" (the relay) or "lan" (the home network). Set from
+   * the socket's own listener, never a header. The page shows its not-encrypted banner for "lan". Absent: an older server.
+   *
+   * @generated from field: string via = 11;
+   */
+  via: string;
 };
 
 /**
@@ -165,6 +173,14 @@ export type SessionBodyJson = {
    * @generated from field: bool public_address = 10;
    */
   publicAddress?: boolean;
+
+  /**
+   * D136: which listener this request came in on: "local" (this computer), "public" (the relay) or "lan" (the home network). Set from
+   * the socket's own listener, never a header. The page shows its not-encrypted banner for "lan". Absent: an older server.
+   *
+   * @generated from field: string via = 11;
+   */
+  via?: string;
 };
 
 /**
@@ -233,6 +249,13 @@ export type SessionFeatures = Message<"orcie.v1.SessionFeatures"> & {
    * @generated from field: bool exports = 7;
    */
   exports: boolean;
+
+  /**
+   * D136: GET /api/lan (Settings -> Connections -> Home network, read only). On for an owner's session once the route is served.
+   *
+   * @generated from field: bool lan = 8;
+   */
+  lan: boolean;
 };
 
 /**
@@ -294,6 +317,13 @@ export type SessionFeaturesJson = {
    * @generated from field: bool exports = 7;
    */
   exports?: boolean;
+
+  /**
+   * D136: GET /api/lan (Settings -> Connections -> Home network, read only). On for an owner's session once the route is served.
+   *
+   * @generated from field: bool lan = 8;
+   */
+  lan?: boolean;
 };
 
 /**

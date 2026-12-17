@@ -1,0 +1,113 @@
+// D136 slice 2: the home-network listener through a real server. A test machine has no private address of its own, so the
+// interfaces are faked and the listener really binds 127.0.0.1 (test seams that only exist with testLogin). Platform-neutral.
+// Author: automapal-backend-dev-2.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import type { Ifaces } from "../src/domain/lan-net.js";
+
+const IP = "192.168.1.20";
+const FAKE: Ifaces = { eth0: [{ address: IP, netmask: "255.255.255.0", family: "IPv4", internal: false, cidr: `${IP}/24` }] };
+let dir = "", keyDir = "", srv: RunningServer | undefined, port = 0;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "orcie-lan-")); keyDir = mkdtempSync(join(tmpdir(), "orcie-lankey-"));
+  const s = createServer(); await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok)); port = (s.address() as AddressInfo).port; await new Promise<void>((ok) => s.close(() => ok()));
+});
+afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
+
+const start = (allow: boolean) => startServer({
+  port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
+  lan: { on: true, port, test: { ifaces: () => FAKE as never, listenOn: () => "127.0.0.1", sourceCheck: allow ? () => ({ ok: true }) : (undefined as never) } },
+}).then((s) => { srv = s; return s; });
+
+interface Res { status: number; headers: Record<string, string | string[] | undefined>; body: string }
+const lanReq = (method: string, path: string, headers: Array<[string, string]>, body?: string): Promise<Res> => new Promise((ok, bad) => {
+  const r = request({ host: "127.0.0.1", port, method, path, setHost: false }, (res) => {
+    let b = ""; res.setEncoding("utf8"); res.on("data", (d: string) => { b += d; }); res.on("end", () => ok({ status: res.statusCode ?? 0, headers: res.headers, body: b }));
+  });
+  r.on("error", bad);
+  for (const [k, v] of headers) r.appendHeader(k, v);
+  if (body !== undefined) { r.setHeader("Content-Length", Buffer.byteLength(body)); r.end(body); } else r.end();
+});
+const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
+const mint = async () => (await (await fetch(`${srv!.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }).link;
+const hostH = (): [string, string] => ["Host", `${IP}:${port}`];
+async function lanOwner(): Promise<{ cookie: string; csrf: string; setCookie: string }> {
+  const link = new URL(await mint());
+  const r = await lanReq("GET", link.pathname + link.search, [hostH()]);
+  const setCookie = String([r.headers["set-cookie"]].flat().find((c) => String(c).startsWith("orcie_lan_sid=")) ?? "");
+  const cookie = setCookie.split(";")[0]!;
+  const me = JSON.parse((await lanReq("GET", "/api/session", [hostH(), ["Cookie", cookie]])).body);
+  return { cookie, csrf: me.csrfToken, setCookie };
+}
+
+describe("D136 LAN listener", () => {
+  it("one-time link signs the owner in with the LAN cookie (not Secure, Strict, 2 h); the page reports via=lan", async () => {
+    await start(true);
+    const link = await mint();
+    expect(link.startsWith(`http://${IP}:${port}/api/lan-signin?token=`)).toBe(true);
+    const u = new URL(link);
+    const first = await lanReq("GET", u.pathname + u.search, [hostH()]);
+    expect(first.status).toBe(303);
+    const sc = String([first.headers["set-cookie"]].flat()[0]);
+    expect(sc).toMatch(/^orcie_lan_sid=/);
+    expect(sc).toContain("HttpOnly"); expect(sc).toContain("SameSite=Strict"); expect(sc).toContain("Max-Age=7200");
+    expect(sc).not.toContain("Secure"); expect(sc).not.toContain("__Host-");
+    expect((await lanReq("GET", u.pathname + u.search, [hostH()])).status).toBe(401); // single use
+    const me = JSON.parse((await lanReq("GET", "/api/session", [hostH(), ["Cookie", sc.split(";")[0]!]])).body);
+    expect(me.via).toBe("lan"); expect(me.features.lan).toBe(true);
+  });
+  it("the LAN cookie is not a session on the local listener, and the sign-in link is not served there", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const name = w.cookie.split("=")[0]!, val = w.cookie.slice(name.length + 1);
+    for (const n of [name, "sid"]) expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: `${n}=${val}` } })).status, n).toBe(401);
+    const link = new URL(await mint());
+    expect((await fetch(`${srv!.url}${link.pathname}${link.search}`)).status).toBe(404);
+  });
+  it("a local session's token is no session on the LAN", async () => {
+    await start(true);
+    const l = await (await fetch(`${srv!.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string };
+    const sid = ((await fetch(l.link, { redirect: "manual" })).headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!.slice(4);
+    expect((await lanReq("GET", "/api/session", [hostH(), ["Cookie", `orcie_lan_sid=${sid}`]])).status).toBe(401);
+  });
+  it("refuses secrets and owner-power actions, and says why", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const send = (method: string, path: string, body = "{}") => lanReq(method, path, [hostH(), ["Cookie", w.cookie], ["Origin", `http://${IP}:${port}`], ["x-csrf-token", w.csrf], ["content-type", "application/json"]], body);
+    const secret = await send("POST", "/api/2fa/enroll");
+    expect([secret.status, JSON.parse(secret.body).code]).toEqual([403, "needs_encrypted_connection"]);
+    const take = await send("POST", "/api/agents/a_x/browser/take");
+    expect(JSON.parse(take.body).code).toBe("needs_encrypted_connection");
+    const power = await send("PUT", "/api/safety/relaxed");
+    expect([power.status, JSON.parse(power.body).code]).toEqual([403, "lan_owner_power"]);
+    expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(200);
+  });
+  it("Host must be exactly one bound address on this port, else 421", async () => {
+    await start(true);
+    expect((await lanReq("GET", "/api/health", [hostH()])).status).not.toBe(421);
+    for (const h of [`evil.example:${port}`, `192.168.1.21:${port}`, `${IP}:${port + 1}`, `${IP}`, `localhost:${port}`]) expect((await lanReq("GET", "/api/health", [["Host", h]])).status, h).toBe(421);
+    expect((await lanReq("GET", "/api/health", [hostH(), hostH()])).status).toBe(421);
+    expect((await lanReq("GET", "/api/health", [])).status).toBe(400); // Node itself refuses HTTP/1.1 without a Host
+  });
+  it("a write needs an Origin equal to the Host; X-Forwarded-For changes nothing", async () => {
+    await start(true);
+    const w = await lanOwner();
+    const base: Array<[string, string]> = [hostH(), ["Cookie", w.cookie], ["x-csrf-token", w.csrf], ["content-type", "application/json"], ["X-Forwarded-For", "203.0.113.9"]];
+    expect((await lanReq("POST", "/api/session/logout", base, "{}")).status).toBe(403);
+    expect((await lanReq("POST", "/api/session/logout", [...base, ["Origin", "http://evil.example"]], "{}")).status).toBe(403);
+  });
+  it("the real source check drops a loopback connection (counted, never served)", async () => {
+    await start(false);
+    await expect(lanReq("GET", "/api/health", [hostH()])).rejects.toBeTruthy();
+    const st = await (await fetch(`${srv!.url}/api/lan`, { headers: { authorization: `Bearer ${token()}` } })).json().catch(() => undefined) as any;
+    void st; // /api/lan needs a session; the counter is read through the manager below
+    const owner = await (async () => { const l = await (await fetch(`${srv!.url}/api/local-signin/new`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { link: string }; const r = await fetch(l.link, { redirect: "manual" }); return (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!; })();
+    const lan = await (await fetch(`${srv!.url}/api/lan`, { headers: { cookie: owner } })).json() as any;
+    expect(lan.on).toBe(true); expect(lan.dropped).toBeGreaterThanOrEqual(1); expect(lan.addresses).toEqual([`http://${IP}:${port}`]);
+  });
+});
