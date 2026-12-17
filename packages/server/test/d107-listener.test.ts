@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { ownerSession } from "./browser-auth.js";
+import { base32Decode, codeAt } from "../src/domain/totp.js";
 
 const NAME = "box.tail1234.ts.net";
 let dir = "", keyDir = "", srv: RunningServer | undefined;
@@ -30,6 +31,12 @@ const raw = (port: number, method: string, path: string, headers: Record<string,
   r.on("error", bad);
   if (body !== undefined) r.write(body);
   r.end();
+});
+/** A live-view WebSocket upgrade on the Tailscale listener, as tailscaled would forward it; the answer's status. */
+const upgrade = (port: number, h: Record<string, string>) => new Promise<number>((ok, bad) => {
+  const r = request({ host: "127.0.0.1", port, path: "/api/agents/cy/browser/live", setHost: false,
+    headers: { Host: NAME, "X-Forwarded-For": "100.64.0.7", Origin: `https://${NAME}`, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", ...h } });
+  r.on("response", (res) => { res.resume(); ok(res.statusCode ?? 0); }); r.on("upgrade", (res, sock) => { sock.destroy(); ok(res.statusCode ?? 0); }); r.on("error", bad); r.end();
 });
 const code = (r: Res) => { try { return (JSON.parse(r.body) as { code?: string; error?: string }).code ?? (JSON.parse(r.body) as { error?: string }).error; } catch { return undefined; } };
 
@@ -103,11 +110,7 @@ describe("D107: the Tailscale listener", () => {
     const link2 = await b.mint();
     expect((await fetch(`${srv!.url}${link2.pathname}${link2.search}`, { redirect: "manual" })).status).toBe(404);
     // The live view's WebSocket asks for the code too, and refuses the wrong Host or Origin first.
-    const up = (h: Record<string, string>) => new Promise<number>((ok, bad) => {
-      const r = request({ host: "127.0.0.1", port: b.port, path: "/api/agents/cy/browser/live", setHost: false,
-        headers: { Host: NAME, "X-Forwarded-For": "100.64.0.7", Origin: `https://${NAME}`, Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", cookie, ...h } });
-      r.on("response", (res) => { res.resume(); ok(res.statusCode ?? 0); }); r.on("upgrade", (res, sock) => { sock.destroy(); ok(res.statusCode ?? 0); }); r.on("error", bad); r.end();
-    });
+    const up = (h: Record<string, string>) => upgrade(b.port, { cookie, ...h });
     expect(await up({})).toBe(403);
     expect(await up({ Host: "localhost" })).toBe(421);
     expect(await up({ Origin: "http://localhost" })).toBe(403);
@@ -135,16 +138,40 @@ describe("D107: the Tailscale listener", () => {
     expect((await ownerSession(srv!.url, dir, false)).cookie).toMatch(/^\w+=./); // the local listener signs in as before
   });
 
+  it("bad two-step codes count toward the cap; a write without Origin is refused (QA on 993a9f81)", { timeout: 60_000 }, async () => {
+    const status = { current: undefined as unknown };
+    const b = await boot(status, 10_000);
+    status.current = serveCfg(b.port);
+    // Two-step is set up on this computer (never over Tailscale).
+    const h0 = { "content-type": "application/json", cookie: b.local.cookie, "x-csrf-token": b.local.csrf };
+    const secret = ((await (await fetch(`${srv!.url}/api/2fa/enroll`, { method: "POST", headers: h0, body: "{}" })).json()) as { secret: string }).secret;
+    expect((await fetch(`${srv!.url}/api/2fa/confirm`, { method: "POST", headers: h0, body: JSON.stringify({ code: codeAt(base32Decode(secret), Math.floor(Date.now() / 30_000)) }) })).status).toBe(200);
+    const cookie = await b.signIn();
+    const csrf = (JSON.parse((await b.ts("GET", "/api/session", { cookie })).body) as { csrfToken: string }).csrfToken;
+    const bad = JSON.stringify({ code: "000000" });
+    const verify = (h: Record<string, string>) => b.ts("POST", "/api/2fa/verify", { cookie, "x-csrf-token": csrf, "content-type": "application/json", "content-length": String(Buffer.byteLength(bad)), ...h }, bad);
+    const noOrigin = await verify({});
+    expect([noOrigin.status, code(noOrigin)]).toEqual([403, "bad_origin"]);
+    // 3 bad codes, each from another forged address, and 27 bad links make 30: the listener locks.
+    for (let i = 0; i < 3; i++) expect((await verify({ Origin: `https://${NAME}`, "X-Forwarded-For": `100.64.2.${i}` })).status).toBe(400);
+    for (let i = 0; i < 27; i++) expect((await b.ts("GET", `/api/tailscale-signin?token=wrong${i}`, { "X-Forwarded-For": `100.64.3.${i}` })).status).toBe(401);
+    const link = await b.mint();
+    const locked = await b.ts("GET", `${link.pathname}${link.search}`);
+    expect([locked.status, code(locked)]).toEqual([429, "tailscale_locked"]);
+  });
+
   it("answers 503 while funnel reaches our port or after two failed status reads, and again once a read is good", { timeout: 60_000 }, async () => {
     const status = { current: undefined as unknown };
     const b = await boot(status, 30);
     const until = async (want: number) => { for (let i = 0; i < 100; i++) { const r = await b.ts("GET", "/api/session"); if (r.status === want) return r; await new Promise((ok) => setTimeout(ok, 20)); } throw new Error(`never ${want}`); };
     // Booted with a failing read: one failure alone still answers; the next makes it 503.
     expect(code(await until(503))).toBe("tailscale_status_unknown");
+    expect(await upgrade(b.port, {})).toBe(503); // the live view's WebSocket too (QA on 993a9f81)
     status.current = serveCfg(b.port);
     await until(401);
     status.current = serveCfg(b.port, true);
     expect(code(await until(503))).toBe("tailscale_funnel_on");
+    expect(await upgrade(b.port, {})).toBe(503);
     const view = (await (await fetch(`${srv!.url}/api/tailscale`, { headers: { cookie: b.local.cookie } })).json()) as Record<string, unknown>;
     expect(view).toMatchObject({ on: true, name: NAME, port: b.port, funnel: true, pointsHere: true });
     status.current = serveCfg(b.port);
