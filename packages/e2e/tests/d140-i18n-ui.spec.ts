@@ -45,3 +45,18 @@ test("the language chosen in Settings follows the person to a fresh browser", as
   // Back to English for the other specs on this server.
   await page.request.patch("/api/me", { data: { locale: "en" }, headers: { [CSRF]: s.csrfToken } });
 });
+
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`the language picker in Settings → Account at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/settings/account");
+    const pick = page.getByTestId("settings-language");
+    await expect(pick).toBeVisible();
+    await expect(pick.locator("option")).toHaveText(["English", "简体中文"]);
+    const box = (await pick.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(w);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath(`d140-settings-language-${w}.png`) });
+  });
+}
