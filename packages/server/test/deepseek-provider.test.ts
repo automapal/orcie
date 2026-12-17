@@ -67,7 +67,7 @@ describe("the call through proxyModelCall", () => {
 describe("the key", () => {
   it("is accepted only in DeepSeek's shape, whitespace removed; stored, removed, never shown as a kind", () => {
     expect(cleanDeepSeekKey(` ${KEY}\n`)).toBe(KEY);
-    for (const bad of ["", "sk-or-v1-" + "a".repeat(30) + "-", "sk-" + "a".repeat(10), "sk-" + "a".repeat(30) + "!", "pk-" + "a".repeat(30)]) expect(cleanDeepSeekKey(bad), bad).toBeUndefined();
+    for (const bad of ["", "sk-or-v1-" + "a".repeat(30) + "-", "sk-" + "a".repeat(10), "sk-" + "a".repeat(48), "sk-" + "a".repeat(30) + "!", "pk-" + "a".repeat(30)]) expect(cleanDeepSeekKey(bad), bad).toBeUndefined();
     expect(DEEPSEEK_KEY.test(KEY)).toBe(true);
     const dir = mkdtempSync(join(tmpdir(), "orcie-ds-"));
     try {

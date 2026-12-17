@@ -248,8 +248,8 @@ function bearerRules(base: string, keyShape: RegExp, badKey: string): ModelRules
 
 /** D138: DeepSeek's Anthropic-compatible API. */
 export const DEEPSEEK_API = "https://api.deepseek.com/anthropic";
-/** The key's shape (DeepSeek's own prefix); nothing else is stored or sent as a bearer. */
-export const DEEPSEEK_KEY = /^sk-[A-Za-z0-9]{20,100}$/;
+/** The key's shape (DeepSeek's: sk- and 32 characters; the bounds keep a legacy 48-character OpenAI key out); nothing else is stored or sent as a bearer. */
+export const DEEPSEEK_KEY = /^sk-[A-Za-z0-9]{24,40}$/;
 /** D138: the rules for a DeepSeek agent: OpenRouter's, on DeepSeek's host, with the owner's DeepSeek key. */
 export function deepseekRules(base = DEEPSEEK_API): ModelRules { return bearerRules(base, DEEPSEEK_KEY, "the DeepSeek key is not usable; sign in again"); }
 
