@@ -16,6 +16,12 @@ afterEach(() => { for (const f of closers.splice(0).reverse()) f(); });
 
 interface Party { id: string; key: KeyObject; name: string }
 const iid = () => randomBytes(18).toString("base64url");
+/**
+ * The two mailbox-cap tests need MAILBOX_CAP distinct named senders (one open invite per pair), each a registered, approved
+ * and named instance: about 800 SQLite commits. That is deterministic work, not a wait on timing: 15-18 s alone on a loaded
+ * machine (load average 28) and past the 20 s default in a full run, measured 2026-12-17. Hence their own budget.
+ */
+const SLOW_MS = 60_000;
 
 function world() {
   const c = makeCloud();
@@ -113,7 +119,7 @@ describe("D98 cloud invites", () => {
     w.frame(a, "beta", "invite", id); w.frame(b, "alpha", "respond", id);
     for (let i = 0; i < MAILBOX_CAP - 1; i++) expect(w.frame(w.party(`filler-${i}`), "beta", "invite", iid()).status).toBe(202);
     expect(w.frame(a, "beta", "reveal", id)).toMatchObject({ status: 429, body: { error: "mailbox_full" } });
-  });
+  }, SLOW_MS);
 
   it("an instance that lost its name can no longer send frames, even on an invite already open", () => {
     const w = world(); const a = w.party("alpha"), b = w.party("beta"); const id = iid();
@@ -179,7 +185,7 @@ describe("D98 cloud invites", () => {
     const first = w.mailbox(b).frames.map((f) => f.id);
     w.call(b, "POST", "/api/v1/mailbox/received", { ids: first });
     expect(w.frame(w.party("after-room"), "beta", "invite", iid()).status).toBe(202); // room again once stored frames are acknowledged
-  });
+  }, SLOW_MS);
 
   it("received removes only the caller's own frames; invites expire after 7 days with their frames", () => {
     const w = world(); const a = w.party("alpha"), b = w.party("beta"); const id = iid();
