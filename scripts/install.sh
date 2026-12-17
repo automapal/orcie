@@ -18,6 +18,9 @@ RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases
 # SHA256SUMS is signed by this key (ed25519, base64 of the public key's DER): a mirror can't serve what the release didn't publish.
 MIRROR="${ORCIE_MIRROR_BASE:-https://orcie.automapal.com/releases}"
 RELEASE_PUBKEY=""
+# Its fingerprint (tools/release-key-fp.sh), printed as the first line so it can be compared with the install docs. Pinned
+# together with the key; sign-release.sh refuses to sign while the two disagree.
+RELEASE_KEY_FP=""
 # The release this installer came with, stamped when it is packaged (scripts/package-release.sh, release-brew.sh). From the
 # mirror, nothing older than it, or than the version already installed here (the lead's rule: the newer of the two), is
 # installed without --allow-downgrade: every old release's list stays validly signed, so a mirror could otherwise roll an
@@ -44,6 +47,7 @@ done
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'orcie install: %s\n' "$*" >&2; exit 1; }
+say "Orcie installer${RELEASE_FLOOR:+ $RELEASE_FLOOR}, release key ${RELEASE_KEY_FP:-not pinned (no installs from the mirror)}"
 # DIR and BIN are written into the launcher below: refuse anything a shell would read differently (QA).
 for v in "$DIR" "$BIN"; do
   case "$v" in *'"'*|*'$'*|*'`'*|*'\'*) die "the folder '$v' has a character the launcher can't hold safely (\" \$ \` or a backslash); pick another with --dir." ;; esac

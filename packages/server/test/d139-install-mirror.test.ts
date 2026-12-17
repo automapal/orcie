@@ -29,17 +29,22 @@ function keypair(d: string, name: string) {
 }
 
 /** A repo copy holding install.sh (with `pub` pinned, and GitHub replaced by a host that refuses at once) and sign-release.sh. */
-function scripts(pub: string | undefined, floor?: string) {
+/** The fingerprint of a base64 public key, as tools/release-key-fp.sh prints it (computed here independently). */
+const fpOf = (pub: string) => `SHA256:${createHash("sha256").update(Buffer.from(pub, "base64")).digest("base64").replace(/=+$/, "")}`;
+function scripts(pub: string | undefined, floor?: string, fp = pub ? fpOf(pub) : undefined) {
   const d = tmp("orcie-scripts-");
   mkdirSync(join(d, "scripts")); mkdirSync(join(d, "tools"));
   let s = readFileSync(join(repo, "scripts/install.sh"), "utf8");
   expect(s).toContain('RELEASE_PUBKEY=""');
   if (pub) s = s.replace('RELEASE_PUBKEY=""', `RELEASE_PUBKEY="${pub}"`);
+  expect(s).toContain('\nRELEASE_KEY_FP=""\n');
+  if (fp) s = s.replace('\nRELEASE_KEY_FP=""\n', `\nRELEASE_KEY_FP="${fp}"\n`);
   expect(s).toContain('\nRELEASE_FLOOR=""\n');
   if (floor) s = s.replace('\nRELEASE_FLOOR=""\n', `\nRELEASE_FLOOR="${floor}"\n`);
   s = s.replace("https://github.com/automapal/orcie-releases/releases", "http://127.0.0.1:9/unreachable");
   writeFileSync(join(d, "scripts/install.sh"), s);
   copyFileSync(join(repo, "tools/sign-release.sh"), join(d, "tools/sign-release.sh"));
+  copyFileSync(join(repo, "tools/release-key-fp.sh"), join(d, "tools/release-key-fp.sh"));
   return d;
 }
 
@@ -97,6 +102,9 @@ describe("D139(b): sign-release.sh", () => {
     rmSync(join(m, V, "SHA256SUMS")); rmSync(join(m, V, "SHA256SUMS.sig"));
     expect(sign(sc, m, other.key, sums).stderr).toContain("isn't the release key pinned");
     expect(sign(scripts(undefined), m, k.key, sums).stderr).toContain("pins no release key yet");
+    // A fingerprint that isn't the pinned key's (stale, or not filled in): nothing signed.
+    expect(sign(scripts(k.pub, undefined, fpOf(other.pub)), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
+    expect(sign(scripts(k.pub, undefined, ""), m, k.key, sums).stderr).toContain("isn't the pinned key's fingerprint");
     const short = join(dirname(sums), "short.txt");
     writeFileSync(short, readFileSync(sums, "utf8").split("\n").slice(0, 2).join("\n") + "\n");
     expect(sign(sc, m, k.key, short).stderr).toContain("darwin-x64");
@@ -271,5 +279,30 @@ describe("D139(b): install.sh through the mirror", () => {
     const y = signedMirror();
     const none = install(y.sc, y.m, { tools: [] });
     expect([none.installed, none.out]).toEqual([false, expect.stringContaining("neither OpenSSL 3 nor Node.js 22")]);
+  });
+});
+
+describe("D139(b): the release key's fingerprint, for people to compare (lead on 8121fd91)", () => {
+  it("release-key-fp.sh prints SHA256:<base64> of the key's DER, with node or with openssl only", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const sc = scripts(k.pub);
+    for (const tools of [["node"], ["openssl"]]) {
+      const r = spawnSync("sh", [join(sc, "tools/release-key-fp.sh")], { encoding: "utf8", env: { PATH: pathWith(tools) } });
+      expect([tools[0], r.stdout], r.stderr).toEqual([tools[0], `${fpOf(k.pub)}\n`]);
+    }
+    expect(spawnSync("sh", [join(repo, "tools/release-key-fp.sh"), "not base64!"], { encoding: "utf8" }).status).toBe(2);
+    expect(spawnSync("sh", [join(scripts(undefined), "tools/release-key-fp.sh")], { encoding: "utf8" }).stderr).toContain("no release key pinned");
+  });
+
+  it("install.sh says first which release key it pins (or that none is), and the repo's pinned pair agrees", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    const first = (sc: string) => install(sc, mm.m).stdout.split("\n")[0];
+    expect(first(scripts(k.pub, "0.9.0"))).toBe(`Orcie installer 0.9.0, release key ${fpOf(k.pub)}`);
+    expect(first(scripts(undefined))).toBe("Orcie installer, release key not pinned (no installs from the mirror)");
+    // The source tree: the key and its fingerprint are pinned together, or neither is.
+    const src = readFileSync(join(repo, "scripts/install.sh"), "utf8");
+    const pinned = /^RELEASE_PUBKEY="([^"]*)"$/m.exec(src)![1]!, fp = /^RELEASE_KEY_FP="([^"]*)"$/m.exec(src)![1]!;
+    expect(fp).toBe(pinned ? fpOf(pinned) : "");
   });
 });

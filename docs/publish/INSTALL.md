@@ -43,6 +43,32 @@ npm works as above, with Docker Engine running and usable by your user. `orcie a
 systemd user unit. Whether it also runs while you are logged out (`loginctl enable-linger`) is your choice: Orcie prints the
 command and does not run it.
 
+### Mainland China (where GitHub can't be reached)
+
+The installer falls back to the Orcie mirror when GitHub doesn't answer, or uses it when asked:
+
+```sh
+curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh
+```
+
+From the mirror, the installer installs only what the release's checksum list names, and only if that list is signed by
+the Orcie release key pinned inside `install.sh`. It also refuses a version older than its own release or the one already
+installed, unless you pass `--allow-downgrade`.
+
+**What that does and doesn't protect.** The signature check guards against a mirror (or anyone between you and it) swapping
+the download. It can't vouch for the `install.sh` you fetched from that same mirror, because whoever could swap the download
+could swap the script too. Its first line of output names the key it pins:
+
+```
+Orcie installer 0.1.110, release key SHA256:<fingerprint>
+```
+
+Compare that with the fingerprint below, which you've read here and not from the mirror. Better still, run an `install.sh`
+you got another way: from GitHub, from Homebrew, or from an earlier Orcie (`orcie upgrade`).
+
+Orcie release key: **not pinned yet**. Until it is, the mirror installs nothing, and this line gets the fingerprint
+(`tools/release-key-fp.sh` prints it).
+
 ### Windows 10 and 11
 
 Prerequisites:
