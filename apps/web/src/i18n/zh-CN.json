@@ -1388,5 +1388,6 @@
  "profile.errField.instructions": "指示",
  "profile.errField.skills": "技能",
  "profile.errField.startingMemory": "初始记忆",
- "profile.listSep": "、"
+ "profile.listSep": "、",
+ "twostep.needed": "密码和管理操作需要双重验证。要设置它，请在服务器上运行 {cmd}。"
 }
