@@ -1,6 +1,7 @@
 // The agent's vault tools, vault_list and vault_get (spec 07.2, D37; contract proto/orcie/v1/vault.proto).
 // While VAULT_ENABLED is false (D39), both are refused and audited vault.off, whatever the grants say.
 import type { VaultToolEntry, VaultToolGet, VaultToolList } from "@orcie/contract";
+import { guarded } from "./taint-guard.js";
 import type { AuditLog, Clock, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
 import { httpsHost, type Held } from "./vault-egress.js";
@@ -92,7 +93,7 @@ export function createVaultTools(o: {
         return fillCall(ctx, args);
       }
       // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
-      if (ctx.tainted && ctx.relaxed !== true) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
+      if (guarded(ctx)) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
       if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", `${name}: provider`); throw new Error("the vault is not available to agents on this AI provider yet"); }
       const v = o.vault();
       if (!v) { record(ctx, "vault.off", `${name}: vault closed`); throw new Error(VAULT_OFF); }

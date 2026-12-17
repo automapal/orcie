@@ -1,4 +1,5 @@
-import type { Clock, MemoryStore, ReminderStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import type { AuditLog, Clock, MemoryStore, ReminderStore, Store, ToolContext, ToolHandler } from "../ports.js";
+import { auditTaint, guarded } from "./taint-guard.js";
 import { BROWSER_LIMITS, cleanReportText, ROOM_PURPOSE_MAX, isValidId, PROMISE_LIMITS, REMINDER_LIMITS } from "@orcie/contract";
 import { flatten, line, neutralize, QUOTED_DATA_HEADER } from "./memory-block.js";
 import type { VaultTools } from "./vault-tools.js";
@@ -114,10 +115,12 @@ function roomByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
-export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string): (ctx: ToolContext) => ToolHandler {
+export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (agentId: string, conversationId: string, text: string, tainted: boolean) => boolean, hiring?: HiringTools, reminders?: ReminderStore, browserHelp?: BrowserHelp, requests?: RequestTools, vault?: VaultTools, pair?: (agentId: string, toName: string) => string | "self" | undefined, files?: FileTools, stillWorking?: (agentId: string, minutes: number, conversationId?: string) => void, taskTools?: TaskTools, report?: (ctx: ToolContext, text: string) => string, audit?: AuditLog): (ctx: ToolContext) => ToolHandler {
   return (ctx) => async (name, args, io) => {
     // Defence in depth (D30): the gate already refuses these while any turn of the agent is tainted; refuse here too.
-    if (ctx.tainted && ctx.relaxed !== true && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
+    if (guarded(ctx) && GATED.has(name) && !(ctx.memberDm === true && MEMBER_DM_TOOLS.has(name))) throw new Error("not available while handling untrusted input");
+    /** D102: a taint refusal in a tool below, only while relaxed mode is off, and audited. */
+    const refuseTainted = (why: string, message = "not available while handling untrusted input"): never => { auditTaint(audit, clock, ctx, name, why); throw new Error(message); };
     switch (name) {
       case "request_browser_help": {
         const a = obj(args, ["reason"]);
@@ -172,7 +175,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
           id = memory.dmOf(ctx.agentId, ctx.conversationId);
         } else if (a["to"] !== undefined) {
           // Opening a chat with another agent is a new channel: refused while handling untrusted input, like create_room (D30).
-          if (ctx.tainted) throw new Error("not available while handling untrusted input");
+          if (guarded(ctx)) refuseTainted("tainted (chat with another agent)");
           const found = pair?.(ctx.agentId, text(a["to"], "to", 80));
           if (found === "self") throw new Error("that is you; to is another agent's name");
           if (found === undefined) throw new Error("no agent with that name");
@@ -182,7 +185,8 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         // third conversation (QA's peer test). Checked after the membership check, so "not yours" still gets the same answer.
         const toOwner = a["to"] !== undefined && text(a["to"], "to", 80).trim().toLowerCase() === "owner"; // the owner DM to write to is always allowed, even where it cannot be read (D115)
         const known = typeof id === "string" && isValidId(id) && (toOwner || memory.conversationIds(ctx.agentId, ctx.conversationId).includes(id));
-        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0) throw new Error("not available while handling untrusted input");
+        // #103: in relaxed mode a turn a linked Orcie stands behind may carry it on too.
+        if (known && id !== ctx.conversationId && id !== memory.dmOf(ctx.agentId, ctx.conversationId) && (ctx.taintOrgs?.().length ?? 0) > 0 && ctx.relaxed !== true) refuseTainted("tainted (another Orcie's text to a third conversation)");
         const ok = send !== undefined && known && send(ctx.agentId, id as string, body, ctx.tainted);
         if (!ok) throw new Error("not a conversation you are part of");
         return "sent";
@@ -201,7 +205,8 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["minutes"]);
         const m = a["minutes"];
         if (typeof m !== "number" || !Number.isInteger(m) || m < 5 || m > 120) throw new Error("minutes must be a whole number from 5 to 120");
-        if (ctx.tainted || memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
+        if (memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
+        if (guarded(ctx)) refuseTainted("tainted (idle wake)", "only in your direct message with the owner, in a turn that has not read the web");
         stillWorking(ctx.agentId, m, ctx.conversationId);
         return `ok, you will be woken in about ${m} minutes unless the owner writes first`;
       }
