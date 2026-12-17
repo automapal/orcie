@@ -2319,8 +2319,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
         const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
-        if (!twofa.enrolled() && !before2fa && !setupRoute) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
-        if (!session.passed && !before2fa && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+        // Owner's decision (D136): on the home network the one-time `orcie lan link` alone signs the owner in while two-step isn't set up.
+        // Once it is set up, the code is asked as everywhere else. Secret and owner-power routes stay refused either way (lan-routes.ts).
+        const lanLinkOnly = lan && !twofa.enrolled();
+        if (!twofa.enrolled() && !before2fa && !setupRoute && !lanLinkOnly) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
+        if (!session.passed && !before2fa && !lanLinkOnly && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
       if (session && session.person.id === OWNER_ID && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
@@ -5237,7 +5240,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || lan || ts)) return refuseUpgrade(sock, 403); // D136/D107: the home network and the tailnet ask for the code on a WebSocket as on HTTP
+      if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
