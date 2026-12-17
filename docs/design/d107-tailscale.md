@@ -86,7 +86,7 @@ this listener, and audited as `tailscale.signin_link` (never the link). `Tailsca
 
 1. **Server:** the `tailscale` row in the listener-kind table (after D136 slice 2's `viaOf`), the loopback listener from config, the
    Host, Origin and `X-Forwarded-For` rules, the listener-wide cap, the identity headers dropped, the funnel watch, `signin
-   --tailscale`, `features.tailscale` and `GET /api/tailscale` (on, name, port, `pointsHere`, `funnel`) for Settings.
+   --tailscale`, `features.tailscale` and `GET /api/tailscale` (on, name, port, `pointsHere`, `funnel`, `statusUnknown`, `lockedUntil`) for Settings.
    Hook list: `server.ts` auth. Needs the commander's Mac run and a tailnet walk.
 2. **CLI:** `orcie public tailscale on|off|status`, the binary search, operator first and then sudo, the funnel and port-busy
    refusals. Unit-tested with a fake `tailscale` binary that records its arguments and answers canned JSON, including a
@@ -102,16 +102,18 @@ this listener, and audited as `tailscale.signin_link` (never the link). `Tailsca
   funnel on another port that proxies elsewhere.
 - Two failed status reads in a row make every route 503 `tailscale_status_unknown`, and one good read ends it. One failed read alone
   changes nothing (mutation: keep answering on a failed read).
-- 31 failed two-step codes, each with a different forged `X-Forwarded-For`, lock the listener (mutation: per-address limit only).
+- 31 failed two-step codes, each with a different forged `X-Forwarded-For`, lock the listener (mutation: per-address limit only); the
+  lock answer names its end time, and the local listener still signs in during it.
 - A request carrying `Tailscale-User-Login: <the owner's email>` with no cookie gets the same answer as one without it.
 - The bound address is `127.0.0.1`. A request from inside an agent container to that port never reaches the handler.
 - A Tailscale session's cookie on the LAN or local listener is not a session there, and the reverse.
 - The CLI never calls `funnel`. A test fails if the fake binary ever sees the `funnel` argument.
 
-## Open questions for the owner
+## Decided (the lead, 2026-12-17; the owner can change either)
 
-1. The listener-wide cap (30 failures in 15 minutes locks Tailscale sign-in for everyone for 15 minutes): is that the right
-   trade-off? A stranger on the tailnet could lock the owner out of Tailscale for 15 minutes, though not out of the machine or
-   the cloud address.
-2. Should a tailnet member get the Google button through the cloud later (the row's possible later row), or is the one-time link
-   enough?
+1. **The listener-wide cap stays:** 30 failed sign-ins in 15 minutes locks Tailscale sign-in for 15 minutes. Only the owner's own
+   tailnet reaches it, and a lock cuts off only the Tailscale address, not the machine or the cloud address. The lock message says
+   exactly that ("Sign-in over Tailscale is locked until HH:MM after too many failed attempts. This computer and your cloud address
+   still work."), and Settings → Connections shows the lock and when it ends (`GET /api/tailscale` gets `lockedUntil`).
+2. **Sign-in is the one-time link** (`orcie signin --tailscale`) plus the owner's two-step. Google sign-in through the cloud is a
+   later row.
