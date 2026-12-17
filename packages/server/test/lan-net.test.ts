@@ -1,0 +1,96 @@
+// D136 slice 1: the LAN listener's address rules. Author: automapal-backend-dev-2.
+import { describe, expect, it } from "vitest";
+import { diffBinds, hostAllowed, ownAddresses, selectBinds, sourceAllowed, unwrap, type Ifaces, type LanBind } from "../src/domain/lan-net.js";
+
+const v4 = (address: string, netmask = "255.255.255.0", internal = false) => ({ address, netmask, family: "IPv4", internal });
+const v6 = (address: string, netmask = "ffff:ffff:ffff:ffff::", internal = false) => ({ address, netmask, family: "IPv6", internal });
+const MACHINE: Ifaces = {
+  lo0: [v4("127.0.0.1", "255.0.0.0", true), v6("::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true)],
+  en0: [v4("192.168.1.20"), v6("fd12:3456:789a::20"), v6("fe80::1"), v4("203.0.113.9", "255.255.255.0")],
+  docker0: [v4("172.17.0.1", "255.255.0.0")],
+  "br-1a2b": [v4("172.18.0.1", "255.255.0.0")],
+  utun3: [v4("10.8.0.2")],
+  tailscale0: [v4("100.64.1.1")],
+  col0: [v4("192.168.5.1")],
+};
+
+describe("D136 which addresses are bound", () => {
+  it("only the physical private ones; never a public, loopback, bridge, VPN or agent network", () => {
+    const r = selectBinds(MACHINE);
+    expect(r.binds.map((b) => b.address)).toEqual(["192.168.1.20", "fd12:3456:789a::20"]);
+    const why = (a: string) => r.skipped.find((s) => s.address === a)?.why;
+    expect(why("203.0.113.9")).toBe("not_private");
+    expect(why("127.0.0.1")).toBe("internal");
+    expect(why("fe80::1")).toBe("link_local_v6");
+    expect(why("172.17.0.1")).toBe("virtual_interface");
+    expect(why("10.8.0.2")).toBe("virtual_interface");
+    expect(why("100.64.1.1")).toBe("virtual_interface");
+  });
+  it("the agent networks win over the private list, even on a physical-looking interface", () => {
+    const r = selectBinds({ en1: [v4("192.168.5.7"), v4("192.168.106.4"), v4("172.17.0.9", "255.255.0.0")], en2: [v4("10.20.0.3")] });
+    expect(r.binds.map((b) => b.address)).toEqual(["10.20.0.3"]);
+    expect(r.skipped.map((s) => s.why)).toEqual(["agent_network", "agent_network", "agent_network"]);
+    expect(selectBinds({ en2: [v4("10.20.0.3")] }, ["10.20.0.0/16"]).binds).toEqual([]); // a user-defined bridge from the engine
+  });
+  it("a public address is never returned, whatever the interface is called", () => {
+    for (const a of ["8.8.8.8", "100.64.0.1", "172.32.0.1", "192.169.0.1", "11.0.0.1"]) expect(selectBinds({ en0: [v4(a)] }).binds).toEqual([]);
+    for (const a of ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.0.1", "169.254.3.4"]) expect(selectBinds({ en0: [v4(a)] }).binds.map((b) => b.address)).toEqual([a]);
+    expect(selectBinds({ en0: [v6("2001:db8::1")] }).binds).toEqual([]);
+  });
+  it("the prefix comes from the netmask", () => {
+    expect(selectBinds({ en0: [v4("10.1.2.3", "255.255.240.0")] }).binds[0]!.prefix).toBe(20);
+    expect(selectBinds({ en0: [v6("fd00::5", "ffff:ffff:ffff:ffff::")] }).binds[0]!.prefix).toBe(64);
+  });
+  it("a changed interface list adds and removes binds", () => {
+    const a = selectBinds({ en0: [v4("192.168.1.20")] }).binds, b = selectBinds({ en0: [v4("192.168.1.31")] }).binds;
+    expect(diffBinds(a, b)).toEqual({ add: b, remove: a });
+    expect(diffBinds(a, a)).toEqual({ add: [], remove: [] });
+  });
+});
+
+describe("D136 who may connect", () => {
+  const bind: LanBind = { address: "192.168.1.20", family: 4, iface: "en0", prefix: 24 };
+  const own = ownAddresses(MACHINE);
+  const ok = (r: string | undefined) => sourceAllowed(r, bind, own);
+  it("an on-link private source is served", () => { expect(ok("192.168.1.55")).toEqual({ ok: true }); expect(ok("::ffff:192.168.1.55")).toEqual({ ok: true }); });
+  it("a public source, another subnet, a router port-forward address are refused", () => {
+    expect(ok("203.0.113.50")).toMatchObject({ ok: false, why: "not_private" });
+    expect(ok("192.168.2.9")).toMatchObject({ ok: false, why: "not_on_link" });
+    expect(ok("10.0.0.5")).toMatchObject({ ok: false, why: "not_on_link" });
+    expect(ok("::ffff:203.0.113.50")).toMatchObject({ ok: false, why: "not_private" });
+  });
+  it("agent networks are refused as a source, including a wrapped form", () => {
+    for (const a of ["172.17.0.2", "::ffff:172.17.0.2", "192.168.5.9", "192.168.106.2"]) expect(ok(a)).toMatchObject({ ok: false, why: "agent_network" });
+    // even when the machine's own LAN is inside an agent network: the deny list wins
+    expect(sourceAllowed("192.168.5.9", { address: "192.168.5.1", family: 4, iface: "en0", prefix: 24 }, own)).toMatchObject({ ok: false, why: "agent_network" });
+  });
+  it("loopback and the machine's own addresses are refused: what a NATed VM or container looks like", () => {
+    expect(ok("127.0.0.1")).toMatchObject({ ok: false, why: "loopback" });
+    expect(ok("::ffff:127.0.0.1")).toMatchObject({ ok: false, why: "loopback" });
+    expect(ok("::1")).toMatchObject({ ok: false, why: "loopback" });
+    expect(ok("192.168.1.20")).toMatchObject({ ok: false, why: "own_address" });
+    expect(ok("::ffff:192.168.1.20")).toMatchObject({ ok: false, why: "own_address" });
+  });
+  it("garbage and a missing address are refused", () => { expect(ok(undefined)).toMatchObject({ ok: false }); expect(ok("not-an-ip")).toMatchObject({ ok: false }); });
+  it("an IPv6 ULA source is served only on a v6 bind of the same prefix", () => {
+    const b6: LanBind = { address: "fd12:3456:789a::20", family: 6, iface: "en0", prefix: 64 };
+    expect(sourceAllowed("fd12:3456:789a::77", b6, own)).toEqual({ ok: true });
+    expect(sourceAllowed("fd99::1", b6, own)).toMatchObject({ ok: false, why: "not_on_link" });
+    expect(sourceAllowed("192.168.1.55", b6, own)).toMatchObject({ ok: false, why: "not_on_link" });
+  });
+  it("unwrap handles the mapped form and a zone", () => { expect(unwrap("::ffff:10.0.0.1")).toBe("10.0.0.1"); expect(unwrap("fe80::1%en0")).toBe("fe80::1"); expect(unwrap("10.0.0.1")).toBe("10.0.0.1"); });
+});
+
+describe("D136 the Host header", () => {
+  const binds: LanBind[] = [{ address: "192.168.1.20", family: 4, iface: "en0", prefix: 24 }, { address: "fd12:3456:789a::20", family: 6, iface: "en0", prefix: 64 }];
+  const h = (x: string | string[] | undefined, names: string[] = []) => hostAllowed(x, binds, 7787, names);
+  it("the bound IP or the configured name, with the port the connection came in on", () => {
+    expect(h("192.168.1.20:7787")).toBe(true);
+    expect(h("[fd12:3456:789a::20]:7787")).toBe(true);
+    expect(h("my-mac.local:7787", ["My-Mac.local"])).toBe(true);
+  });
+  it("anything else is refused: other IPs, localhost, wrong port, no port, two Hosts, a name not configured, junk", () => {
+    for (const x of ["192.168.1.21:7787", "localhost:7787", "127.0.0.1:7787", "192.168.1.20:7788", "192.168.1.20", "my-mac.local:7787", "evil.example:7787", "192.168.1.20:7787, evil.example", "192.168.1.20:7787/x", "", undefined]) expect(h(x)).toBe(false);
+    expect(h(["192.168.1.20:7787", "192.168.1.20:7787"])).toBe(false);
+  });
+});
