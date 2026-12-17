@@ -1,6 +1,6 @@
 // D143: the server's copy of the Identity Platform token check and the cloud's original (packages/cloud/src/idp.ts) must give the same
-// verdict on the same tokens. Any drift in either shows up here. One deliberate difference: the server also refuses a token whose iat is
-// more than 10 minutes old (the lead's rule), which the cloud's copy does not check (it checks auth_time), so that case is pinned apart.
+// verdict on the same tokens. Any drift in either shows up here. Both copies also refuse a token whose iat is more than 10 minutes old
+// (the lead's rule; the cloud's copy since e9a27dc0).
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { checkIdpToken as cloudCheck, createReplaySet as cloudReplay } from "../../cloud/src/idp.js";
@@ -36,9 +36,9 @@ describe("the two Identity Platform checkers agree", () => {
       expect(o).toEqual(c);
     });
   }
-  it("a token issued more than 10 minutes ago: the server refuses, the cloud (auth_time only) does not", () => {
+  it("a token issued more than 10 minutes ago: both refuse (the cloud has the iat rule too since e9a27dc0)", () => {
     const t = mk({ iat: NOW - 11 * 60, auth_time: NOW - 20 });
-    expect(cloudCheck(t, { keys, project: P, nowS: NOW })).toBeDefined();
+    expect(cloudCheck(t, { keys, project: P, nowS: NOW })).toBeUndefined();
     expect(ourCheck(t, { keys, project: P, nowS: NOW })).toBeUndefined();
   });
   it("a replayed token: both sets accept it once", () => {
