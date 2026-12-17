@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { Avatar } from "./Avatar";
 import { AGENT_NAME_PATTERN, EXTERNAL_BASE } from "./contract";
+import { forbiddenText } from "./notEncrypted";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
 
@@ -14,7 +15,7 @@ export function externalErrorText(e: unknown): string {
     if (e.code === "name_taken") return "An agent with that name already exists.";
     if (e.status === 400) return "Use 1 to 40 letters, digits, spaces, _ or -. Some names, like HR, are reserved.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
     if (e.status === 501) return "This server can't add external agents yet.";
   }
   return "Something went wrong. Try again.";

@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { HostAgentsSection } from "./HostAgentsSection";
+import { forbiddenText } from "./notEncrypted";
 
 export const SAFETY_TEXT = {
   label: "Relaxed mode (fewer guards)",
@@ -25,7 +26,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
     if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: SAFETY_TEXT.needs2fa }); return; }
-    setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? "You are not allowed to do that." : "That didn't work. Try again." });
+    setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? forbiddenText(e) : "That didn't work. Try again." });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;

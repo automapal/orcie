@@ -9,6 +9,7 @@ import { LimitsDialog } from "./LimitsDialog";
 import type { AgentLimitsView } from "./contract";
 import { DenyDialog, TokenPanel, externalErrorText, type DenyChoice } from "./ExternalAgent";
 import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
+import { forbiddenText } from "./notEncrypted";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -56,7 +57,7 @@ export function agentActionErrorText(e: unknown, what: "restart" | "layoff"): st
     if (e.code === "confirm_mismatch") return "The name doesn't match. Type the agent's name exactly.";
     if (e.code === "hr") return "HR can't be laid off.";
     if (e.status === 404) return "That agent was not found. It may already have been laid off.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
     if (e.status === 503) return "The agent's container could not be restarted. Check that Docker is running, then try again.";
     if (e.status === 500 && what === "layoff") return "The archive could not be made, so nothing was changed.";
   }

@@ -5,6 +5,7 @@ import { ModelSelect } from "./ModelSelect";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
+import { forbiddenText } from "./notEncrypted";
 
 export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
@@ -38,7 +39,7 @@ export function resourcesErrorText(e: unknown): string {
     if (e.code === "no_disk") return "Disk limits are off on this Orcie, so there is no disk size to change.";
     if (e.code === "bad_resources") return "That size or model isn't allowed here. Pick a value inside the range shown.";
     if (e.status === 404) return "That agent was not found. It may have been laid off.";
-    if (e.status === 403 || e.status === 401) return "You are not allowed to do that.";
+    if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
   return "Could not save. Try again.";
 }

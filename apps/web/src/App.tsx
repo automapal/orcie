@@ -61,6 +61,7 @@ import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
+import { mountNotEncryptedBanner, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
   api: Api;
@@ -236,6 +237,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [filesOk, setFilesOk] = useState(false);
   const [requestsOk, setRequestsOk] = useState(false); // GET /api/session features.requests
   const [invitesOk, setInvitesOk] = useState(false); // GET /api/session features.invites (D98: the pairing record is wired)
+  const [lanOk, setLanOk] = useState(false); // GET /api/session features.lan (D136: GET /api/lan)
   const [exportsOk, setExportsOk] = useState(false); // GET /api/session features.exports (D131: /api/exports, /api/imports)
   const [vmOk, setVmOk] = useState(false); // GET /api/session features.vm (D75: GET/PUT /api/system/vm)
   const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
@@ -359,6 +361,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     (async () => {
       try {
         const session0 = await api.session();
+        // D136: the server's word comes first: "lan" shows the banner; "local" or "public" (a plain-http Tailscale address,
+        // D107, is encrypted by the tunnel) takes the URL check's banner away. Without `via`, the URL check stands.
+        if (api.listener === "lan") mountNotEncryptedBanner(document, window.location, true);
+        else if (api.listener !== undefined) unmountNotEncryptedBanner();
         followAccount(session0);
         const features = Api.features(session0);
         const list = await api.conversations();
@@ -368,7 +374,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
@@ -1213,7 +1219,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
-          exports={exportsOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          exports={exportsOk} lan={lanOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (

@@ -5,6 +5,7 @@ import { ApiError } from "./api";
 import { purposeLength, purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
 export { roomPurpose } from "./roomPurpose";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
+import { forbiddenText } from "./notEncrypted";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
@@ -17,7 +18,7 @@ export function roomErrorText(e: unknown): string {
     if (e.status === 501) return "This server can't do that yet.";
     if (e.status === 404) return "That agent or room no longer exists.";
     if (e.status === 400) return "The server didn't accept that.";
-    if (e.status === 403) return "You are not allowed to do that.";
+    if (e.status === 403) return forbiddenText(e);
   }
   return "That didn't work. Try again.";
 }
