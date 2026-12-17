@@ -51,7 +51,7 @@ describe("first load refused or failed", () => {
     expect(await screen.findByTestId("setup-two-step-first")).toBeTruthy();
     expect(screen.queryByTestId("no-access")).toBeNull();
     expect(screen.getByRole("heading").textContent).toBe(SETUP_TWO_STEP_TEXT.heading);
-    expect(screen.getByTestId("setup-two-step-how").textContent).toContain("orcie signin");
+    expect(screen.getByTestId("setup-two-step-how").textContent).toContain("sudo orcie signin");
     expect(screen.getByTestId("setup-two-step-lan").textContent).toContain("isn't encrypted");
     fireEvent.click(screen.getByTestId("setup-two-step-signout"));
     await waitFor(() => expect(api.logout).toHaveBeenCalled());
