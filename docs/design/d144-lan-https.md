@@ -119,5 +119,17 @@ setup prints the queued line after 90 s; a session made on plain-http LAN is ref
   link records its class; a link of the other class gets 401 and is not spent. `?lan=1` mints `https://<name>:<port>/...` when TLS is on.
 - Two-step: not forced; `lan.tls.twoStep: "required"` (env `ORCIE_LAN_TLS_TWOSTEP=required`) asks for it as the public address does.
   Env `ORCIE_LAN_TLS_NAME` turns the TLS listener on.
-- Not in this slice: the CSR, ordering and address report (the one function `setup` calls after the device link), and
-  `orcie lan status` wording.
+## 11. Build notes (slice 2, the certificate step: automapal-backend-dev-2)
+
+- `adapters/lan-tls-order.ts`: one step per call. Reports the private IPv4 addresses (`POST /api/v1/names/lan-address`, on a change and
+  daily), then orders `<name>.lan.orcie.automapal.com` through `/api/v1/certs` with `lan: true` and a CSR of a key made here (fresh each
+  time), polls, checks the leaf (exactly that name, one SAN, this key, valid now) and writes `<data>/lan-tls/key.pem` then `chain.pem`
+  (0600, atomic). A queued order (the week's cap, `202 queued` with `ready_by`) is polled again on the next step, not re-ordered.
+  Renewal starts 30 days before expiry. Failures back off an hour, doubling to six.
+- The server steps it at start, when a name becomes active, after a live `lan on`, and every 10 minutes; the listener re-reads the files
+  every minute and goes plain to TLS (or back) by reopening on the same port. Unlink or a lost name deletes the key and chain.
+- `orcie lan on` is the TLS listener's switch: `main.ts` always gives `lanTls: { dir, twoStep }`, so a live `lan on` has TLS too; the name
+  is `<cloud name>.lan.orcie.automapal.com`.
+- CLI: `ensureLanTls(deps)` (exported from `cli/ops.ts`) is the one function setup calls after `lan on`: it watches up to 90 s and prints
+  ready, queued with the ready-by time, error or not-linked; it never fails setup. `orcie lan status` shows the HTTPS line and `lan link` gives
+  the https link without the two-step condition. Both read `POST /api/local-signin/new?lan-tls=1` (service token, local, a read).
