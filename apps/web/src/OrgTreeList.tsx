@@ -4,6 +4,7 @@
 // D125: a person can manage agents. `withPeople` adds them as nodes, and the agents that name them as `managerPerson` hang under them.
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icons";
+import { useT } from "./i18n";
 import type { OrgAgent } from "./orgTree";
 import { sidebarTree } from "./sidebarTree";
 
@@ -11,11 +12,11 @@ import { sidebarTree } from "./sidebarTree";
 export function OrgToggle({ open, under, name, unreadUnder = 0, agentId, onToggle }: {
   open: boolean; under: number; name: string; unreadUnder?: number; agentId?: string | undefined; onToggle: () => void;
 }) {
-  const n = `${under} ${under === 1 ? "agent" : "agents"}`;
+  const tr = useT();
   return (
     <button type="button" className="tree-toggle" data-testid="org-toggle" data-agent={agentId} aria-expanded={open}
-      aria-label={`${open ? "Hide" : "Show"} the ${n} under ${name}`}
-      title={open ? "Hide its reports" : `Show its ${under} ${under === 1 ? "report" : "reports"}`} onClick={onToggle}>
+      aria-label={tr(open ? "orgtree.hide" : "orgtree.show", { count: under, name })}
+      title={open ? tr("orgtree.hideTitle") : tr("orgtree.showTitle", { count: under })} onClick={onToggle}>
       <Icon name="caret" />
       {!open && unreadUnder > 0 ? <span className="tree-unread" data-testid="org-hidden-unread" aria-hidden="true" /> : null}
     </button>
