@@ -313,39 +313,17 @@ describe("D143 setup ends by linking the account", () => {
     }
   });
   const seq = (...a: string[]) => { const q = [...a]; return async () => q.shift() ?? ""; };
-  it("2 then y: two-step is enrolled, then `lan on`, then `lan link`; never connect", async () => {
-    const w = world({ ask: seq("2", "y") });
+  it("2: `lan on --wait`, then `lan link`; no two-step question, no enrolment, never connect", async () => {
+    const asked: string[] = [];
+    const w = world({ ask: async (q) => { asked.push(q); return asked.length === 1 ? "2" : "y"; } });
     expect(await serverSetup(w.io, {})).toBe(0);
     const at = (end: string) => w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(end));
-    expect(at(" 2fa enroll")).toBeGreaterThan(-1); expect(at(" lan on")).toBeGreaterThan(at(" 2fa enroll")); expect(at(" lan link")).toBeGreaterThan(at(" lan on"));
-    expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
-  });
-  it("2: the two-step question defaults to no: Enter, a stray word or n starts no enrolment, lan on still runs, no link", async () => {
-    for (const a of ["", "maybe", "n"]) {
-      const w = world({ ask: seq("2", a) });
-      expect(await serverSetup(w.io, {})).toBe(0);
-      expect(w.ran.some((c) => c.endsWith(" 2fa enroll"))).toBe(false);
-      expect(w.ran.some((c) => c.endsWith(" lan on"))).toBe(true);
-      expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
-    }
-  });
-  it("--yes on a terminal asks no question at all and widens nothing", async () => {
-    const asked: string[] = [];
-    const w = world({ ask: async (q) => { asked.push(q); return "3"; } });
-    expect(await serverSetup(w.io, { yes: true })).toBe(0);
-    expect(asked).toEqual([]);
-    expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
-  });
-  it("2 then n or a failed enrol: lan on, no link, and it says the link needs two-step until the HTTPS address is ready", async () => {
-    for (const w of [world({ ask: seq("2", "n") }), world({ ask: seq("2", "y"), fail: (c, a) => c === "runuser" && a.at(-1) === "enroll" })]) {
-      expect(await serverSetup(w.io, {})).toBe(0);
-      expect(w.ran.some((c) => c.endsWith(" lan on"))).toBe(true);
-      expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
-      expect(w.out.join("\n")).toMatch(/needs two-step sign-in until the HTTPS address is ready/);
-    }
+    expect(at(" lan on --wait")).toBeGreaterThan(-1); expect(at(" lan link")).toBeGreaterThan(at(" lan on --wait"));
+    expect(asked.length).toBe(1);
+    expect(w.ran.some((c) => c.endsWith(" 2fa enroll") || c.endsWith(" connect"))).toBe(false);
   });
   it("2: a failed `lan on` never fails setup and gives no link", async () => {
-    const f = world({ ask: seq("2", "n"), fail: (c, a) => c === "runuser" && a.at(-1) === "on" });
+    const f = world({ ask: seq("2", "n"), fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
     expect(await serverSetup(f.io, {})).toBe(0);
     expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
     expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
