@@ -152,15 +152,23 @@ describe("BrowserPanel (B3)", () => {
   });
 
   it("down before any screenshot poll started: the view is asked for again at the slow pace until it answers, then no more", async () => {
-    const { api } = setup({ downRetryMs: DOWN }, view(), new ApiError(503, "browser_down"));
-    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running"));
-    expect(screen.queryByTestId("browser-shot")).toBeNull();
-    expect(api.browserView).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control"), { timeout: DOWN * 10 });
-    const answered = api.browserView.mock.calls.length;
-    expect(answered).toBeGreaterThanOrEqual(2);
-    await sleep(DOWN * 3);
-    expect(api.browserView).toHaveBeenCalledTimes(answered);
+    // Fake timers: the count can't drift with a loaded machine (release flake on 0e1ea49; QA's nit on cbd3832e).
+    vi.useFakeTimers();
+    try {
+      const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const { api } = setup({ downRetryMs: DOWN }, view(), new ApiError(503, "browser_down"));
+      await tick(0);
+      expect(screen.getByTestId("browser-holder").textContent).toBe("Browser not running");
+      expect(screen.queryByTestId("browser-shot")).toBeNull();
+      expect(api.browserView).toHaveBeenCalledTimes(1);
+      await tick(DOWN - 1);
+      expect(api.browserView).toHaveBeenCalledTimes(1); // not before the slow pace
+      await tick(1);
+      expect(api.browserView).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("browser-holder").textContent).toBe("Ada has control");
+      await tick(DOWN * 5);
+      expect(api.browserView).toHaveBeenCalledTimes(2); // answered: the slow retry has stopped
+    } finally { vi.useRealTimers(); }
   });
 
   it("a running browser that isn't answering says so with no Restart in the head, and clears itself when it answers again", async () => {

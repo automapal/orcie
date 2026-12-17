@@ -932,7 +932,7 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
 /**
  * D107: `orcie public tailscale on [--port=N] | off | status | link` (design docs/design/d107-tailscale.md § 5). Only `tailscale serve`,
  * never `funnel`. Each tailscale call runs first as this user (macOS, or Linux with `tailscale set --operator=$USER`); only after an
- * access-denied answer does it rerun that one call as `sudo tailscale …`, with the terminal attached. Takes effect at `orcie restart`.
+ * access-denied answer does it rerun that one call as `sudo tailscale …`, with the terminal attached. Applied to the running Orcie at once (applyListener).
  */
 export const TAILSCALE_DEFAULT_PORT = 7797;
 const TS_DENIED = /access denied|permission denied|--operator|run.*sudo|must be root/i;
@@ -995,7 +995,8 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
       }
       writeSettings(d, { ...s, tailscalePort: port, tailscaleName: name });
       d.log(`Tailscale access set: https://${name}, served by \`tailscale serve\` (inside your tailnet only, never Funnel) to 127.0.0.1:${port}.`);
-      d.log("Run `orcie restart` to apply it, then `orcie public tailscale link` for a sign-in link. Two-step sign-in is required there.");
+      await applyListener(d, s, "tailscale", { port, name });
+      d.log("Next, `orcie public tailscale link` for a sign-in link. Two-step sign-in is required there.");
       return 0;
     }
     case "off": {
@@ -1003,13 +1004,14 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
       const { tailscalePort: _p, tailscaleName: _n, ...rest } = s;
       writeSettings(d, rest);
       const r = bin ? await tsCall(d, bin, ["serve", "--https=443", "off"], true) : undefined;
-      d.log(r?.code === 0 ? "Tailscale access removed and its serve entry deleted. Run `orcie restart` to close the listener." : "Tailscale access removed from Orcie (`orcie restart` closes the listener), but the serve entry could not be deleted: run `tailscale serve --https=443 off`.");
+      d.log(r?.code === 0 ? "Tailscale access removed and its serve entry deleted." : "Tailscale access removed from Orcie, but the serve entry could not be deleted: run `tailscale serve --https=443 off`.");
+      await applyListener(d, s, "tailscale", null);
       return 0;
     }
     case "status": {
       if (!s.tailscalePort || !s.tailscaleName) { d.log("Tailscale access: off. `orcie public tailscale on` turns it on."); return 0; }
       const serve = bin ? tsJson(await d.run(bin, ["serve", "status", "--json"], { timeoutMs: 15_000 })) : undefined;
-      d.log(`Tailscale access: on, https://${s.tailscaleName} -> 127.0.0.1:${s.tailscalePort} (after \`orcie restart\` if it was just set).`);
+      d.log(`Tailscale access: on, https://${s.tailscaleName} -> 127.0.0.1:${s.tailscalePort}.`);
       if (!serve) d.log("Could not read `tailscale serve status`: the listener refuses requests until it can (tailscale_status_unknown).");
       else {
         if (funnelReaches(serve, s.tailscalePort)) d.log("Funnel is on for it: the listener refuses every request (tailscale_funnel_on) until Funnel is off.");
@@ -1028,7 +1030,7 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
       const r = await d.post(`${url(s.port)}/api/local-signin/new?tailscale=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
-      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running server has no Tailscale address yet: run `orcie restart`." : r?.status === 429 ? "Sign-in over Tailscale is locked after too many failed attempts: see `orcie public tailscale status`." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no Tailscale address open: run `orcie public tailscale on` again." : r?.status === 429 ? "Sign-in over Tailscale is locked after too many failed attempts: see `orcie public tailscale status`." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
       d.log(`One-time link for your tailnet address (10 minutes, works once, only there; your two-step code is asked next):\n${link}`);
       return 0;
     }
@@ -1052,6 +1054,24 @@ export async function ownerPasswordCommand(d: Deps, args: readonly string[]): Pr
   return 0;
 }
 
+/**
+ * Asks the running Orcie to open or close a listener now (POST /api/listeners, service token), so `on`/`off` need no restart.
+ * Says what happened: applied, nothing running (the next start reads the settings), or the restart still needed and why.
+ */
+async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", want: { port: number; name?: string } | null): Promise<void> {
+  let token = "";
+  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* not set up to run: the next start reads the settings */ }
+  const r = token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
+  if (!r) { d.log("Orcie isn't running: it applies this at the next start (`orcie up`)."); return; }
+  if (r.status === 200) { d.log(want ? "Applied now: the running Orcie opened it (no restart needed)." : "Applied now: the running Orcie closed it and signed out its sessions there (no restart needed)."); return; }
+  if (r.status === 409) {
+    const why = String(((r.body as { failed?: Record<string, unknown> } | undefined)?.failed ?? {})[what] ?? "unknown error");
+    d.log(`The running Orcie could not open it (${why}). The setting is saved: fix that, then run \`orcie restart\`.`);
+    return;
+  }
+  d.log("This Orcie is older than this command: run `orcie restart` to apply it.");
+}
+
 /** D136: `orcie lan on [--port=N] | off | status | link`. Plain http on private addresses only; owners only; no secrets over it. */
 export const LAN_DEFAULT_PORT = 7787;
 export async function lanCommand(d: Deps, args: readonly string[]): Promise<number> {
@@ -1065,21 +1085,25 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       if (!pf && !port) { for (let p = LAN_DEFAULT_PORT; p < LAN_DEFAULT_PORT + 20; p++) if (await d.portFree(p)) { port = p; break; } }
       if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === s.port || port === s.publicPort) { d.log(pf ? "--port must be 1024 to 65535 and not one of Orcie's own ports." : `No free port from ${LAN_DEFAULT_PORT} to ${LAN_DEFAULT_PORT + 19}: pass --port=N.`); return 1; }
       writeSettings(d, { ...s, lanPort: port });
-      d.log(`Home-network access set on port ${port}. Run \`orcie restart\` to apply it, then \`orcie lan link\` for a sign-in link.`);
+      d.log(`Home-network access set on port ${port}.`);
+      await applyListener(d, s, "lan", { port });
+      d.log("Next, `orcie lan link` for a sign-in link.");
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       return 0;
     }
     case "off": {
       const { lanPort: _l, ...rest } = s;
       writeSettings(d, rest);
-      d.log(s.lanPort ? "Home-network access removed. Run `orcie restart` to close it." : "Home-network access was not on.");
+      if (!s.lanPort) { d.log("Home-network access was not on."); return 0; }
+      d.log("Home-network access removed.");
+      await applyListener(d, s, "lan", null);
       return 0;
     }
     case "status": {
       if (!s.lanPort) { d.log("Home-network access: off. `orcie lan on` turns it on."); return 0; }
       let token = "";
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* shown as not running below */ }
-      d.log(`Home-network access: on, port ${s.lanPort} (after \`orcie restart\` if it was just set). See Settings -> Connections for the addresses.`);
+      d.log(`Home-network access: on, port ${s.lanPort}. See Settings -> Connections for the addresses.`);
       void token;
       return 0;
     }
@@ -1089,7 +1113,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
       const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
-      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running server has no home-network address yet: run `orcie restart`, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
       d.log(`One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
       return 0;
     }

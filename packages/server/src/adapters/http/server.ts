@@ -392,6 +392,9 @@ function listsBack(out: string): Promise<boolean> {
 const refusal = (p: { error: string; code?: string; field?: string }) => ({ error: p.error, ...(p.code ? { code: p.code } : {}), ...(p.field ? { field: p.field } : {}) });
 const LOCAL_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/local-signin", access: "local" };
 const MINT_LINK: RoutePolicy = { method: "POST", pattern: "/api/local-signin/new", access: "local" };
+/** `orcie lan on|off` and `orcie public tailscale on|off`: open or close those listeners now, without a restart. Local plus the
+ * service token, like MINT_LINK; no CSRF (no session). */
+const LISTENERS: RoutePolicy = { method: "POST", pattern: "/api/listeners", access: "local" };
 /** `orcie restart` and `orcie doctor`: each agent's id and live status. Local plus the service token, like MINT_LINK. */
 const FLEET: RoutePolicy = { method: "GET", pattern: "/api/fleet", access: "local" };
 /** `orcie recreate`: a new container on the same storage, for one agent or all. Local plus the service token; no CSRF (no session). */
@@ -523,9 +526,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** D107: requests that came in on the Tailscale listener (127.0.0.1, behind `tailscale serve`). Membership alone makes one. */
   const tsReqs = new WeakSet<IncomingMessage>();
   const isTs = (req: IncomingMessage) => tsReqs.has(req);
-  const tsName = opts.tailscale?.on && TAILSCALE_NAME_RE.test(opts.tailscale.name.toLowerCase()) ? opts.tailscale.name.toLowerCase() : undefined;
+  // Both change when `orcie public tailscale on|off` applies live (POST /api/listeners); every reader reads them at request time.
+  let tsName = opts.tailscale?.on && TAILSCALE_NAME_RE.test(opts.tailscale.name.toLowerCase()) ? opts.tailscale.name.toLowerCase() : undefined;
   if (opts.tailscale?.on && !tsName) throw new Error("refusing to start: Tailscale is on but its name is not a tailnet name (run `orcie public tailscale on` again)");
-  const tsGate = createStatusGate({ port: opts.tailscale?.port ?? 0, name: tsName ?? "" });
+  let tsGate = createStatusGate({ port: opts.tailscale?.port ?? 0, name: tsName ?? "" });
   const tsCap = createSigninCap();
   /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
   const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLan(req) ? "lan" : isPub(req) ? "public" : "local");
@@ -1621,6 +1625,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   for (const p of M1_ROUTES) registry.register(p);
   registry.register(LOCAL_SIGNIN);
   registry.register(MINT_LINK);
+  registry.register(LISTENERS);
   if (staticPublic || cloud) registry.register(PUBLIC_SIGNIN); // C1 can turn the public address on later
   registry.register(FLEET);
   registry.register(FLEET_RECREATE);
@@ -2332,7 +2337,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -2401,6 +2406,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return send(res, failed.length ? 503 : 200, { recreated, failed });
         }
+        case "POST /api/listeners": {
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          const b = body.value as { lan?: unknown; tailscale?: unknown } | null;
+          const portOk = (p: unknown): p is number => Number.isInteger(p) && (p as number) >= 1024 && (p as number) <= 65535 && p !== uiPort && p !== publicPortBound;
+          const lanWant = b?.lan === null ? null : b?.lan === undefined ? undefined : (b.lan as { port?: unknown }).port;
+          const tsWant = b?.tailscale === null ? null : b?.tailscale === undefined ? undefined : b.tailscale as { port?: unknown; name?: unknown };
+          if (lanWant !== null && lanWant !== undefined && !portOk(lanWant)) return send(res, 400, { error: "bad lan port", code: "bad_port" });
+          if (tsWant && (!portOk(tsWant.port) || typeof tsWant.name !== "string" || !TAILSCALE_NAME_RE.test(tsWant.name.toLowerCase()))) return send(res, 400, { error: "bad tailscale port or name", code: "bad_tailscale" });
+          const failed: Record<string, string> = {};
+          if (lanWant === null) await stopLan("orcie lan off");
+          else if (lanWant !== undefined && !(lanManager && lanPort === lanWant)) {
+            await stopLan("orcie lan on: another port");
+            try { await startLan(lanWant); } catch (e) { failed["lan"] = (e as Error).message; }
+          }
+          if (tsWant === null) await stopTs("orcie public tailscale off");
+          else if (tsWant && !(tsServer && tsPort === tsWant.port && tsName === (tsWant.name as string).toLowerCase())) {
+            await stopTs("orcie public tailscale on: another port or name");
+            try { await startTs(tsWant.port as number, (tsWant.name as string).toLowerCase()); } catch (e) { failed["tailscale"] = (e as Error).message; }
+          }
+          const now = { lan: lanManager ? { on: true, port: lanPort } : { on: false }, tailscale: tsServer ? { on: true, port: tsPort, name: tsName } : { on: false } };
+          return send(res, Object.keys(failed).length ? 409 : 200, Object.keys(failed).length ? { ...now, code: "listener_failed", failed } : now);
+        }
         case "POST /api/local-signin/new": {
           // Service token plus a local request. A session cookie alone is not enough.
           const auth = req.headers.authorization ?? "";
@@ -2445,7 +2476,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "GET /api/tailscale": {
           if (!tsName) return send(res, 200, { on: false });
           const locked = tsCap.lockedUntil(clock.now().getTime());
-          return send(res, 200, { on: true, name: tsName, port: opts.tailscale!.port, ...tsGate.view(), ...(locked !== undefined ? { lockedUntil: new Date(locked).toISOString() } : {}) });
+          return send(res, 200, { on: true, name: tsName, port: tsPort, ...tsGate.view(), ...(locked !== undefined ? { lockedUntil: new Date(locked).toISOString() } : {}) });
         }
         case "GET /api/lan-signin": {
           // Only on the LAN listener, only with a token minted locally for it. Wrong, expired and reused tokens look the same.
@@ -5094,7 +5125,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/lan": {
           const st = lanManager?.status();
-          return send(res, 200, st ?? { on: false, port: opts.lan?.port ?? 0, addresses: [], names: [], skipped: [], dropped: 0 });
+          return send(res, 200, st ?? { on: false, port: lanPort ?? 0, addresses: [], names: [], skipped: [], dropped: 0 });
         }
         case "GET /api/exports": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
@@ -5275,37 +5306,67 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     await new Promise<void>((ok, bad) => { ps.once("error", bad); ps.listen(opts.publicPort, host, ok); });
     publicPortBound = (ps.address() as AddressInfo).port;
   }
-  // D136: the home-network listener, off until `orcie lan on` (opts.lan.on). Never the loopback server's business.
-  if (opts.lan?.on) {
-    lanManager = createLanManager({
-      ifaces: opts.testLogin && opts.lan.test ? opts.lan.test.ifaces : () => networkInterfaces() as never, ...(opts.testLogin && opts.lan.test ? { sourceCheck: opts.lan.test.sourceCheck, listenOn: opts.lan.test.listenOn as never } : {}), port: opts.lan.port, names: opts.lan.names,
+  // D136: the home-network listener, off until `orcie lan on` (opts.lan.on). Never the loopback server's business. It opens and
+  // closes live when the CLI asks (POST /api/listeners), so `orcie lan on|off` needs no restart.
+  let lanPort: number | undefined;
+  const startLan = async (port: number) => {
+    const m = createLanManager({
+      ifaces: opts.testLogin && opts.lan?.test ? opts.lan.test.ifaces : () => networkInterfaces() as never, ...(opts.testLogin && opts.lan?.test ? { sourceCheck: opts.lan.test.sourceCheck, listenOn: opts.lan.test.listenOn as never } : {}), port, names: opts.lan?.names,
       tag: (req) => { lanReqs.add(req); },
       handle: (req, res) => { void handle(req, res); },
       upgrade: (req, sock, head) => upgrade(req, sock, head),
       keepAlive,
     });
-    await lanManager.start();
-    audit.record({ kind: "lan.on", detail: `port ${opts.lan.port}, ${lanManager.status().addresses.length} address(es)` }, clock.now());
-  }
+    await m.start();
+    lanManager = m; lanPort = port;
+    audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
+  };
+  const stopLan = async (why: string) => {
+    const m = lanManager;
+    if (!m) return;
+    lanManager = undefined; lanPort = undefined;
+    lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
+    cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
+    await m.stop();
+    audit.record({ kind: "lan.off", detail: why }, clock.now());
+  };
+  if (opts.lan?.on) await startLan(opts.lan.port);
   // D107: the Tailscale listener, 127.0.0.1 only, behind `tailscale serve`. Tailscale's status is read once before it opens, then
-  // every minute; funnel on our port, or two failed reads in a row, make it answer 503 (tsGate).
+  // every minute; funnel on our port, or two failed reads in a row, make it answer 503 (tsGate). Opens and closes live, like LAN.
   let tsServer: ReturnType<typeof createServer> | undefined;
   let tsTimer: NodeJS.Timeout | undefined;
-  if (tsName && opts.tailscale) {
-    const t = opts.tailscale;
-    const read = t.statusRead ?? (() => readServeStatus());
-    const readOnce = async () => { tsGate.note(await read().catch(() => undefined)); };
+  let tsPort: number | undefined;
+  let tsSigninRegistered = false;
+  const startTs = async (port: number, name: string) => {
+    tsGate = createStatusGate({ port, name });
+    const read = opts.tailscale?.statusRead ?? (() => readServeStatus());
+    const gate = tsGate;
+    const readOnce = async () => { gate.note(await read().catch(() => undefined)); };
     await readOnce();
-    tsTimer = setInterval(() => { void readOnce(); }, t.statusEveryMs ?? 60_000);
-    tsTimer.unref();
     const tsrv = createServer((req, res) => { tsReqs.add(req); void handle(req, res); });
     tsrv.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => { tsReqs.add(req); upgrade(req, sock, head); });
     keepAlive(tsrv);
-    await new Promise<void>((ok, bad) => { tsrv.once("error", bad); tsrv.listen(t.port, "127.0.0.1", ok); });
-    tsServer = tsrv;
-    registry.register(TAILSCALE_SIGNIN);
-    audit.record({ kind: "tailscale.on", detail: `port ${t.port}` }, clock.now());
-  }
+    await new Promise<void>((ok, bad) => { tsrv.once("error", bad); tsrv.listen(port, "127.0.0.1", ok); });
+    tsTimer = setInterval(() => { void readOnce(); }, opts.tailscale?.statusEveryMs ?? 60_000);
+    tsTimer.unref();
+    tsServer = tsrv; tsName = name; tsPort = port;
+    if (!tsSigninRegistered) { registry.register(TAILSCALE_SIGNIN); tsSigninRegistered = true; }
+    audit.record({ kind: "tailscale.on", detail: `port ${port}` }, clock.now());
+  };
+  const stopTs = async (why: string) => {
+    const t = tsServer;
+    if (tsTimer) clearInterval(tsTimer);
+    tsTimer = undefined;
+    if (!t) { tsName = undefined; return; }
+    const old = tsName;
+    tsServer = undefined; tsName = undefined; tsPort = undefined;
+    tsSignInTokens.clear();
+    if (old) cutStreams(sessions.deleteHost(tsSessionHost(old)));
+    t.closeAllConnections();
+    await new Promise<void>((ok) => t.close(() => ok()));
+    audit.record({ kind: "tailscale.off", detail: why }, clock.now());
+  };
+  if (tsName && opts.tailscale) await startTs(opts.tailscale.port, tsName);
   // C1: this instance's name and its tunnel to the relay.
   const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
   if (!staticPublic && cloudStore.nameState().active) publicHost = c1PublicHost(cloudStore.nameState().active!);
@@ -5635,10 +5696,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const s of streams) s.end();
       server.closeAllConnections();
       await new Promise<void>((ok) => server.close(() => ok()));
-      if (lanManager) { await lanManager.stop(); audit.record({ kind: "lan.off", detail: "stopped" }, clock.now()); }
+      await stopLan("stopped");
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
-      if (tsTimer) clearInterval(tsTimer);
-      if (tsServer) { const t = tsServer; t.closeAllConnections(); await new Promise<void>((ok) => t.close(() => ok())); }
+      await stopTs("stopped");
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
