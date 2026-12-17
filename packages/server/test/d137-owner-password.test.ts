@@ -35,7 +35,65 @@ const setPw = (s: RunningServer, w: Who, email = "boss@example.com", password = 
 const signIn = (s: RunningServer, email: string, password: string) => fetch(`${s.url}/api/auth/password`, { method: "POST", headers: json, body: JSON.stringify({ email, password }) });
 const cookieOf = (r: Response) => (r.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
 
+/** Someone who joined by an invite link with a password, locally (no mail): returns their session. */
+async function joinWith(s: RunningServer, who: Who, role: "owner" | "member", email: string): Promise<Who> {
+  const made = await fetch(`${s.url}/api/invite-links`, { method: "POST", headers: h(who), body: JSON.stringify(role === "owner" ? { role: "owner" } : { letInWithoutAsking: true }) });
+  expect(made.status).toBe(201);
+  const t = ((await made.json()) as { url: string }).url.split("/join/")[1]!;
+  const j = await fetch(`${s.url}/api/join/${t}/password`, { method: "POST", headers: json, body: JSON.stringify({ email, password: PW }) });
+  expect(j.status).toBe(201);
+  const cookie = cookieOf(j);
+  return { cookie, csrf: (await (await fetch(`${s.url}/api/session`, { headers: { cookie } })).json() as { csrfToken: string }).csrfToken };
+}
+
 describe("D137 owner password", () => {
+  it("only the first owner sets it: a co-owner who passed two-step gets 403 first_owner_only", async () => {
+    const s = await boot();
+    const { who } = await enroll(s);
+    const co = await joinWith(s, who, "owner", "max@example.com");
+    const en = await (await fetch(`${s.url}/api/2fa/enroll`, { method: "POST", headers: h(co), body: "{}" })).json() as { secret: string };
+    nowMs += 31_000;
+    const conf = await fetch(`${s.url}/api/2fa/confirm`, { method: "POST", headers: h(co), body: JSON.stringify({ code: codeAt(base32Decode(en.secret), Math.floor(nowMs / 30_000)) }) });
+    expect(conf.status).toBe(200);
+    const passed = { cookie: cookieOf(conf), csrf: "" };
+    passed.csrf = (await (await fetch(`${s.url}/api/session`, { headers: { cookie: passed.cookie } })).json() as { csrfToken: string }).csrfToken;
+    const r = await setPw(s, passed, "co@example.com");
+    expect([r.status, (await r.json() as { code: string }).code]).toEqual([403, "first_owner_only"]);
+  });
+
+  it("a member's email can't be the owner's login name (409 email_taken)", async () => {
+    const s = await boot();
+    const { who } = await enroll(s);
+    await joinWith(s, who, "member", "kit@example.com");
+    const r = await setPw(s, who, "kit@example.com");
+    expect([r.status, (await r.json() as { code: string }).code]).toEqual([409, "email_taken"]);
+    expect((await setPw(s, who, "boss@example.com")).status).toBe(204);
+  });
+
+  it("changing it needs the current password and a passed two-step; a wrong current counts toward the lock", async () => {
+    const s = await boot();
+    const { who } = await enroll(s);
+    await setPw(s, who);
+    const change = (w: Who, current: string, next = "another long passphrase") => fetch(`${s.url}/api/me/password`, { method: "PUT", headers: h(w), body: JSON.stringify({ current, next }) });
+    // No two-step enrolled any more (reset on this machine): a bare owner session can't change it, even with the right current password.
+    await fetch(`${s.url}/api/2fa/reset`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    const bare = await ownerSession(s.url, dir, false);
+    const refused = await change(bare, PW);
+    expect([refused.status, (await refused.json() as { code: string }).code]).toEqual([403, "2fa_setup_required"]);
+    const { who: again } = await enroll(s);
+    // Five wrong currents lock the owner's login (the sign-in too), and the right one is then refused as well.
+    for (let i = 0; i < 5; i++) expect((await change(again, "wrong wrong wrong wrong")).status).toBe(401);
+    expect((await change(again, PW)).status).toBe(429);
+    expect((await signIn(s, "boss@example.com", PW)).status).toBe(429);
+    nowMs += 16 * 60_000; // the first lock (15 minutes) is over
+    for (let i = 0; i < 5; i++) expect((await change(again, "wrong wrong wrong wrong")).status).toBe(401);
+    expect((await change(again, PW)).status).toBe(429); // the second lock
+    nowMs += 16 * 60_000;
+    expect((await change(again, PW)).status).toBe(429); // 30 minutes, not 15: the wrong currents escalated it
+    nowMs += 15 * 60_000;
+    expect((await change(again, PW)).status).toBe(204);
+  });
+
   it("is set only with two-step enrolled and passed; a second set is refused", async () => {
     const s = await boot();
     const bare = await ownerSession(s.url, dir, false);
@@ -118,6 +176,9 @@ describe("D137 owner password", () => {
     const { who } = await enroll(s);
     await setPw(s, who);
     expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: h(who) })).status).toBe(401); // a session alone is not enough
+    // The right token on a request that was forwarded (not from this computer) is refused too.
+    expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "x-forwarded-for": "203.0.113.9" } })).status).toBe(401);
+    expect((await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: "Bearer not-the-token" } })).status).toBe(401);
     const r = await fetch(`${s.url}/api/owner/password/reset`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
     expect([r.status, await r.json()]).toEqual([200, { removed: true }]);
     expect((await fetch(`${s.url}/api/session`, { headers: { cookie: who.cookie } })).status).toBe(401);
