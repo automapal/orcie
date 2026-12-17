@@ -70,6 +70,7 @@ function fakeToolkit() {
         const a = [...accounts.values()].find((x) => x.uid === uid);
         if (a) mail("VERIFY_EMAIL", a.email);
       } else if (accounts.has(email)) mail("PASSWORD_RESET", email);
+      else return err("EMAIL_NOT_FOUND"); // Google without email enumeration protection says so; the cloud must not
       return Response.json({ email });
     }
     const c = codes.get(String(body["oobCode"]));
@@ -316,10 +317,18 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
     // The same address again: one answer whatever the reason.
     expect(await answer(await post(t, p.cookie, { action: "create", email: "new@example.com", password: PW, csrf: p.csrf }))).toEqual([400, { error: "create_failed" }]);
     // The email's link, on this site (the templates' action URL), not on Google's own page.
-    const link = await get(t, `/auth/email/action?mode=verifyEmail&oobCode=${t.tk.mails[1]!.oobCode}&apiKey=ignored&lang=en`);
+    const code = t.tk.mails[1]!.oobCode;
+    const link = await get(t, `/auth/email/action?mode=verifyEmail&oobCode=${code}&apiKey=ignored&lang=en`);
     expect(link.status).toBe(200);
-    expect(await link.text()).toContain("verified");
-    expect((await get(t, `/auth/email/action?mode=verifyEmail&oobCode=${t.tk.mails[1]!.oobCode}`)).status).toBe(400); // used
+    expect(await link.text()).toContain(`name="oobCode" value="${code}"`);
+    // Opening the link spends nothing (a mail scanner fetching it can't use the code up): still unverified.
+    expect(t.tk.calls.filter((c) => c.op === "update")).toEqual([]);
+    expect((await signIn(t, p, "new@example.com")).status).toBe(403);
+    const verify = () => fetch(`${t.base}/auth/email/action`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ mode: "verifyEmail", oobCode: code }).toString() });
+    const v = await verify();
+    expect(v.status).toBe(200);
+    expect(await v.text()).toContain("verified");
+    expect((await verify()).status).toBe(400); // used
     expect((await signIn(t, p, "new@example.com")).status).toBe(200);
   });
 
@@ -331,16 +340,23 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
       expect(await answer(await post(t, p.cookie, { action: "reset", email, password: "", csrf: p.csrf }))).toEqual([200, { message: "reset_sent" }]);
     }
     expect(t.tk.mails.map((m) => [m.type, m.email])).toEqual([["PASSWORD_RESET", "person@example.com"]]);
+    // Google refused the unknown address (EMAIL_NOT_FOUND), yet the answer above was the same (QA-2 on 90b0c341).
+    expect(t.tk.calls.filter((c) => c.op === "sendOobCode").length).toBe(2);
     const code = t.tk.mails[0]!.oobCode;
     const form = await get(t, `/auth/email/action?mode=resetPassword&oobCode=${code}`);
     expect(form.status).toBe(200);
     const html = await form.text();
     expect(html).toContain('action="/auth/email/action"');
     expect(form.headers.get("content-security-policy")).not.toMatch(/script-src|connect-src/);
-    const save = (body: Record<string, string>, origin: string | null = ORIGIN) => fetch(`${t.base}/auth/email/action`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body: new URLSearchParams(body).toString() });
+    expect(html).toContain('name="mode" value="resetPassword"');
+    const save = (body: Record<string, string>, origin: string | null = ORIGIN) => fetch(`${t.base}/auth/email/action`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body: new URLSearchParams({ mode: "resetPassword", ...body }).toString() });
     expect((await save({ oobCode: code, password: "a new long password" }, "https://evil.example")).status).toBe(403);
     expect((await save({ oobCode: code, password: "short" })).status).toBe(400);
-    expect((await save({ oobCode: "bad code!", password: "a new long password" })).status).toBe(400);
+    // A code of the wrong shape (QA-2 on 90b0c341) or an unknown mode: 400, and Google is never asked.
+    for (const bad of [{ oobCode: "bad code!" }, { oobCode: "a".repeat(513) }, { oobCode: "" }, { mode: "recoverEmail" }]) {
+      expect((await save({ oobCode: code, password: "a new long password", ...bad })).status).toBe(400);
+    }
+    expect(t.tk.calls.filter((c) => c.op === "resetPassword" || c.op === "update")).toEqual([]);
     expect((await save({ oobCode: code, password: "a new long password" })).status).toBe(200);
     expect((await save({ oobCode: code, password: "another long password" })).status).toBe(400); // used
     expect((await signIn(t, p)).status).toBe(401);

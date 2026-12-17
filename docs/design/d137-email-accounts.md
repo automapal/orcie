@@ -181,9 +181,8 @@ Author: automapal-backend-dev. Owner priority 2026-12-17: a demo for users in Ch
 | Route | What |
 |---|---|
 | `POST /auth/email {action, email, password, csrf}` | `action` is `signin`, `create` or `reset`. Same origin, flow cookie and CSRF as before. The cloud calls `accounts:signInWithPassword`, `accounts:signUp` + `accounts:sendOobCode VERIFY_EMAIL`, or `accounts:sendOobCode PASSWORD_RESET`. A sign-in's ID token goes through the same `idp.ts` check and then the same code or confirmation page as before. Answers: `{next}`, `{message: verify_sent / reset_sent}`, or `{error: expired / invalid / refused / unverified / create_failed / slow_down}`. |
-| `GET /auth/email/action?mode=verifyEmail&oobCode=` | the verify email's link: `accounts:update {oobCode}`, then "verified, sign in again". |
-| `GET /auth/email/action?mode=resetPassword&oobCode=` | a plain form (no script) for the new password, posting to the same path. |
-| `POST /auth/email/action {oobCode, password}` | `accounts:resetPassword`. Origin, when sent, must be the cloud's. |
+| `GET /auth/email/action?mode=verifyEmail\|resetPassword&oobCode=` | the emails' links. Only a plain page (no script): a "Verify my address" button, or the new-password form. Opening the link spends nothing, so a mail scanner that fetches it can't use the code up. |
+| `POST /auth/email/action {mode, oobCode, password?}` | `accounts:update {oobCode}` (verify) or `accounts:resetPassword`. A code of the wrong shape or an unknown mode is 400 and never reaches Google. Origin, when sent, must be the cloud's. |
 
 - **Gone:** `POST /auth/email/complete {idToken}`, the key in the page (`data-key`), and `identitytoolkit.googleapis.com` in the CSP.
   The page's CSP is `connect-src 'self'`; a test fails if the page, its script or its CSP name any address off the site.
@@ -191,7 +190,7 @@ Author: automapal-backend-dev. Owner priority 2026-12-17: a demo for users in Ch
   together. The cloud counts each try itself, before calling Google: 30 per client address and 10 per email address in 15 minutes
   (`EMAIL_ADDR_MAX`, `EMAIL_ACCOUNT_MAX`), then 429. The action routes count against the address limit.
 - **Answers that leak nothing:** a wrong password, no account and any token `idp.ts` refuses all give `refused`; reset always says
-  `reset_sent`; a failed sign-up is always `create_failed`. Only `unverified` (right password, address not verified) is distinct,
+  `reset_sent`, even when Google says the address has no account; a failed sign-up is always `create_failed`. Only `unverified` (right password, address not verified) is distinct,
   and it sends a new verify email, bounded by the limits.
 - **Calls:** POST JSON, key in the query (server side only), `redirect: "manual"`, 10 s timeout; anything but a 200 with a plain
   token is a refusal. Google's error text is never shown.

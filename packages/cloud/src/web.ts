@@ -491,13 +491,15 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           const mode = q("mode"), code = q("oobCode");
           if (!code || !OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", "<p>This link is not valid.</p>"); return true; }
           if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
+          // Both links only show a page: the code is spent by the POST its button sends, so a mail scanner that fetches the
+          // link (QA-2 on 90b0c341) can't use it up before the person clicks.
+          const hidden = `<input type="hidden" name="mode" value="${mode}"><input type="hidden" name="oobCode" value="${esc(code)}">`;
           if (mode === "verifyEmail") {
-            const ok = await o.idp.api.applyVerify(code);
-            page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your email address is verified. Go back to your Orcie and sign in again.</p>" : "<p>This link has expired or was already used.</p>");
+            page(res, 200, "Verify your email address", `<form method="post" action="/auth/email/action">${hidden}<p><button>Verify my address</button></p></form>`);
             return true;
           }
           page(res, 200, "Choose a new password",
-            `<form method="post" action="/auth/email/action"><input type="hidden" name="oobCode" value="${esc(code)}">`
+            `<form method="post" action="/auth/email/action">${hidden}`
             + `<p><label>New password<br><input name="password" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label></p>`
             + `<p><button>Save</button></p></form>`);
           return true;
@@ -507,10 +509,16 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
         const raw = await h.readBody(req, 2048);
         const form = new URLSearchParams(raw?.toString("utf8") ?? "");
-        const code = form.get("oobCode") ?? "", pw = form.get("password");
-        if (!OOB.test(code) || !passwordOk(pw)) { page(res, 400, "Orcie", "<p>Use a password of at least 6 characters. Open the link in the email again to retry.</p>"); return true; }
+        const code = form.get("oobCode") ?? "", mode = form.get("mode"), pw = form.get("password");
+        if (!OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", "<p>This link is not valid.</p>"); return true; }
+        if (mode === "resetPassword" && !passwordOk(pw)) { page(res, 400, "Orcie", "<p>Use a password of at least 6 characters. Open the link in the email again to retry.</p>"); return true; }
         if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
-        const ok = await o.idp.api.resetPassword(code, pw);
+        if (mode === "verifyEmail") {
+          const ok = await o.idp.api.applyVerify(code);
+          page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your email address is verified. Go back to your Orcie and sign in again.</p>" : "<p>This link has expired or was already used.</p>");
+          return true;
+        }
+        const ok = await o.idp.api.resetPassword(code, pw as string);
         page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your password is changed. Go back to your Orcie and sign in.</p>" : "<p>This link has expired or was already used.</p>");
         return true;
       }
