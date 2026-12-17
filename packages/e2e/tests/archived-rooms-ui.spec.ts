@@ -42,3 +42,24 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("archived-list").filter({ hasText: title })).toHaveCount(0);
   });
 }
+
+// QA-2 on f60015cb: the pickers too. An archived room with echo in it is in neither echo's Profile rooms nor the People
+// invite's room choices; its live twin is in both.
+test("archived rooms are left out of the agent's rooms and the invite picker", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const stamp = Date.now().toString(36);
+  const mk = async (title: string) => (await (await page.request.post("/api/rooms", { data: { title, agentIds: ["echo"] }, headers: { [CSRF]: session.csrfToken } })).json()) as { id: string };
+  const live = await mk(`Live pick ${stamp}`), old = await mk(`Archived pick ${stamp}`);
+  expect((await page.request.patch(`/api/rooms/${old.id}`, { data: { archived: true }, headers: { [CSRF]: session.csrfToken } })).ok()).toBe(true);
+  const echo = ((await (await page.request.get("/api/agents")).json()) as { agents: { id: string; dmId: string }[] }).agents.find((a) => a.id === "echo")!;
+  await page.goto(`/c/${echo.dmId}`);
+  await page.getByTestId("edit-profile").click();
+  const rooms = page.getByTestId("profile-rooms");
+  await expect(rooms.locator(`[data-testid=profile-room][data-id="${live.id}"]`)).toHaveCount(1);
+  await expect(rooms.locator(`[data-testid=profile-room][data-id="${old.id}"]`)).toHaveCount(0);
+  await page.goto("/people");
+  await page.getByTestId("invite-new").click();
+  const choices = page.locator("label").filter({ has: page.getByTestId("access-room") });
+  await expect(choices.filter({ hasText: `Live pick ${stamp}` })).toHaveCount(1);
+  await expect(choices.filter({ hasText: `Archived pick ${stamp}` })).toHaveCount(0);
+});
