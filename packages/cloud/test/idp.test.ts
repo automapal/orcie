@@ -49,6 +49,18 @@ describe("checkIdpToken", () => {
     for (const t of ["", "a.b", "a.b.c.d", `${h}..${s}`, "x".repeat(20_000)]) expect(check(t)).toBeUndefined();
   });
 
+  it("refuses a non-canonical copy of a good token: padding, stray characters, a flipped spare bit (QA on d2c81ef3)", () => {
+    const t = tok(good());
+    expect(check(t)).toBeDefined();
+    const [h, b, sig] = t.split(".") as [string, string, string];
+    // The signature's last character carries spare bits (256 bytes -> 342 chars, 4 spare bits): set one, same bytes.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = alphabet.indexOf(sig.at(-1)!);
+    const flipped = sig.slice(0, -1) + alphabet[last ^ 1]!;
+    expect(Buffer.from(flipped, "base64url").equals(Buffer.from(sig, "base64url"))).toBe(true); // Node decodes it the same
+    for (const v of [`${t}=`, `${t}==`, `${t}!`, `${t}\n`, `${h}.${b}.${flipped}`, `${h}=.${b}.${sig}`, `${h}.${b}=.${sig}`, ` ${t}`]) expect(check(v), JSON.stringify(v.slice(-3))).toBeUndefined();
+  });
+
   it("refuses the wrong issuer or audience, exactly (also an aud array that contains the project)", () => {
     expect(check(tok(good({ iss: "https://securetoken.google.com/other" })))).toBeUndefined();
     expect(check(tok(good({ iss: `https://securetoken.google.com/${PROJECT}/` })))).toBeUndefined();
@@ -118,6 +130,7 @@ describe("the replay set and the checker", () => {
     expect(await c.check(t1)).toEqual({ uid: "uid-123", email: "person@example.com" });
     expect(calls).toEqual([{ url: IDP_KEYS_URL, redirect: "manual" }]);
     expect(await c.check(t1)).toBeUndefined(); // the same token again
+    expect(await c.check(`${t1}=`)).toBeUndefined(); // nor a padded copy of it
     expect(await c.check(tok(good({ iat: NOW - 9 })))).toBeDefined(); // another token, cached keys
     expect(calls.length).toBe(1);
     // A rotated key: an unknown kid within a minute uses the cache (refused), after a minute fetches once.

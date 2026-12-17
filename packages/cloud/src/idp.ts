@@ -19,6 +19,8 @@ export const IDP_MAX_AUTH_AGE_S = 5 * 60;
 const part = (s: string): Record<string, unknown> | undefined => {
   try { const v: unknown = JSON.parse(Buffer.from(s, "base64url").toString("utf8")); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { return undefined; }
 };
+/** Exactly the base64url text its own bytes encode to: no padding, no other characters, no spare bits set. */
+const canonical = (p: string): boolean => p !== "" && /^[A-Za-z0-9_-]+$/.test(p) && Buffer.from(p, "base64url").toString("base64url") === p;
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 /**
@@ -34,7 +36,9 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 export function checkIdpToken(token: string, o: { keys: ReadonlyMap<string, KeyObject>; project: string; nowS: number }): IdpIdentity | undefined {
   if (typeof token !== "string" || token.length > 16_384 || !o.project) return undefined;
   const parts = token.split(".");
-  if (parts.length !== 3 || parts.some((p) => p === "")) return undefined;
+  // Canonical base64url only (QA on d2c81ef3): Node's decoder ignores '=', stray characters and the spare bits of the last
+  // character, so a padded or tweaked copy of a token would still verify and slip past the replay set, which keys on the string.
+  if (parts.length !== 3 || !parts.every(canonical)) return undefined;
   const h = part(parts[0]!), b = part(parts[1]!);
   if (!h || !b) return undefined;
   if (h["alg"] !== "RS256" || typeof h["kid"] !== "string") return undefined;
