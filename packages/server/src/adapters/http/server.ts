@@ -87,6 +87,7 @@ import { tarCommand } from "../platform.js";
 import { instanceCertSource, defaultTlsDir } from "../instance-tls-cert.js";
 import { ensureInstanceTlsKey, TLS_KEY_FILE } from "../instance-tls-key.js";
 import { createCertOrderer } from "../instance-tls-order.js";
+import { createLanTlsOrderer } from "../lan-tls-order.js";
 import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
@@ -214,7 +215,9 @@ export interface ServerOptions {
    * status --json` (undefined on any failure); tests pass a fake. `statusEveryMs` defaults to 60 s.
    */
   readonly tailscale?: { readonly on: boolean; readonly port: number; readonly name: string; readonly statusRead?: () => Promise<unknown>; readonly statusEveryMs?: number };
-  readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** D144: TLS on the same port once a certificate for `name` is in `certFile` (its key in `keyFile`, mode 0600). `twoStep` "skip" (default, owner's decision on D144) signs in on the one-time link alone while two-step isn't enrolled (once it is, the code is asked, so enrolling later from Settings turns it on); "required" asks for it as the public address does. */ readonly tls?: { readonly name: string; readonly keyFile: string; readonly certFile: string; readonly twoStep?: "required" | "skip"; /** How often the files are re-read (default 60 s). */ readonly reloadMs?: number }; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
+  /** D144: see `lan.tls`; given always so a live `lan on` has it. */
+  readonly lanTls?: { /** The name the certificate is for. Default: `<cloud name>.<domain>`, once the server is linked. */ readonly name?: string; /** Where the key and chain are (default `<dir>/key.pem`, `<dir>/chain.pem`; dir default `<data>/lan-tls`). */ readonly dir?: string; readonly keyFile?: string; readonly certFile?: string; readonly domain?: string; readonly twoStep?: "required" | "skip"; /** How often the files are re-read (default 60 s). */ readonly reloadMs?: number; /** Tests only: how often the order is stepped (default 10 min). */ readonly orderEveryMs?: number };
+  readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** D144: TLS on the same port once a certificate for `name` is in `certFile` (its key in `keyFile`, mode 0600). `twoStep` "skip" (default, owner's decision on D144) signs in on the one-time link alone while two-step isn't enrolled (once it is, the code is asked, so enrolling later from Settings turns it on); "required" asks for it as the public address does. */ readonly tls?: { /** The name the certificate is for. Default: `<cloud name>.<domain>`, once the server is linked. */ readonly name?: string; /** Where the key and chain are (default `<dir>/key.pem`, `<dir>/chain.pem`; dir default `<data>/lan-tls`). */ readonly dir?: string; readonly keyFile?: string; readonly certFile?: string; readonly domain?: string; readonly twoStep?: "required" | "skip"; /** How often the files are re-read (default 60 s). */ readonly reloadMs?: number; /** Tests only: how often the order is stepped (default 10 min). */ readonly orderEveryMs?: number }; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
   /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
    * a name can be claimed but no tunnel opens. Off with a fixed ORCIE_PUBLIC_HOST (L2.5).
@@ -529,6 +532,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const isPub = (req: IncomingMessage) => publicReqs.has(req);
   /** D136: requests that came in on a home-network listener. Membership is the only thing that makes a request LAN. */
   const lanReqs = new WeakSet<IncomingMessage>();
+  /** D144: the TLS settings of the home-network listener. `lanTls` is always given by main.ts, so `orcie lan on` (live, no restart) gets TLS too; tests may set `lan.tls`. */
+  const tlsCfg = opts.lan?.tls ?? opts.lanTls;
   const isLan = (req: IncomingMessage) => lanReqs.has(req);
   /** D144: the subset of LAN requests that arrived on the TLS listener. Encrypted, so it follows the public address's route policy. */
   const lanTlsReqs = new WeakSet<IncomingMessage>();
@@ -2372,7 +2377,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // Owner's decision (D136): on the home network the one-time `orcie lan link` alone signs the owner in while two-step isn't set up.
         // Once it is set up, the code is asked as everywhere else. Secret and owner-power routes stay refused either way (lan-routes.ts).
         // D144 (owner): on the TLS listener two-step is not forced (the link alone signs in while it isn't enrolled), unless `lan.tls.twoStep` is "required".
-        const lanLinkOnly = (lan && !twofa.enrolled() && (!isLanTls(req) || opts.lan?.tls?.twoStep !== "required")) || cloudNoTwoStep;
+        const lanLinkOnly = (lan && !twofa.enrolled() && (!isLanTls(req) || tlsCfg?.twoStep !== "required")) || cloudNoTwoStep;
         if (!twofa.enrolled() && !before2fa && !setupRoute && !lanLinkOnly) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
         if (!session.passed && !before2fa && !lanLinkOnly && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
@@ -2476,7 +2481,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (lanWant === null) await stopLan("orcie lan off");
           else if (lanWant !== undefined && !(lanManager && lanPort === lanWant)) {
             await stopLan("orcie lan on: another port");
-            try { await startLan(lanWant); } catch (e) { failed["lan"] = (e as Error).message; }
+            try { await startLan(lanWant); lanTlsEnsure(); } catch (e) { failed["lan"] = (e as Error).message; }
           }
           if (tsWant === null) await stopTs("orcie public tailscale off");
           else if (tsWant && !(tsServer && tsPort === tsWant.port && tsName === (tsWant.name as string).toLowerCase())) {
@@ -2497,11 +2502,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             audit.record({ kind: "tailscale.signin_link", detail: "a one-time link for the Tailscale address was made" }, clock.now());
             return send(res, 200, { link: mintTsSignInLink() });
           }
+          if (url.searchParams.get("lan-tls") === "1") {
+            // D144: how the HTTPS name is coming along, for `orcie lan status` and setup (a read: nothing is minted). It also starts a step.
+            lanTlsEnsure();
+            return send(res, 200, { on: !!lanManager, https: !!lanManager?.status().tls, tls: lanTlsOrderer?.state() ?? { state: "none" }, ...(lanManager ? { port: lanPort } : {}) });
+          }
           if (url.searchParams.get("lan") === "1") {
             const link = mintLanSignInLink();
             if (!link) return send(res, 409, { error: "home network access is off", code: "lan_off" });
             audit.record({ kind: "lan.signin_link", detail: "a one-time link for the home network was made" }, clock.now());
-            return send(res, 200, { link, twofa: twofa.enrolled() }); // `orcie lan link` words its note by whether a code will be asked
+            return send(res, 200, { link, twofa: twofa.enrolled(), https: link.startsWith("https://") }); // `orcie lan link` words its note by whether a code will be asked
           }
           if (url.searchParams.get("public") === "1") {
             if (!publicHost) return send(res, 409, { error: "public mode is off", code: "public_off" });
@@ -5286,7 +5296,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/lan": {
           const st = lanManager?.status();
-          return send(res, 200, st ?? { on: false, port: lanPort ?? 0, addresses: [], names: [], skipped: [], dropped: 0 });
+          // D144: how the HTTPS name is coming along (setup and `orcie lan status` show it).
+          const tlsState = lanTlsOrderer ? { tlsOrder: lanTlsOrderer.state() } : {};
+          return send(res, 200, { ...(st ?? { on: false, port: lanPort ?? 0, addresses: [], names: [], skipped: [], dropped: 0 }), ...tlsState });
         }
         case "GET /api/exports": {
           if (!secondStepPassed(session!)) return exportNeeds2fa(res);
@@ -5474,10 +5486,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // certificate that is wrong, expired or not for this name, means plain http, and the reason (never a byte of either file) goes to the audit log once per change.
   let lanTlsTimer: NodeJS.Timeout | undefined;
   let lanTlsWhy: string | undefined;
+  const lanTlsDir = tlsCfg?.dir ?? join(opts.dataDir, "lan-tls");
+  const lanDomain = tlsCfg?.domain ?? "lan.orcie.automapal.com";
+  /** The certificate's name: given, or the cloud name once this server has one (read from the store alone: this runs before the cloud client exists). */
+  const lanTlsName = (): string | undefined => { const t = tlsCfg; if (!t) return undefined; if (t.name) return t.name; const a = cloudStore.nameState().active; return a ? `${a}.${lanDomain}` : undefined; };
   const lanTlsCreds = (): TlsCreds | undefined => {
-    const t = opts.lan?.tls;
-    if (!t) return undefined;
-    const r = loadLanTls({ keyFile: t.keyFile, certFile: t.certFile, name: t.name, now: clock.now().getTime() });
+    const t = tlsCfg;
+    const name = lanTlsName();
+    if (!t || !name) return undefined;
+    const r = loadLanTls({ keyFile: t.keyFile ?? join(lanTlsDir, "key.pem"), certFile: t.certFile ?? join(lanTlsDir, "chain.pem"), name, now: clock.now().getTime() });
     const why = r.ok ? undefined : r.why;
     if (why !== lanTlsWhy) { lanTlsWhy = why; if (why) audit.record({ kind: "lan.tls_refused", detail: why }, clock.now()); }
     return r.ok ? r.creds : undefined;
@@ -5486,14 +5503,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const m = createLanManager({
       ifaces: opts.testLogin && opts.lan?.test ? opts.lan.test.ifaces : () => networkInterfaces() as never, ...(opts.testLogin && opts.lan?.test ? { sourceCheck: opts.lan.test.sourceCheck, listenOn: opts.lan.test.listenOn as never } : {}), port, names: opts.lan?.names,
       tag: (req, tls) => { lanReqs.add(req); if (tls) lanTlsReqs.add(req); },
-      ...(opts.lan?.tls ? { tls: { name: opts.lan.tls.name, creds: lanTlsCreds } } : {}),
+      ...(tlsCfg ? { tls: { name: lanTlsName, creds: lanTlsCreds } } : {}),
       handle: (req, res) => { void handle(req, res); },
       upgrade: (req, sock, head) => upgrade(req, sock, head),
       keepAlive,
     });
     await m.start();
     lanManager = m; lanPort = port;
-    if (opts.lan?.tls) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, opts.lan.tls.reloadMs ?? 60_000); lanTlsTimer.unref(); }
+    if (tlsCfg) { lanTlsTimer = setInterval(() => { void m.reloadTls(); }, tlsCfg!.reloadMs ?? 60_000); lanTlsTimer.unref(); }
     audit.record({ kind: "lan.on", detail: `port ${port}, ${m.status().addresses.length} address(es)` }, clock.now());
   };
   const stopLan = async (why: string) => {
@@ -5564,10 +5581,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const certsOn = opts.instanceCerts ?? process.env["ORCIE_INSTANCE_CERTS"] === "1";
   const certDir = opts.instanceTlsDir ?? defaultTlsDir();
   const c1Orderer = certsOn && cloud ? createCertOrderer({ dir: certDir, cloud, nameDomain, name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined) }) : undefined;
+  // D144: the home-network certificate. Reports this server's private addresses, orders `<name>.lan.…` and installs it; the LAN listener re-reads it.
+  const lanTlsOrderer = tlsCfg && cloud ? createLanTlsOrderer({
+    dir: lanTlsDir, cloud, lanDomain,
+    name: () => (cloud?.instanceId() ? cloudStore.nameState().active : undefined),
+    addresses: () => (lanManager?.status().addresses ?? []).map((a) => new URL(a).hostname).filter((h) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h)),
+  }) : undefined;
+  const lanTlsEnsure = (): void => {
+    if (!lanTlsOrderer || !lanManager || c1Stopped) return;
+    void lanTlsOrderer.ensure().then(() => lanManager?.reloadTls()).catch(() => undefined);
+  };
+  let lanTlsTimer2: NodeJS.Timeout | undefined;
   let c1CertTimer: NodeJS.Timeout | undefined;
   let c1CertServing = false;
   /** Makes sure the key exists, then orders or renews when due; the tunnel's own watcher picks the cert up for new connections. */
   const c1CertEnsure = (): void => {
+    lanTlsEnsure();
     if (!c1Orderer || c1Stopped) return;
     try { ensureInstanceTlsKey({ dataDir: opts.dataDir, ...(opts.repoDir ? { repoDir: opts.repoDir } : {}), path: join(certDir, TLS_KEY_FILE) }); } catch { return; }
     void c1Orderer.ensure().then((st) => {
@@ -5580,7 +5609,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     }).catch(() => undefined);
   };
   /** The old name's cert and key go (rename, Disconnect, lost name). */
-  const c1CertForget = (): void => { c1Orderer?.forget(); c1CertServing = false; };
+  const c1CertForget = (): void => { c1Orderer?.forget(); lanTlsOrderer?.forget(); void lanManager?.reloadTls(); c1CertServing = false; };
   let c1Tunnel: { close(): void } | undefined;
   let c1Tunnel_state: "off" | "connecting" | "ready" | "refused" | "offline" = "off";
   let c1Why = "";
@@ -5741,8 +5770,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   })();
   void c1Connect();
   if (c1Orderer) { c1CertEnsure(); c1CertTimer = setInterval(c1CertEnsure, 10 * 60_000); c1CertTimer.unref(); }
+  if (lanTlsOrderer) { lanTlsEnsure(); lanTlsTimer2 = setInterval(lanTlsEnsure, tlsCfg?.orderEveryMs ?? 10 * 60_000); lanTlsTimer2.unref(); }
   c1DeregisterLater(); // a delete the cloud never confirmed (before a restart) goes on
-  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); clearTimeout(c1CertTimer); c1Reset(); };
+  c1Stop = () => { c1Stopped = true; c1Limits.flush(); clearTimeout(c1Timer); clearTimeout(c1DelTimer); clearTimeout(c1CertTimer); clearInterval(lanTlsTimer2); c1Reset(); };
 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),

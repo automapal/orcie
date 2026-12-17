@@ -281,7 +281,7 @@ describe("D117 the launcher re-runs commands as orcie", () => {
 
 describe("D143 setup ends by linking the account", () => {
   it("interactive: after the service starts it waits for the server, then runs `connect` as orcie; the name flag is passed on", async () => {
-    const w = world();
+    const w = world({ typed: "3" });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
     const enable = w.ran.indexOf("systemctl enable --now orcie.service");
     const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
@@ -298,9 +298,42 @@ describe("D143 setup ends by linking the account", () => {
     expect(n.ran.some((c) => c.includes(" connect"))).toBe(false);
   });
   it("a refused or skipped link never fails setup: it says the server answers on this machine only and names the command", async () => {
-    const w = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
+    const w = world({ typed: "3", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
     expect(await serverSetup(w.io, {})).toBe(0);
     expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
     expect(w.ran.at(-1)).toContain(" connect");
   });
+  it("the question: 1 or Enter keeps this machine only (no wait, lan or connect); a bad answer three times is 1", async () => {
+    for (const typed of ["1", "", "9"]) {
+      const w = world({ typed });
+      expect(await serverSetup(w.io, {})).toBe(0);
+      expect(w.ran.some((c) => c.startsWith("runuser") && / (wait|lan|connect)\b/.test(c))).toBe(false);
+      expect(w.out.join("\n")).toContain("Who should reach Orcie?");
+      expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
+    }
+  });
+  const seq = (...a: string[]) => { const q = [...a]; return async () => q.shift() ?? ""; };
+  it("2: `lan on --wait`, then `lan link`; no two-step question, no enrolment, never connect", async () => {
+    const asked: string[] = [];
+    const w = world({ ask: async (q) => { asked.push(q); return asked.length === 1 ? "2" : "y"; } });
+    expect(await serverSetup(w.io, {})).toBe(0);
+    const at = (end: string) => w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(end));
+    expect(at(" lan on --wait")).toBeGreaterThan(-1); expect(at(" lan link")).toBeGreaterThan(at(" lan on --wait"));
+    expect(asked.length).toBe(1);
+    expect(w.ran.some((c) => c.endsWith(" 2fa enroll") || c.endsWith(" connect"))).toBe(false);
+  });
+  it("--yes on a terminal asks no question at all and widens nothing", async () => {
+    const asked: string[] = [];
+    const w = world({ ask: async (q) => { asked.push(q); return "3"; } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(asked).toEqual([]);
+    expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
+  });
+  it("2: a failed `lan on` never fails setup and gives no link", async () => {
+    const f = world({ ask: seq("2", "n"), fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
+    expect(await serverSetup(f.io, {})).toBe(0);
+    expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
+    expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
+  });
+
 });

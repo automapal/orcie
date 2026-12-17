@@ -151,6 +151,24 @@ describe("D144 the TLS listener", () => {
   });
 });
 
+describe("D144 the local reads setup and `orcie lan` use", () => {
+  const local = async (q: string) => (await fetch(`${srv!.url}/api/local-signin/new?${q}`, { method: "POST", headers: { authorization: `Bearer ${token()}` } }));
+  it("lan-tls=1 reports whether the listener serves https without minting a link; lan=1 says whether its link is https", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const st = await (await local("lan-tls=1")).json() as { on: boolean; https: boolean; port: number; tls: { state: string } };
+    expect([st.on, st.https, st.port, st.tls.state]).toEqual([true, true, port, "none"]); // no cloud in this test: nothing to order
+    expect(JSON.stringify(st)).not.toContain("token=");
+    expect(((await (await local("lan=1")).json()) as { https: boolean }).https).toBe(true);
+    expect((await local("lan-tls=1")).status).toBe(200);
+    expect((await fetch(`${srv!.url}/api/local-signin/new?lan-tls=1`, { method: "POST" })).status).toBe(401); // the service token is needed
+  });
+  it("without a certificate: https=false, and the link is plain", async () => {
+    const c = makeCert(NAME, "k", 2, 0o644); await start({ keyFile: c.key, certFile: c.cert });
+    expect(((await (await local("lan-tls=1")).json()) as { https: boolean }).https).toBe(false);
+    expect(((await (await local("lan=1")).json()) as { https: boolean; link: string }).https).toBe(false);
+  });
+});
+
 describe("D144 turning the home network off", () => {
   it("ends a TLS session: after `lan off` and `lan on` its cookie is no session", async () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
@@ -196,10 +214,16 @@ describe("D144 the plain and TLS listeners share nothing a sniffer could replay 
 
 describe("D144 main.ts wiring (source pins: main.ts isn't importable in a test)", () => {
   const main = readFileSync(join(import.meta.dirname, "..", "src", "main.ts"), "utf8");
-  it("ORCIE_LAN_TLS_TWOSTEP=required forces two-step, anything else leaves it not forced; the files live in <data>/lan-tls", () => {
+  it("ORCIE_LAN_TLS_TWOSTEP=required forces two-step, anything else leaves it not forced; the key and chain live in <data>/lan-tls", () => {
     expect(main).toContain('env["ORCIE_LAN_TLS_TWOSTEP"] === "required" ? "required" as const : "skip" as const');
-    expect(main).toContain('join(dataDir, "lan-tls", "key.pem")');
-    expect(main).toContain('join(dataDir, "lan-tls", "chain.pem")');
-    expect(main).toContain('env["ORCIE_LAN_TLS_NAME"]');
+    expect(main).toContain('dir: join(dataDir, "lan-tls")');
+  });
+});
+
+describe("D144 unlink and a lost name take the HTTPS key and chain with them (source pin: the server's Disconnect isn't driven here)", () => {
+  it("c1CertForget also forgets the lan orderer", () => {
+    const srvSrc = readFileSync(join(import.meta.dirname, "..", "src", "adapters", "http", "server.ts"), "utf8");
+    const line = srvSrc.split("\n").find((l) => l.includes("const c1CertForget = "))!;
+    expect(line).toContain("lanTlsOrderer?.forget()");
   });
 });

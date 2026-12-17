@@ -1126,6 +1126,38 @@ async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", wa
   d.log("This Orcie is older than this command: run `orcie restart` to apply it.");
 }
 
+/** D144: what the server says about the HTTPS name of the home network (a read; it also starts a step of the order). */
+async function lanTlsState(d: Deps, s: { port: number }): Promise<{ on: boolean; https: boolean; port?: number; tls: { state: string; name?: string; readyBy?: number; error?: string; notAfter?: string } } | undefined> {
+  let token = "";
+  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return undefined; }
+  const r = await d.post(`${url(s.port)}/api/local-signin/new?lan-tls=1`, { authorization: `Bearer ${token}` });
+  return r?.status === 200 ? r.body as never : undefined;
+}
+/**
+ * D144: after the home network is on, wait (about 90 s) for its HTTPS name and say how it went. The server reports the addresses, orders the
+ * certificate and installs it by itself; this only watches. Returns true when HTTPS is serving. Never fails setup: when it isn't ready the
+ * plain-http link keeps working and the order goes on in the background.
+ */
+export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Promise<boolean> {
+  const s = readSettings(d);
+  if (!s?.lanPort) return false;
+  for (let waited = 0; ; waited += 3) {
+    const st = await lanTlsState(d, s);
+    if (st?.https) { d.log(`HTTPS is ready on the home network: https://${st.tls.name ?? "your name"}:${st.port ?? s.lanPort}`); return true; }
+    if (st?.tls.state === "queued") {
+      const t = st.tls.readyBy !== undefined ? new Date(st.tls.readyBy * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "soon";
+      d.log(`Your HTTPS name is queued; it's ready by ${t}; the http link works meanwhile.`);
+      return false;
+    }
+    // The certificate is in; the listener picks it up within a minute: keep looking, but only as long as the wait (QA-1: it must never hang setup).
+    if (st?.tls.state === "active" && waited < (o.timeoutS ?? 90)) { await d.sleep(3000); continue; }
+    if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
+    if (st?.tls.state === "none") { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
+    await d.sleep(3000);
+  }
+}
+
 /** D136: `orcie lan on [--port=N] | off | status | link`. Plain http on private addresses only; owners only; no secrets over it. */
 export const LAN_DEFAULT_PORT = 7787;
 export async function lanCommand(d: Deps, args: readonly string[]): Promise<number> {
@@ -1146,6 +1178,8 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const st = tok ? await d.post(`${url(s.port)}/api/2fa/local-status`, { authorization: `Bearer ${tok}` }) : undefined;
       const enrolled = st?.status === 200 ? (st.body as { enrolled?: boolean }).enrolled : undefined;
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
+      // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
+      if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
       d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
       return 0;
     }
@@ -1163,6 +1197,9 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* shown as not running below */ }
       d.log(`Home-network access: on, port ${s.lanPort}. See Settings -> Connections for the addresses.`);
       void token;
+      const st = await lanTlsState(d, s);
+      if (st?.https) d.log(`HTTPS: on, https://${st.tls.name}:${st.port ?? s.lanPort} (certificate until ${st.tls.notAfter ?? "?"}).`);
+      else if (st) d.log(st.tls.state === "queued" ? "HTTPS: your name is queued; the http link works meanwhile." : st.tls.state === "none" ? "HTTPS: not yet (link this server with `sudo orcie connect` first)." : `HTTPS: not ready (${st.tls.error ?? st.tls.state}).`);
       return 0;
     }
     case "link": {
@@ -1174,12 +1211,13 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const twofa = r?.status === 200 ? (r.body as { twofa?: boolean }).twofa : undefined;
       if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
       // Over the home network the page asks for a two-step code the owner can't give yet, so no link is shown until it is set up.
-      if (twofa === false) { d.log(`Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first; no link until then.`); return 1; }
-      d.log(`One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
+      const https = r?.status === 200 && (r.body as { https?: boolean }).https === true;
+      if (twofa === false && !https) { d.log(`Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first; no link until then.`); return 1; }
+      d.log(https ? `One-time link for the home network (10 minutes, works once; encrypted, open it on your own device):\n${link}` : `One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
       return 0;
     }
     default:
-      d.log("Usage: orcie lan on [--port=N] | off | status | link");
+      d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link");
       return 1;
   }
 }
