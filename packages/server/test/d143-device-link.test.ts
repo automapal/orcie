@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 
 let dir = "", srv: RunningServer | undefined, nowMs = 0;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "orcie-d143-")); nowMs = Date.now(); });
@@ -146,5 +147,47 @@ describe("D143: the device routes", () => {
     expect(text).not.toContain(s.json["userCode"]);
     expect(text).not.toMatch(/eyJ[A-Za-z0-9_-]{10,}/);
     expect(text).toContain("cloud.device_started");
+  });
+
+  describe("an email account (Identity Platform token, no nonce)", () => {
+    it("asks at the terminal with the email; on yes the owner is bound as idp:<uid>, never by email", async () => {
+      const w = await boot();
+      await dev("start", { name: "alice" });
+      w.names.approveConnect({ idp: true, sub: "uid-abc123", email: "owner@example.com" });
+      expect((await poll()).json).toEqual({ state: "confirm", email: "owner@example.com", name: "alice" });
+      expect((await w.get("/api/session"))["owner"]).toBeUndefined();
+      expect(await dev("confirm")).toMatchObject({ status: 200, json: { state: "done" } });
+      expect((await w.get("/api/session"))["owner"]).toEqual({ email: "owner@example.com" });
+      await srv!.stop(); srv = undefined;
+      const people = openSqlitePeople(dir, "default", new Date());
+      expect(people.get(OWNER_ID)?.googleSub).toBe("idp:uid-abc123");
+      people.close();
+    });
+    const bad: Array<[string, Parameters<NonNullable<RunningServer["testCloudNames"]>["approveConnect"]>[0]]> = [
+      ["an unverified email", { idp: true, sub: "u1", email: "a@example.com", verified: false }],
+      ["a sign-in older than 5 minutes", { idp: true, sub: "u1", email: "a@example.com", authAgeS: 6 * 60 }],
+      ["another project's token", { idp: true, sub: "u1", email: "a@example.com", over: { aud: "other-project", iss: "https://securetoken.google.com/other-project" } }],
+      ["a token that is not a password sign-in", { idp: true, sub: "u1", email: "a@example.com", over: { firebase: { sign_in_provider: "google.com" } } }],
+      ["an expired token", { idp: true, sub: "u1", email: "a@example.com", over: { exp: Math.floor(Date.now() / 1000) - 120 } }],
+    ];
+    for (const [what, p] of bad) {
+      it(`refuses ${what}: no question, nothing bound, the registration deleted`, async () => {
+        const w = await boot();
+        await dev("start", { name: "alice" });
+        w.names.approveConnect(p);
+        expect((await poll()).json).toEqual({ state: "failed", code: "token_invalid" });
+        expect(w.names.registered("inst_test")).toBe(false);
+        expect((await dev("confirm")).status).toBe(409);
+        expect((await w.get("/api/session"))["owner"]).toBeUndefined();
+      });
+    }
+    it("an owner already bound to a Google account is not replaced by an email account with the same address: no question, registration deleted", async () => {
+      const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "111", "owner@example.com"); p.close();
+      const w = await boot();
+      await dev("start", { name: "alice" });
+      w.names.approveConnect({ idp: true, sub: "uid-1", email: "owner@example.com" });
+      expect((await poll()).json).toEqual({ state: "failed", code: "owner_linked_elsewhere" });
+      expect(w.names.registered("inst_test")).toBe(false);
+    });
   });
 });

@@ -96,6 +96,7 @@ import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "
 import { codeHostSudoScopeOk } from "@orcie/contract";
 import { safeReturn } from "../../domain/return-path.js";
 import { openGoogleKeys, type GoogleKeys } from "../google-keys.js";
+import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../idp-checker.js";
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
@@ -242,6 +243,8 @@ export interface ServerOptions {
   readonly googleIdp?: IdentityProvider;
   /** D94: Google's ID-token keys (tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's). Default: fetched from Google. */
   readonly googleKeys?: GoogleKeys;
+  /** D143: Identity Platform (email account) ID-token checker; tests and ORCIE_TEST_LOGIN=1 pass the in-process cloud's. Default: the pinned project's, none if unset. */
+  readonly idp?: IdpChecker;
   /** Tests: the in-process cloud's instances and names, kept by the caller so they survive a restart of this server. */
   readonly testCloudKeep?: InProcessCloudKeep;
   /** C0 (D40): sign-in through the Automapal cloud. Off until the release pins the cloud's root key; test login runs it in process. */
@@ -328,7 +331,7 @@ export interface RunningServer {
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
   readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
-  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean };
+  readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean; idp?: true; authAgeS?: number }): boolean };
   readonly store: Store;
   /** Test seam: link tokens that are still pending. */
   pendingSignInLinks(): number;
@@ -1014,16 +1017,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // Registered at the cloud. Nothing is kept unless Google's own token passes every check with this session's nonce, and the
       // account may own this Orcie; any failure deletes the registration at the cloud again (signed delete), binding nothing.
       const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
-      const t = await googleKeys.check(out.idToken, { clientId: googleClientId, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
-      if (!t.ok) return await undoConnect(f, out.instanceId, t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+      // D143: an email account's token is Identity Platform's, checked here by its own rules (no nonce in it: what ties it to this flow
+      // is the signed poll that fetched it, once, and the terminal question). Its owner is `idp:<uid>`, never matched by email.
+      let who: { sub: string; email: string };
+      if (isIdpToken(out.idToken)) {
+        if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
+        const i = await emailIdp.check(out.idToken);
+        if (!i) return await undoConnect(f, out.instanceId, "token_invalid", "token: idp");
+        who = { sub: `idp:${i.uid}`, email: i.email };
+      } else {
+        const t = await googleKeys.check(out.idToken, { clientId: googleClientId, nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
+        if (!t.ok) return await undoConnect(f, out.instanceId, t.reason === "stale" ? "token_stale" : t.reason === "email_unverified" ? "email_unverified" : "token_invalid", `token: ${t.reason}`);
+        who = { sub: t.value.sub, email: t.value.email };
+      }
       const owner = people.get(OWNER_ID)!;
-      // Bound once, by Google's sub. A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
-      if (owner.googleSub && owner.googleSub !== t.value.sub && !owner.googleSub.startsWith("cloud:")) return await undoConnect(f, out.instanceId, "owner_linked_elsewhere", "another Google account");
+      // Bound once, by Google's sub (or `idp:<uid>`). A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
+      if (owner.googleSub && owner.googleSub !== who.sub && !owner.googleSub.startsWith("cloud:")) return await undoConnect(f, out.instanceId, "owner_linked_elsewhere", "another account");
       // D143 (D86): a flow from the terminal waits here for the owner's typed yes. The token is checked and spent; nothing is bound.
-      if (f.device) { f.device.confirm = { sub: t.value.sub, email: t.value.email, instanceId: out.instanceId, name: out.name }; return; }
-      await bindConnected(f, out.instanceId, out.name, t.value.sub, t.value.email);
+      if (f.device) { f.device.confirm = { sub: who.sub, email: who.email, instanceId: out.instanceId, name: out.name }; return; }
+      await bindConnected(f, out.instanceId, out.name, who.sub, who.email);
     } finally { f.polling = false; }
   };
+  const idpProject = profile?.idpProject ?? IDP_PROJECT;
+  const emailIdp: IdpChecker | undefined = opts.idp ?? testCloud?.idp ?? (idpProject ? createIdpChecker({ project: idpProject }) : undefined);
   const googleKeys: GoogleKeys = opts.googleKeys ?? testCloud?.googleKeys ?? (localCloud ? openGoogleKeys({ fetch: localCloudCerts(localCloud) }) : openGoogleKeys());
   const cloudRefresh = setInterval(() => { if (cloud?.instanceId()) void cloud.refreshKeys().catch(() => undefined); }, 5 * 60_000);
   cloudRefresh.unref();
