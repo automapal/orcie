@@ -249,7 +249,8 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const fqdn = `${a.name}.${lan ? o.lanDomain ?? LAN_DOMAIN : o.nameDomain ?? NAME_DOMAIN}`;
         if (typeof csr !== "string" || !checkCsr(csr, fqdn).ok) return json(res, 400, { error: "csr_invalid" });
         const r = certs.start(a.instanceId, fqdn, csr); // the order, its limits and its revoke are all keyed by the full address
-        if (r.ok) return json(res, 202, { order_id: r.orderId });
+        // D144: past the week's cap the order is queued: the instance says "ready by <time>" and keeps polling.
+        if (r.ok) return json(res, 202, { order_id: r.orderId, ...(r.readyBy !== undefined ? { status: "queued", ready_by: Math.ceil(r.readyBy / 1000) } : {}) });
         if (r.why === "order_in_progress") return json(res, 409, { error: "order_in_progress" });
         return json(res, 429, { error: "rate_limited", retry_after: r.retryAfter ?? 60 }, { "retry-after": String(r.retryAfter ?? 60) });
       }
@@ -261,6 +262,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         const st = certs.get(id as string, cget[1]!);
         if (!st) return json(res, 404, { error: "not_found" });
         if (st.status === "pending") return json(res, 202, { status: "pending" });
+        if (st.status === "queued") return json(res, 202, { status: "queued", ready_by: Math.ceil(st.readyBy! / 1000) });
         if (st.status === "done") return json(res, 200, { chain_pem: st.chain });
         return json(res, st.error === "acme_timeout" ? 504 : 502, { error: st.error, ...(st.acmeType ? { acme_type: st.acmeType } : {}) });
       }

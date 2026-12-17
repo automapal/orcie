@@ -21,7 +21,7 @@ function csr(san: string): string {
   execFileSync("openssl", ["req", "-new", "-key", join(dir, "k.pem"), "-subj", "/CN=x", "-addext", `subjectAltName=DNS:${san}`, "-out", join(dir, "r.csr")]);
   return readFileSync(join(dir, "r.csr"), "utf8");
 }
-async function world(o: { lan?: boolean } = {}) {
+async function world(o: { lan?: boolean; weekFull?: boolean } = {}) {
   const clock = { s: TEST_NOW };
   const db = join(dir, `n${randomBytes(3).toString("hex")}.db`);
   const registry = new Registry({ dbPath: db, nowMs: () => clock.s * 1000 });
@@ -36,7 +36,16 @@ async function world(o: { lan?: boolean } = {}) {
   const c = names.claim(claimRaw, sig("orcie-c1-claim\n", claimRaw)); if (c.status !== 200) throw new Error(JSON.stringify(c));
   const pr = body({ request_id: c.body["request_id"] }); const done = names.complete(c.body["request_id"] as string, pr, sig("orcie-c1-claim\n", pr)); if (done.status !== 200) throw new Error(JSON.stringify(done));
   const issued: string[] = []; let fail = false;
+  // D144: `weekFull` starts with the week's 40 first certificates already spent (an hour ago), so a first order is queued.
+  const certDb = o.weekFull ? join(dir, `c${randomBytes(3).toString("hex")}.db`) : undefined;
+  if (certDb) {
+    const pre = new CertOrders({ dbPath: certDb, dns: { addTxt: async () => "r", removeRecord: async () => {} }, acme: { order: async () => "", revoke: async () => {} } }); pre.close();
+    const { DatabaseSync } = await import("node:sqlite"); const d = new DatabaseSync(certDb);
+    for (let i = 0; i < 40; i++) d.prepare("INSERT INTO cert_starts (instance_id, at, is_new) VALUES (?, ?, 1)").run(`x${i}`, (clock.s - 3600) * 1000);
+    d.close();
+  }
   const certs = new CertOrders({
+    ...(certDb ? { dbPath: certDb } : {}),
     now: () => clock.s * 1000,
     dns: { addTxt: async () => "rec", removeRecord: async () => {} },
     acme: { order: async (n) => { if (fail) throw new Error("x"); issued.push(n); return `CHAIN ${n}`; }, revoke: async () => {} },
@@ -226,6 +235,28 @@ describe.skipIf(!hasOpenssl)("home-network address report and certificate (D144)
       await expect(w.lan.set(FQ, ["8.8.8.8"])).rejects.toThrow();
       await w.lan.set(FQ, ["10.0.0.1", "10.0.0.2"]); await w.lan.set(FQ, []);
       expect(w.zone).toEqual([]);
+    } finally { w.server.close(); }
+  });
+});
+describe.skipIf(!hasOpenssl)("a full week queues the order (D144)", () => {
+  it("answers 202 queued with ready_by, the poll says queued until the week has room, then the order goes out", async () => {
+    const w = await world({ weekFull: true });
+    try {
+      const r = await w.order({ name: "ann", csr: csr(`ann.${DOM}`) });
+      const body = await r.json() as { order_id: string };
+      const readyBy = w.clock.s - 3600 + 7 * 86_400; // the oldest first certificate of the week ages out
+      expect([r.status, body]).toEqual([202, { order_id: expect.any(String), status: "queued", ready_by: readyBy }]);
+      const again = await w.order({ name: "ann", csr: csr(`ann.${DOM}`) });
+      expect([again.status, await again.json()]).toEqual([409, { error: "order_in_progress" }]);
+      const p1 = await w.get(body.order_id);
+      expect([p1.status, await p1.json()]).toEqual([202, { status: "queued", ready_by: readyBy }]);
+      expect(w.issued).toEqual([]);
+      w.clock.s = readyBy + 1;
+      const p2 = await w.get(body.order_id);
+      expect([p2.status, await p2.json()]).toEqual([202, { status: "pending" }]);
+      await tick();
+      const p3 = await w.get(body.order_id);
+      expect([p3.status, await p3.json()]).toEqual([200, { chain_pem: `CHAIN ann.${DOM}` }]);
     } finally { w.server.close(); }
   });
 });

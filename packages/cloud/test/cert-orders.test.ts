@@ -1,6 +1,6 @@
 // D97(a) slice 3: order state against fake DNS and ACME. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
-import { AcmeError, CertOrders, type AcmeClient, type DnsProvider } from "../src/cert-orders.js";
+import { AcmeError, CertOrders, MAX_QUEUED, type AcmeClient, type DnsProvider } from "../src/cert-orders.js";
 
 function fakes() {
   const records = new Map<string, { fqdn: string; value: string }>(); let n = 0;
@@ -22,6 +22,7 @@ function fakes() {
   };
   return { dns, acme, records, removed, revoked, gates, set: (m: typeof mode) => { mode = m; }, revokeFails: (v: boolean) => { revokeFails = v; }, next: () => ++seq };
 }
+const WEEK = 7 * 86_400_000;
 const tick = () => new Promise((r) => setTimeout(r, 5));
 const N = (s: string) => `${s}.user.orcie.automapal.com`;
 
@@ -68,14 +69,37 @@ describe("CertOrders", () => {
     const f = fakes(); let t = 0; const logs: string[] = []; const o = new CertOrders({ dns: f.dns, acme: f.acme, now: () => t, log: (l) => logs.push(l) });
     for (let i = 0; i < 40; i++) {
       if (i === 34) expect(logs).toEqual([]);
-      if (i === 35) expect(logs).toHaveLength(1); expect(o.start(`i${i}`, N(`n${i}`), "c").ok, String(i)).toBe(true); await tick(); }
+      if (i === 35) expect(logs).toHaveLength(1);
+      t = i * 1000; const r = o.start(`i${i}`, N(`n${i}`), "c"); expect([i, r.ok, r.ok && r.readyBy]).toEqual([i, true, undefined]); await tick();
+    }
     expect(logs).toHaveLength(1); expect(logs[0]).toContain("35 first certificates"); expect(logs[0]).toContain("cap 40");
-    expect(o.start("late", N("late"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
-    expect(o.start("i0", N("n0"), "c").ok).toBe(true); // renewal of an issued name
+    // D144: the 41st first order is queued, not refused: its slot is the one the week's oldest first order frees.
+    t = 50_000;
+    const late = o.start("late", N("late"), "c");
+    expect(late).toEqual({ ok: true, orderId: expect.any(String), readyBy: 0 + WEEK });
+    const lateId = late.ok ? late.orderId : "";
+    expect(o.get("late", lateId)).toMatchObject({ status: "queued", readyBy: WEEK });
+    expect(o.start("late", N("late"), "c")).toMatchObject({ ok: false, why: "order_in_progress" }); // one order at a time, queued or not
+    const renew = o.start("i0", N("n0"), "c"); expect(renew.ok && renew.readyBy).toBeUndefined(); // a renewal never waits
     await tick();
-    await o.revokeName(N("n1")); // i1 renamed away: its old name is revoked; the new name is a first order
-    expect(o.start("i1", N("n1b"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
-    t += 8 * 86_400_000; expect(o.start("late", N("late"), "c").ok).toBe(true);
+    await o.revokeName(N("n1")); // i1 renamed away: its old name is revoked; the new name is a first order, second in line
+    const b = o.start("i1", N("n1b"), "c"); expect(b).toMatchObject({ ok: true, readyBy: 1000 + WEEK });
+    // A queued order whose name goes is dropped, never sent to the CA.
+    const g = o.start("gone", N("gone"), "c"); const gId = g.ok ? g.orderId : "";
+    await o.revokeName(N("gone"));
+    expect(o.get("gone", gId)).toMatchObject({ status: "error", error: "name_gone" });
+    // At most MAX_QUEUED wait; past that, rate_limited.
+    for (let i = 0; i < MAX_QUEUED - 2; i++) expect(o.start(`q${i}`, N(`q${i}`), "c").ok, String(i)).toBe(true);
+    expect(o.start("over", N("over"), "c")).toMatchObject({ ok: false, why: "rate_limited" });
+    // A week after the oldest first order, its slot goes to the head of the queue only.
+    t = WEEK + 500;
+    expect(o.get("late", lateId)?.status).toBe("pending");
+    expect(o.get("i1", b.ok ? b.orderId : "")?.status).toBe("queued");
+    await tick();
+    expect(o.get("late", lateId)).toMatchObject({ status: "done", chain: `CHAIN-${N("late")}` });
+    expect(f.removed.length).toBe(42); // 40 + the renewal + late: n1b and the dropped "gone" never reached the CA
+    t = WEEK + 1500; o.pump(); await tick();
+    expect(o.get("i1", b.ok ? b.orderId : "")?.status).toBe("done");
   });
   it("revokeName revokes the issued chain once, with nothing for an unknown name", async () => {
     const f = fakes(); const o = new CertOrders({ dns: f.dns, acme: f.acme });
