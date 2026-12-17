@@ -25,6 +25,8 @@ describe("D140 agent profile in zh-CN", () => {
     expect(screen.getByTestId("profile-save-why")).toHaveTextContent("还没有任何修改。");
     fireEvent.click(screen.getByTestId("profile-web"));
     expect(screen.getByTestId("web-warning")).toHaveTextContent("这会让 Ada 接入开放的互联网。");
+    expect(screen.getByTestId("web-warning")).toHaveTextContent("没有任何过滤");
+    expect(screen.getByTestId("web-warning")).toHaveTextContent("不能记忆、读取房间、聘用或创建房间");
     expect(screen.getByTestId("profile-save-why")).toHaveTextContent("请勾选“联网访问”下面的框再保存。");
     expect(screen.getByTestId("form-cancel")).toHaveTextContent("取消");
   });
