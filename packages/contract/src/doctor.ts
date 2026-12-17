@@ -16,8 +16,25 @@ export type DoctorCheckId = (typeof DOCTOR_CHECK_IDS)[number];
 /** A button the page may show for a check: Settings → AI providers, or restarting the agents in `agentIds`. */
 export type DoctorAction = "providers" | "restart-agents";
 
+/**
+ * D140d: which sentence `detail` is, so the web can say it in the person's language. `detail` and `fix` stay English (the CLI
+ * prints them). The `fix` follows from the code and `level`; `params` holds the words the sentence is built from. Server rows
+ * only: the CLI-only rows (setup, server, server-build, browser-consent) have no code.
+ */
+export const DOCTOR_CODES = [
+  "providers.none_signed_in", "providers.agents_signed_out", "providers.ok",
+  "agents.start_failed", "agents.ok",
+  "agents-localhost.ok", "agents-localhost.problem",
+  "browser-sandbox.off", "disk.free", "server-log.big",
+] as const;
+export type DoctorCode = (typeof DOCTOR_CODES)[number];
+/** Names (agents, providers) are arrays; sizes are numbers (GB or MB as the code says). */
+export type DoctorParams = Readonly<Record<string, number | readonly string[]>>;
+
 export interface DoctorCheck {
   readonly id: DoctorCheckId;
+  readonly code?: DoctorCode;
+  readonly params?: DoctorParams;
   readonly name: string;
   readonly level: DoctorLevel;
   readonly detail: string;
