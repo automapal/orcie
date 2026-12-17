@@ -309,6 +309,19 @@ export interface DoctorCheck {
   readonly id: string;
   readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string | undefined;
   readonly action?: "providers" | "restart-agents" | undefined; readonly agentIds?: readonly string[] | undefined;
+  /** D140d: which sentence `detail` is (contract DOCTOR_CODES), so the page can say it in the person's language. */
+  readonly code?: string | undefined;
+  /** D140d: the sentence's words: names as string arrays, sizes as finite numbers. Anything else is dropped here. */
+  readonly params?: Readonly<Record<string, number | readonly string[]>> | undefined;
+}
+function parseDoctorParams(raw: unknown): Record<string, number | readonly string[]> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, number | readonly string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    else if (Array.isArray(v) && v.every((x) => typeof x === "string")) out[k] = v as string[];
+  }
+  return out;
 }
 export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
   if (!Array.isArray(raw)) return [];
@@ -318,7 +331,8 @@ export function parseDoctorChecks(raw: unknown): DoctorCheck[] {
     const level = r["level"]; if (level !== "ok" && level !== "warn" && level !== "fail") continue;
     const action = r["action"] === "providers" || r["action"] === "restart-agents" ? r["action"] : undefined;
     const ids = Array.isArray(r["agentIds"]) ? (r["agentIds"] as unknown[]).filter((x): x is string => typeof x === "string") : undefined;
-    out.push({ id: typeof r["id"] === "string" && r["id"] ? r["id"] : r["name"], name: r["name"], level, detail: r["detail"], fix: typeof r["fix"] === "string" ? r["fix"] : undefined, action, agentIds: ids });
+    out.push({ id: typeof r["id"] === "string" && r["id"] ? r["id"] : r["name"], name: r["name"], level, detail: r["detail"], fix: typeof r["fix"] === "string" ? r["fix"] : undefined, action, agentIds: ids,
+      code: typeof r["code"] === "string" ? r["code"] : undefined, params: parseDoctorParams(r["params"]) });
   }
   return out;
 }

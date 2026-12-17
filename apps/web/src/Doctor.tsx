@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { SignedOutError, type Api, type DoctorCheck } from "./api";
 import { t, useT } from "./i18n";
+import { doctorWords } from "./doctorText";
 
-// D140: read in the current language each time (getters, as PASSWORD_TEXT). The checks' own names, details and fixes are the
-// server's words and stay as sent.
+// D140: read in the current language each time (getters, as PASSWORD_TEXT). D140d: each check's name, detail and fix come
+// from doctorWords (the server's code and params in the person's language; the server's English when it has no code).
 export const DOCTOR_TEXT = {
   get title() { return t("doctor.title"); },
   get lead() { return t("doctor.lead"); },
@@ -48,13 +49,14 @@ function useDoctor(api: DoctorApi, onSignedOut: () => void) {
 function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorCheck) => void; busy: boolean }) {
   const tr = useT();
   const label = actionLabel(c);
+  const w = doctorWords(c);
   return (
     <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
       <span className="doctor-mark" role="img" aria-label={c.level === "ok" ? tr("doctor.level.ok") : c.level === "warn" ? tr("doctor.level.warn") : tr("doctor.level.fail")}>{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
       <span className="doctor-body">
-        <b>{c.name}</b>
-        <small data-testid="doctor-detail">{withCode(c.detail)}</small>
-        {c.level !== "ok" && c.fix ? <small className="doctor-fix" data-testid="doctor-fix">{tr("doctor.fix")}{withCode(c.fix)}</small> : null}
+        <b>{w.name}</b>
+        <small data-testid="doctor-detail">{withCode(w.detail)}</small>
+        {c.level !== "ok" && w.fix ? <small className="doctor-fix" data-testid="doctor-fix">{tr("doctor.fix")}{withCode(w.fix)}</small> : null}
       </span>
       {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} disabled={busy} onClick={() => onAction(c)}>{label}</button> : null}
     </li>

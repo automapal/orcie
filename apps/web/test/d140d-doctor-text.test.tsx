@@ -1,0 +1,71 @@
+// D140d: the doctor rows in the person's language, from the server's code and params (backend-3's slice 2a). English keeps the
+// server's own words; an unknown code or bad params keep the English too. Author: automapal-frontend-dev.
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { DOCTOR_CODES } from "@orcie/contract";
+import { parseDoctorChecks, type DoctorCheck } from "../src/api";
+import { setLocale } from "../src/i18n";
+import { doctorWords } from "../src/doctorText";
+import { DoctorSection } from "../src/Doctor";
+
+afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+const zh = () => act(() => setLocale("zh-CN"));
+const row = (x: Partial<DoctorCheck> & Pick<DoctorCheck, "id" | "level">): DoctorCheck => ({ name: "Server name", detail: "server detail", ...x });
+
+/** One row per code, as the server builds it (packages/server/src/domain/doctor.ts on 33051de9). */
+const ROWS: Record<(typeof DOCTOR_CODES)[number], DoctorCheck> = {
+  "providers.none_signed_in": row({ id: "providers", code: "providers.none_signed_in", level: "fail", fix: "Sign in under Settings → AI providers." }),
+  "providers.agents_signed_out": row({ id: "providers", code: "providers.agents_signed_out", level: "fail", params: { providers: ["Claude"], agents: ["echo", "Lead"] } }),
+  "providers.ok": row({ id: "providers", code: "providers.ok", level: "ok", params: { providers: ["Claude", "DeepSeek"] } }),
+  "agents.start_failed": row({ id: "agents", code: "agents.start_failed", level: "fail", params: { agents: ["echo"] } }),
+  "agents.ok": row({ id: "agents", code: "agents.ok", level: "ok", params: { count: 3 } }),
+  "agents-localhost.ok": row({ id: "agents-localhost", code: "agents-localhost.ok", level: "ok" }),
+  "agents-localhost.problem": row({ id: "agents-localhost", code: "agents-localhost.problem", level: "fail", params: { reachable: ["echo"], failed: [], waiting: ["Lead"] } }),
+  "browser-sandbox.off": row({ id: "browser-sandbox", code: "browser-sandbox.off", level: "warn", params: { noBrowser: ["echo"], notStarted: [] } }),
+  "disk.free": row({ id: "disk", code: "disk.free", level: "warn", params: { gb: 7.25 } }),
+  "server-log.big": row({ id: "server-log", code: "server-log.big", level: "warn", params: { mb: 1200 } }),
+};
+
+describe("D140d doctor rows in Chinese", () => {
+  it("every contract code has a Chinese sentence, and a fix when the row isn't ok", () => {
+    zh();
+    for (const code of DOCTOR_CODES) {
+      const w = doctorWords(ROWS[code]);
+      expect(w.detail, code).not.toBe("server detail");
+      expect(w.name, code).not.toBe("Server name");
+      expect(w.name + w.detail, code).toMatch(/\p{Script=Han}|MB|Claude/u);
+      if (ROWS[code].level !== "ok") expect(w.fix, code).toMatch(/\p{Script=Han}/u);
+    }
+  });
+  it("the exact sentences, with names and numbers in place", () => {
+    zh();
+    expect(doctorWords(ROWS["providers.agents_signed_out"])).toEqual({ name: "AI 服务", detail: "Claude 未登录，所以 echo和Lead 无法回复", fix: "请在“设置 → AI 服务”中登录。" });
+    expect(doctorWords(ROWS["agents.ok"]).detail).toBe("3 个智能体，都没有卡住");
+    expect(doctorWords(ROWS["agents-localhost.problem"]).detail).toBe("设置主机屏蔽后，echo 仍能访问这台电脑，所以不会启动；正在等待主机屏蔽：Lead");
+    expect(doctorWords(ROWS["agents-localhost.problem"]).fix).toContain("Docker Desktop");
+    expect(doctorWords(ROWS["disk.free"]).detail).toBe("数据文件夹还有 7.3 GB 可用空间");
+    expect(doctorWords({ ...ROWS["disk.free"], level: "ok", params: { gb: 50 } }).fix).toBeUndefined();
+    expect(doctorWords(ROWS["agents.start_failed"]).fix).toBe("请重启这个智能体。如果仍然无法启动，请查看 `orcie logs`。");
+  });
+  it("English, an unknown code, no code or params that don't fit keep the server's words", () => {
+    const en = doctorWords(ROWS["agents.ok"]);
+    expect(en).toEqual({ name: "Server name", detail: "server detail", fix: undefined });
+    zh();
+    const keep = { name: "Server name", detail: "server detail", fix: "server fix" };
+    expect(doctorWords(row({ id: "setup", level: "fail", fix: "server fix" }))).toEqual(keep);
+    expect(doctorWords(row({ id: "x", code: "x.new", level: "fail", fix: "server fix" }))).toEqual(keep);
+    expect(doctorWords(row({ id: "agents", code: "agents.start_failed", level: "fail", fix: "server fix", params: {} }))).toEqual(keep);
+  });
+  it("the parser keeps code and only names or numbers in params", () => {
+    const [c] = parseDoctorChecks([{ id: "disk", name: "Disk", level: "warn", detail: "d", code: "disk.free", params: { gb: 3, bad: "<b>x</b>", list: ["a", 1], ok: ["a"], inf: Infinity } }]);
+    expect(c!.code).toBe("disk.free");
+    expect(c!.params).toEqual({ gb: 3, ok: ["a"] });
+  });
+  it("Settings → System shows the rows in Chinese", async () => {
+    zh();
+    const api = { doctor: async () => [ROWS["providers.none_signed_in"], ROWS["agents.ok"]], restartAgent: async () => undefined };
+    render(<DoctorSection api={api as never} onSignedOut={() => undefined} />);
+    expect((await screen.findAllByTestId("doctor-detail"))[0]).toHaveTextContent("没有登录任何 AI 服务，所以没有智能体能回复");
+    expect(screen.getByTestId("doctor-fix")).toHaveTextContent("请在“设置 → AI 服务”中登录。");
+  });
+});
