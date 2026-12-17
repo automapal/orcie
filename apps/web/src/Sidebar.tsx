@@ -1,10 +1,11 @@
 import { agentReport, reportedWhen } from "./reportStatus";
+import { isArchivedRoom } from "./archived";
 import { addAccountUrl, heldLabel, type HeldSession, type Slot, type SwitcherProps } from "./sessions";
 import { hostTag } from "./HostAgent";
 import { orgCollapseKey, sidebarTree } from "./sidebarTree";
 import type { HostAgentView } from "./contract";
 import { signedInLine, type AccountView } from "./account";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { OrgToggle, treeIndent } from "./OrgTreeList";
 import { ChangePassword } from "./Password";
 import { versionText, type AppVersion } from "./api";
@@ -84,7 +85,7 @@ function Row({ c, selected, pinned, working, agent, help = false, onSelect, tree
   );
 }
 
-function Section({ id, label, items, collapsed, onToggle, render, add, extra, empty }: {
+function Section({ id, label, items, collapsed, onToggle, render, add, extra, empty, after }: {
   id: string; label: string; items: readonly ConversationView[]; collapsed: boolean; onToggle: () => void;
   render: (c: ConversationView) => ReactElement;
   /** The small + at the right of the heading (shown on hover, always on touch). */
@@ -93,6 +94,8 @@ function Section({ id, label, items, collapsed, onToggle, render, add, extra, em
   extra?: { label: string; testId: string; onClick: () => void } | undefined;
   /** Shown when the list is empty: what goes here. */
   empty?: string | undefined;
+  /** Under the list (and its extra link): the owner's "Archived (N)" rooms. */
+  after?: ReactNode;
 }) {
   return (
     <section data-testid={id} aria-label={label} className="side-section">
@@ -104,6 +107,7 @@ function Section({ id, label, items, collapsed, onToggle, render, add, extra, em
       </div>
       {collapsed ? null : items.length === 0 && empty ? <p className="section-empty" data-testid={`${id}-empty`}>{empty}</p> : <ul>{items.map(render)}</ul>}
       {!collapsed && extra ? <button type="button" className="section-extra" data-testid={extra.testId} onClick={extra.onClick}>{extra.label}</button> : null}
+      {!collapsed ? after : null}
     </section>
   );
 }
@@ -181,6 +185,11 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
 
   const q = query.trim().toLowerCase();
   const shown = q ? conversations.filter((c) => c.title.toLowerCase().includes(q)) : conversations;
+  // Owner: an archived room isn't listed with the others. The owner alone gets one folded "Archived (N)" link under Rooms;
+  // it opens by itself while an archived room is the one open, so the open room is always in the list.
+  const archivedRooms = memberView ? [] : shown.filter(isArchivedRoom);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const archivedShown = archivedOpen || (selectedId !== undefined && archivedRooms.some((c) => c.id === selectedId));
   const byDm = new Map(agents.map((a) => [a.dmId, a]));
   // "Former agents" starts collapsed, unless one of them has unread messages (so the badges still add up to the title's count);
   // every other section starts open.
@@ -226,7 +235,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   // A DM whose agent isn't known yet (the agent list still loading) stays listed, after the tree.
   for (const c of directAll) if (!byDm.has(c.id)) directShown.push(c);
   const sections: [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined][] = [
-    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room"), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
+    ["section-rooms", tr("side.rooms"), shown.filter((c) => c.kind === "room" && !isArchivedRoom(c)), onNewRoom ? { label: tr("gs.room.action"), testId: "new-room", onClick: onNewRoom } : undefined],
     // A member's DMs are their own section ("Agents", below); the owner's empty one would be a second "Agents" heading.
     ...(memberView && shown.some((c) => c.kind === "member-dm") ? [] : [["section-direct", tr("side.agents"), directShown, onNewAgent ? { label: tr("side.hireAgent"), testId: "new-agent", onClick: onNewAgent } : undefined] as [string, string, readonly ConversationView[], { label: string; testId: string; onClick: () => void } | undefined]]),
     ["section-agent-chats", tr("side.agentChats"), shown.filter((c) => c.kind === "agent-pair" && !isFormer(c)), undefined],
@@ -267,7 +276,15 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
         {sections.map(([id, label, items, add]) => (
           <Section key={id} id={id} label={label} items={items} collapsed={isCollapsed(collapsed, id)} onToggle={() => toggle(id)} render={row} add={add}
             empty={q ? (items.length === 0 ? tr("side.noMatches") : undefined) : (memberView ? memberEmpty(id) : emptyText(id))}
-            extra={id === "section-direct" && onAddExternal ? { label: tr("side.addExternal"), testId: "external-add", onClick: onAddExternal } : undefined} />
+            extra={id === "section-direct" && onAddExternal ? { label: tr("side.addExternal"), testId: "external-add", onClick: onAddExternal } : undefined}
+            after={id === "section-rooms" && archivedRooms.length > 0 ? (
+              <div className="archived-rooms" data-testid="archived-rooms">
+                <button type="button" className="section-extra" data-testid="archived-toggle" aria-expanded={archivedShown} onClick={() => setArchivedOpen((o) => !o)}>
+                  {tr("side.archived", { count: archivedRooms.length })}
+                </button>
+                {archivedShown ? <ul data-testid="archived-list">{archivedRooms.map(row)}</ul> : null}
+              </div>
+            ) : null} />
         ))}
       </div>
       <p className="sidebar-footer" data-testid="sidebar-footer">
