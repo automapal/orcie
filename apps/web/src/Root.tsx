@@ -6,6 +6,7 @@ import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
 import { ResetPage, resetTokenOf } from "./Password";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
 import { JoinPage, joinTokenOf, SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
+import { adoptServerLocale } from "./i18n";
 
 // Bundle ruling (2026-12-06): the sign-in screens are the small first download; the app itself loads only once there is a
 // session, so a signed-out phone on the public address does not fetch it at all.
@@ -80,6 +81,8 @@ export function Root(props: AppProps) {
   const check = useCallback(async () => {
     try {
       const s = await api.session();
+      // D140: the person's saved language, unless this browser has a choice of its own.
+      adoptServerLocale((s as { locale?: unknown }).locale);
       setOutcome(undefined);
       const member = memberState(s);
       if (member && (member.status === "pending" || member.status === "denied")) { setScreen({ kind: "waiting", state: member }); return; }

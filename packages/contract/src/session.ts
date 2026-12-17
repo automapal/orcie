@@ -9,7 +9,9 @@ import type { MemberStatus } from "./member-access.js";
 export type PersonRole = SessionBodyRole;
 
 /** Generated from proto/orcie/v1/session.proto; see the comments there. */
-export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState"> & {
+export type SessionBody = Omit<Wire<SessionBodyJson>, "role" | "personState" | "locale"> & {
+  /** D140: the language this person chose (PATCH /api/me); absent until they pick one. */
+  readonly locale?: "en" | "zh-CN";
   readonly role: PersonRole; readonly personState: SessionBodyPersonState;
   /** D78: on every member session (never on the owner's). `approved` with `secondFactorPassed: false` means: ask for the code. */
   readonly status?: MemberStatus;

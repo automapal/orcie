@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { claudeProviderKeys, createClaudeProvider } from "./adapters/claude-provider.js";
 import { createOpenAIProvider, openaiProviderKeys } from "./adapters/openai-provider.js";
 import { createGeminiProvider, geminiProviderKeys } from "./adapters/gemini-provider.js";
+import { createDeepSeekProvider, deepseekProviderKeys } from "./adapters/deepseek-provider.js";
 import { createOpenRouterProvider, openrouterProviderKeys } from "./adapters/openrouter-provider.js";
 import { testOpenAIIssuer } from "./adapters/chatgpt-login.js";
 import { FakeRuntime } from "./adapters/fake-runtime.js";
@@ -140,6 +141,9 @@ if (image) {
   // D112: OpenRouter agents run Claude Code in the Claude image, so it needs no image of its own; the owner's key is the sign-in.
   providers.register(createOpenRouterProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
   providerKeys["openrouter"] = openrouterProviderKeys(credentials);
+  // D138: DeepSeek, the same way (the owner's own key, Claude Code in the Claude image).
+  providers.register(createDeepSeekProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line) }));
+  providerKeys["deepseek"] = deepseekProviderKeys(credentials);
   if (codexImage) {
     // ChatGPT sign-in only, no API key (owner, request #7).
     providers.register(createOpenAIProvider({ runtime, credentials, agentToken: containers.token, modelAudit: audited, modelLog: (line) => console.log(line), ...(openaiIssuer ? { modelUpstream: issuerOpt } : {}) }));

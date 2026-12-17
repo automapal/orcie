@@ -41,6 +41,7 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/join/:token/password", access: "public" },
   { method: "POST", pattern: "/api/auth/password", access: "public" },
   { method: "POST", pattern: "/api/members/:id/password-reset", access: "owner" },
+  { method: "PATCH", pattern: "/api/me", access: "session" },
   { method: "PUT", pattern: "/api/me/password", access: "session" },
   { method: "PUT", pattern: "/api/owner/password", access: "owner" },
   { method: "POST", pattern: "/api/owner/password/reset", access: "local" },

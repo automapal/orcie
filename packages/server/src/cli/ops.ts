@@ -1,6 +1,7 @@
 // The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
 // delete anything, and only after the owner says yes to each step.
+import { mirrorBuildArgs, type mirrorsFromEnv } from "./mirrors.js";
 import { createHash } from "node:crypto";
 import { uptime } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -94,8 +95,12 @@ export interface Deps {
   readonly signInGemini?: () => Promise<void>;
   /** D112: asks for the OpenRouter key (never from the command line) and stores it. */
   readonly signInOpenRouter?: () => Promise<void>;
+  /** D138: asks for the DeepSeek key (never from the command line) and stores it. */
+  readonly signInDeepSeek?: () => Promise<void>;
   /** D79: this machine, for starting Orcie's engine (Docker). Absent (tests): nothing is found on disk, and `docker` is run by name. */
   readonly engineEnv?: EngineEnv;
+  /** D139(c): the image builds' mirrors (mirrors.ts's mirrorsFromEnv); undefined: none. A malformed one stops every build. */
+  readonly mirrors?: ReturnType<typeof mirrorsFromEnv>;
   /** Milliseconds, for the times setup prints. */
   readonly now?: () => number;
 }
@@ -171,7 +176,8 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
  * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
  */
 async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
-  const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
+  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false, codex: false, gemini: false }; }
+  const label = [...(d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : []), ...mirrorBuildArgs(d.mirrors?.mirrors)];
   const img = imagesFor(d.buildId);
   const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
   if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
@@ -193,10 +199,10 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
  * recorded. Builds each optional image settings lacks, once per build, and records it when it builds. `added`: the providers it added.
  */
 async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; added: string[] }> {
-  if (s0.mode !== "docker" || !d.buildId) return { s: s0, added: [] };
+  if (s0.mode !== "docker" || !d.buildId || (d.mirrors && !d.mirrors.ok)) return { s: s0, added: [] };
   let s = s0;
   const img = imagesFor(d.buildId);
-  const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`];
+  const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`, ...mirrorBuildArgs(d.mirrors?.ok ? d.mirrors.mirrors : undefined)];
   const want = [
     ...(!s.codexImage ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
     ...(!s.geminiImage ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),
@@ -865,7 +871,18 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
       d.credentials.remove("provider", "openrouter"); d.log("Removed."); return 0;
     }
   }
-  if (name !== "claude" && name !== "openai" && name !== "gemini") { d.log("Known providers: claude, openai, gemini, openrouter."); return 1; }
+  if (name === "deepseek") {
+    if (sub === "signin") {
+      if (!d.signInDeepSeek) { d.log("DeepSeek sign-in is not available here."); return 1; }
+      try { await d.signInDeepSeek(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
+      d.log("DeepSeek is signed in. Agents can use it now (they run Claude Code in the Claude image)."); return 0;
+    }
+    if (sub === "remove") {
+      if (!(await d.confirm("Remove the DeepSeek key? Agents on DeepSeek will stop answering until you add one again.", false))) { d.log("Nothing changed."); return 0; }
+      d.credentials.remove("provider", "deepseek"); d.log("Removed."); return 0;
+    }
+  }
+  if (name !== "claude" && name !== "openai" && name !== "gemini") { d.log("Known providers: claude, openai, gemini, openrouter, deepseek."); return 1; }
   if (sub === "signin") {
     try { await d.signInClaude(args.includes("--paste")); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); return 1; }
     d.log("Claude is signed in."); return 0;
@@ -874,7 +891,7 @@ export async function providerCommand(d: Deps, args: readonly string[]): Promise
     if (!(await d.confirm("Remove the Claude login? Agents on Claude will stop answering until you sign in again.", false))) { d.log("Nothing changed."); return 0; }
     d.credentials.remove("provider", "claude"); d.log("Removed."); return 0;
   }
-  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider signin openrouter | provider remove claude|openai|gemini|openrouter");
+  d.log("Usage: provider list | provider signin claude [--paste] | provider signin openai | provider signin gemini | provider signin openrouter | provider signin deepseek | provider remove claude|openai|gemini|openrouter|deepseek");
   return 1;
 }
 

@@ -36,7 +36,7 @@ import { dropMemberTwoFactor, openSqliteTwoFactor } from "../sqlite-twofa.js";
 import { openServerKey } from "../server-key.js";
 import { createTwoFactor, type Refusal as TwoFactorRefusalCode } from "../../domain/twofa.js";
 import type { MemberStatus, ConversationView } from "@orcie/contract";
-import { openSqlitePeople, OWNER_ID, type Person } from "../sqlite-people.js";
+import { openSqlitePeople, OWNER_ID, LOCALES, type Locale, type Person } from "../sqlite-people.js";
 import { hashInviteToken, openSqliteInvites, type InviteGrants } from "../sqlite-invites.js";
 import { dummyHash, hashPassword, passwordRefusal, verifyPassword } from "../password-hash.js";
 import { normalizeLogin, openSqlitePasswords, RESET_TOKEN_SHAPE } from "../sqlite-passwords.js";
@@ -2548,10 +2548,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const okReply = (x: unknown) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
               && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))
               && Array.isArray((x as { tools?: unknown }).tools) && (x as { tools: unknown[] }).tools.length >= 1 && (x as { tools: unknown[] }).tools.length <= 5 && (x as { tools: unknown[] }).tools.every(okCall));
-            if (!b || Object.keys(b).join() !== "replies" || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
+            const forAgent = b && typeof b === "object" ? b["agentId"] : undefined;
+            if (!b || !["replies", "agentId,replies"].includes(Object.keys(b).sort().join()) || (forAgent !== undefined && !(typeof forAgent === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(forAgent))) || !Array.isArray(r) || r.length > 20 || !r.every(okReply)) {
               return send(res, 400, { error: "replies must be up to 20 entries: a string, { fail: model_not_found | transient }, or { text?, tools: [{ name, args, hold? }] } with 1 to 5 calls" });
             }
-            defaultFake.script(r as ScriptedReply[]);
+            defaultFake.script(r as ScriptedReply[], forAgent as string | undefined);
             return send(res, 200, { queued: r.length });
           }
           // P0: signs the default fake provider out or in, so e2e can see provider_signed_out appear and clear.
@@ -2762,6 +2763,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           cutStreams(sessions.deletePerson(OWNER_ID));
           audit.record({ kind: "owner.password_reset", detail: had ? "removed" : "none was set" }, clock.now());
           return send(res, 200, { removed: had });
+        }
+        case "PATCH /api/me": {
+          // D140: the person's own language. Only {locale} with a listed value; nothing else on the record changes here.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "locale" || typeof b["locale"] !== "string" || !(LOCALES as readonly string[]).includes(b["locale"])) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          people.setLocale(session!.person.id, b["locale"] as Locale);
+          return send(res, 200, { locale: b["locale"] });
         }
         case "PUT /api/me/password": {
           const body = await readJson(req);
@@ -3570,6 +3579,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             personId: me.id, displayName: me.displayName, role: me.role, csrfToken: session!.csrf,
             secondFactorPassed: session!.passed || !required, secondFactorRequired: required, secondFactorEnrolled: mine ? mine.enrolled() : false,
             personState: me.state,
+            ...(me.locale ? { locale: me.locale } : {}),
             ...(me.id === OWNER_ID ? { firstOwner: true } : {}),
             ...(status ? { status } : {}),
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),

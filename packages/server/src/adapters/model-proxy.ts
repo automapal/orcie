@@ -227,14 +227,17 @@ export const OPENROUTER_KEY = /^sk-or-v1-[A-Za-z0-9_-]{20,200}$/;
  * only POST /v1/messages, on OpenRouter's host, with the owner's key as the bearer, and no model but the hired one (its id is
  * OpenRouter's, e.g. openai/gpt-5; the CLI is told every family means that model). The key never leaves the server.
  */
-export function openrouterRules(base = OPENROUTER_API): ModelRules {
+export function openrouterRules(base = OPENROUTER_API): ModelRules { return bearerRules(base, OPENROUTER_KEY, "the OpenRouter key is not usable; sign in again"); }
+
+/** The rules of a Claude-Code-compatible API reached with the owner's key as the bearer (OpenRouter, DeepSeek). */
+function bearerRules(base: string, keyShape: RegExp, badKey: string): ModelRules {
   return {
     provider: "anthropic",
     allowed: (method, path) => method === "POST" && /^\/v1\/messages(\?beta=true)?$/.test(path),
     headerRefusal: (h) => betaRefusal(h?.["anthropic-beta"]),
     bodyRefusal: (hired, raw, web) => bodyRefusal(hired, raw, web, (h, r) => typeof r === "string" && r === h),
     upstream: (path, client, credential) => {
-      if (!OPENROUTER_KEY.test(credential)) return { refused: "the OpenRouter key is not usable; sign in again" };
+      if (!keyShape.test(credential)) return { refused: badKey };
       const c = (typeof client === "object" && client !== null ? client : {}) as Record<string, unknown>;
       const headers: Record<string, string> = { authorization: `Bearer ${credential}` };
       for (const h of ["content-type", "accept", "anthropic-version"]) { const v = c[h]; if (typeof v === "string" && v.length <= 200 && !/[\r\n\0]/.test(v)) headers[h] = v; }
@@ -242,6 +245,13 @@ export function openrouterRules(base = OPENROUTER_API): ModelRules {
     },
   };
 }
+
+/** D138: DeepSeek's Anthropic-compatible API. */
+export const DEEPSEEK_API = "https://api.deepseek.com/anthropic";
+/** The key's shape (DeepSeek's: sk- and 32 characters; the bounds keep a legacy 48-character OpenAI key out); nothing else is stored or sent as a bearer. */
+export const DEEPSEEK_KEY = /^sk-[A-Za-z0-9]{24,40}$/;
+/** D138: the rules for a DeepSeek agent: OpenRouter's, on DeepSeek's host, with the owner's DeepSeek key. */
+export function deepseekRules(base = DEEPSEEK_API): ModelRules { return bearerRules(base, DEEPSEEK_KEY, "the DeepSeek key is not usable; sign in again"); }
 
 export interface ModelCallLine { id: string; provider: string; method: string; path: string; headers?: unknown; length?: unknown }
 export interface ModelProxyDeps {

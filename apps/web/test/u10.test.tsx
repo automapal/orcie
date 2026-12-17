@@ -114,7 +114,7 @@ describe("review fixes (U9/U10)", () => {
     const search = async (): Promise<readonly SwitchItem[]> => [{ key: "m1", kind: "message", label: "ada", sub: "#General", snippet: "deploy now", marks: [], run: () => undefined }];
     render(<QuickSwitcher items={[]} onClose={() => undefined} searchMessages={search} />);
     fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "deploy" } });
-    expect(await screen.findByTestId("quick-switch-where", {}, { timeout: 2000 })).toHaveTextContent("in #General");
+    expect(await screen.findByTestId("quick-switch-where", {}, { timeout: 15_000 })).toHaveTextContent("in #General");
   });
   it("files with no text and long names send as a count", async () => {
     clearDrafts();

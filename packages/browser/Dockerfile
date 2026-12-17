@@ -2,15 +2,19 @@
 # Build from the repository root:
 #   docker build -f packages/browser/Dockerfile -t orcie-browser:1 .
 # Run only by the server, with packages/browser/seccomp/chromium.json (Chromium's own sandbox stays on) and the agent's flags.
+# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY and PROTOC_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
 ARG NODE_IMAGE=node:22.23.4-slim
 FROM ${NODE_IMAGE}
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 # Chromium and the display tools from the distribution. fonts-noto-cjk so Chinese and Japanese pages render.
-RUN apt-get update \
+RUN sh /tmp/docker-mirrors.sh && apt-get update \
  && apt-get install -y --no-install-recommends chromium xvfb x11vnc imagemagick fonts-noto-cjk fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 # The MCP server at the exact versions and integrity hashes in its lockfile; no install scripts, no browser download.
 COPY packages/browser/mcp/package.json packages/browser/mcp/package-lock.json /opt/mcp/
-RUN cd /opt/mcp && npm ci --ignore-scripts --no-audit --no-fund --omit=dev && npm cache clean --force
+RUN sh /tmp/docker-mirrors.sh && cd /opt/mcp && npm ci --ignore-scripts --no-audit --no-fund --omit=dev && npm cache clean --force
 COPY packages/browser/src /app/src
 # No downloads in v1 (agent-browser.md, c9dd7db): a root-owned managed policy, so Chromium blocks them from its very first page
 # and after every restart. The sidecar also denies them over CDP and never forwards the agent's own setDownloadBehavior.

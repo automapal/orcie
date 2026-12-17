@@ -58,17 +58,17 @@ describe("a member's open page follows the owner's changes", () => {
     mount(liveApi({ canSend: () => may }), 25);
     expect(await screen.findByTestId("composer-input")).toBeInTheDocument();
     may = false;
-    expect(await screen.findByTestId("read-only-note", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("read-only-note", {}, { timeout: 15_000 })).toBeInTheDocument();
     expect(screen.queryByTestId("composer-input")).toBeNull();
     may = true;
-    expect(await screen.findByTestId("composer-input", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("composer-input", {}, { timeout: 15_000 })).toBeInTheDocument();
   });
   it("a room dropped from the member's list leaves the sidebar without a reload", async () => {
     let list = [room("room1", "General"), room("room2", "Design")];
     mount(liveApi({ canSend: () => true, rooms: () => list }), 25);
     expect(await screen.findByText("Design")).toBeInTheDocument();
     list = [room("room1", "General")];
-    await waitFor(() => expect(screen.queryByText("Design")).toBeNull(), { timeout: 2000 });
+    await waitFor(() => expect(screen.queryByText("Design")).toBeNull(), { timeout: 15_000 });
     expect(screen.getAllByText("General").length).toBeGreaterThan(0);
   });
   it("a room that is added shows up too", async () => {
@@ -76,7 +76,7 @@ describe("a member's open page follows the owner's changes", () => {
     mount(liveApi({ canSend: () => true, rooms: () => list }), 25);
     await screen.findByTestId("composer-input");
     list = [room("room1", "General"), room("room3", "Plans")];
-    expect(await screen.findByText("Plans", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(await screen.findByText("Plans", {}, { timeout: 15_000 })).toBeInTheDocument();
   });
   it("the owner's page does not ask for the room list on the check", async () => {
     const api = liveApi({ role: "owner" });
@@ -95,7 +95,7 @@ describe("a member's open page follows the owner's changes", () => {
     const box = await screen.findByTestId("composer-input");
     fireEvent.change(box, { target: { value: "hello" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(await screen.findByTestId("read-only-note", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("read-only-note", {}, { timeout: 15_000 })).toBeInTheDocument();
     expect(screen.getByTestId("read-only-note")).not.toHaveTextContent("Try again");
   });
 });

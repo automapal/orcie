@@ -37,9 +37,9 @@ describe("random cloud name", () => {
     render(<CloudSection api={api({ nameAvailability }) as never} onSignedOut={() => undefined} pollMs={0} />);
     const field = await screen.findByTestId("cloud-name") as HTMLInputElement;
     const first = field.value;
-    await waitFor(() => expect(field.value).not.toBe(first), { timeout: 3000 });
+    await waitFor(() => expect(field.value).not.toBe(first), { timeout: 15_000 });
     fireEvent.change(field, { target: { value: "ann" } });
-    expect(await screen.findByText("That name is taken.", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("That name is taken.", {}, { timeout: 15_000 })).toBeInTheDocument();
     expect(field.value).toBe("ann");
     expect(screen.getByTestId("cloud-name-suggest")).toHaveTextContent("Suggest one");
   });

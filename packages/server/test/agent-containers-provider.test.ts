@@ -28,6 +28,16 @@ describe("AgentContainers per provider (P1)", () => {
     expect(runtime.specs.get("cody")!.image).toBe("orcie-agent-codex:1");
     expect(runtime.specs.get("old")!.image).toBe("orcie-agent:1");
   });
+  it("D138: a DeepSeek agent can run here, on the Claude image, once its key is stored; without the key it can't start", async () => {
+    const { c, runtime } = setup({ dee: "deepseek", or: "openrouter" }, ["deepseek", "openrouter"]);
+    expect(c.canRun?.("deepseek")).toBe(true);
+    expect(c.canRun?.("unknown")).toBe(false);
+    await c.ensure("dee"); await c.ensure("or");
+    expect(runtime.specs.get("dee")!.image).toBe("orcie-agent:1");
+    expect(runtime.specs.get("or")!.image).toBe("orcie-agent:1");
+    const none = setup({ dee: "deepseek" }, []);
+    await expect(none.c.ensure("dee")).rejects.toThrow();
+  });
   it("D46: the env is the agent's own token and port only, never a provider credential, for both providers", async () => {
     const { c, runtime } = setup({ ada: "claude", cody: "openai" }, ["claude", "openai"]);
     await c.ensure("ada"); await c.ensure("cody");

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { CSRF, signInAsOwner } from "./helpers";
 
 // D140: the sign-in page in Simplified Chinese, through the language picker, at 1280 and 390; the choice survives a reload and
 // sets <html lang>. Author: automapal-frontend-dev.
@@ -23,5 +24,39 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d140-signin-zh-${w}.png`), fullPage: true });
     await page.getByTestId("language-picker").selectOption("en");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in to Orcie");
+  });
+}
+
+// The person's language on the server (backend-dev-2's 26521c9c): chosen in Settings → Account, a browser with no choice of
+// its own starts in it.
+test("the language chosen in Settings follows the person to a fresh browser", async ({ page, browser }) => {
+  const s = await signInAsOwner(page.request);
+  await page.goto("/settings/account");
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/me") && r.request().method() === "PATCH");
+  await page.getByTestId("settings-language").selectOption("zh-CN");
+  expect((await saved).status()).toBe(200);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+  const fresh = await browser.newContext({ storageState: { cookies: await page.context().cookies(), origins: [] } });
+  const p2 = await fresh.newPage();
+  await p2.goto("/");
+  await expect(p2.locator("html")).toHaveAttribute("lang", "zh-CN");
+  expect(await p2.evaluate(() => localStorage.getItem("orcie.locale"))).toBeNull(); // adopted, not stored
+  await fresh.close();
+  // Back to English for the other specs on this server.
+  await page.request.patch("/api/me", { data: { locale: "en" }, headers: { [CSRF]: s.csrfToken } });
+});
+
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`the language picker in Settings → Account at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/settings/account");
+    const pick = page.getByTestId("settings-language");
+    await expect(pick).toBeVisible();
+    await expect(pick.locator("option")).toHaveText(["English", "简体中文"]);
+    const box = (await pick.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(w);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath(`d140-settings-language-${w}.png`) });
   });
 }

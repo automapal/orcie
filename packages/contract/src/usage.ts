@@ -16,9 +16,14 @@ export const USAGE_PRICES: Readonly<Record<string, Readonly<Record<string, { rea
     "openai/gpt-5": { input: 1.25, output: 10 },
     "deepseek/deepseek-chat-v3.1": { input: 0.25, output: 0.95 },
   },
+  // D138: DeepSeek's own prices (cache-miss input), USD per million tokens.
+  deepseek: {
+    "deepseek-chat": { input: 0.28, output: 0.42 },
+    "deepseek-reasoner": { input: 0.28, output: 0.42 },
+  },
 };
 /** Providers whose tokens are billed per use (so a cost can be shown); every other one is a subscription sign-in. */
-export const USAGE_API_KEY_PROVIDERS: readonly string[] = ["openrouter"];
+export const USAGE_API_KEY_PROVIDERS: readonly string[] = ["openrouter", "deepseek"];
 
 /** The cost in USD, `null` when there is no price for that model, or `"included"` for a subscription sign-in. */
 export function usageCost(providerId: string, model: string, inputTokens: number, outputTokens: number): number | null | "included" {

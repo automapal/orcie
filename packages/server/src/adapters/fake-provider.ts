@@ -22,11 +22,16 @@ export class FakeProvider implements AiProvider {
   login: LoginState = "ok";
   readonly turns: Array<{ agentId: string; sessionRef: SessionRef | undefined; prompt: string; model: string; system?: string; web?: boolean; browser?: boolean; restricted?: boolean; relaxed?: boolean; images?: readonly unknown[]; sessionOut: string; onToolCall?: ToolHandler; toolResults: Array<{ name: string; ok: boolean; out: string }> }> = [];
   /** Test control surface (served over HTTP only with the test flag): scripted replies and a gate for the next turn. */
-  private scripted: ScriptedReply[] = [];
+  /** Replies in order; one with `forAgent` is taken only by that agent's turn (e2e: a stray turn of another agent must not eat it). */
+  private scripted: Array<{ reply: ScriptedReply; forAgent?: string }> = [];
   private gate: { promise: Promise<void>; open: () => void } | undefined;
   private waiting: { promise: Promise<void>; open: () => void } | undefined;
   private n = 0;
-  script(replies: readonly ScriptedReply[]) { this.scripted.push(...replies); }
+  script(replies: readonly ScriptedReply[], forAgent?: string) { this.scripted.push(...replies.map((reply) => (forAgent === undefined ? { reply } : { reply, forAgent }))); }
+  private takeFor(agentId: string): ScriptedReply | undefined {
+    const i = this.scripted.findIndex((e) => e.forAgent === undefined || e.forAgent === agentId);
+    return i < 0 ? undefined : this.scripted.splice(i, 1)[0]!.reply;
+  }
   blockNext() {
     if (this.gate) return;
     let open!: () => void;
@@ -54,7 +59,7 @@ export class FakeProvider implements AiProvider {
     // could (a retry that starts during start-up, G4). `self`, since reset() replaces the queue.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
-    const early = gate ? undefined : this.scripted.shift();
+    const early = gate ? undefined : this.takeFor(input.agentId);
     const plan = (next: ScriptedReply | undefined) => {
       const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
       const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt)}`;
@@ -72,7 +77,7 @@ export class FakeProvider implements AiProvider {
       session: Promise.resolve(session),
       async *[Symbol.asyncIterator]() {
         if (gate) await gate.promise;
-        const { fail, calls, events } = plan(gate ? self.scripted.shift() : early);
+        const { fail, calls, events } = plan(gate ? self.takeFor(input.agentId) : early);
         if (fail === "model_not_found") throw new ProviderTurnError("the provider reports that this model doesn't exist", "model_not_found");
         if (fail === "stopped_vault") throw new ProviderTurnError("stopped: another turn signed in with a password", "stopped_vault");
         if (fail === "container_down") throw new ProviderTurnError("agent container is not running", "container_down");

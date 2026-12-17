@@ -21,7 +21,7 @@ it("finds a match older than 2000 newer non-matching messages", () => {
   say(ada.dmId, "the vault door code is pineapple");
   for (let i = 0; i < 2100; i++) say(ada.dmId, `filler ${i} about nothing`);
   expect(texts(ada.id, "pineapple")).toEqual(["the vault door code is pineapple"]);
-});
+}, 90_000); // about 2100 SQLite commits: fixed work, 30 s+ at load 28 (full release run), not a race
 
 it("ranks by keywords matched, then newest", () => {
   const ada = agent();
