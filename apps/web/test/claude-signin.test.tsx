@@ -217,4 +217,17 @@ describe("Claude token card, leaving", () => {
     fireEvent.click(screen.getByTestId("claude-banner-signin"));
     expect(window.location.pathname).toBe("/settings/providers");
   });
+  it("QA on ae0a43c3: Claude is named first, 'your agents' when every real agent is stuck, and three names then 'and N more'", async () => {
+    const agent = (id: string, providerId: string) => ({ id, name: id, kind: "native", providerId, dmId: `dm-${id}`, profile: {}, org: {} });
+    const gemini = { id: "gemini", label: "Gemini", signedIn: true };
+    const deepseekOut = { id: "deepseek", label: "DeepSeek", signedIn: false };
+    const banner = async (others: { id: string; label: string; signedIn: boolean }[], agents: ReturnType<typeof agent>[]) => {
+      const r = render(<App api={appApi({ v: false }, "owner", { others, agents })} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} twoFactor={{ enrolled: true }} />);
+      const text = (await screen.findByTestId("claude-banner")).textContent; r.unmount(); return text;
+    };
+    expect(await banner([deepseekOut, gemini], [agent("ds", "deepseek"), agent("hr", "claude"), agent("gem", "gemini")])).toContain("Claude isn't signed in, so hr can't answer.");
+    expect(await banner([gemini], [agent("ada", "claude"), agent("bo", "claude")])).toContain("Claude isn't signed in, so your agents can't answer.");
+    expect(await banner([gemini], [...["a1", "a2", "a3", "a4", "a5"].map((n) => agent(n, "claude")), agent("gem", "gemini")])).toContain("Claude isn't signed in, so a1, a2, a3 and 2 more can't answer.");
+  });
 });
+
