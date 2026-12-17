@@ -6,6 +6,10 @@ import { checkName, INVITE_REQUEST_SKEW_S, inviteRequestMessage, NAME_DOMAIN, NA
 import { CLOUD_ISSUER, KEY_LIST_MIN_VERSION, type Purpose } from "../domain/cloud-signin.js";
 import { GOOGLE_CLIENT_ID, verifyGoogleIdToken } from "../domain/google-idtoken.js";
 import type { GoogleKeys } from "./google-keys.js";
+import { createIdpChecker } from "./idp-checker.js";
+
+/** The Identity Platform project the in-process cloud's email tokens belong to. */
+export const TEST_IDP_PROJECT = "orcie-test-idp";
 
 const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const rawX = (k: KeyObject) => k.export({ format: "jwk" }).x as string;
@@ -92,6 +96,15 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
     check: async (token, c) => verifyGoogleIdToken(token, { keys: new Map([[googleKid, google.publicKey]]), clientId: c.clientId, nonce: c.nonce, nowS: c.nowS }),
     fetches: () => 0,
   };
+  // D143: Identity Platform (email account) tokens, signed by their own key, as Google's securetoken keys would.
+  const securetoken = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const idpKid = randomBytes(8).toString("hex");
+  const idpToken = (claims: Record<string, unknown>) => {
+    const head = b64u({ alg: "RS256", kid: idpKid, typ: "JWT" }), body = b64u(claims);
+    return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), securetoken.privateKey).toString("base64url")}`;
+  };
+  const idp = createIdpChecker({ project: TEST_IDP_PROJECT, nowMs: () => nowS() * 1000,
+    doFetch: (async () => Response.json({ keys: [{ ...securetoken.publicKey.export({ format: "jwk" }), kid: idpKid, kty: "RSA", alg: "RS256" }] })) as typeof fetch });
   const idToken = (claims: Record<string, unknown>) => {
     const head = b64u({ alg: "RS256", kid: googleKid, typ: "JWT" }), body = b64u(claims);
     return `${head}.${body}.${sign("RSA-SHA256", Buffer.from(`${head}.${body}`), google.privateKey).toString("base64url")}`;
@@ -367,11 +380,16 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
        * D94: the owner's Google sign-in for the Connect in flight: the cloud registers it at once and holds Google's ID token
        * (with the instance's nonce unless `over` replaces a claim). `taken`: the name went to someone else first.
        */
-      approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean }): boolean {
+      approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean; /** an email account: Identity Platform's token (no nonce) for this uid; `sub` is then the uid */ idp?: true; authAgeS?: number }): boolean {
         const r = [...requests.values()].reverse().find((x) => x.d94 && !x.d94.idToken && !x.d94.taken);
         if (!r?.d94) return false;
         if (p.taken) { r.d94.taken = true; return true; }
         const t = nowS();
+        if (p.idp) {
+          r.d94.idToken = idpToken({ iss: `https://securetoken.google.com/${TEST_IDP_PROJECT}`, aud: TEST_IDP_PROJECT, sub: p.sub, user_id: p.sub, email: p.email, email_verified: p.verified ?? true,
+            iat: t, auth_time: t - (p.authAgeS ?? 5), exp: t + 3600, firebase: { sign_in_provider: "password", identities: {} }, ...p.over });
+          return true;
+        }
         r.d94.idToken = idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, azp: GOOGLE_CLIENT_ID, sub: p.sub, email: p.email, email_verified: p.verified ?? true, nonce: r.d94.nonce, iat: t, exp: t + 3600, name: p.email.split("@")[0], ...p.over });
         return true;
       },
@@ -379,6 +397,8 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
       lastRegister(): Record<string, unknown> | undefined { return state.lastRegister; },
     },
     googleKeys,
+    /** D143: the checker for the in-process cloud's email-account tokens (its own once-only memory). */
+    idp,
     /** Google's public key list as Google serves it (the e2e instance reads it from a local URL). */
     googleJwks: () => ({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid: googleKid, kty: "RSA", alg: "RS256" }] }),
     /** `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it. */
