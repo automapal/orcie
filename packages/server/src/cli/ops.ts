@@ -36,6 +36,9 @@ export interface Settings {
   readonly publicPort?: number;
   /** D136: the home-network listener's port, once `orcie lan on` has chosen it. Absent: off. */
   readonly lanPort?: number;
+  /** D107: the loopback port `tailscale serve` proxies to, and the tailnet name; both set by `orcie public tailscale on`. */
+  readonly tailscalePort?: number;
+  readonly tailscaleName?: string;
 }
 
 export interface Deps {
@@ -424,6 +427,7 @@ export async function up(d: Deps): Promise<number> {
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
     ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
+    ...(s.tailscalePort && s.tailscaleName ? { ORCIE_TAILSCALE_PORT: String(s.tailscalePort), ORCIE_TAILSCALE_NAME: s.tailscaleName } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),

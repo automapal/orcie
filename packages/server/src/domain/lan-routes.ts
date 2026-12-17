@@ -106,6 +106,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 
 export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/lan",
+  "GET /api/tailscale",
   "GET /api/lan-signin",
   "GET /api/exports",
   "GET /api/exports/:id",
