@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { awaitServer, lanCommand, stoppedMark, waitCommand, type Deps } from "../src/cli/ops.js";
+import { awaitServer, buildingMark, imagesBuilding, lanCommand, stoppedMark, waitCommand, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
@@ -79,6 +79,26 @@ describe("D142 waiting for the server", () => {
     const w = world([undefined]);
     expect(await awaitServer(w.deps, 3000)).toBe(false);
     expect(w.sleeps.length).toBe(3);
+  });
+  it("keeps waiting while the unit rebuilds the images of a new build, and says why once", async () => {
+    const w = world([...Array(10).fill(undefined), 200]);
+    writeFileSync(buildingMark(w.deps), `${new Date().toISOString()}\n`);
+    expect(await awaitServer(w.deps, 3000)).toBe(true); // 3 s asked for, the build took longer
+    expect(w.logs.filter((l) => l.includes("building its agent images"))).toHaveLength(1);
+    expect(w.polls()).toBe(11);
+  });
+  it("a build mark older than 30 minutes (a crashed build) is not waited for", async () => {
+    const w = world([undefined]);
+    writeFileSync(buildingMark(w.deps), `${new Date(Date.now() - 31 * 60_000).toISOString()}\n`);
+    expect(imagesBuilding(w.deps)).toBe(false);
+    expect(await awaitServer(w.deps, 2000)).toBe(false);
+    expect(w.sleeps.length).toBe(2);
+  });
+  it("the wait is capped at 30 minutes even with a fresh mark", async () => {
+    const w = world([undefined]);
+    writeFileSync(buildingMark(w.deps), `${new Date().toISOString()}\n`);
+    expect(await awaitServer(w.deps, 1000)).toBe(false);
+    expect(w.sleeps.length).toBe(1800);
   });
   it("`wait` prints the address, or the journal command when the server never answers, and refuses a bad --timeout", async () => {
     const ok = world([200]);

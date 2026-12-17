@@ -234,6 +234,13 @@ const lockHolder = (d: Deps): number | undefined => {
 export const logFile = (d: Deps) => join(d.dataDir, "server.log");
 /** Written by `down`, removed by `up`: the watchdog (`orcie watch`) does not start a server the owner stopped. */
 export const stoppedMark = (d: Deps) => join(d.dataDir, "stopped");
+/** D142: present while `up` rebuilds the images of a new build, before the server listens (an upgrade can take minutes). Holds the start time. */
+export const buildingMark = (d: Deps) => join(d.dataDir, "images-building");
+const BUILDING_MAX_MS = 30 * 60_000;
+/** True while a build marked by `up` is plausibly still running (younger than 30 minutes). */
+export function imagesBuilding(d: Deps, now = Date.now()): boolean {
+  try { const t = Date.parse(readFileSync(buildingMark(d), "utf8").trim()); return Number.isFinite(t) && now - t < BUILDING_MAX_MS; } catch { return false; }
+}
 const url = (port: number) => `http://127.0.0.1:${port}`;
 
 export function readSettings(d: Deps): Settings | undefined {
@@ -337,7 +344,7 @@ export async function printStatus(d: Deps): Promise<number> {
   const st = await status(d);
   if (!st.setUp) { d.log(`Not set up yet in ${d.dataDir}. Run \`./orcie setup\`.`); return 1; }
   d.log(`Data:      ${d.dataDir}`);
-  d.log(`Stack:     ${st.running ? "running" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
+  d.log(`Stack:     ${st.running ? "running" : imagesBuilding(d) ? "starting: building the agent images (a new version; several minutes)" : "stopped"}${st.pid ? ` (pid ${st.pid})` : ""}`);
   d.log(`Address:   ${st.url ?? `http://127.0.0.1:${st.port} (not running)`}`);
   d.log(`Mode:      ${st.mode === "fake" ? "fake provider (no Docker, no AI account)" : "real agents in containers"}`);
   if (st.version) d.log(`Release:   ${st.version}${st.build ? ` (${st.build})` : ""}`);
@@ -412,6 +419,8 @@ export async function up(d: Deps): Promise<number> {
   // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
   // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
   if (s.mode === "docker" && d.buildId) {
+    try { mkdirSync(d.dataDir, { recursive: true, mode: 0o700 }); writeFileSync(buildingMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder yet: nothing to wait for */ }
+    try {
     const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : []), ...(s.geminiImage ? [img.gemini] : [])];
     const old: string[] = [];
     for (const i of stale) if ((await imageBuild(d, i)) !== d.buildId) old.push(i);
@@ -428,6 +437,7 @@ export async function up(d: Deps): Promise<number> {
       if (!s.geminiImage && built.gemini) { s = { ...s, geminiImage: GEMINI_IMAGE }; writeSettings(d, s); }
     }
     s = (await addMissingImages(d, s)).s;
+    } finally { rmSync(buildingMark(d), { force: true }); }
   }
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   rmSync(stoppedMark(d), { force: true });
@@ -612,9 +622,14 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
 export async function awaitServer(d: Deps, ms = 60_000): Promise<boolean> {
   const s = readSettings(d);
   if (!s) return false;
+  let told = false;
   for (let waited = 0; ; waited += 1000) {
     if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) return true;
-    if (waited >= ms) return false;
+    if (waited >= ms) {
+      // The unit is rebuilding the images of a new build before it listens: keep waiting (up to 30 minutes) and say why.
+      if (waited >= BUILDING_MAX_MS || !imagesBuilding(d)) return false;
+      if (!told) { told = true; d.log("Orcie is building its agent images before it starts (a new version; this can take several minutes). Waiting..."); }
+    }
     await d.sleep(1000);
   }
 }

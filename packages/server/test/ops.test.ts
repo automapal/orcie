@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
+import { buildingMark, checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../src/cli/mirrors.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -543,6 +543,19 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(w.logs.join("\n")).toMatch(/not from this Orcie \(0\.0\.38\+abc1234\): orcie-agent:0\.0\.38-abc1234\. Rebuilding/);
     expect(builds).toContain("packages/agent/Dockerfile");
     expect(w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBe(T.codex);
+  });
+  it("D142: while up rebuilds the images it marks the build (so `wait` and `status` can say so), and the mark is gone after, built or failed", async () => {
+    const mark = (w: { deps: Deps }) => existsSync(buildingMark(w.deps));
+    const ok = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
+    const seen: boolean[] = []; const run = ok.w.deps.run.bind(ok.w.deps);
+    (ok.w.deps as { run: unknown }).run = (async (...a: Parameters<typeof run>) => { if (a[0] === "docker" && a[1][0] === "build") seen.push(mark(ok.w)); return run(...a); }) as typeof run;
+    expect(await up(ok.w.deps)).toBe(0);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(mark(ok.w)).toBe(false);
+    const bad = await prepared({ [T.agent]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile"]);
+    expect(await up(bad.w.deps)).toBe(1);
+    expect(mark(bad.w)).toBe(false);
   });
   it("fails closed: a failed agent rebuild starts nothing; a failed Codex rebuild drops OpenAI", async () => {
     const agent = await prepared({ [T.agent]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile"]);
