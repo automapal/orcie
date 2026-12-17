@@ -1,14 +1,14 @@
 // D131 slice 2: export of a set of agents over HTTP (design `docs/design/d131-export-import.md` rules 1-3, § What a bundle
 // carries, § Tests "Export"). Author: automapal-backend-dev.
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { readBundle } from "../src/domain/bundle-format.js";
-import { ExportRace, exportAgents } from "../src/adapters/bundle-export.js";
+import { ExportRace, exportAgents, openUnder } from "../src/adapters/bundle-export.js";
 import { unpack } from "../src/domain/bundle-archive.js";
 import { ownerSession } from "./browser-auth.js";
 
@@ -174,5 +174,20 @@ describe("D131 slice 2: POST /api/exports", () => {
     expect(await run(() => undefined)).toEqual(["exported", true]);
     await expect(exportAgents({ dataDir: dir, workspaceId: ws, agentIds: ["nobody"], passphrase: PASS, out: join(out, "n.orcie-bundle"), createdAt: "x" })).rejects.toThrow(/does not exist/);
     expect(existsSync(join(out, "n.orcie-bundle.part"))).toBe(false);
+  });
+});
+
+// Commander on 19ed6e6d: macOS refused O_NOFOLLOW together with O_NOFOLLOW_ANY (EINVAL), and no Linux run could see it. This runs
+// the real darwin open on the Mac units: a plain file opens; a link in the path is refused.
+describe.runIf(process.platform === "darwin")("openUnder on macOS", () => {
+  it("opens a plain file and refuses a link anywhere in the path", () => {
+    const root = mkdtempSync(join(tmpdir(), "orcie-d131m-"));
+    try {
+      mkdirSync(join(root, "a")); writeFileSync(join(root, "a", "f.txt"), "x");
+      symlinkSync(join(root, "a"), join(root, "l"));
+      const fd = openUnder(root, "a/f.txt");
+      expect(fstatSync(fd).size).toBe(1); closeSync(fd);
+      expect(() => openUnder(root, "l/f.txt")).toThrow(ExportRace);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
