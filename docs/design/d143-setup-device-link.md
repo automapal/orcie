@@ -74,3 +74,6 @@ device code, accept another origin.
 - **Binding needs a typed `y`.** After the account approves, the terminal shows which account (email) asked and binds it as owner only on `y`.
 - **Order:** link, then `orcie 2fa enroll`, before the name is claimed or the tunnel starts.
 - **Offline or skipped:** setup finishes on LAN only and prints `orcie connect`.
+- **QR:** only of the plain `/link` address, never with the code in it (D86 never prefills the code; the owner types what their own terminal shows). The earlier "QR with the code filled in" is dropped.
+- **Name:** `--name`, or asked in the terminal; the cloud checks it is free (`nameAvailable`). Whether the cloud also suggests a default is open (see the room).
+- **Two-step:** the lead says required (as D86/D137), the commander says optional `y/N` after the link (owner pushed back on forced two-step). Open; the build defaults to the optional prompt until the owner says.
