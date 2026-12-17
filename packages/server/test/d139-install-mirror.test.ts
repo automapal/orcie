@@ -70,8 +70,9 @@ function pathWith(extra: string[]) {
   return b;
 }
 
-function install(sc: string, m: string, o: { tools?: string[]; env?: Record<string, string>; args?: string[] } = {}) {
+function install(sc: string, m: string, o: { tools?: string[]; env?: Record<string, string>; args?: string[]; prep?: (home: string) => void } = {}) {
   const home = tmp("orcie-home-");
+  o.prep?.(home);
   const r = spawnSync("sh", [join(sc, "scripts/install.sh"), "--yes", ...(o.args ?? [])], {
     encoding: "utf8", timeout: 60_000,
     env: { PATH: pathWith(o.tools ?? ["openssl"]), HOME: home, ORCIE_SKIP_DOCKER: "1", ORCIE_MIRROR_BASE: m, ORCIE_INSTALL_DIR: join(home, "install"), ORCIE_BIN_DIR: join(home, "bin"), ...(o.env ?? {}) },
@@ -198,6 +199,46 @@ describe("D139(b): install.sh through the mirror", () => {
     expect([r.status, r.stderr]).toEqual([1, "orcie install: needs curl or wget to download the release.\n"]);
   });
 
+  /** A launcher as an earlier install wrote it, running `version` from `dir` (the install folder by default). */
+  const launcher = (version: string, dir?: string) => (home: string) => {
+    mkdirSync(join(home, "bin"), { recursive: true });
+    writeFileSync(join(home, "bin", "orcie"), `#!/bin/sh\nORCIE_LAUNCHER="${home}/bin/orcie"; export ORCIE_LAUNCHER\nexec "${dir ?? join(home, "install")}/releases/${version}/orcie" "$@"\n`);
+  };
+  it("never goes back past the version installed here either (the lead's rule): the newer of the two floors counts", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
+    // Only the installed version: newer refuses, the same or older installs.
+    for (const [cur, ok] of [["0.9.2", false], ["0.10.0", false], ["0.9.1", true], ["0.8.10", true]] as const) {
+      const r = install(scripts(k.pub), mm.m, { prep: launcher(cur) });
+      expect([cur, r.installed && readFileSync(join(r.home, "bin", "orcie"), "utf8").includes(`/releases/${V}/orcie`)], r.out).toEqual([cur, ok]);
+      if (!ok) expect(r.out).toContain(`older than the installed ${cur}; nothing installed`);
+    }
+    // Both: whichever is newer is the floor, and the refusal names it.
+    const both = install(scripts(k.pub, "0.9.0"), mm.m, { prep: launcher("0.10.0") });
+    expect(both.out).toContain("older than the installed 0.10.0");
+    const both2 = install(scripts(k.pub, "0.9.5"), mm.m, { prep: launcher("0.9.0") });
+    expect(both2.out).toContain("older than this installer's 0.9.5");
+    // An install in another folder still counts (it is what this machine runs); a launcher line that isn't one gives no floor.
+    expect(install(scripts(k.pub), mm.m, { prep: launcher("0.9.9", "/elsewhere") }).out).toContain("older than the installed 0.9.9");
+    expect(install(scripts(k.pub), mm.m, { prep: launcher("9.9") }).out).not.toContain("older than");
+    expect(install(scripts(k.pub), mm.m, { prep: (h) => { launcher("0.9.9")(h); writeFileSync(join(h, "bin", "orcie"), readFileSync(join(h, "bin", "orcie"), "utf8").replace('"$@"', '"$@" # edited')); } }).out).not.toContain("older than");
+  });
+
+  it("--allow-downgrade goes back past either floor on purpose, and says so", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
+    for (const [floor, cur, named] of [[undefined, "0.9.5", "the installed 0.9.5"], ["1.0.0", "0.9.0", "this installer's 1.0.0"]] as const) {
+      const refused = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur) });
+      expect(refused.out).toContain(`older than ${named}; nothing installed. To go back on purpose, pass --allow-downgrade.`);
+      const r = install(scripts(k.pub, floor), mm.m, { prep: launcher(cur), args: ["--allow-downgrade"] });
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain(`Going back to ${V} (older than ${named}), as --allow-downgrade asked.`);
+      expect(readFileSync(join(r.home, "bin", "orcie"), "utf8")).toContain(`/releases/${V}/orcie`);
+    }
+  });
+
   it("never goes back past the installer's own release (QA-2 on 23204e73): older is refused, compared as numbers", () => {
     const k = keypair(tmp("orcie-k-"), "release");
     const mm = mirror();
@@ -207,7 +248,7 @@ describe("D139(b): install.sh through the mirror", () => {
       expect([floor, r.installed], r.out).toEqual([floor, ok]);
       if (!ok) expect(r.out).toContain(`older than this installer's ${floor}`);
     }
-    for (const v of ["0.9", "0.9.1.2", "0..1", ".9.1"]) {
+    for (const v of ["0.9", "0.9.1.2", "0..1", ".9.1", "0.9.x"]) {
       expect(install(scripts(k.pub, "0.9.1"), mm.m, { env: { ORCIE_MIRROR: "automapal" }, args: ["--version", v] }).out).toContain(`not a version: ${v}`);
     }
   });

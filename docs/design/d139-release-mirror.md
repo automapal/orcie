@@ -35,9 +35,10 @@ The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<
   installs only files whose sha256 that list names: the Orcie tarball and Node. Node's `SHASUMS256.txt` on the mirror is never
   read. With no pinned key, mirror installs refuse.
 - **No going back:** every old release's list stays validly signed, so a mirror could serve an old version with known holes.
-  The packaged install.sh is stamped with its own version (`RELEASE_FLOOR`, set by `scripts/package-release.sh`; release-brew
-  publishes that copy). From the mirror, it refuses anything older. Versions are compared as numbers. To go back on purpose,
-  use an older release's install.sh.
+  From the mirror, install.sh refuses anything older than the newer of two floors (the lead's rule):
+  - **its own release:** `RELEASE_FLOOR`, stamped by `scripts/package-release.sh` (release-brew publishes that copy);
+  - **the installed version:** the one the `orcie` launcher runs now, from whichever install folder.
+  Versions are compared as numbers. `--allow-downgrade` goes back on purpose and says so.
 - **Fix in passing:** a machine with neither curl nor wget used to exit silently. install.sh now says so first.
 
 ## Signing (release step)

@@ -3,7 +3,7 @@ set -eu
 main() { # Everything is in main(), called on the very last line: a download cut off part-way runs nothing, and fails.
 # Install Orcie on Linux (or a Mac without Homebrew), with no browser on the machine (D86).
 #   curl -fsSL <release-host>/install.sh | sh
-#   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes]
+#   sh install.sh [--version X.Y.Z] [--dir DIR] [--yes] [--allow-downgrade]
 # What it does, and nothing else:
 #   0. Downloads one release and checks it against its sha256 (required) before writing anything. Where GitHub can't be
 #      reached (or with ORCIE_MIRROR=automapal), from the Orcie mirror, checked against the release's signed checksum list.
@@ -19,7 +19,8 @@ RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases
 MIRROR="${ORCIE_MIRROR_BASE:-https://orcie.automapal.com/releases}"
 RELEASE_PUBKEY=""
 # The release this installer came with, stamped when it is packaged (scripts/package-release.sh, release-brew.sh). From the
-# mirror, nothing older is installed: every old release's list stays validly signed, so a mirror could otherwise roll an
+# mirror, nothing older than it, or than the version already installed here (the lead's rule: the newer of the two), is
+# installed without --allow-downgrade: every old release's list stays validly signed, so a mirror could otherwise roll an
 # install back to a version with known holes (QA-2 on 23204e73). Empty in the source tree.
 RELEASE_FLOOR=""
 VERSION="${ORCIE_VERSION_WANTED:-}"
@@ -27,6 +28,7 @@ DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/i
 BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
 NODE_VERSION="${ORCIE_NODE_VERSION:-26.14.0}"
 YES=""
+ALLOW_DOWNGRADE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
@@ -34,6 +36,7 @@ while [ $# -gt 0 ]; do
     --dir) DIR="$2"; shift 2 ;;
     --dir=*) DIR="${1#*=}"; shift ;;
     --yes|-y) YES=1; shift ;;
+    --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
     -h|--help) sed -n '4,14p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "orcie install: unknown option $1" >&2; exit 2 ;;
   esac
@@ -70,6 +73,19 @@ ver_lt() {
   [ "$a2" -lt "$b2" ] && return 0; [ "$a2" -gt "$b2" ] && return 1
   [ "$a3" -lt "$b3" ]
 }
+# is_ver V: true for X.Y.Z, digits only.
+is_ver() { case "$1" in *[!0-9.]*|"") return 1 ;; *.*.*.*|.*|*.|*..*) return 1 ;; *.*.*) return 0 ;; *) return 1 ;; esac; }
+# The version the launcher runs now (the line this script writes below: exec "DIR/releases/X.Y.Z/orcie" "$@"), or nothing.
+# Any DIR counts: an install made with another --dir is still the version this machine runs.
+installed_version() {
+  [ -f "$BIN/orcie" ] || return 0
+  while IFS= read -r l; do
+    case "$l" in "exec \""*"/releases/"*"/orcie\" \"\$@\"") ;; *) continue ;; esac
+    v=${l%"/orcie\" \"\$@\""}; v=${v##*/releases/}
+    if is_ver "$v"; then printf '%s\n' "$v"; fi
+    return 0
+  done < "$BIN/orcie"
+}
 # Checks SHA256SUMS.sig against RELEASE_PUBKEY: OpenSSL 3 first, then Node.js 22+ if one is already here.
 verify_sig() { # verify_sig FILE SIG
   [ -n "$RELEASE_PUBKEY" ] || die "this install.sh has no release key pinned yet, so it can't install from the mirror. Use GitHub, or a newer install.sh."
@@ -103,10 +119,13 @@ if [ -n "$USE_MIRROR" ]; then
     fetch "$MIRROR/LATEST" "$tmp/latest" 2>/dev/null || die "couldn't find the newest version at the mirror ($MIRROR). Pass --version."
     VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
   fi
-  case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
-  case "$VERSION" in *.*.*.*|.*|*.|*..*) die "not a version: $VERSION" ;; *.*.*) ;; *) die "not a version: $VERSION" ;; esac
-  if [ -n "$RELEASE_FLOOR" ] && ver_lt "$VERSION" "$RELEASE_FLOOR"; then
-    die "the mirror offers $VERSION, older than this installer's $RELEASE_FLOOR; nothing installed. To go back on purpose, use an older release's install.sh."
+  is_ver "$VERSION" || die "not a version: $VERSION"
+  # The floor: the newer of this installer's release and the version installed here.
+  floor="$RELEASE_FLOOR"; floor_of="this installer's"; cur="$(installed_version)"
+  if [ -n "$cur" ] && { [ -z "$floor" ] || ver_lt "$floor" "$cur"; }; then floor="$cur"; floor_of="the installed"; fi
+  if [ -n "$floor" ] && ver_lt "$VERSION" "$floor"; then
+    [ -n "$ALLOW_DOWNGRADE" ] || die "the mirror offers $VERSION, older than $floor_of $floor; nothing installed. To go back on purpose, pass --allow-downgrade."
+    say "Going back to $VERSION (older than $floor_of $floor), as --allow-downgrade asked."
   fi
   say "Downloading Orcie $VERSION from the mirror ..."
   fetch "$MIRROR/$VERSION/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null || die "couldn't get the checksum list for $VERSION from the mirror; nothing installed."
