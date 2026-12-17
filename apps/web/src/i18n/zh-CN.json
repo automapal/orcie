@@ -400,7 +400,7 @@
  "settings.section.account": "账户和登录",
  "settings.section.account.hint": "谁已登录，以及你的 Google 账户",
  "settings.section.providers": "AI 服务",
- "settings.section.providers.hint": "Claude、ChatGPT 等智能体用来思考的服务",
+ "settings.section.providers.hint": "Claude、ChatGPT、DeepSeek 等智能体用来思考的服务",
  "settings.section.agents": "智能体",
  "settings.section.agents.hint": "哪些智能体在容器里有 sudo 权限",
  "settings.section.safety": "安全",
@@ -1245,5 +1245,14 @@
  "settings.host.windowsIsolation": "在 Windows 上，智能体的浏览器运行在单独的受限容器里。macOS 和 Linux 还多一层 Windows 没有的系统安全防护（AppArmor）。",
  "settings.host.serverInstall": "本机智能体需要 Orcie 运行在你自己的 Mac 上。这个 Orcie 是服务器安装，所以这里无法使用。",
  "settings.host.sub": "默认关闭。每个本机智能体都会在你从主文件夹里选的文件夹中运行 Claude Code。关闭后会结束所有本机会话。",
- "settings.host.confirm": "开启本机智能体"
+ "settings.host.confirm": "开启本机智能体",
+ "twostep.first.heading": "请先设置双重验证",
+ "twostep.first.lead": "通过这个地址登录时，Orcie 会要求输入双重验证码，但你还没有设置双重验证。请先在运行 Orcie 的电脑上设置。",
+ "twostep.first.lan": "无法通过家庭网络设置：这个地址没有加密，而设置过程会显示密钥。",
+ "twostep.first.after": "设置好后，请回到这里重新登录。",
+ "twostep.first.enroll": "在那台电脑上运行 {enroll}（服务器安装请用 {sudoEnroll}），在终端里完成设置。",
+ "twostep.first.how": "也可以运行 {signin}（服务器安装请用 {sudoSignin}），在那台电脑的浏览器里打开它显示的链接，然后在侧栏中选择“设置双重验证”。",
+ "twostep.first.ssh": "如果服务器没有屏幕，也可以在你自己的电脑上通过 SSH 转发它的端口（{ssh}，端口见链接），然后在那里打开链接。",
+ "twostep.first.retry": "重试",
+ "twostep.first.signOut": "退出登录"
 }

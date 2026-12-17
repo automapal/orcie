@@ -409,7 +409,7 @@
  "settings.section.account": "Account & sign-in",
  "settings.section.account.hint": "Who is signed in, and your Google account",
  "settings.section.providers": "AI providers",
- "settings.section.providers.hint": "Claude, ChatGPT and the others your agents think with",
+ "settings.section.providers.hint": "Claude, ChatGPT, DeepSeek and the others your agents think with",
  "settings.section.agents": "Agents",
  "settings.section.agents.hint": "Which agents have sudo in their container",
  "settings.section.safety": "Safety",
@@ -1273,5 +1273,14 @@
  "settings.host.windowsIsolation": "On Windows the agent's browser runs in its own locked-down container. macOS and Linux add one more system security layer (AppArmor) that Windows doesn't have.",
  "settings.host.serverInstall": "Host agents need Orcie running on your own Mac. This Orcie is a server install, so they aren't available here.",
  "settings.host.sub": "Off by default. Each host agent runs Claude Code in a folder you pick in your home folder. Turning this off ends every host session.",
- "settings.host.confirm": "Turn on host agents"
+ "settings.host.confirm": "Turn on host agents",
+ "twostep.first.heading": "Set up two-step sign-in first",
+ "twostep.first.lead": "Over this address Orcie asks for your two-step code, and two-step sign-in isn't set up yet. Set it up on the computer Orcie runs on first.",
+ "twostep.first.lan": "It can't be set up over the home network: this address isn't encrypted, and setting it up shows its secret.",
+ "twostep.first.after": "When it's set up, sign in here again.",
+ "twostep.first.enroll": "On that computer, run {enroll} ({sudoEnroll} on a server install) to set it up in the terminal.",
+ "twostep.first.how": "Or run {signin} ({sudoSignin} on a server install), open the link it prints in a browser there, and choose Set up two-factor in the sidebar.",
+ "twostep.first.ssh": "On a server without a screen, you can also forward its port over SSH from your own computer ({ssh}, with the port from the link) and open the link there.",
+ "twostep.first.retry": "Try again",
+ "twostep.first.signOut": "Sign out"
 }
