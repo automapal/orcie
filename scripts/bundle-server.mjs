@@ -45,6 +45,8 @@ for (const e of ENTRIES) {
   delete map.sourceRoot;
   writeFileSync(file, JSON.stringify(map));
 }
-// Only our own source goes in: anything from node_modules would be a dependency to list in THIRD_PARTY_NOTICES.
-const foreign = Object.keys(r.metafile.inputs).filter((p) => p.includes("node_modules"));
+// Only our own source goes in, plus npm packages THIRD_PARTY_NOTICES already lists (a "## name version" heading): anything else would be an unlisted dependency.
+const listed = new Set([...readFileSync(join(repo, "THIRD_PARTY_NOTICES.md"), "utf8").matchAll(/^## (\S+) \S+$/gm)].map((m) => m[1]));
+const pkgOf = (p) => { const m = p.split("node_modules/").pop().split("/"); return m[0].startsWith("@") ? `${m[0]}/${m[1]}` : m[0]; };
+const foreign = Object.keys(r.metafile.inputs).filter((p) => p.includes("node_modules") && !listed.has(pkgOf(p)));
 if (foreign.length) { console.error(`the server bundle took in npm packages, which THIRD_PARTY_NOTICES must then list: ${foreign.slice(0, 5).join(", ")}`); process.exit(1); }
