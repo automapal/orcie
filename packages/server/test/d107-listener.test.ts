@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as netServer } from "node:net";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
@@ -78,8 +78,13 @@ describe("D107: the Tailscale listener", () => {
     expect((await ts("GET", "/api/auth/methods")).body).toContain('"google":false');
     // Only 127.0.0.1: the same port on another loopback address isn't ours.
     await expect(raw(port, "GET", "/api/session", { Host: NAME }).then(() => "ok")).resolves.toBe("ok");
-    const other = await new Promise<string>((ok) => { const r = request({ host: "127.0.0.2", port, path: "/api/session", headers: { Host: NAME } }, () => ok("answered")); r.on("error", () => ok("refused")); r.end(); });
-    expect(other).toBe("refused");
+    // Another address of this machine gets no answer: refused (Linux), or no route and a timeout (macOS has only 127.0.0.1 on lo0).
+    const reach = (host: string) => new Promise<string>((ok) => {
+      const r = request({ host, port, path: "/api/session", headers: { Host: NAME }, timeout: 1500 }, (res) => { res.resume(); ok("answered"); });
+      r.on("timeout", () => { r.destroy(); ok("not ours"); }); r.on("error", () => ok("not ours")); r.end();
+    });
+    const lanIp = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+    for (const host of ["127.0.0.2", ...(lanIp ? [lanIp] : [])]) expect([host, await reach(host)]).toEqual([host, "not ours"]);
   });
 
   it("signs in with a one-time link minted on this machine, only there; the cookie is bound to the tailnet name; two-step is required", { timeout: 60_000 }, async () => {
