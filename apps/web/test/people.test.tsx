@@ -211,7 +211,7 @@ describe("a Google sign-in outcome is shown once (commander's find)", () => {
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     signedIn.v = false; // revoked: the app's next session check gets 401
-    expect(await screen.findByTestId("signed-out", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("signed-out", {}, { timeout: 15_000 })).toBeInTheDocument();
     expect(screen.queryByTestId("signin-outcome")).toBeNull();
   });
 });

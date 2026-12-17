@@ -96,7 +96,7 @@ describe("D88 (owner 2026-12-08): no member room limit", () => {
     expect(new Set(replies.filter((m) => m.text.includes("round 15")).map((m) => m.senderId))).toEqual(new Set(["echo", w.quiet]));
     const audit = ((await json(await call(w.owner, "GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "member.room_limit");
     expect(audit).toEqual([]);
-  });
+  }, 90_000); // 16 messages, each waiting for both agents' turns to settle: fixed work, slow under release-run load, not a race
 });
 
 describe("D88a: access without the agent list", () => {

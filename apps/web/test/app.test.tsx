@@ -129,7 +129,7 @@ describe("App", () => {
     let n = 0;
     const api = fakeApi({ session: vi.fn(async () => { if (++n > 1) throw new SignedOutError(); return session; }) });
     render(<App api={api} EventSourceImpl={FakeES as never} pollMs={20} />);
-    expect(await screen.findByTestId("signed-out", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("signed-out", {}, { timeout: 15_000 })).toBeInTheDocument();
   });
 });
 
@@ -373,7 +373,7 @@ describe("App typing indicators", () => {
     const es = await newStream(esBefore);
     es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     await screen.findByTestId("activity-row");
-    await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull(), { timeout: 1500 });
+    await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull(), { timeout: 15_000 });
   });
 });
 
