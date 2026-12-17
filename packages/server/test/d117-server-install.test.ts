@@ -322,6 +322,13 @@ describe("D143 setup ends by linking the account", () => {
     expect(asked.length).toBe(1);
     expect(w.ran.some((c) => c.endsWith(" 2fa enroll") || c.endsWith(" connect"))).toBe(false);
   });
+  it("--yes on a terminal asks no question at all and widens nothing", async () => {
+    const asked: string[] = [];
+    const w = world({ ask: async (q) => { asked.push(q); return "3"; } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    expect(asked).toEqual([]);
+    expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
+  });
   it("2: a failed `lan on` never fails setup and gives no link", async () => {
     const f = world({ ask: seq("2", "n"), fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
     expect(await serverSetup(f.io, {})).toBe(0);
