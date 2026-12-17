@@ -26,6 +26,21 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(rows.length).toBeGreaterThan(10);
     for (const r of rows) expect(DOCTOR_CODES).toContain(r.code);
   });
+  it("each situation has its own code, and the level agrees with it (a failing row never carries an ok code)", () => {
+    const at = (o: Partial<DoctorFacts>, id: string) => { const c = code(o, id)!; return [c.code, c.level]; };
+    expect(at({ signedIn: [] }, "providers")).toEqual(["providers.none_signed_in", "fail"]);
+    expect(at({ signedOutAgents: [{ name: "Bella", provider: "Claude" }] }, "providers")).toEqual(["providers.agents_signed_out", "fail"]);
+    expect(at({}, "providers")).toEqual(["providers.ok", "ok"]);
+    expect(at({ startFailed: [{ id: "a1", name: "Bella" }] }, "agents")).toEqual(["agents.start_failed", "fail"]);
+    expect(at({}, "agents")).toEqual(["agents.ok", "ok"]);
+    expect(at({ hostBlock: { waiting: [], failed: [], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.ok", "ok"]);
+    expect(at({ hostBlock: { waiting: [], failed: ["Cy"], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.problem", "fail"]);
+    expect(at({ hostBlock: { waiting: ["Cy"], failed: [], reachable: [] } }, "agents-localhost")).toEqual(["agents-localhost.problem", "warn"]);
+    expect(at({ browserOff: [{ name: "A", why: "wrong_profile" }] }, "browser-sandbox")).toEqual(["browser-sandbox.off", "warn"]);
+    expect(at({ diskFreeBytes: 50 * 1024 ** 3 }, "disk")).toEqual(["disk.free", "ok"]);
+    expect(at({ diskFreeBytes: 1 * 1024 ** 3 }, "disk")).toEqual(["disk.free", "fail"]);
+    expect(at({ logBytes: 300 * 1024 ** 2 }, "server-log")).toEqual(["server-log.big", "warn"]);
+  });
   it("params are the names and sizes, not sentences", () => {
     expect(code({ signedOutAgents: [{ name: "Bella", provider: "Claude" }] }, "providers")).toMatchObject({ code: "providers.agents_signed_out", params: { providers: ["Claude"], agents: ["Bella"] } });
     expect(code({ startFailed: [{ id: "a1", name: "Bella" }] }, "agents")).toMatchObject({ code: "agents.start_failed", params: { agents: ["Bella"] } });
