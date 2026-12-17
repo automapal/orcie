@@ -10,6 +10,7 @@ import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignI
 import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
+import { DeepSeekKey } from "./DeepSeekKey";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -308,7 +309,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
                   {p.notSetUp ? "Not set up" : p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
                 </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
               </p>
               {p.signedIn && confirming === p.id ? (
                 <div className="provider-confirm" role="alertdialog" aria-label={`Sign out of ${nameOf(p)}?`} data-testid={`provider-signout-ask-${p.id}`}>
@@ -322,7 +323,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
               {p.notSetUp ? <p className="hint" data-testid={`provider-setup-${p.id}`}>{nameOf(p)} agents aren't set up on this Orcie yet. On the Mac, run <code>orcie setup</code> to add them.</p> : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
-              {p.id === "deepseek" && !p.signedIn && !p.notSetUp ? <p className="admin-sub" data-testid="provider-hint-deepseek">Use your own DeepSeek key. On the computer running Orcie, run <code>orcie provider signin deepseek</code> (<code>sudo orcie provider signin deepseek</code> on a server install) and paste it there; the key is never shown here.</p> : null}
+              {p.id === "deepseek" && !p.signedIn && !p.notSetUp ? <DeepSeekKey api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn && !p.notSetUp ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
