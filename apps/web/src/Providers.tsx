@@ -11,6 +11,7 @@ import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } fro
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
+import { t, useT } from "./i18n";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -28,12 +29,12 @@ export function providerSignInErrorText(e: unknown, name: string): string {
     if (e.code === "token_invalid") return NOT_A_TOKEN;
     if (e.code === "bad_request") return "That token is too long. Copy it again, then paste.";
     if (e.code === "device_code_unavailable") return "OpenAI has switched off sign-in by code. On the computer running Orcie, run orcie provider signin openai --browser.";
-    if (e.code === "provider_unreachable") return `Couldn't reach ${name}. Try again.`;
-    if (e.code === "sign_in_not_here") return `${name} signs in on the computer running Orcie, with orcie setup.`;
-    if (e.code === "provider_unknown" || e.status === 404) return `This Orcie doesn't offer ${name} yet.`;
+    if (e.code === "provider_unreachable") return t("settings.providers.err.unreachable", { name });
+    if (e.code === "sign_in_not_here") return t("settings.providers.err.notHere", { name });
+    if (e.code === "provider_unknown" || e.status === 404) return t("settings.providers.err.unknown", { name });
     if (e.status === 403) return forbiddenText(e);
   }
-  return "That didn't work. Try again.";
+  return t("settings.providers.err.generic");
 }
 
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -272,10 +273,11 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
 }
 
 export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = false, onClaudeOpened }: { api: Api; onSignedOut: () => void; onChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined }) {
+  const tr = useT();
   const [providers, setProviders] = useState<readonly ProviderInfo[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: "The providers could not be read. Try again." }); }, [onSignedOut]);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: t("settings.providers.readFailed") }); }, [onSignedOut]);
   // Only the newest list counts: a slow answer to an earlier load (e.g. the one after signing in) must not land after the one
   // that follows a sign-out and show the provider as signed in again (QA: seen in CI under load).
   const loadSeq = useRef(0);
@@ -290,37 +292,37 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
   async function signOut(p: ProviderInfo) {
     setConfirming(undefined);
     setBusy(true); setNote(undefined);
-    try { await api.signOutProvider(p.id); setNote({ ok: true, text: `Signed out of ${nameOf(p)}. Its agents can't answer until you sign in again.` }); await load(); onChanged?.(); }
+    try { await api.signOutProvider(p.id); setNote({ ok: true, text: t("settings.providers.noteSignedOut", { name: nameOf(p) }) }); await load(); onChanged?.(); }
     catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p)) }); }
     finally { setBusy(false); }
   }
-  const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: `Signed in to ${nameOf(p)}.` }); void load(); onChanged?.(); }, [load, onChanged]);
+  const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.noteSignedIn", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);
 
   return (
     <div className="providers-section" data-testid="providers-section">
-      <h2>AI providers</h2>
+      <h2>{tr("settings.providers.title")}</h2>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="providers-note">{note.text}</p> : null}
-      {providers === undefined ? <p>Loading…</p> : (
+      {providers === undefined ? <p>{tr("settings.providers.loading")}</p> : (
         <ul className="provider-list">
           {providers.map((p) => (
             <li key={p.id} className="provider-row" data-testid={`provider-${p.id}`}>
               <p className="provider-head">
                 <strong>{nameOf(p)}</strong>{" "}
                 <span className={p.signedIn ? "provider-state on" : "provider-state todo"} data-testid={`provider-state-${p.id}`}>
-                  {p.notSetUp ? "Not set up" : p.signedIn ? (p.kind === "chatgpt" ? "Signed in with ChatGPT" : p.kind === "google" ? "Signed in with Google" : "Signed in") : "Not signed in"}
+                  {p.notSetUp ? tr("settings.providers.state.notSetUp") : p.signedIn ? (p.kind === "chatgpt" ? tr("settings.providers.state.chatgpt") : p.kind === "google" ? tr("settings.providers.state.google") : tr("settings.providers.state.signedIn")) : tr("settings.providers.state.notSignedIn")}
                 </span>
-                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>Sign out</button></> : null}
+                {p.signedIn && (CHATGPT_PROVIDERS.has(p.id) || p.id === "claude" || p.id === "gemini" || p.id === "deepseek") && confirming !== p.id ? <> <button type="button" className="provider-signout" data-testid={`provider-signout-${p.id}`} disabled={busy} onClick={() => { setNote(undefined); setConfirming(p.id); }}>{tr("settings.providers.signOut")}</button></> : null}
               </p>
               {p.signedIn && confirming === p.id ? (
-                <div className="provider-confirm" role="alertdialog" aria-label={`Sign out of ${nameOf(p)}?`} data-testid={`provider-signout-ask-${p.id}`}>
-                  <p><strong>Sign out of {nameOf(p)}?</strong> Your agents on {nameOf(p)} stop answering until you sign in again.</p>
+                <div className="provider-confirm" role="alertdialog" aria-label={tr("settings.providers.signOutAsk", { name: nameOf(p) })} data-testid={`provider-signout-ask-${p.id}`}>
+                  <p><strong>{tr("settings.providers.signOutAsk", { name: nameOf(p) })}</strong> {tr("settings.providers.signOutWarn", { name: nameOf(p) })}</p>
                   <div className="row">
-                    <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} disabled={busy} autoFocus onClick={() => void signOut(p)}>Sign out</button>
-                    <button type="button" data-testid={`provider-signout-cancel-${p.id}`} disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
+                    <button type="button" className="danger" data-testid={`provider-signout-confirm-${p.id}`} disabled={busy} autoFocus onClick={() => void signOut(p)}>{tr("settings.providers.signOut")}</button>
+                    <button type="button" data-testid={`provider-signout-cancel-${p.id}`} disabled={busy} onClick={() => setConfirming(undefined)}>{tr("settings.providers.cancel")}</button>
                   </div>
                 </div>
               ) : null}
-              {p.notSetUp ? <p className="hint" data-testid={`provider-setup-${p.id}`}>{nameOf(p)} agents aren't set up on this Orcie yet. On the Mac, run <code>orcie setup</code> to add them.</p> : null}
+              {p.notSetUp ? <p className="hint" data-testid={`provider-setup-${p.id}`}>{tr("settings.providers.notSetUpHint", { name: nameOf(p) })}</p> : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
               {p.id === "deepseek" && !p.signedIn && !p.notSetUp ? <DeepSeekKey api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
