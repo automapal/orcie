@@ -78,20 +78,20 @@ app, which would put Orcie on the public internet without the tunnel's checks. S
 The session store already binds a session to the host it was made on (`s.host`, C1). A Tailscale session's host is the tailnet
 name, so it never works on the local, LAN or cloud address and none of theirs works here. The cookie is `Secure`, host-only and
 `SameSite=Lax` (Lax because Google isn't offered there, but the one-time link is a top-level navigation), and it has its own name,
-`orcie_ts_sid`. `orcie signin --tailscale` mints the same kind of one-time link as `--public`: 10 minutes, single use, valid only on
+`orcie_ts_sid`. `orcie public tailscale link` mints the same kind of one-time link as `--public`: 10 minutes, single use, valid only on
 this listener, and audited as `tailscale.signin_link` (never the link). `Tailscale-User-Login`, `Tailscale-User-Name` and
 `Tailscale-User-Profile-Pic` are dropped from every request before the handler sees it, so no later code can start trusting them.
 
 ## Slices
 
 1. **Server:** the `tailscale` row in the listener-kind table (after D136 slice 2's `viaOf`), the loopback listener from config, the
-   Host, Origin and `X-Forwarded-For` rules, the listener-wide cap, the identity headers dropped, the funnel watch, `signin
-   --tailscale`, `features.tailscale` and `GET /api/tailscale` (on, name, port, `pointsHere`, `funnel`, `statusUnknown`, `lockedUntil`) for Settings.
+   Host, Origin and `X-Forwarded-For` rules, the listener-wide cap, the identity headers dropped, the funnel watch, `public
+   tailscale link`, `features.tailscale` and `GET /api/tailscale` (on, name, port, `pointsHere`, `funnel`, `statusUnknown`, `lockedUntil`) for Settings.
    Hook list: `server.ts` auth. Needs the commander's Mac run and a tailnet walk.
 2. **CLI:** `orcie public tailscale on|off|status`, the binary search, operator first and then sudo, the funnel and port-busy
    refusals. Unit-tested with a fake `tailscale` binary that records its arguments and answers canned JSON, including a
    funnel-on config, a busy 443 and an access-denied first try. Platform branch (the macOS app path): Mac units.
-3. **Web (frontend-dev):** Settings → Remote access shows the tailnet name, whether serve points here and the funnel warning,
+3. **Web (frontend-dev):** Settings → Connections (beside Home network) shows the tailnet name, whether serve points here and the funnel warning,
    read-only.
 
 ## Tests (before code), beyond the row's list
@@ -115,5 +115,5 @@ this listener, and audited as `tailscale.signin_link` (never the link). `Tailsca
    tailnet reaches it, and a lock cuts off only the Tailscale address, not the machine or the cloud address. The lock message says
    exactly that ("Sign-in over Tailscale is locked until HH:MM after too many failed attempts. This computer and your cloud address
    still work."), and Settings → Connections shows the lock and when it ends (`GET /api/tailscale` gets `lockedUntil`).
-2. **Sign-in is the one-time link** (`orcie signin --tailscale`) plus the owner's two-step. Google sign-in through the cloud is a
+2. **Sign-in is the one-time link** (`orcie public tailscale link`) plus the owner's two-step. Google sign-in through the cloud is a
    later row.

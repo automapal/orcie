@@ -268,6 +268,9 @@ const server = await startServer({
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
   // D136: home-network access, only with the port `orcie lan on` saved.
   ...(env["ORCIE_LAN_PORT"] && Number.isInteger(Number(env["ORCIE_LAN_PORT"])) ? { lan: { on: true, port: Number(env["ORCIE_LAN_PORT"]) } } : {}),
+  // D107: the Tailscale listener, only with the port and tailnet name `orcie public tailscale on` saved (the server refuses a bad name).
+  ...(env["ORCIE_TAILSCALE_PORT"] && Number.isInteger(Number(env["ORCIE_TAILSCALE_PORT"])) && env["ORCIE_TAILSCALE_NAME"]
+    ? { tailscale: { on: true, port: Number(env["ORCIE_TAILSCALE_PORT"]), name: env["ORCIE_TAILSCALE_NAME"] } } : {}),
   // L2.3: member posting is off unless this is 1; each person also needs the owner's can-send grant.
   // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
   require2fa: env["ORCIE_REQUIRE_2FA"] === "1",
