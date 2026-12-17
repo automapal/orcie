@@ -325,7 +325,7 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect((await call(p, "DELETE", `/api/rooms/${r}/members/${b}`)).status).toBe(404);
   });
 
-  it("one 404 for a room not granted and for an agent not managed; 403 without can-send; 409 archived; 400 for any other body", async () => {
+  it("one 404 for a room not granted and for an agent not managed; 403 without can-send; 404 once archived; 400 for any other body", async () => {
     const { owner, call, person, agent, setManager, audit } = await boot();
     const p = await person("mia@example.test"), other = await person("oli@example.test");
     const a = await agent("Atlas"), d = await agent("Dee");
@@ -346,8 +346,7 @@ describe("D125 slice 2: a manager adds a managed agent to a room", () => {
     expect(await answer(p, granted, a)).toContain('403 {"error":"you can read this room but not post in it","code":"cannot_send"}');
     await grant(call, owner, p.id, [granted], true);
     expect((await call(owner, "PATCH", `/api/rooms/${granted}`, { archived: true })).status).toBe(200);
-    expect((await answer(p, granted, a)).startsWith("409 ")).toBe(true);
-    expect(await answer(p, granted, a)).toContain('"code":"archived"');
+    expect((await answer(p, granted, a)).startsWith("404 ")).toBe(true); // an archived room is not visible to a member, so it is the same 404 as any room not granted
     expect(await audit("room.agent_added_by_manager")).toEqual([]);
   });
 
