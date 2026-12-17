@@ -19,6 +19,13 @@ describe("D136 LAN route classes", () => {
     expect(lanClassOf("POST", "/api/2fa/enroll")).toBe("secret");
     expect(lanClassOf("PUT", "/api/agents/:id/sudo")).toBe("power");
   });
+  it("taking control of the browser is secret (the owner types site passwords there); viewing stays ok", () => {
+    expect(lanClassOf("POST", "/api/agents/:id/browser/take")).toBe("secret");
+    expect(lanClassOf("POST", "/api/agents/:id/browser/type")).toBe("secret");
+    expect(lanClassOf("GET", "/api/agents/:id/browser")).toBe("ok");
+    expect(lanClassOf("GET", "/api/agents/:id/browser/screenshot")).toBe("ok");
+    expect(lanClassOf("GET", "/api/agents/:id/browser/live")).toBe("ok");
+  });
   it("refusals", () => {
     expect(lanRefusal("POST", "/api/2fa/enroll", { role: "owner" })).toEqual({ status: 403, code: "needs_encrypted_connection" });
     expect(lanRefusal("PUT", "/api/agents/:id/sudo", { role: "owner" })).toEqual({ status: 403, code: "lan_owner_power" });

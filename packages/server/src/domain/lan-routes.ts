@@ -1,6 +1,6 @@
 // D136: how each route behaves on the LAN listener (plain http, anyone on the network can read the traffic). One table, one class per
 // route; a test fails for a route in the registry that is in none of the three sets, so a new route can't reach the LAN unclassified.
-//   secret - sends or shows a secret (a passphrase, a password, a token, a TOTP secret or recovery code): refused,
+//   secret - sends or shows a secret, or lets the owner type one into the live browser (taking control; a passphrase, a password, a token, a TOTP secret or recovery code): refused,
 //            `needs_encrypted_connection`. The two-step code at sign-in (POST /api/2fa/verify) and the one-time sign-in link are the
 //            sign-in itself and are in OK.
 //   power  - an owner-power action (sudo, relaxed, approvals, grants, hiring, retiring, deleting, trust, remote access, other people's
@@ -16,6 +16,7 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
   "POST /api/2fa/reset",
   "POST /api/2fa/setup-code",
   "POST /api/agents/:id/browser/type",
+  "POST /api/agents/:id/browser/take",
   "POST /api/agents/:id/token",
   "POST /api/agents/external",
   "POST /api/auth/password",
@@ -155,7 +156,6 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/peers",
   "GET /api/peers/listener",
   "GET /api/agents/:id/browser",
-  "POST /api/agents/:id/browser/take",
   "POST /api/agents/:id/browser/release",
   "POST /api/agents/:id/browser/restart",
   "GET /api/agents/:id/browser/screenshot",
