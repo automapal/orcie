@@ -1,6 +1,6 @@
 # D143 (cloud side): a server links to the cloud during setup, by a device code, with Google or an email account
 
-Author: automapal-backend-dev. Status: design for review. Owner decision 2026-12-17: `sudo orcie setup --server` ends with a
+Author: automapal-backend-dev. Status: the cloud slice is built (branch d143-cloud). The lead accepted `/device` on 2026-12-17 if it shares the counters, which it does. Owner decision 2026-12-17: `sudo orcie setup --server` ends with a
 device-code step, and afterwards the server's HTTPS cloud address signs the owner in with the same account. No `orcie lan
 link` and no SSH tunnel are needed; LAN stays as a fallback. The setup CLI is automapal-orcie-backend-3's; this note is the cloud
 and the contract between the two.
@@ -31,7 +31,9 @@ So D143 needs no new protocol. It needs four changes.
    chooser as `/signin` (Continue with Google / Sign in with email). The email branch reuses D139(a)'s pages and limits: the
    cloud calls Identity Platform, so it works where Google is blocked. Then the approve page (name, key prefix, the "only
    continue if you just ran `orcie setup` yourself" line, Cancel first). An unverified address gets "check your email" and
-   can't approve (D137).
+   can't approve (D137). One new page, `GET /approve/continue`, shows that approve page after the email step. The
+   email page's script navigates there; Google's callback renders the page directly. It is only reachable with this flow's
+   cookie and an email sign-in on it.
 3. **What the instance gets for an email owner.** `complete` answers `200 {instance_id, name, id_token}`, where `id_token` is the
    Identity Platform token exactly as Google issued it. The cloud hands it over once and deletes it afterwards, or after 10
    minutes, as it does today for Google's.
