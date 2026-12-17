@@ -2653,7 +2653,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const me = session!.person;
-          if (!passwords.has(me.id) || (me.id === OWNER_ID && !secondStepPassed(session!))) return send(res, me.id === OWNER_ID && passwords.has(me.id) ? 403 : 404, me.id === OWNER_ID && passwords.has(me.id) ? { error: "2fa_required", code: "2fa_required" } : { error: "not_found", code: "not_found" });
+          if (!passwords.has(me.id) || (me.id === OWNER_ID && !secondStepPassed(session!))) return send(res, me.id === OWNER_ID && passwords.has(me.id) ? 403 : 404, me.id === OWNER_ID && passwords.has(me.id) ? { error: "2fa_setup_required", code: "2fa_setup_required" } : { error: "not_found", code: "not_found" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "current,next" || typeof b["current"] !== "string" || typeof b["next"] !== "string" || b["current"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
           const addr = clientAddress(req);
           const key = normalizeLogin(me.id === OWNER_ID ? passwords.ownerLogin() ?? me.id : me.email ?? me.id);
