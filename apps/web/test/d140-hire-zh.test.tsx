@@ -49,6 +49,9 @@ describe("D140 Hire in zh-CN", () => {
       "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in"];
     const texts = codes.map((c) => hostHireErrorText(new ApiError(400, c)));
     expect(new Set(texts).size).toBe(codes.length);
+    const dflt = hostHireErrorText(new ApiError(400, "zzz"));
+    expect(dflt).toBe("聘用没有成功。请再试一次。");
+    for (const x of texts) expect(x).not.toBe(dflt);
     for (const x of [...texts, hostHireErrorText(new Error("x"))]) expect(x).toMatch(/[一-鿿]/);
   });
 });
