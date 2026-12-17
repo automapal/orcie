@@ -588,6 +588,10 @@ describe("D143: a server links by its terminal's code, with an email account", (
     const ok = await signIn(t, { cookie, csrf }, "owner@example.com");
     expect(await answer(ok)).toEqual([200, { next: "/approve/continue" }]);
     expect((await a.poll()).status).toBe(202); // nothing approved yet
+    for (const method of ["POST", "PUT", "DELETE"]) { // only a GET shows the page; any other method is 405 and leaves the flow alone
+      const r2 = await fetch(`${t.base}/approve/continue`, { method, redirect: "manual", headers: { cookie: `${FLOW_COOKIE}=${cookie}`, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, body: "decision=approve" });
+      expect([method, r2.status, r2.headers.get("set-cookie")]).toEqual([method, 405, null]);
+    }
     const page = await (await get(t, "/approve/continue", cookie)).text();
     expect(page).toContain("Only continue if you just ran <code>orcie setup</code> yourself.");
     expect(page).toContain(a.pk.slice(0, 8));
