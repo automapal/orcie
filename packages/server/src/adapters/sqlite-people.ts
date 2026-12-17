@@ -15,7 +15,11 @@ export interface Person {
   canSend: boolean;
   /** D78: when the owner last approved them (members only); a member without two-step 14 days later goes back to pending. */
   approvedAt: string | null;
+  /** D140: the language the person chose ("en" or "zh-CN"); absent until they pick one. */
+  locale?: Locale;
 }
+export type Locale = "en" | "zh-CN";
+export const LOCALES: readonly Locale[] = ["en", "zh-CN"];
 /** L2.3: what a member may see. Rooms give access; an agent grant only lets them address that agent in a room they can see. */
 export interface Grants { rooms: string[]; agents: string[] }
 
@@ -33,6 +37,8 @@ export interface PeopleStore {
   /** `name` (D115) replaces the placeholder name "Owner" only: every owner has a name of their own. */
   setSub(id: string, sub: string | null, email?: string, name?: string): void;
   seen(id: string, at: Date): void;
+  /** D140: saves the person's language; only a listed locale is stored. */
+  setLocale(id: string, locale: Locale): void;
   grants(id: string): Grants;
   /** Replaces the member's grants, can-send and role (member or viewer) in one transaction. Never touches the owner record. */
   /** D115: makes an approved-or-new person a co-owner (role owner, approved). Never the first owner's row. */
@@ -101,11 +107,12 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
   try { db.exec("ALTER TABLE people ADD COLUMN approved_at TEXT"); } catch { /* already there */ }
   // People approved before this column existed get their 14 days from now, not from the past.
   db.prepare("UPDATE people SET approved_at=? WHERE workspace_id=? AND state='approved' AND role<>'owner' AND approved_at IS NULL").run(now.toISOString(), workspaceId);
+  try { db.exec("ALTER TABLE people ADD COLUMN locale TEXT"); } catch { /* already there */ }
   try { db.exec("ALTER TABLE people ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
   const q = (sql: string) => db.prepare(sql);
   // The owner always exists, approved; its record is never changed through the API.
   q("INSERT OR IGNORE INTO people (workspace_id, id, display_name, email, state, role, created_at) VALUES (?, ?, 'Owner', '', 'approved', 'owner', ?)").run(workspaceId, OWNER_ID, now.toISOString());
-  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null });
+  const row = (r: any): Person => ({ id: r.id, displayName: r.display_name, email: r.email, state: r.state, role: r.role, googleSub: r.google_sub ?? null, createdAt: r.created_at, lastSeenAt: r.last_seen_at ?? null, canSend: r.can_send === 1, approvedAt: r.approved_at ?? null, ...(r.locale === "en" || r.locale === "zh-CN" ? { locale: r.locale as Locale } : {}) });
   return {
     get(id) { const r = q("SELECT * FROM people WHERE workspace_id=? AND id=?").get(workspaceId, id); return r ? row(r) : undefined; },
     bySub(sub) { const r = q("SELECT * FROM people WHERE workspace_id=? AND google_sub=?").get(workspaceId, sub); return r ? row(r) : undefined; },
@@ -151,6 +158,7 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     seen(id, at) { q("UPDATE people SET last_seen_at=? WHERE workspace_id=? AND id=?").run(at.toISOString(), workspaceId, id); },
+    setLocale(id, locale) { q("UPDATE people SET locale=? WHERE workspace_id=? AND id=?").run(locale, workspaceId, id); },
     grants(id) {
       const rows = q("SELECT kind, target_id FROM people_grants WHERE workspace_id=? AND person_id=? ORDER BY target_id").all(workspaceId, id) as { kind: string; target_id: string }[];
       return { rooms: rows.filter((r) => r.kind === "room").map((r) => r.target_id), agents: rows.filter((r) => r.kind === "agent").map((r) => r.target_id) };
