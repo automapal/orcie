@@ -227,5 +227,15 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   /** One tool call's redacted input and output, on demand, owner only (D77). */
   { method: "GET", pattern: "/api/activity/:id/detail", access: "owner" },
   { method: "POST", pattern: "/api/files", access: "owner" },
+  // D131 slice 2: export (owner only; owner access means two-step passed when enrolled).
+  { method: "POST", pattern: "/api/exports", access: "owner" },
+  { method: "GET", pattern: "/api/exports", access: "owner" },
+  { method: "GET", pattern: "/api/exports/:id", access: "owner" },
+  { method: "GET", pattern: "/api/exports/:id/file", access: "owner" },
+  { method: "DELETE", pattern: "/api/exports/:id", access: "owner" },
+  { method: "POST", pattern: "/api/imports", access: "owner" },
+  { method: "POST", pattern: "/api/imports/:id/preview", access: "owner" },
+  { method: "POST", pattern: "/api/imports/:id/apply", access: "owner" },
+  { method: "DELETE", pattern: "/api/imports/:id", access: "owner" },
   { method: "GET", pattern: "/api/files/:id", access: "viewer" },
 ];

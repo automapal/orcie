@@ -113,17 +113,24 @@ export function normalizeExportView(v: unknown): ExportView | undefined {
 }
 
 const RAISED_KEYS = ["sudo", "web", "browser", "autonomy"] as const;
+/** What an imported agent turns on above a fresh hire's defaults. The daily limits are token and action counts (agent_budget). */
+export type Raised = { sudo?: true; web?: true; browser?: true; diskGb?: number; autonomy?: true; dailyTokens?: number; dailyActions?: number; dailyBudget?: number; vaultGrants?: number };
+export type PreviewAgent = Omit<ImportPreview["agents"][number], "raised"> & { raised: Raised };
+export type Preview = Omit<ImportPreview, "agents"> & { agents: PreviewAgent[] };
 const WARNINGS = Object.keys(WARNING_TEXT) as ImportPreview["warnings"];
-export function normalizePreview(v: unknown): ImportPreview | undefined {
+export function normalizePreview(v: unknown): Preview | undefined {
   const o = v as Partial<ImportPreview> | null | undefined;
   if (!o || typeof o !== "object" || typeof o.id !== "string" || !isValidId(o.id) || !Array.isArray(o.agents)) return undefined;
   return {
     id: o.id,
     agents: o.agents.slice(0, 1000).map((a) => {
       const r = (a?.raised ?? {}) as Record<string, unknown>;
-      const raised: ImportPreview["agents"][number]["raised"] = {};
+      const raised: Raised = {};
       for (const k of RAISED_KEYS) if (r[k] === true) (raised as Record<string, unknown>)[k] = true;
       if (count(r.diskGb) > 0) raised.diskGb = count(r.diskGb);
+      // Lead on e86fd972: dailyTokens and dailyActions are agent_budget's counts; dailyBudget is money only (dollars).
+      if (count(r.dailyTokens) > 0) raised.dailyTokens = count(r.dailyTokens);
+      if (count(r.dailyActions) > 0) raised.dailyActions = count(r.dailyActions);
       if (typeof r.dailyBudget === "number" && Number.isFinite(r.dailyBudget) && r.dailyBudget > 0) raised.dailyBudget = Math.round(r.dailyBudget * 100) / 100;
       if (count(r.vaultGrants) > 0) raised.vaultGrants = count(r.vaultGrants);
       const newName = plain(a?.newName, NAME_MAX);
@@ -151,15 +158,18 @@ export function normalizeResult(v: unknown): ImportDone | undefined {
 }
 
 /** "Turns on: sudo, …": sudo and vault first (they matter most), then the rest; undefined when nothing is raised. */
-export function raisedText(r: ImportPreview["agents"][number]["raised"]): { first: string[]; rest: string[] } | undefined {
+export function raisedText(r: Raised): { first: string[]; rest: string[] } | undefined {
   const first: string[] = [], rest: string[] = [];
   if (r.sudo) first.push("sudo");
   if (r.vaultGrants) first.push(`${r.vaultGrants} vault ${r.vaultGrants === 1 ? "password" : "passwords"}`);
   if (r.web) rest.push("web access");
   if (r.browser) rest.push("the browser");
   if (r.diskGb) rest.push(`a ${r.diskGb} GB disk`);
-  if (r.autonomy) rest.push(r.dailyBudget ? `autonomy with a $${r.dailyBudget} daily budget` : "autonomy");
-  else if (r.dailyBudget) rest.push(`a $${r.dailyBudget} daily budget`);
+  if (r.autonomy) rest.push("autonomy");
+  // The lead's words: "a 500,000-token daily budget", "a 40 actions-a-day limit"; money as "a $5 daily budget".
+  if (r.dailyTokens) rest.push(`a ${r.dailyTokens.toLocaleString("en-US")}-token daily budget`);
+  if (r.dailyActions) rest.push(`a ${r.dailyActions.toLocaleString("en-US")} actions-a-day limit`);
+  if (r.dailyBudget) rest.push(`a $${r.dailyBudget} daily budget`);
   return first.length + rest.length ? { first, rest } : undefined;
 }
 

@@ -79,8 +79,18 @@ describe("D131 helpers", () => {
   });
   it("raised settings: sudo and vault first, nothing raised says nothing", () => {
     expect(raisedText({})).toBeUndefined();
-    expect(raisedText({ web: true, sudo: true, vaultGrants: 3, diskGb: 40, autonomy: true, dailyBudget: 5 }))
-      .toEqual({ first: ["sudo", "3 vault passwords"], rest: ["web access", "a 40 GB disk", "autonomy with a $5 daily budget"] });
+    expect(raisedText({ web: true, sudo: true, vaultGrants: 3, diskGb: 40, autonomy: true, dailyTokens: 500000, dailyActions: 40 }))
+      .toEqual({ first: ["sudo", "3 vault passwords"], rest: ["web access", "a 40 GB disk", "autonomy", "a 500,000-token daily budget", "a 40 actions-a-day limit"] });
+    expect(raisedText({ dailyBudget: 5 })).toEqual({ first: [], rest: ["a $5 daily budget"] });
+  });
+  it("QA and lead on e86fd972: token and action limits are counts, never dollars; dailyBudget is money only", () => {
+    const p = normalizePreview({ id: "i1", agents: [{ name: "A", raised: { autonomy: true, dailyTokens: 500000, dailyActions: 12 } }] })!;
+    expect(p.agents[0]!.raised).toEqual({ autonomy: true, dailyTokens: 500000, dailyActions: 12 });
+    const text = JSON.stringify(raisedText(p.agents[0]!.raised));
+    expect(text).not.toContain("$");
+    expect(text).toContain("a 500,000-token daily budget");
+    expect(text).toContain("a 12 actions-a-day limit");
+    expect(normalizePreview({ id: "i1", agents: [{ name: "A", raised: { dailyTokens: -1, dailyActions: 1.5 } }] })!.agents[0]!.raised).toEqual({});
   });
 });
 

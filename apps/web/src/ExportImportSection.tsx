@@ -5,10 +5,10 @@
 // rendered as plain text. Design: docs/design/d131-web.md (approved 464328c2). Author: automapal-frontend-dev.
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
-import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView, type ImportPreview } from "./contract";
+import { PASSPHRASE_MAX, PASSPHRASE_MIN, type AgentView, type ExportView } from "./contract";
 import {
   EXPORT_AGENTS_MAX, EXPORT_POLL_MS, EXPORT_TEXT, PASSPHRASE_IDLE_MS, WARNING_TEXT, buildScope, bytesText, exportFailureText,
-  importErrorText, IMPORT_TEXT, passLength, type ImportDone, passOk, raisedText, teamOf, type ScopePick,
+  importErrorText, IMPORT_TEXT, passLength, type ImportDone, type Preview as PreviewView, passOk, raisedText, teamOf, type ScopePick,
 } from "./exportImport";
 import { OrgTreeList, orgOptions, withPeople } from "./OrgTreeList";
 import { sidebarTree } from "./sidebarTree";
@@ -245,7 +245,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
   );
 }
 
-type ImportStep = { at: "pick" } | { at: "upload"; done: number; total: number } | { at: "pass"; id: string } | { at: "preview"; id: string; p: ImportPreview } | { at: "done"; r: ImportDone };
+type ImportStep = { at: "pick" } | { at: "upload"; done: number; total: number } | { at: "pass"; id: string } | { at: "preview"; id: string; p: PreviewView } | { at: "done"; r: ImportDone };
 
 function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) {
   const [open, setOpen] = useState(false);
@@ -341,7 +341,7 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
   );
 }
 
-function Preview({ p, busy, onApply }: { p: ImportPreview; busy: boolean; onApply: () => void }) {
+function Preview({ p, busy, onApply }: { p: PreviewView; busy: boolean; onApply: () => void }) {
   const n = p.agents.length;
   return (
     <div data-testid="import-preview">
