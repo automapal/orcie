@@ -12,10 +12,10 @@ export interface IdpApi {
   /** A fresh ID token for this email and password, or undefined for any refusal (wrong password, no account, locked). */
   signIn(email: string, password: string): Promise<string | undefined>;
   signUp(email: string, password: string): Promise<{ ok: true; idToken: string } | { ok: false; code: SignUpRefusal }>;
-  /** Sends the "verify your address" email for the account behind this ID token. */
-  sendVerify(idToken: string): Promise<boolean>;
-  /** Sends the password reset email; the answer never says whether the address has an account. */
-  sendReset(email: string): Promise<boolean>;
+  /** Sends the "verify your address" email for the account behind this ID token, in `locale` (D140) when given. */
+  sendVerify(idToken: string, locale?: string): Promise<boolean>;
+  /** Sends the password reset email, in `locale` when given; the answer never says whether the address has an account. */
+  sendReset(email: string, locale?: string): Promise<boolean>;
   /** Applies the code from a verify email's link. */
   applyVerify(oobCode: string): Promise<boolean>;
   /** Sets a new password with the code from a reset email's link. */
@@ -24,11 +24,12 @@ export interface IdpApi {
 
 export function createIdpApi(o: { apiKey: string; doFetch?: typeof fetch; timeoutMs?: number }): IdpApi {
   const doFetch = o.doFetch ?? fetch;
-  const call = async (op: string, body: Record<string, unknown>): Promise<{ ok: boolean; j: Record<string, unknown> }> => {
+  const call = async (op: string, body: Record<string, unknown>, locale?: string): Promise<{ ok: boolean; j: Record<string, unknown> }> => {
     try {
       // No redirects (an answer elsewhere is a failure) and a short timeout: a slow Google must not hold sign-in open.
       const r = await doFetch(`${IDP_API}${op}?key=${encodeURIComponent(o.apiKey)}`, {
-        method: "POST", redirect: "manual", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+        method: "POST", redirect: "manual", // D140: X-Firebase-Locale picks the email template's language (English when that language has no template).
+        headers: { "content-type": "application/json", ...(locale ? { "x-firebase-locale": locale } : {}) }, body: JSON.stringify(body),
         signal: AbortSignal.timeout(o.timeoutMs ?? 10_000),
       });
       const v: unknown = await r.json().catch(() => ({}));
@@ -57,8 +58,8 @@ export function createIdpApi(o: { apiKey: string; doFetch?: typeof fetch; timeou
       const code: SignUpRefusal = m.startsWith("EMAIL_EXISTS") ? "exists" : m.startsWith("WEAK_PASSWORD") ? "weak" : m.startsWith("INVALID_EMAIL") || m.startsWith("MISSING_") ? "invalid" : "unavailable";
       return { ok: false, code };
     },
-    async sendVerify(idToken) { return (await call("sendOobCode", { requestType: "VERIFY_EMAIL", idToken })).ok; },
-    async sendReset(email) { return (await call("sendOobCode", { requestType: "PASSWORD_RESET", email })).ok; },
+    async sendVerify(idToken, locale) { return (await call("sendOobCode", { requestType: "VERIFY_EMAIL", idToken }, locale)).ok; },
+    async sendReset(email, locale) { return (await call("sendOobCode", { requestType: "PASSWORD_RESET", email }, locale)).ok; },
     async applyVerify(oobCode) { return (await call("update", { oobCode })).ok; },
     async resetPassword(oobCode, newPassword) { return (await call("resetPassword", { oobCode, newPassword })).ok; },
   };

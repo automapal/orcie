@@ -4,6 +4,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { Activity } from "../src/activity.js";
 import { createGoogleClient } from "../src/google.js";
@@ -41,7 +42,7 @@ function fakeToolkit() {
   const accounts = new Map<string, { uid: string; email: string; password: string; verified: boolean }>();
   const mails: { type: "VERIFY_EMAIL" | "PASSWORD_RESET"; email: string; oobCode: string }[] = [];
   const codes = new Map<string, { type: string; email: string }>();
-  const calls: { op: string; key: string | null; body: Record<string, unknown>; redirect: RequestRedirect | undefined }[] = [];
+  const calls: { op: string; key: string | null; body: Record<string, unknown>; redirect: RequestRedirect | undefined; locale: string | undefined }[] = [];
   const st = { over: {} as Record<string, unknown>, n: 0 };
   const tokenFor = (a: { uid: string; email: string; verified: boolean }) => idToken({ sub: a.uid, user_id: a.uid, email: a.email, email_verified: a.verified, iat: now - 5 + (st.n++ % 4), ...st.over });
   const mail = (type: "VERIFY_EMAIL" | "PASSWORD_RESET", email: string) => { const oobCode = randomBytes(24).toString("base64url"); codes.set(oobCode, { type, email }); mails.push({ type, email, oobCode }); };
@@ -50,7 +51,7 @@ function fakeToolkit() {
     const u = new URL(String(url));
     if (!String(url).startsWith(IDP_API)) return new Response("", { status: 404 });
     const op = u.pathname.split("accounts:")[1]!, body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    calls.push({ op, key: u.searchParams.get("key"), body, redirect: init?.redirect });
+    calls.push({ op, key: u.searchParams.get("key"), body, redirect: init?.redirect, locale: (init?.headers as Record<string, string> | undefined)?.["x-firebase-locale"] });
     const email = String(body["email"] ?? "").toLowerCase();
     if (op === "signUp") {
       if (accounts.has(email)) return err("EMAIL_EXISTS");
@@ -135,7 +136,7 @@ function named2(t: T) {
   return inst;
 }
 const cookieFrom = (r: Response) => new RegExp(`${FLOW_COOKIE}=([^;]*)`).exec(r.headers.get("set-cookie") ?? "")?.[1] || undefined;
-const get = (t: T, path: string, cookie?: string) => fetch(`${t.base}${path}`, { redirect: "manual", headers: cookie ? { cookie: `${FLOW_COOKIE}=${cookie}` } : {} });
+const get = (t: T, path: string, cookie?: string, lang?: string) => fetch(`${t.base}${path}`, { redirect: "manual", headers: { ...(cookie ? { cookie: `${FLOW_COOKIE}=${cookie}` } : {}), ...(lang ? { "accept-language": lang } : {}) } });
 const signinUrl = (inst: { id: string }, redirect = LOOP) => `/signin?${new URLSearchParams({ instance: inst.id, purpose: "signin", state: "s".repeat(32), nonce: "n".repeat(32), redirect_uri: redirect })}`;
 /** What the page's script posts: POST /auth/email {action, email, password, csrf}. */
 const post = (t: T, cookie: string | undefined, body: unknown, origin: string | null = ORIGIN, addr?: string) =>
@@ -390,4 +391,103 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
     expect(ownerOf(g)).toBe("google:same");
     expect(ownerOf({ ...g, idp: true })).toBe("idp:same");
   });
+
+  describe("D140: the pages in Simplified Chinese when the browser asks for it", () => {
+    const langOfPage = (html: string) => /<html lang="([^"]+)"/.exec(html)?.[1];
+    it("/signin picks the language from Accept-Language, English otherwise, and says it varies by it", async () => {
+      const t = await boot();
+      const inst = instance(t);
+      for (const [al, want] of [["zh-CN,zh;q=0.9,en;q=0.8", "zh-CN"], ["zh", "zh-CN"], ["en-US,en;q=0.9,zh-CN;q=0.8", "en"], ["fr-FR, zh-Hans;q=0.5", "zh-CN"],
+        ["zh-TW", "en"], ["en;q=0.2, zh-CN;q=0.7", "zh-CN"], ["zh-CN;q=0", "en"], [undefined, "en"]] as const) {
+        const r = await get(t, signinUrl(inst), undefined, al);
+        expect(r.status).toBe(200);
+        expect(r.headers.get("vary")).toBe("accept-language");
+        const html = await r.text();
+        expect(langOfPage(html), al).toBe(want);
+        expect(html).toContain(want === "zh-CN" ? "使用 Google 继续" : "Continue with Google");
+        expect(html).toContain(want === "zh-CN" ? "<title>登录</title>" : "<title>Sign in</title>");
+      }
+      // /link (the typed-code page) and a refusal are translated too.
+      const link = await (await get(t, "/link", undefined, "zh-CN")).text();
+      expect(link).toContain("<title>连接你的 Orcie</title>");
+      expect(link).toContain("输入你的终端上显示的代码。");
+      expect(link).toContain("<button>继续</button>");
+      expect(await (await get(t, "/approve?request=nope", undefined, "zh-CN")).text()).toContain("没有这个请求。");
+      // A refusal is translated too.
+      expect(await (await get(t, "/signin", undefined, "zh-CN")).text()).toContain("这个登录链接无效。");
+    });
+
+    it("the email page, its script's messages and the emails Google sends follow the page's language", async () => {
+      const t = await boot();
+      const inst = instance(t);
+      const start = await get(t, signinUrl(inst), undefined, "zh-CN");
+      const pageRes = await get(t, "/signin/email", cookieFrom(start), "zh-CN");
+      const html = await pageRes.text();
+      expect(langOfPage(html)).toBe("zh-CN");
+      for (const s of ["用邮箱登录", "创建账户", "忘记密码", "Orcie 从不保存它。"]) expect(html).toContain(s);
+      // The same script (and so the same hash in the CSP) for both languages.
+      expect(html).toContain(`<script>${EMAIL_SCRIPT}</script>`);
+      expect(pageRes.headers.get("content-security-policy")).toBe(EMAIL_CSP);
+      // The emails: the fetch that posts /auth/email carries the browser's Accept-Language, and Google is asked for that locale.
+      const csrf = /data-csrf="([^"]+)"/.exec(html)![1]!;
+      const r = await fetch(`${t.base}/auth/email`, { method: "POST", headers: { "content-type": "application/json", cookie: `${FLOW_COOKIE}=${cookieFrom(start)}`, origin: ORIGIN, "accept-language": "zh-CN" }, body: JSON.stringify({ action: "create", email: "new@example.com", password: PW, csrf }) });
+      expect(r.status).toBe(200);
+      expect(t.tk.calls.find((c) => c.op === "sendOobCode")?.locale).toBe("zh-CN");
+      await post(t, cookieFrom(start), { action: "reset", email: "new@example.com", csrf });
+      expect(t.tk.calls.filter((c) => c.op === "sendOobCode").at(-1)?.locale).toBe("en");
+    });
+
+    /** Runs the page's script against a stub page in `lang`, submits with `action`, and returns what it shows for `answer`. */
+    async function scriptSays(lang: string, answer: Record<string, unknown>): Promise<string> {
+      let submit: ((e: unknown) => Promise<void>) | undefined;
+      const m = { textContent: "" };
+      const f = { dataset: { csrf: "c" }, addEventListener: (_: string, fn: (e: unknown) => Promise<void>) => { submit = fn; } };
+      const els: Record<string, unknown> = { f, m, e: { value: "a@example.com" }, p: { value: "pw123456" } };
+      const document = { getElementById: (id: string) => els[id], documentElement: { lang } };
+      const fetch = async () => ({ ok: false, json: async () => answer });
+      runInNewContext(EMAIL_SCRIPT, { document, fetch, location: { assign: () => undefined }, JSON, Object });
+      await submit!({ preventDefault: () => undefined, submitter: { value: "signin" } });
+      return m.textContent;
+    }
+    it("the script shows its messages in the page's language, English for any other", async () => {
+      expect(await scriptSays("zh-CN", { error: "refused" })).toBe("邮箱或密码错误。");
+      expect(await scriptSays("zh-CN", { message: "verify_sent" })).toBe("请查收邮件，打开验证你地址的链接，然后登录。");
+      expect(await scriptSays("zh-CN", { error: "something_else" })).toBe("没有成功。请在你的 Orcie 上重新开始。");
+      expect(await scriptSays("en", { error: "refused" })).toBe("Email or password is wrong.");
+      expect(await scriptSays("xx", { error: "slow_down" })).toBe("Too many tries. Wait a few minutes, then try again.");
+      expect(await scriptSays("en", { error: "toString" })).toBe("That didn't work. Start again from your Orcie.");
+    });
+
+    it("the email links' pages: the verify and reset forms and their results", async () => {
+      const t = await boot();
+      const v = await (await get(t, `/auth/email/action?mode=verifyEmail&oobCode=${"c".repeat(20)}&lang=en`, undefined, "zh-CN")).text();
+      expect(v).toContain("<title>验证你的邮箱地址</title>");
+      expect(v).toContain("验证我的地址");
+      const p = await (await get(t, `/auth/email/action?mode=resetPassword&oobCode=${"c".repeat(20)}`, undefined, "zh-CN")).text();
+      for (const s of ["设置新密码", "新密码", "保存"]) expect(p).toContain(s);
+      const used = await fetch(`${t.base}/auth/email/action`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN, "accept-language": "zh-CN" }, body: new URLSearchParams({ mode: "verifyEmail", oobCode: "c".repeat(20) }).toString() });
+      expect(used.status).toBe(400);
+      expect(await used.text()).toContain("这个链接已过期或已被使用。");
+    });
+
+    it("the confirmation page for a public name", async () => {
+      const t = await boot();
+      const inst = named(t);
+      const start = await get(t, signinUrl(inst, PUBLIC), undefined, "zh-CN");
+      const cookie = cookieFrom(start)!;
+      const html = await (await get(t, "/signin/email", cookie, "zh-CN")).text();
+      const csrf = /data-csrf="([^"]+)"/.exec(html)![1]!;
+      t.tk.calls.length = 0;
+      await post(t, cookie, { action: "create", email: "Person@Example.com", password: PW, csrf });
+      // Verify straight at the fake, then sign in.
+      const code = t.tk.mails.at(-1)!.oobCode;
+      await fetch(`${t.base}/auth/email/action`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN }, body: new URLSearchParams({ mode: "verifyEmail", oobCode: code }).toString() });
+      expect((await signIn(t, { cookie, csrf })).status).toBe(200);
+      const confirm = await (await get(t, "/signin/confirm", cookie, "zh-CN")).text();
+      expect(confirm).toContain("<title>登录这个 Orcie？</title>");
+      expect(confirm).toMatch(/以 <b>person@example\.com<\/b> 的身份登录 <b>https:\/\/alpha\.user\.orcie\.automapal\.com<\/b>？/i);
+      expect(confirm).toContain(">取消</button>");
+    });
+  });
 });
+

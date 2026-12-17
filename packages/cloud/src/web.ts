@@ -27,6 +27,7 @@ import type { KeyStore } from "./keystore.js";
 import { pkceChallenge, type GoogleClient, type GoogleIdentity } from "./google.js";
 import type { IdpIdentity } from "./idp.js";
 import { createLimiter, type IdpApi } from "./idp-api.js";
+import { EMAIL_MESSAGES, langOf, tr, type Lang } from "./i18n.js";
 
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const FLOW_COOKIE = "__Host-orcie-flow";
@@ -115,15 +116,12 @@ const subjectOf = (who: Who): string => (who.idp ? `idp:${who.sub}` : who.sub);
  */
 export const EMAIL_SCRIPT = `(()=>{const f=document.getElementById("f"),m=document.getElementById("m"),c=f.dataset.csrf;`
   + `const say=t=>{m.textContent=t};`
-  + `const T={verify_sent:"Check your email for the link that verifies your address, then sign in.",`
-  + `unverified:"Your address isn't verified yet. We've sent you a new link: open it, then sign in again.",`
-  + `reset_sent:"If that address has an account, an email is on its way.",`
-  + `create_failed:"That account couldn't be created. Check the address, or use a longer password. If you already have an account, sign in or reset your password.",`
-  + `refused:"Email or password is wrong.",slow_down:"Too many tries. Wait a few minutes, then try again.",invalid:"Check the address, and use a password of at least 6 characters."};`
+  // D140: both languages' messages; the page's own lang attribute picks one.
+  + `const A=${JSON.stringify(EMAIL_MESSAGES)},T=A[document.documentElement.lang]||A.en;`
   + `f.addEventListener("submit",async e=>{e.preventDefault();const a=e.submitter?e.submitter.value:"signin",email=document.getElementById("e").value,password=a==="reset"?"":document.getElementById("p").value;`
   + `say("");let r,j={};try{r=await fetch("/auth/email",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:a,email,password,csrf:c})});j=await r.json().catch(()=>({}))}catch(x){}`
   + `if(r&&r.ok&&typeof j.next==="string"){location.assign(j.next);return}`
-  + `const k=j.message||j.error;say(typeof k==="string"&&Object.prototype.hasOwnProperty.call(T,k)?T[k]:"That didn't work. Start again from your Orcie.")})})();`;
+  + `const k=j.message||j.error;say(typeof k==="string"&&Object.prototype.hasOwnProperty.call(T,k)?T[k]:T.failed)})})();`;
 export const EMAIL_SCRIPT_HASH = `sha256-${createHash("sha256").update(EMAIL_SCRIPT).digest("base64")}`;
 /** The email page's CSP: that one script, connections back here only (never to Google), and no form submission at all. */
 export const EMAIL_CSP = `default-src 'none'; script-src '${EMAIL_SCRIPT_HASH}'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`;
@@ -175,11 +173,14 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
    * (QA on db6d365). The origin comes from the redirect address stored with the flow, never from the request.
    */
   const confirmCsp = (redirectOrigin: string): string => PAGE_CSP.replace("form-action 'self'", `form-action 'self' ${redirectOrigin}`);
+  // D140: each page's language, from its request's Accept-Language (set as handle() starts).
+  const langs = new WeakMap<ServerResponse, Lang>();
+  const L = (res: ServerResponse, en: string, vars?: Record<string, string>): string => tr(langs.get(res) ?? "en", en, vars);
   const page = (res: ServerResponse, status: number, title: string, body: string, extra: Record<string, string> = {}): void =>
-    h.send(res, status, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>`
+    h.send(res, status, `<!doctype html><html lang="${langs.get(res) ?? "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(L(res, title))}</title>`
       + `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222}code{word-break:break-all}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style></head>`
-      + `<body><h1>${esc(title)}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
-  const refuse = (res: ServerResponse, status: number, text: string): void => page(res, status, "Orcie", `<p>${esc(text)}</p>`);
+      + `<body><h1>${esc(L(res, title))}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", vary: "accept-language", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
+  const refuse = (res: ServerResponse, status: number, text: string): void => page(res, status, "Orcie", `<p>${esc(L(res, text))}</p>`);
   // D139(a): Google now sees every try from this one server, so the cloud limits them itself, per client and per account.
   const emailByAddr = createLimiter({ max: EMAIL_ADDR_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
   const emailByAccount = createLimiter({ max: EMAIL_ACCOUNT_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
@@ -252,9 +253,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     cur.f.csrf = rand(32);
     const where = new URL(cur.f.redirectUri).origin;
     page(res, 200, "Sign in to this Orcie?",
-      `<p>Sign in to <b>${esc(where)}</b> as <b>${esc(who.email)}</b>?</p><p>It will see your email and name.</p>`
+      `<p>${L(res, "Sign in to {where} as {email}?", { where: `<b>${esc(where)}</b>`, email: `<b>${esc(who.email)}</b>` })}</p><p>${L(res, "It will see your email and name.")}</p>`
       + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-      + `<button name="decision" value="cancel" autofocus>Cancel</button><button name="decision" value="continue">Sign in</button></form>`,
+      + `<button name="decision" value="cancel" autofocus>${L(res, "Cancel")}</button><button name="decision" value="continue">${L(res, "Sign in")}</button></form>`,
       { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
   };
 
@@ -264,36 +265,39 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const want = o.registry.d84Name(request);
     if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
       o.registry.nameTaken(request);
-      page(res, 409, "Orcie", "<p>Another Orcie has this address now. Start again on your Orcie with another name.</p>", clear);
+      page(res, 409, "Orcie", `<p>${esc(L(res, "Another Orcie has this address now. Start again on your Orcie with another name."))}</p>`, clear);
       return;
     }
     const r = o.registry.approve(request, owner, idToken);
     const why: Record<string, string> = { key_registered: "This Orcie's key is already registered to another account.", name_taken: "Another Orcie has this address now. Start again on your Orcie with another name." };
-    if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return; }
-    page(res, 200, "Approved", `<p>${esc(done)}</p>`, clear);
+    if (!r.ok) { page(res, r.code === "key_registered" || r.code === "name_taken" ? 409 : 410, "Orcie", `<p>${esc(L(res, why[r.code] ?? "This request has expired or was already answered."))}</p>`, clear); return; }
+    page(res, 200, "Approved", `<p>${esc(L(res, done))}</p>`, clear);
   };
 
   /** What the owner is asked to approve, or why it can't be. */
-  const describe = (f: Extract<Flow, { kind: "approve" }>, who: GoogleIdentity | undefined): { ok: true; html: string } | { ok: false; text: string } => {
+  const describe = (res: ServerResponse, f: Extract<Flow, { kind: "approve" }>, who: GoogleIdentity | undefined): { ok: true; html: string } | { ok: false; text: string } => {
     if (f.what === "register") {
       const p = o.registry.pending(f.request);
       if (!p) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
-      return { ok: true, html: `<p>An Orcie instance asks to be registered to your account${who ? ` (<b>${esc(who.email)}</b>)` : ""}${p.name ? ` with the address <b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` : ""}.</p><p>Its key begins with <code>${esc(p.fingerprint)}</code>; check that your Orcie shows the same.</p>${!o.registry.nonceOf(f.request) ? "" : f.via === "link" ? "<p><b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel.</p>" : "<p><b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.</p>"}` };
+      return { ok: true, html: `<p>${L(res, "An Orcie instance asks to be registered to your account{who}{name}.", {
+        who: who ? L(res, " ({email})", { email: `<b>${esc(who.email)}</b>` }) : "",
+        name: p.name ? L(res, " with the address {url}", { url: `<b>https://${esc(p.name)}.${esc(o.nameDomain)}</b>` }) : "",
+      })}</p><p>${L(res, "Its key begins with {fp}; check that your Orcie shows the same.", { fp: `<code>${esc(p.fingerprint)}</code>` })}</p>${!o.registry.nonceOf(f.request) ? "" : `<p>${L(res, f.via === "link" ? "<b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel." : "<b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.")}</p>`}` };
     }
     const r = o.names?.pending(f.request);
     if (!r) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     const inst = o.registry.instance(r.instanceId);
     if (!inst) return { ok: false, text: "This request has expired or was already answered. Start again from your Orcie." };
     if (who && inst.owner !== ownerOf(who)) return { ok: false, text: "This Orcie isn't registered to the account you signed in with." };
-    return { ok: true, html: `<p>Your Orcie <code>${esc(r.instanceId)}</code> (key <code>${esc(inst.publicKey.slice(0, 8))}</code>) asks for the address</p><p><b>https://${esc(r.name)}.${esc(o.nameDomain)}</b></p><p>Anyone can reach its sign-in page there.</p>` };
+    return { ok: true, html: `<p>${L(res, "Your Orcie {id} (key {key}) asks for the address", { id: `<code>${esc(r.instanceId)}</code>`, key: `<code>${esc(inst.publicKey.slice(0, 8))}</code>` })}</p><p><b>https://${esc(r.name)}.${esc(o.nameDomain)}</b></p><p>${L(res, "Anyone can reach its sign-in page there.")}</p>` };
   };
 
   /** The code form; its CSRF value is also in a short cookie for this path (double submit) and posts must be same-origin. */
   const linkForm = (res: ServerResponse, status: number, note = ""): void => {
     const csrf = rand(32);
     page(res, status, "Connect your Orcie",
-      `${note}<p>Enter the code your terminal shows.</p><form method="post" action="/link"><input type="hidden" name="csrf" value="${csrf}">`
-      + `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus> <button>Continue</button></form>`,
+      `${note}<p>${L(res, "Enter the code your terminal shows.")}</p><form method="post" action="/link"><input type="hidden" name="csrf" value="${csrf}">`
+      + `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus> <button>${L(res, "Continue")}</button></form>`,
       { "set-cookie": `${LINK_COOKIE}=${csrf}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600` });
   };
   /** Minutes left of a global lockout, or 0 when /link takes codes. */
@@ -337,7 +341,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const raw = await h.readBody(req, 1024);
     const form = new URLSearchParams(raw?.toString("utf8") ?? "");
     const csrf = form.get("csrf") ?? "", cookie = cookieOf(req, LINK_COOKIE) ?? "";
-    if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, "<p>This page has expired. Enter the code again.</p>"); return true; }
+    if (!raw || !csrf || !same(csrf, cookie)) { linkForm(res, 400, `<p>${L(res, "This page has expired. Enter the code again.")}</p>`); return true; }
     // D86: a code entered with its own sign-in's flow token is checked against that sign-in only, with its own small wrong-try limit
     // (the token ends at the fifth wrong code), so a flood of junk codes from elsewhere cannot lock the owner out. An unknown, used,
     // ended or expired token is treated as no token at all, so it learns nothing and gets today's limits.
@@ -349,16 +353,16 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     }
     // Limits before the code is looked at: a right code is refused too, so trying codes past them tells nothing.
     const mins = lockedMinutes();
-    if (mins > 0) { refuse(res, 429, `Too many attempts right now, try again in ${mins} minute${mins === 1 ? "" : "s"}.`); return true; }
+    if (mins > 0) { refuse(res, 429, tr(langs.get(res) ?? "en", mins === 1 ? "Too many attempts right now, try again in {n} minute." : "Too many attempts right now, try again in {n} minutes.", { n: String(mins) })); return true; }
     const addr = h.address(req);
     if (wrongFrom(addr).length >= LINK_WRONG_PER_ADDR) { refuse(res, 429, "Too many wrong codes from here. Wait 10 minutes and try again."); return true; }
     const request = o.registry.takeUserCode(form.get("code") ?? "");
-    if (!request) { countWrong(addr); linkForm(res, 400, "<p>That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.</p>"); return true; }
+    if (!request) { countWrong(addr); linkForm(res, 400, `<p>${L(res, "That code didn't work. Check it and try again; it is valid 10 minutes after your terminal shows it.")}</p>`); return true; }
     return approveRequest(req, res, request);
   };
   const approveRequest = (req: IncomingMessage, res: ServerResponse, request: string): boolean => {
     const f = { kind: "approve" as const, what: "register" as const, request, via: "link" as const };
-    const d = describe(f, undefined);
+    const d = describe(res, f, undefined);
     if (!d.ok) { refuse(res, 404, d.text); return true; }
     toGoogle(req, res, f);
     return true;
@@ -392,6 +396,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     /** Handles the C0 web routes; false for any other path. */
     async handle(req: IncomingMessage, res: ServerResponse, url: URL, m: string): Promise<boolean> {
       const path = url.pathname;
+      langs.set(res, langOf(req.headers["accept-language"]));
       const q = (k: string): string | undefined => { const v = url.searchParams.getAll(k); return v.length === 1 ? v[0] : undefined; };
 
       if (path === "/admin" || path === "/admin/signin" || path === "/admin/data.json") {
@@ -415,7 +420,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!o.idp) { toGoogle(req, res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri }); return true; }
         // D137: email sign-in is on, so the person picks. Both choices continue this flow (the cookie is set now).
         const { id } = newFlow(req, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
-        page(res, 200, "Sign in", `<p><a href="/signin/google">Continue with Google</a></p><p><a href="/signin/email">Sign in with email</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+        page(res, 200, "Sign in", `<p><a href="/signin/google">${L(res, "Continue with Google")}</a></p><p><a href="/signin/email">${L(res, "Sign in with email")}</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
         return true;
       }
 
@@ -435,10 +440,10 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           cur.f.csrf = rand(32);
           page(res, 200, "Sign in with email",
             `<form id="f" data-csrf="${cur.f.csrf}">`
-            + `<p><label>Email<br><input id="e" type="email" autocomplete="username" required maxlength="254"></label></p>`
-            + `<p><label>Password<br><input id="p" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></label></p>`
-            + `<p><button value="signin">Sign in</button><button value="create">Create account</button><button value="reset" formnovalidate>Forgot password</button></p></form>`
-            + `<p id="m" role="status"></p><p>Your password is passed on to Google (Identity Platform), which keeps it. Orcie never stores it.</p><script>${EMAIL_SCRIPT}</script>`,
+            + `<p><label>${L(res, "Email")}<br><input id="e" type="email" autocomplete="username" required maxlength="254"></label></p>`
+            + `<p><label>${L(res, "Password")}<br><input id="p" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></label></p>`
+            + `<p><button value="signin">${L(res, "Sign in")}</button><button value="create">${L(res, "Create account")}</button><button value="reset" formnovalidate>${L(res, "Forgot password")}</button></p></form>`
+            + `<p id="m" role="status"></p><p>${L(res, "Your password is passed on to Google (Identity Platform), which keeps it. Orcie never stores it.")}</p><script>${EMAIL_SCRIPT}</script>`,
             { "content-security-policy": EMAIL_CSP, "x-frame-options": "DENY" });
           return true;
         }
@@ -455,11 +460,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // Both limits count every try, so neither a spread of accounts nor a spread of addresses gets unlimited guesses.
         const okAddr = emailByAddr.take(h.address(req)), okAccount = emailByAccount.take(email.toLowerCase());
         if (!okAddr || !okAccount) { h.json(res, 429, { error: "slow_down" }); return true; }
-        if (action === "reset") { await o.idp.api.sendReset(email); h.json(res, 200, { message: "reset_sent" }); return true; }
+        if (action === "reset") { await o.idp.api.sendReset(email, langs.get(res)); h.json(res, 200, { message: "reset_sent" }); return true; }
         if (action === "create") {
           const r = await o.idp.api.signUp(email, password as string);
           if (!r.ok) { h.json(res, 400, { error: "create_failed" }); return true; }
-          await o.idp.api.sendVerify(r.idToken);
+          await o.idp.api.sendVerify(r.idToken, langs.get(res));
           h.json(res, 200, { message: "verify_sent" });
           return true;
         }
@@ -468,7 +473,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const got = await o.idp.check(idToken);
         if (!got) {
           // Right password, address not yet verified: a new verify email (the limits above bound how many).
-          if (unverifiedClaim(idToken)) { await o.idp.api.sendVerify(idToken); h.json(res, 403, { error: "unverified" }); return true; }
+          if (unverifiedClaim(idToken)) { await o.idp.api.sendVerify(idToken, langs.get(res)); h.json(res, 403, { error: "unverified" }); return true; }
           // Any other refusal looks the same as a wrong password.
           h.json(res, 401, { error: "refused" }); return true;
         }
@@ -489,19 +494,19 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // The pages keep same-origin referrers (the code never leaves this site): no-referrer would make the form post Origin: null.
         if (m === "GET") {
           const mode = q("mode"), code = q("oobCode");
-          if (!code || !OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", "<p>This link is not valid.</p>"); return true; }
-          if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
+          if (!code || !OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", `<p>${L(res, "This link is not valid.")}</p>`); return true; }
+          if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", `<p>${L(res, "Too many tries. Wait a few minutes, then try again.")}</p>`); return true; }
           // Both links only show a page: the code is spent by the POST its button sends, so a mail scanner that fetches the
           // link (QA-2 on 90b0c341) can't use it up before the person clicks.
           const hidden = `<input type="hidden" name="mode" value="${mode}"><input type="hidden" name="oobCode" value="${esc(code)}">`;
           if (mode === "verifyEmail") {
-            page(res, 200, "Verify your email address", `<form method="post" action="/auth/email/action">${hidden}<p><button>Verify my address</button></p></form>`);
+            page(res, 200, "Verify your email address", `<form method="post" action="/auth/email/action">${hidden}<p><button>${L(res, "Verify my address")}</button></p></form>`);
             return true;
           }
           page(res, 200, "Choose a new password",
             `<form method="post" action="/auth/email/action">${hidden}`
-            + `<p><label>New password<br><input name="password" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label></p>`
-            + `<p><button>Save</button></p></form>`);
+            + `<p><label>${L(res, "New password")}<br><input name="password" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label></p>`
+            + `<p><button>${L(res, "Save")}</button></p></form>`);
           return true;
         }
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
@@ -510,16 +515,16 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const raw = await h.readBody(req, 2048);
         const form = new URLSearchParams(raw?.toString("utf8") ?? "");
         const code = form.get("oobCode") ?? "", mode = form.get("mode"), pw = form.get("password");
-        if (!OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", "<p>This link is not valid.</p>"); return true; }
-        if (mode === "resetPassword" && !passwordOk(pw)) { page(res, 400, "Orcie", "<p>Use a password of at least 6 characters. Open the link in the email again to retry.</p>"); return true; }
-        if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", "<p>Too many tries. Wait a few minutes, then try again.</p>"); return true; }
+        if (!OOB.test(code) || (mode !== "verifyEmail" && mode !== "resetPassword")) { page(res, 400, "Orcie", `<p>${L(res, "This link is not valid.")}</p>`); return true; }
+        if (mode === "resetPassword" && !passwordOk(pw)) { page(res, 400, "Orcie", `<p>${L(res, "Use a password of at least 6 characters. Open the link in the email again to retry.")}</p>`); return true; }
+        if (!emailByAddr.take(h.address(req))) { page(res, 429, "Orcie", `<p>${L(res, "Too many tries. Wait a few minutes, then try again.")}</p>`); return true; }
         if (mode === "verifyEmail") {
           const ok = await o.idp.api.applyVerify(code);
-          page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your email address is verified. Go back to your Orcie and sign in again.</p>" : "<p>This link has expired or was already used.</p>");
+          page(res, ok ? 200 : 400, "Orcie", ok ? `<p>${L(res, "Your email address is verified. Go back to your Orcie and sign in again.")}</p>` : `<p>${L(res, "This link has expired or was already used.")}</p>`);
           return true;
         }
         const ok = await o.idp.api.resetPassword(code, pw as string);
-        page(res, ok ? 200 : 400, "Orcie", ok ? "<p>Your password is changed. Go back to your Orcie and sign in.</p>" : "<p>This link has expired or was already used.</p>");
+        page(res, ok ? 200 : 400, "Orcie", ok ? `<p>${L(res, "Your password is changed. Go back to your Orcie and sign in.")}</p>` : `<p>${L(res, "This link has expired or was already used.")}</p>`);
         return true;
       }
 
@@ -531,7 +536,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const what: "name" | "register" | undefined = purpose === "name" ? "name" : purpose === "register" ? "register" : undefined;
         if (!what || !request || !REG_REQUEST.test(request) || (what === "name" && !o.names) || (t === undefined && what === "register" && o.registry.nonceOf(request))) { refuse(res, 404, "There is no such request."); return true; }
         const f = { kind: "approve" as const, what, request };
-        const d = describe(f, undefined);
+        const d = describe(res, f, undefined);
         if (!d.ok) { refuse(res, 404, d.text); return true; }
         toGoogle(req, res, f);
         return true;
@@ -563,8 +568,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           confirmPage(res, { f: cur.f as Held & { kind: "signin" } }, who);
           return true;
         }
-        const d = describe(f, who);
-        if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(d.text)}</p>`, clear); return true; }
+        const d = describe(res, f, who);
+        if (!d.ok) { flows.delete(cur.id); page(res, 403, "Orcie", `<p>${esc(L(res, d.text))}</p>`, clear); return true; }
         // D94: the web Connect's signed request (opened by its own one-time link, not a typed code) is registered right after
         // Google, with no approve page. The stranger check is the instance's: the token carries the nonce only the local owner
         // session that pressed Connect holds, and only that session collects it. The typed-code path (/link) keeps the page.
@@ -579,8 +584,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
         const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
         const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-          + (d84 ? `<button name="decision" value="deny" autofocus>Cancel</button><button name="decision" value="approve">Approve</button></form>`
-            : `<button name="decision" value="approve">Approve</button><button name="decision" value="deny">Deny</button></form>`);
+          + (d84 ? `<button name="decision" value="deny" autofocus>${L(res, "Cancel")}</button><button name="decision" value="approve">${L(res, "Approve")}</button></form>`
+            : `<button name="decision" value="approve">${L(res, "Approve")}</button><button name="decision" value="deny">${L(res, "Deny")}</button></form>`);
         page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
         return true;
       }
@@ -599,22 +604,22 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const clear = { "set-cookie": setCookie("", 0) };
         const f = cur.f, owner = ownerOf(cur.f.who);
         if (f.what === "register") {
-          if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", "<p>The Orcie was not registered.</p>", clear); return true; }
+          if (decision === "deny") { o.registry.deny(f.request); page(res, 200, "Denied", `<p>${L(res, "The Orcie was not registered.")}</p>`, clear); return true; }
           approveRegister(res, f.request, owner, cur.f.who.idToken, clear, "Your Orcie is registered. You can close this page and go back to it.");
           return true;
         }
         // A name: checked again now (the owner of the instance, the request still pending).
-        const d = describe(f, cur.f.who);
-        if (!d.ok) { page(res, 403, "Orcie", `<p>${esc(d.text)}</p>`, clear); return true; }
+        const d = describe(res, f, cur.f.who);
+        if (!d.ok) { page(res, 403, "Orcie", `<p>${esc(L(res, d.text))}</p>`, clear); return true; }
         if (decision === "deny") {
           const ok = o.names!.deny(f.request);
-          page(res, ok ? 200 : 410, ok ? "Denied" : "Orcie", `<p>${ok ? "The address was not given." : "This request has expired or was already answered."}</p>`, clear);
+          page(res, ok ? 200 : 410, ok ? "Denied" : "Orcie", `<p>${esc(L(res, ok ? "The address was not given." : "This request has expired or was already answered."))}</p>`, clear);
           return true;
         }
         const r = o.names!.approve(f.request, owner);
         const why: Record<string, string> = { name_taken: "Another Orcie has this address now.", name_held: "This address is held for its previous owner for 30 days.", not_owner: "This Orcie isn't registered to the account you signed in with.", revoked: "This Orcie is no longer registered." };
-        if (!r.ok) { page(res, r.code === "not_owner" ? 403 : r.code === "name_taken" || r.code === "name_held" ? 409 : 410, "Orcie", `<p>${esc(why[r.code] ?? "This request has expired or was already answered.")}</p>`, clear); return true; }
-        page(res, 200, "Approved", `<p>The address <b>https://${esc(r.name)}.${esc(o.nameDomain)}</b> is approved. Your Orcie picks it up in a moment.</p>`, clear);
+        if (!r.ok) { page(res, r.code === "not_owner" ? 403 : r.code === "name_taken" || r.code === "name_held" ? 409 : 410, "Orcie", `<p>${esc(L(res, why[r.code] ?? "This request has expired or was already answered."))}</p>`, clear); return true; }
+        page(res, 200, "Approved", `<p>${L(res, "The address {url} is approved. Your Orcie picks it up in a moment.", { url: `<b>https://${esc(r.name)}.${esc(o.nameDomain)}</b>` })}</p>`, clear);
         return true;
       }
       if (path === "/approve") { h.json(res, 405, { error: "method" }); return true; }
@@ -642,9 +647,9 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         flows.delete(cur.id);
         const clear = { "set-cookie": setCookie("", 0) };
         const f = cur.f;
-        if (decision === "cancel") { page(res, 200, "Cancelled", "<p>You were not signed in. You can close this page.</p>", clear); return true; }
+        if (decision === "cancel") { page(res, 200, "Cancelled", `<p>${L(res, "You were not signed in. You can close this page.")}</p>`, clear); return true; }
         // Checked again now: the instance still registered and the stored address still its name.
-        if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { page(res, 400, "Orcie", `<p>${esc(expired)}</p>`, clear); return true; }
+        if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { page(res, 400, "Orcie", `<p>${esc(L(res, expired))}</p>`, clear); return true; }
         issueCode(res, f, cur.f.who, clear);
         return true;
       }
