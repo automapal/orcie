@@ -1,0 +1,30 @@
+{
+ "lang.label": "语言",
+ "lang.en": "English",
+ "lang.zh-CN": "简体中文",
+ "signin.title.first": "登录 Orcie",
+ "signin.title.byHand": "你已退出登录",
+ "signin.title.ended": "你的登录已过期",
+ "signin.google": "使用 Google 登录",
+ "signin.card.owner": "你是所有者吗？请使用登录链接",
+ "signin.card": "获取登录链接",
+ "signin.step.terminal": "在运行 Orcie 的电脑上打开终端。",
+ "signin.step.run": "运行",
+ "signin.step.alt": "不是用 Homebrew 安装的？请在 Orcie 文件夹中运行",
+ "signin.step.open": "在此浏览器中打开它输出的链接。每个链接只能使用一次，10 分钟内有效。",
+ "common.copy": "复制",
+ "common.copied": "已复制",
+ "common.agents": {
+  "other": "{count} 个智能体"
+ },
+ "signin.lead.first": "Orcie 在你自己的电脑上运行你的 AI 智能体团队。登录即可与它们见面。",
+ "signin.lead.byHand": "你离开时，你的智能体会继续工作。",
+ "signin.lead.ended": "长时间未使用，或在另一台设备上结束了登录，都会出现这种情况。你的智能体和消息都还在。",
+ "signin.outcome.failed": "使用 Google 登录失败。",
+ "signin.outcome.cloud_unreachable": "使用 Google 登录失败：可能无法连接 Automapal 云，请几分钟后再试。",
+ "signin.outcome.rate_limited": "登录尝试次数过多，请稍后再试。",
+ "signin.outcome.requests_full": "等待使用此 Orcie 的请求过多，请稍后再试。",
+ "signin.outcome.disabled": "此账户已被该 Orcie 的所有者停用。",
+ "signin.outcome.link_unknown": "该邀请链接已失效：已被使用、已过期或已撤销。请向发送者索取新的链接。",
+ "signin.outcome.already_member": "你已经可以访问此 Orcie，因此未使用该邀请链接。请照常登录。"
+}

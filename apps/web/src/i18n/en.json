@@ -1,0 +1,31 @@
+{
+ "lang.label": "Language",
+ "lang.en": "English",
+ "lang.zh-CN": "简体中文",
+ "signin.title.first": "Sign in to Orcie",
+ "signin.title.byHand": "You signed out",
+ "signin.title.ended": "Your sign-in has ended",
+ "signin.google": "Sign in with Google",
+ "signin.card.owner": "Are you the owner? Use a sign-in link",
+ "signin.card": "Get a sign-in link",
+ "signin.step.terminal": "On the computer running Orcie, open Terminal.",
+ "signin.step.run": "Run",
+ "signin.step.alt": "Not installed with Homebrew? In the Orcie folder, run",
+ "signin.step.open": "Open the link it prints, in this browser. Each link works once, within 10 minutes.",
+ "common.copy": "Copy",
+ "common.copied": "Copied",
+ "common.agents": {
+  "one": "{count} agent",
+  "other": "{count} agents"
+ },
+ "signin.lead.first": "Orcie runs your team of AI agents on your own computer. Sign in to meet them.",
+ "signin.lead.byHand": "Your agents keep working while you're away.",
+ "signin.lead.ended": "This happens after a long time away, or when the sign-in was ended from another device. Your agents and messages are all still here.",
+ "signin.outcome.failed": "Signing in with Google didn't work.",
+ "signin.outcome.cloud_unreachable": "Signing in with Google didn't work: the Automapal cloud may be unreachable, so try again in a few minutes.",
+ "signin.outcome.rate_limited": "Too many sign-in attempts. Try again later.",
+ "signin.outcome.requests_full": "Too many requests to use this Orcie are waiting. Try again later.",
+ "signin.outcome.disabled": "This account has been turned off by the owner of this Orcie.",
+ "signin.outcome.link_unknown": "That invite link doesn't work any more: it was used up, expired or revoked. Ask whoever sent it for a new one.",
+ "signin.outcome.already_member": "You already have access to this Orcie, so the invite link wasn't used. Sign in as usual."
+}

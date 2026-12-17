@@ -1761,3 +1761,9 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 
 /* The set-up-two-step-first and load-failed screens: their two buttons don't touch. */
 .signed-out .row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+
+/* D140: the language picker (sign-in page, Settings → Account). */
+.so-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.so-top .so-brand { margin: 0; }
+.language-picker { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.language-picker select { font: inherit; padding: 2px 6px; }

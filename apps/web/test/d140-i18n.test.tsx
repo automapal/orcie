@@ -1,0 +1,102 @@
+// D140 (owner, the China demo): the t() core, the catalogs, the language picker, and the guard against new hard-coded words in
+// converted components. Author: automapal-frontend-dev.
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { catalogs, getLocale, guessLocale, LOCALES, setLocale, t, type TKey } from "../src/i18n";
+import { CONVERTED } from "../src/i18n/converted";
+import { SignedOut } from "../src/SignedOut";
+import type { Api } from "../src/api";
+
+afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+const texts = (e: unknown): string[] => (typeof e === "string" ? [e] : Object.values(e as Record<string, string>));
+
+describe("D140 t()", () => {
+  it("fills placeholders as plain text, picks plurals, and falls back to English, then to the key", () => {
+    expect(t("common.agents", { count: 1 }, "en")).toBe("1 agent");
+    expect(t("common.agents", { count: 3 }, "en")).toBe("3 agents");
+    expect(t("common.agents", { count: 3 }, "zh-CN")).toBe("3 个智能体");
+    expect(t("common.agents", { count: "<b>x</b>" as unknown as number }, "en")).toBe("<b>x</b> agents"); // text, never markup
+    const zh = catalogs["zh-CN"] as Record<string, unknown>;
+    const saved = zh["common.copy"]; delete zh["common.copy"];
+    try { expect(t("common.copy", undefined, "zh-CN")).toBe("Copy"); } finally { zh["common.copy"] = saved; }
+    expect(t("no.such.key" as TKey)).toBe("no.such.key");
+  });
+  it("guesses zh-CN for any Chinese browser language and en otherwise", () => {
+    expect(guessLocale(["zh-CN"])).toBe("zh-CN");
+    expect(guessLocale(["zh-Hans-CN", "en"])).toBe("zh-CN");
+    expect(guessLocale(["zh"])).toBe("zh-CN");
+    expect(guessLocale(["fr-FR", "en-GB"])).toBe("en");
+    expect(guessLocale([])).toBe("en");
+  });
+  it("setLocale keeps the choice in this browser and sets the page's lang", () => {
+    act(() => setLocale("zh-CN"));
+    expect(getLocale()).toBe("zh-CN");
+    expect(localStorage.getItem("orcie.locale")).toBe("zh-CN");
+    expect(document.documentElement.lang).toBe("zh-CN");
+    act(() => setLocale("xx" as never));
+    expect(getLocale()).toBe("zh-CN");
+  });
+});
+
+describe("D140 catalogs", () => {
+  it("every locale's keys are en.json's, with the same placeholders", () => {
+    const en = catalogs.en as Record<string, unknown>;
+    for (const l of LOCALES) {
+      for (const [k, v] of Object.entries(catalogs[l] as Record<string, unknown>)) {
+        expect(Object.prototype.hasOwnProperty.call(en, k), `${l}: ${k} is not in en.json`).toBe(true);
+        const want = holes(texts(en[k])[0]!);
+        for (const s of texts(v)) expect(holes(s), `${l}: ${k} placeholders`).toEqual(want);
+        for (const s of texts(v)) expect(/[<>]/.test(s), `${l}: ${k} has markup`).toBe(false);
+      }
+    }
+  });
+  it("zh-CN covers every key the converted screens use (no English on a Chinese sign-in page)", () => {
+    const missing = Object.keys(catalogs.en).filter((k) => !Object.prototype.hasOwnProperty.call(catalogs["zh-CN"], k));
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("D140 guard: no hard-coded words in converted components", () => {
+  const ATTRS = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
+  // Names that are the same in every language (the product, the company).
+  const BRAND = new Set(["Orcie", "Automapal"]);
+  const wordy = (s: string) => /\p{L}/u.test(s) && !BRAND.has(s.trim());
+  const words = (file: string, fns: readonly string[]): string[] => {
+    const src = ts.createSourceFile(file, readFileSync(join(__dirname, "..", file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const found: string[] = [];
+    const visit = (n: ts.Node, inside: boolean) => {
+      const named = ts.isFunctionDeclaration(n) && n.name && fns.includes(n.name.text);
+      const on = inside || !!named;
+      if (on && ts.isJsxText(n) && wordy(n.text)) found.push(n.text.trim());
+      if (on && ts.isJsxAttribute(n) && ATTRS.has(n.name.getText(src)) && n.initializer && ts.isStringLiteral(n.initializer) && wordy(n.initializer.text)) found.push(`${n.name.getText(src)}="${n.initializer.text}"`);
+      if (on && ts.isJsxExpression(n) && n.expression && (ts.isStringLiteral(n.expression) || ts.isNoSubstitutionTemplateLiteral(n.expression)) && wordy(n.expression.text)) found.push(n.expression.text);
+      n.forEachChild((c) => visit(c, on));
+    };
+    visit(src, false);
+    return found;
+  };
+  for (const [file, fns] of Object.entries(CONVERTED)) it(`${file}: ${fns.join(", ")}`, () => { expect(words(file, fns)).toEqual([]); });
+  it("catches a hard-coded word (the guard itself)", () => {
+    // An unconverted component in the same file still has its English words: the guard sees them.
+    expect(words("src/SignedOut.tsx", ["NoAccessScreen"]).length).toBeGreaterThan(0);
+  });
+});
+
+describe("D140 sign-in page", () => {
+  const api = { authMethods: vi.fn(async () => ({ google: true })) } as unknown as Api;
+  it("the picker switches the page to Chinese and back, and the choice is kept", async () => {
+    render(<SignedOut api={api} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(t("signin.title.first", undefined, "en"));
+    fireEvent.change(screen.getByTestId("language-picker"), { target: { value: "zh-CN" } });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("登录 Orcie");
+    expect(await screen.findByTestId("google-signin")).toHaveTextContent("使用 Google 登录");
+    expect(screen.getByTestId("signin-copy")).toHaveTextContent("复制");
+    expect(localStorage.getItem("orcie.locale")).toBe("zh-CN");
+    fireEvent.change(screen.getByTestId("language-picker"), { target: { value: "en" } });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in to Orcie");
+  });
+});
