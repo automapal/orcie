@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { Api, ApiError } from "../src/api";
+import { SETUP_TWO_STEP_TEXT } from "../src/SignedOut";
 
 class FakeES { static last: FakeES | undefined; onmessage = null; onerror = null; onopen = null; constructor(public url: string) { FakeES.last = this; } close() { /* */ } }
 afterEach(() => { FakeES.last = undefined; });
@@ -42,6 +43,25 @@ describe("first load refused or failed", () => {
     await waitFor(() => expect(api.conversations).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId("no-access")).toBeNull();
+  });
+  it("2fa_setup_required (owner bug, D136 LAN before two-step) says set it up on the computer, never No access", async () => {
+    const api = fakeApi(async () => { throw new ApiError(403, "2fa_setup_required"); });
+    (api as unknown as { listener: string }).listener = "lan";
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("setup-two-step-first")).toBeTruthy();
+    expect(screen.queryByTestId("no-access")).toBeNull();
+    expect(screen.getByRole("heading").textContent).toBe(SETUP_TWO_STEP_TEXT.heading);
+    expect(screen.getByTestId("setup-two-step-how").textContent).toContain("sudo orcie signin");
+    expect(screen.getByTestId("setup-two-step-lan").textContent).toContain("isn't encrypted");
+    fireEvent.click(screen.getByTestId("setup-two-step-signout"));
+    await waitFor(() => expect(api.logout).toHaveBeenCalled());
+  });
+  it("2fa_setup_required on another address leaves out the home-network line", async () => {
+    const api = fakeApi(async () => { throw new ApiError(403, "2fa_setup_required"); });
+    (api as unknown as { listener: string }).listener = "public";
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
+    expect(await screen.findByTestId("setup-two-step-first")).toBeTruthy();
+    expect(screen.queryByTestId("setup-two-step-lan")).toBeNull();
   });
   it("another failure offers Try again, which loads the app", async () => {
     let n = 0;

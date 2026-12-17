@@ -3,18 +3,17 @@ import { isJoinToken, type Api, type JoinInfo } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
 import { Logo } from "./Icons";
 import { PasswordJoinForm, PasswordSignIn } from "./Password";
+import { t, type TKey, useT } from "./i18n";
+import { LanguagePicker } from "./i18n/LanguagePicker";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
 type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full" | "link_unknown" | "already_member";
-const OUTCOME_TEXT: Readonly<Record<Outcome, string>> = {
-  failed: "Signing in with Google didn't work.",
-  cloud_unreachable: "Signing in with Google didn't work: the Automapal cloud may be unreachable, so try again in a few minutes.",
-  rate_limited: "Too many sign-in attempts. Try again later.",
-  requests_full: "Too many requests to use this Orcie are waiting. Try again later.",
-  disabled: "This account has been turned off by the owner of this Orcie.",
+// D140: the words are in the catalogs (i18n/en.json, zh-CN.json), one key per code.
+const OUTCOME_KEY: Readonly<Record<Outcome, TKey>> = {
+  failed: "signin.outcome.failed", cloud_unreachable: "signin.outcome.cloud_unreachable", rate_limited: "signin.outcome.rate_limited",
+  requests_full: "signin.outcome.requests_full", disabled: "signin.outcome.disabled",
   // D113: after "Sign in with Google" on a /join link.
-  link_unknown: "That invite link doesn't work any more: it was used up, expired or revoked. Ask whoever sent it for a new one.",
-  already_member: "You already have access to this Orcie, so the invite link wasn't used. Sign in as usual.",
+  link_unknown: "signin.outcome.link_unknown", already_member: "signin.outcome.already_member",
 };
 
 /** Read the fixed `?signin=` code a failed Google callback adds, then take it out of the address so a reload doesn't repeat it. */
@@ -29,7 +28,7 @@ export function takeSigninOutcome(): Outcome | undefined {
   const rest = params.toString();
   window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
   if (key === "join") return code === "already_member" || code === "link_unknown" ? code : "link_unknown";
-  return Object.prototype.hasOwnProperty.call(OUTCOME_TEXT, code) ? (code as Outcome) : "failed";
+  return Object.prototype.hasOwnProperty.call(OUTCOME_KEY, code) ? (code as Outcome) : "failed";
 }
 
 const SIGNED_IN_BEFORE = "orcie.signedInBefore";
@@ -53,23 +52,24 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const [google, setGoogle] = useState(false);
   const [copied, setCopied] = useState<"" | "brew" | "folder">("");
   const kind = signedOutKind();
+  const tr = useT();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => setGoogle(m.google)).catch(() => undefined); }, [api]);
   const copy = (which: "brew" | "folder") => { void navigator.clipboard?.writeText(which === "brew" ? SIGNIN_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   return (
     <main className="signed-out" data-testid="signed-out">
-      <p className="so-brand"><Logo />Orcie</p>
-      <h1>{kind === "first" ? "Sign in to Orcie" : kind === "by-hand" ? "You signed out" : "Your sign-in has ended"}</h1>
-      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p>
-        : <p className="so-lead">{kind === "first" ? "Orcie runs your team of AI agents on your own computer. Sign in to meet them." : kind === "by-hand" ? "Your agents keep working while you're away." : "This happens after a long time away, or when the sign-in was ended from another device. Your agents and messages are all still here."}</p>}
-      {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">Sign in with Google</a></p> : null}
+      <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
+      <h1>{tr(kind === "first" ? "signin.title.first" : kind === "by-hand" ? "signin.title.byHand" : "signin.title.ended")}</h1>
+      {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p>
+        : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
+      {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
       {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} /> : null}
       <div className="so-card">
-        <h2>{google ? "Are you the owner? Use a sign-in link" : "Get a sign-in link"}</h2>
+        <h2>{tr(google ? "signin.card.owner" : "signin.card")}</h2>
         <ol className="so-steps">
-          <li>On the computer running Orcie, open Terminal.</li>
-          <li>Run <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={() => copy("brew")}>{copied === "brew" ? "Copied" : "Copy"}</button></span>
-            <span className="so-alt" data-testid="signin-alt">Not installed with Homebrew? In the Orcie folder, run <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{copied === "folder" ? "Copied" : "Copy"}</button></span></span></li>
-          <li>Open the link it prints, in this browser. Each link works once, within 10 minutes.</li>
+          <li>{tr("signin.step.terminal")}</li>
+          <li>{tr("signin.step.run")} <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={() => copy("brew")}>{tr(copied === "brew" ? "common.copied" : "common.copy")}</button></span>
+            <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{tr(copied === "folder" ? "common.copied" : "common.copy")}</button></span></span></li>
+          <li>{tr("signin.step.open")}</li>
         </ol>
       </div>
     </main>
@@ -109,6 +109,35 @@ export function NoAccessScreen({ onSignOut, code, host = window.location.host }:
         : code === "pending" ? `This account is waiting for the owner of ${host} to let it in.`
         : `This account can't open ${host}. Ask its owner for access, or sign in with another account.`}</p>
       <button type="button" className="primary" data-testid="no-access-signout" onClick={onSignOut}>Sign out</button>
+    </main>
+  );
+}
+
+/**
+ * Owner bug on 0.1.101 (D136): the owner opened the home-network address before two-step sign-in was set up. Over any address
+ * but this computer's own, Orcie needs two-step, and setting it up shows its secret, so it happens on the computer Orcie runs
+ * on (over the home network it is refused: unencrypted). The first load then answers 403 `2fa_setup_required`: say exactly
+ * that and how, never "No access". Plain text only. Author: automapal-frontend-dev.
+ */
+export const SETUP_TWO_STEP_TEXT = {
+  heading: "Set up two-step sign-in first",
+  lead: "Over this address Orcie asks for your two-step code, and two-step sign-in isn't set up yet. Set it up on the computer Orcie runs on first.",
+  lan: "It can't be set up over the home network: this address isn't encrypted, and setting it up shows its secret.",
+  after: "When it's set up, sign in here again.",
+} as const;
+export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { onRetry: () => void; onSignOut: () => void; lan?: boolean }) {
+  return (
+    <main className="signed-out" data-testid="setup-two-step-first">
+      <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
+      <p data-testid="setup-two-step-lead">{SETUP_TWO_STEP_TEXT.lead}</p>
+      {lan ? <p data-testid="setup-two-step-lan">{SETUP_TWO_STEP_TEXT.lan}</p> : null}
+      <p data-testid="setup-two-step-how">On that computer, run <code>orcie signin</code> (<code>sudo orcie signin</code> on a server install) and open the link it prints in a browser there. Then choose Set up two-factor in the sidebar.</p>
+      <p className="admin-sub">On a server without a screen, forward its port over SSH from your own computer (<code>ssh -L PORT:127.0.0.1:PORT you@server</code>, with the port from the link) and open the link there.</p>
+      <p>{SETUP_TWO_STEP_TEXT.after}</p>
+      <div className="row">
+        <button type="button" className="primary" data-testid="setup-two-step-retry" onClick={onRetry}>Try again</button>
+        <button type="button" className="link" data-testid="setup-two-step-signout" onClick={onSignOut}>Sign out</button>
+      </div>
     </main>
   );
 }
@@ -160,7 +189,7 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
           <p className="so-lead" data-testid="join-unknown">It may have been used up, expired or been revoked. Ask whoever sent it for a new one.</p>
         </> : <>
           <h1 data-testid="join-title">{name ? <>You're invited to <span className="join-name">{name}</span></> : "You're invited to an Orcie"}</h1>
-          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{OUTCOME_TEXT[outcome]}</p> : null}
+          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{t(OUTCOME_KEY[outcome])}</p> : null}
           <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Join with your Google account, or with an email and password below. The owner chose what you can see and do here.</p>
           <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>Sign in with Google</a></p>
           <p className="admin-sub" data-testid="join-note">Some invites ask the owner to let you in first; you'll see a waiting page until they do.</p>

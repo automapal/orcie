@@ -20,6 +20,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_CAP, MB, TrafficCap } from "./cap.js";
 import { createLookups } from "./lookup.js";
+import { createSeenReporter } from "./seen.js";
 import { rawOf } from "./proof.js";
 import { createRelay, type Relay } from "./relay.js";
 
@@ -70,7 +71,11 @@ const nameDomain = process.env["ORCIE_NAME_DOMAIN"]; if (nameDomain !== undefine
 relay = createRelay({ tunnelHost: need("ORCIE_RELAY_TUNNEL_HOST"), ...(nameDomain ? { domain: nameDomain } : {}), lookups: createLookups({ cloud, key: key! }), cap, tls: { certFile, keyFile: certKey }, sni: { terminate: process.env["ORCIE_RELAY_TERMINATE"] !== "0" }, ...(api ? { api } : {}) });
 // The interface is sampled and the count written every 30 s, and on the way out, so a restart or reboot loses at most that.
 const tick = setInterval(() => { try { cap.sampleIface(); cap.save(); } catch (e) { console.error(`orcie-relay: traffic count not saved: ${(e as Error).message}`); } }, 30_000);
-const stop = () => { clearInterval(tick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
+// D135: tell the cloud which instances have a tunnel open (ids only), soon after start and every 10 minutes.
+const reportSeen = createSeenReporter({ cloud, key: key!, ids: () => relay?.instances() ?? [] });
+const seenTick = setInterval(() => { void reportSeen(); }, 600_000); seenTick.unref();
+setTimeout(() => { void reportSeen(); }, 60_000).unref();
+const stop = () => { clearInterval(tick); clearInterval(seenTick); try { cap.sampleIface(); cap.save(); } catch { /* best effort */ } relay?.close(); setTimeout(() => process.exit(0), 1500).unref(); };
 process.on("SIGTERM", stop); process.on("SIGINT", stop);
 const port = Number(process.env["ORCIE_RELAY_PORT"] ?? 443);
 relay.server.listen(port, process.env["ORCIE_RELAY_HOST"] ?? "0.0.0.0", () => {

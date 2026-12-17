@@ -17,6 +17,8 @@ export interface InviteClientOptions {
   nonce(): string;
   /** The abort signal for each request; defaults to 15 s, so a hung connection ends the poll tick instead of holding it for ever. */
   signal?(): AbortSignal;
+  /** D135: the release and OS, sent with every call so the owner's install counts can show the mix. Not signed; the cloud checks their shape. */
+  client?: { version: string; os: string };
 }
 
 const CODES = new Set(["name_unknown", "self_invite", "already_open", "invite_blocked", "invite_ended"]);
@@ -47,7 +49,7 @@ export function createInviteClient(o: InviteClientOptions) {
       res = await o.fetch(o.base.replace(/\/+$/, "") + path, {
         method,
         signal: (o.signal ?? (() => AbortSignal.timeout(15_000)))(),
-        headers: { ...inviteRequestHeaders(id, parts, sig), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { ...inviteRequestHeaders(id, parts, sig), ...(o.client ? { "orcie-version": o.client.version, "orcie-os": o.client.os } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: Buffer.from(raw) }),
       });
     } catch { throw new PairingError("cloud_unreachable"); }

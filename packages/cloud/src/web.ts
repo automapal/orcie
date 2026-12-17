@@ -6,6 +6,9 @@
 //   POST /signin/confirm                                                       the person's answer to the public-name page (form, CSRF)
 //   POST /api/v1/signin/exchange                                               the instance trades the one-time code, signed
 //   GET  /link, POST /link {code}                                              D84 headless: the owner types the terminal's code
+//   GET  /signin/google, GET /signin/email, POST /auth/email/complete {idToken,csrf}, GET /signin/confirm
+//        D137: with email sign-in configured, /signin offers Google or email; the email form talks to Google only (the password
+//        never reaches this server) and hands back the ID token, checked by idp.ts.
 //
 // Every flow is bound to the browser that started it by a `__Host-` cookie (Secure, HttpOnly, SameSite=Lax) holding a random
 // flow id; Google's `state` is another random value checked against that flow, so a callback can't be replayed into someone
@@ -22,6 +25,7 @@ import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
 import type { KeyStore } from "./keystore.js";
 import { pkceChallenge, type GoogleClient, type GoogleIdentity } from "./google.js";
+import type { IdpIdentity } from "./idp.js";
 
 export const SIGN_EXCHANGE = "orcie-c0-exchange\n";
 export const FLOW_COOKIE = "__Host-orcie-flow";
@@ -40,9 +44,12 @@ const REG_REQUEST = /^[A-Za-z0-9_-]{22}$/;
 type Purpose = "signin" | "link";
 type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
-  | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" };
-type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: GoogleIdentity; csrf?: string };
-interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string }
+  | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" }
+  | { kind: "admin" };
+/** Who signed in: a Google identity, or (D137, `idp`) an Identity Platform email account whose `sub` is its uid. */
+type Who = GoogleIdentity & { readonly idp?: true };
+type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: Who; csrf?: string };
+interface Code { instanceId: string; purpose: Purpose; nonce: string; who: { sub: string; email: string; name: string }; exp: number; idToken?: string; idp?: true }
 
 export interface WebOptions {
   readonly google: GoogleClient;
@@ -56,8 +63,15 @@ export interface WebOptions {
   /** The cloud-only secret the per-instance `sub` is keyed with. */
   readonly subSecret: Buffer;
   readonly nowMs: () => number;
+  /** D135: the owner's growth page. Only this Google `sub` (not an email) opens it; every other request for it gets the bare 404. Unset: no such page. */
+  readonly admin?: { readonly sub: string; summary(): unknown };
   /** One operational line (the /link lockout starting); default stderr. */
   readonly log?: (line: string) => void;
+  /**
+   * D137: email and password sign-in through Identity Platform. `check` is idp.ts's createIdpChecker; `apiKey` is the public,
+   * referrer-restricted web key the form sends to Google (from cloud config, never committed). Unset: the email path is off.
+   */
+  readonly idp?: { readonly check: (idToken: string) => Promise<IdpIdentity | undefined>; readonly apiKey: string };
 }
 
 /** D84 /link: wrong codes one client address may enter per LINK_ADDR_WINDOW_MS; the next entry is refused even if right. */
@@ -88,8 +102,31 @@ const rand = (n: number): string => randomBytes(n).toString("base64url");
 export const instanceSub = (secret: Buffer, googleSub: string, instanceId: string): string =>
   createHmac("sha256", secret).update(`orcie-c0-sub\n${googleSub}\n${instanceId}`).digest("base64url");
 
-/** The cloud account a Google identity is: the owner recorded on instances it approves. */
-export const ownerOf = (who: GoogleIdentity): string => `google:${who.sub}`;
+/** The cloud account an identity is: `google:<sub>`, or (D137) `idp:<uid>`. Never compared by email. */
+export const ownerOf = (who: Who): string => (who.idp ? `idp:${who.sub}` : `google:${who.sub}`);
+/** The subject instanceSub hashes: Google's sub as before, `idp:<uid>` for an email account, so the two can never collide. */
+const subjectOf = (who: Who): string => (who.idp ? `idp:${who.sub}` : who.sub);
+
+/**
+ * D137: the email page's one script (its CSP allows exactly this script by hash). It talks to Identity Toolkit only: the
+ * password goes from the browser to Google, never to this server, and only the ID token Google returns is posted here.
+ * The fields have no `name` and the page's form-action is 'none', so the form can never submit them anywhere.
+ */
+export const EMAIL_SCRIPT = `(()=>{const f=document.getElementById("f"),m=document.getElementById("m"),k=f.dataset.key,c=f.dataset.csrf;`
+  + `const say=t=>{m.textContent=t};`
+  + `const g=(p,b)=>fetch("https://identitytoolkit.googleapis.com/v1/accounts:"+p+"?key="+encodeURIComponent(k),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json().catch(()=>({})).then(j=>({ok:r.ok,j})));`
+  + `const verified=t=>{try{return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).email_verified===true}catch(e){return false}};`
+  + `const done=async t=>{if(!verified(t)){say("Check your email for the link that verifies your address, then sign in again.");return}`
+  + `const r=await fetch("/auth/email/complete",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({idToken:t,csrf:c})});`
+  + `const j=await r.json().catch(()=>({}));if(r.ok&&typeof j.next==="string"){location.assign(j.next)}else{say("That didn't work. Start again from your Orcie.")}};`
+  + `f.addEventListener("submit",async e=>{e.preventDefault();const a=e.submitter?e.submitter.value:"signin",email=document.getElementById("e").value,password=document.getElementById("p").value;`
+  + `if(a==="reset"){await g("sendOobCode",{requestType:"PASSWORD_RESET",email});say("If that address has an account, an email is on its way.");return}`
+  + `if(a==="create"){const r=await g("signUp",{email,password,returnSecureToken:true});if(!r.ok){say("That account couldn't be created. Check the address, or use a longer password.");return}`
+  + `await g("sendOobCode",{requestType:"VERIFY_EMAIL",idToken:r.j.idToken});say("Check your email for the link that verifies your address, then sign in.");return}`
+  + `const r=await g("signInWithPassword",{email,password,returnSecureToken:true});if(!r.ok){say("Email or password is wrong.");return}await done(r.j.idToken)})})();`;
+export const EMAIL_SCRIPT_HASH = `sha256-${createHash("sha256").update(EMAIL_SCRIPT).digest("base64")}`;
+/** The email page's CSP: that one script, connections to Identity Toolkit and back here only, and no form submission at all. */
+export const EMAIL_CSP = `default-src 'none'; script-src '${EMAIL_SCRIPT_HASH}'; connect-src 'self' https://identitytoolkit.googleapis.com; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`;
 
 const cookieOf = (req: IncomingMessage, name: string): string | undefined => {
   const raw = req.headers.cookie;
@@ -144,8 +181,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     return !!name && uri === `https://${name}.${o.nameDomain}/api/auth/cloud/callback`;
   };
 
-  /** Starts the Google step for a flow: a new flow id in the cookie, PKCE and nonce for Google. */
-  const toGoogle = (req: IncomingMessage, res: ServerResponse, f: Flow): void => {
+  /** A new flow for this browser: its id (for the cookie) and what is held for it. */
+  const newFlow = (req: IncomingMessage, f: Flow): { id: string; held: Held } => {
     sweep();
     // An address over its share loses its own oldest flow, never someone else's.
     const addr = h.address(req);
@@ -157,8 +194,17 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const instanceNonce = f.kind === "approve" && f.what === "register" ? o.registry.nonceOf(f.request) : f.kind === "signin" ? f.nonce : undefined;
     const held: Held = { ...f, addr, created: o.nowMs(), googleState: rand(24), googleNonce: instanceNonce ?? rand(24), verifier };
     flows.set(id, held);
-    res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+    return { id, held };
+  };
+  /** Sends the browser to Google for a held flow. */
+  const googleFor = (res: ServerResponse, held: Held, extra: Record<string, string> = {}): void => {
+    res.writeHead(302, { location: o.google.authorizeUrl({ state: held.googleState, nonce: held.googleNonce, codeChallenge: pkceChallenge(held.verifier), redirectUri: googleRedirect }), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra });
     res.end();
+  };
+  /** Starts the Google step for a flow: a new flow id in the cookie, PKCE and nonce for Google. */
+  const toGoogle = (req: IncomingMessage, res: ServerResponse, f: Flow): void => {
+    const { id, held } = newFlow(req, f);
+    googleFor(res, held, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
   };
 
   /** The flow this browser holds, if it is still live. */
@@ -173,15 +219,30 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
 
   const isLoopback = (uri: string): boolean => new URL(uri).hostname === "127.0.0.1";
   /** Issues the one-time code for a signed-in flow and sends the browser to the flow's stored redirect address. */
-  const issueCode = (res: ServerResponse, f: Extract<Flow, { kind: "signin" }>, who: GoogleIdentity, extra: Record<string, string>): void => {
+  /** Makes the one-time code for a signed-in flow; the flow's stored redirect address with the code and the instance's state. */
+  const codeUrl = (f: Extract<Flow, { kind: "signin" }>, who: Who): string => {
     sweep();
     const c = rand(32);
-    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, who.sub, f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}) });
+    codes.set(hashCode(c), { instanceId: f.instanceId, purpose: f.purpose, nonce: f.nonce, who: { sub: instanceSub(o.subSecret, subjectOf(who), f.instanceId), email: who.email, name: who.name }, exp: o.nowMs() + CODE_TTL_MS, ...(who.idToken ? { idToken: who.idToken } : {}), ...(who.idp ? { idp: true as const } : {}) });
     const to = new URL(f.redirectUri);
     to.searchParams.set("code", c);
     to.searchParams.set("state", f.state);
-    res.writeHead(302, { location: to.toString(), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra });
+    return to.toString();
+  };
+  const issueCode = (res: ServerResponse, f: Extract<Flow, { kind: "signin" }>, who: Who, extra: Record<string, string>): void => {
+    res.writeHead(302, { location: codeUrl(f, who), "content-length": 0, "cache-control": "no-store", "referrer-policy": "no-referrer", ...extra });
     res.end();
+  };
+  /** The public-name confirmation page for a signed-in flow (after Google, or after the email step). */
+  const confirmPage = (res: ServerResponse, cur: { f: Held & { kind: "signin" } }, who: Who): void => {
+    cur.f.who = who;
+    cur.f.csrf = rand(32);
+    const where = new URL(cur.f.redirectUri).origin;
+    page(res, 200, "Sign in to this Orcie?",
+      `<p>Sign in to <b>${esc(where)}</b> as <b>${esc(who.email)}</b>?</p><p>It will see your email and name.</p>`
+      + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
+      + `<button name="decision" value="cancel" autofocus>Cancel</button><button name="decision" value="continue">Sign in</button></form>`,
+      { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
   };
 
   /** Approves a registration for `owner` and answers the page; the name (D84) is checked again first. */
@@ -290,11 +351,45 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     return true;
   };
 
+  // D135 /admin: a stateless 30-minute session (expiry + HMAC under the cloud-only secret), Lax so the redirect back from Google carries it.
+  const ADMIN_COOKIE = "__Host-orcie-admin", ADMIN_TTL_S = 1800;
+  const adminMac = (exp: number): string => createHmac("sha256", o.subSecret).update(`orcie-admin\n${exp}`).digest("base64url");
+  const adminOk = (req: IncomingMessage): boolean => {
+    if (!o.admin) return false;
+    const c = cookieOf(req, ADMIN_COOKIE), m = c ? /^(\d{1,12})\.([A-Za-z0-9_-]{43})$/.exec(c) : null;
+    return !!m && Number(m[1]) * 1000 > o.nowMs() && same(m[2]!, adminMac(Number(m[1])));
+  };
+  const notFound = (res: ServerResponse): void => h.json(res, 404, { error: "not_found" }, { "cache-control": "no-store", "x-robots-tag": "noindex" });
+  const adminHeaders = { "cache-control": "no-store", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
+  const cell = (v: number | null): string => v === null ? "&lt;5" : String(v);
+  const adminPage = (res: ServerResponse): void => {
+    const d = o.admin!.summary() as { generatedFor: string; linked: number | null; days: Array<{ day: string; newLinks: number | null; active1: number | null; active7: number | null; active30: number | null; folded: boolean }>; weeks: Array<{ week: string; newLinks: number | null }>; cohorts: Array<{ linkWeek: string; weekOffset: number; active: number | null; of: number | null }>; clients: Array<{ version: string; os: string; dayCount: number | null }> };
+    const t = (head: string[], rows: string[][]) => `<table><thead><tr>${head.map((x) => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const body = `<p>Linked Orcies now: <b>${cell(d.linked)}</b>. Counts under 5 show as &lt;5. As of ${esc(d.generatedFor)} (UTC).</p>`
+      + `<h2>Per day (last 60)</h2>${t(["day", "new links", "active 1d", "active 7d", "active 30d"], d.days.slice().reverse().map((r) => [esc(r.day), cell(r.newLinks), r.folded ? cell(r.active1) : "-", r.folded ? cell(r.active7) : "-", r.folded ? cell(r.active30) : "-"]))}`
+      + `<h2>New links per week</h2>${t(["week of", "new links"], d.weeks.slice().reverse().map((r) => [esc(r.week), cell(r.newLinks)]))}`
+      + `<h2>Retention by week of first link</h2>${t(["linked week", "weeks later", "active", "of"], d.cohorts.map((r) => [esc(r.linkWeek), String(r.weekOffset), cell(r.active), cell(r.of)]))}`
+      + `<h2>Version and OS (Orcie-days, last 7 days)</h2>${t(["version", "os", "n"], d.clients.map((r) => [esc(r.version), esc(r.os), cell(r.dayCount)]))}`;
+    h.send(res, 200, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Growth</title>`
+      + `<style>body{font:15px/1.4 system-ui,sans-serif;margin:1.5rem;color:#222}table{border-collapse:collapse;margin:.5rem 0 1.5rem}th,td{border:1px solid #ccc;padding:.2rem .6rem;text-align:right}th:first-child,td:first-child{text-align:left}</style></head><body><h1>Growth</h1>${body}</body></html>`,
+      "text/html; charset=utf-8", { ...adminHeaders, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
+  };
+
   return {
     /** Handles the C0 web routes; false for any other path. */
     async handle(req: IncomingMessage, res: ServerResponse, url: URL, m: string): Promise<boolean> {
       const path = url.pathname;
       const q = (k: string): string | undefined => { const v = url.searchParams.getAll(k); return v.length === 1 ? v[0] : undefined; };
+
+      if (path === "/admin" || path === "/admin/signin" || path === "/admin/data.json") {
+        // D135: nothing here unless the owner's `sub` is configured, and a stranger gets the same 404 as any unknown path.
+        if (!o.admin || m !== "GET") { notFound(res); return true; }
+        if (path === "/admin/signin") { toGoogle(req, res, { kind: "admin" }); return true; }
+        if (!adminOk(req)) { notFound(res); return true; }
+        if (path === "/admin") { adminPage(res); return true; }
+        h.send(res, 200, JSON.stringify(o.admin.summary()), "application/json; charset=utf-8", adminHeaders);
+        return true;
+      }
 
       if (path === "/signin") {
         if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
@@ -304,7 +399,55 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           refuse(res, 400, "This sign-in link is not valid."); return true;
         }
         if (!o.registry.instance(instanceId) || !redirectOk(instanceId, redirectUri)) { refuse(res, 400, "This sign-in link is not valid."); return true; }
-        toGoogle(req, res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
+        if (!o.idp) { toGoogle(req, res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri }); return true; }
+        // D137: email sign-in is on, so the person picks. Both choices continue this flow (the cookie is set now).
+        const { id } = newFlow(req, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
+        page(res, 200, "Sign in", `<p><a href="/signin/google">Continue with Google</a></p><p><a href="/signin/email">Sign in with email</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+        return true;
+      }
+
+      if (path === "/signin/google" || path === "/signin/email" || path === "/auth/email/complete") {
+        const cur = held(req);
+        const expired = "This sign-in has expired or was opened in another browser. Start again from your Orcie.";
+        if (!o.idp) { h.json(res, 404, { error: "not_found" }); return true; }
+        if (path === "/signin/google") {
+          if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
+          if (!cur || cur.f.kind !== "signin" || cur.f.who) { refuse(res, 400, expired); return true; }
+          googleFor(res, cur.f);
+          return true;
+        }
+        if (path === "/signin/email") {
+          if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
+          if (!cur || cur.f.kind !== "signin" || cur.f.who) { refuse(res, 400, expired); return true; }
+          cur.f.csrf = rand(32);
+          page(res, 200, "Sign in with email",
+            `<form id="f" data-key="${esc(o.idp.apiKey)}" data-csrf="${cur.f.csrf}">`
+            + `<p><label>Email<br><input id="e" type="email" autocomplete="username" required maxlength="254"></label></p>`
+            + `<p><label>Password<br><input id="p" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></label></p>`
+            + `<p><button value="signin">Sign in</button><button value="create">Create account</button><button value="reset" formnovalidate>Forgot password</button></p></form>`
+            + `<p id="m" role="status"></p><p>Your password goes to Google (Identity Platform), never to Orcie.</p><script>${EMAIL_SCRIPT}</script>`,
+            { "content-security-policy": EMAIL_CSP, "x-frame-options": "DENY" });
+          return true;
+        }
+        // POST /auth/email/complete: the browser hands over the ID token Google gave it. Same origin only (fetch always sends
+        // Origin on a POST), the flow cookie and the CSRF token the email page carried.
+        if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
+        if (req.headers.origin !== o.origin) { req.resume(); h.json(res, 403, { error: "origin" }); return true; }
+        const raw = await h.readBody(req, 20_000);
+        let b: Record<string, unknown> | undefined;
+        try { const v: unknown = JSON.parse(raw?.toString("utf8") ?? ""); b = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { b = undefined; }
+        const csrf = b?.["csrf"], idToken = b?.["idToken"];
+        if (!cur || cur.f.kind !== "signin" || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf) || typeof idToken !== "string") { h.json(res, 400, { error: "expired" }); return true; }
+        const got = await o.idp.check(idToken);
+        // One answer for every refusal: unverified, wrong provider, stale, replayed or forged all look the same.
+        if (!got) { h.json(res, 401, { error: "refused" }); return true; }
+        const f = cur.f as Held & { kind: "signin" };
+        if (!o.registry.instance(f.instanceId) || !redirectOk(f.instanceId, f.redirectUri)) { flows.delete(cur.id); h.json(res, 400, { error: "expired" }); return true; }
+        const who: Who = { sub: got.uid, email: got.email, name: got.name ?? got.email.split("@")[0]!, idp: true };
+        if (isLoopback(f.redirectUri)) { flows.delete(cur.id); h.json(res, 200, { next: codeUrl(f, who) }, { "set-cookie": setCookie("", 0) }); return true; }
+        // A public name: the same confirmation page as after Google, at GET /signin/confirm.
+        f.who = who;
+        h.json(res, 200, { next: "/signin/confirm" });
         return true;
       }
 
@@ -332,18 +475,20 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const clear = { "set-cookie": setCookie("", 0) };
         if (!who) { flows.delete(cur.id); refuse(res, 400, "Google sign-in did not succeed. Start again."); return true; }
         const f = cur.f;
+        if (f.kind === "admin") {
+          flows.delete(cur.id);
+          // Google accounts only: an email account's sub is an Identity Platform uid, never compared with the admin's Google sub.
+          if (!o.admin || (who as Who).idp === true || !same(who.sub, o.admin.sub)) { notFound(res); return true; } // any other account: the bare 404
+          const exp = Math.floor(o.nowMs() / 1000) + ADMIN_TTL_S;
+          res.writeHead(302, { location: "/admin", "set-cookie": [setCookie("", 0), `${ADMIN_COOKIE}=${exp}.${adminMac(exp)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${ADMIN_TTL_S}`], "content-length": 0, ...adminHeaders });
+          res.end();
+          return true;
+        }
         if (f.kind === "signin") {
           if (!o.registry.instance(f.instanceId)) { flows.delete(cur.id); refuse(res, 400, "This Orcie is no longer registered."); return true; }
           if (isLoopback(f.redirectUri)) { flows.delete(cur.id); issueCode(res, f, who, clear); return true; }
           // A public name: no code yet. The person confirms on this page; the cookie stays for that post.
-          cur.f.who = who;
-          cur.f.csrf = rand(32);
-          const where = new URL(f.redirectUri).origin;
-          page(res, 200, "Sign in to this Orcie?",
-            `<p>Sign in to <b>${esc(where)}</b> as <b>${esc(who.email)}</b>?</p><p>It will see your email and name.</p>`
-            + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-            + `<button name="decision" value="cancel" autofocus>Cancel</button><button name="decision" value="continue">Sign in</button></form>`,
-            { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
+          confirmPage(res, { f: cur.f as Held & { kind: "signin" } }, who);
           return true;
         }
         const d = describe(f, who);
@@ -405,6 +550,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       if (path === "/link") return link(req, res, m, url);
 
       if (path === "/signin/confirm") {
+        if (m === "GET" && o.idp) {
+          // D137: after the email step, the browser comes here for the same confirmation page Google's callback shows.
+          const cur = held(req);
+          if (!cur || cur.f.kind !== "signin" || !cur.f.who?.idp) { refuse(res, 400, "This sign-in has expired. Start again from your Orcie."); return true; }
+          confirmPage(res, { f: cur.f as Held & { kind: "signin" } }, cur.f.who);
+          return true;
+        }
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
         const origin = req.headers.origin;
         if (origin !== undefined && origin !== o.origin) { req.resume(); refuse(res, 403, "Refused."); return true; }
@@ -451,7 +603,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!key) { h.json(res, 503, { error: "no_signing_key" }); return true; }
         const enc = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString("base64url");
         const head = enc({ alg: "EdDSA", typ: "orcie-signin+jwt", kid: key.kid });
-        const body = enc({ iss: o.origin, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name });
+        const body = enc({ iss: o.origin, aud: id, purpose: c.purpose, nonce: c.nonce, jti: rand(18), iat: nowS, nbf: nowS, exp: nowS + ASSERTION_TTL_S, sub: c.who.sub, email: c.who.email, email_verified: true, name: c.who.name, ...(c.idp ? { idp: "password" } : {}) });
         const assertion = `${head}.${body}.${sign(null, Buffer.from(`${head}.${body}`), key.key).toString("base64url")}`;
         // D94 (d84-connect.md): Google's own ID token goes along, unchanged; the instance matches its owner only on that.
         h.json(res, 200, { assertion, ...(c.idToken ? { id_token: c.idToken } : {}) });

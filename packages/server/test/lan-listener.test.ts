@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ownerSession } from "./browser-auth.js";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { Ifaces } from "../src/domain/lan-net.js";
 
@@ -85,17 +86,28 @@ describe("D136 LAN listener", () => {
     expect(JSON.parse(take.body).code).toBe("needs_encrypted_connection");
     const power = await send("PUT", "/api/safety/relaxed");
     expect([power.status, JSON.parse(power.body).code]).toEqual([403, "lan_owner_power"]);
-    expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(403); // not enrolled: two-step first (enrolling is refused here)
+    expect((await lanReq("GET", "/api/lan", [hostH(), ["Cookie", w.cookie]])).status).toBe(200); // owner's decision: no two-step set up, so the link alone is enough
   });
-  it("two-step is required on the LAN: an owner who hasn't enrolled gets 2fa_setup_required on everything but the session; local-only routes are 404", async () => {
+  it("no two-step set up: the one-time link alone signs the owner in on the LAN (owner's decision); secrets and owner-power stay refused and local-only routes stay 404", async () => {
     await start(true);
     const w = await lanOwner();
     const get = (path: string) => lanReq("GET", path, [hostH(), ["Cookie", w.cookie]]);
-    const r = await get("/api/agents");
-    expect([r.status, JSON.parse(r.body).code]).toEqual([403, "2fa_setup_required"]);
-    expect((await get("/api/session")).status).toBe(200);
+    expect((await get("/api/agents")).status).toBe(200);
+    expect((await get("/api/lan")).status).toBe(200);
     expect((await get("/api/status")).status).toBe(404); // a local-only route, classed OK for the LAN but not on the remote route list
     expect((await get("/api/local-signin")).status).toBe(404);
+    const enrol = await lanReq("POST", "/api/2fa/enroll", [hostH(), ["Cookie", w.cookie], ["Origin", `http://${IP}:${port}`], ["x-csrf-token", w.csrf], ["content-type", "application/json"]], "{}");
+    expect([enrol.status, JSON.parse(enrol.body).code]).toEqual([403, "needs_encrypted_connection"]); // enrolling over plain http is still refused
+  });
+  it("two-step set up: a link-only session is asked for the code (403 2fa_required) on everything but the session", async () => {
+    await start(true);
+    const local = await ownerSession(srv!.url, dir, true); // enrolled on this computer
+    void local;
+    const w = await lanOwner();
+    const get = (path: string) => lanReq("GET", path, [hostH(), ["Cookie", w.cookie]]);
+    const r = await get("/api/agents");
+    expect([r.status, JSON.parse(r.body).error]).toEqual([403, "2fa_required"]);
+    expect((await get("/api/session")).status).toBe(200);
   });
   it("Host must be exactly one bound address on this port, else 421", async () => {
     await start(true);
