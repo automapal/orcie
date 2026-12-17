@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "../src/config.js";
-import { createReleases, parseRange, releasePath } from "../src/releases.js";
+import { createReleases, parseRange, RELEASE_BYTES_PER_ADDR_HOUR, releasePath } from "../src/releases.js";
 import { createCloudServer } from "../src/server.js";
 import { generateKeyPairSync } from "node:crypto";
 import { chmodSync } from "node:fs";
@@ -20,6 +20,7 @@ function folder() {
   const dir = join(root, "releases"), outside = join(root, "outside");
   mkdirSync(join(dir, "0.1.108"), { recursive: true }); mkdirSync(join(dir, "node", "v26.14.0"), { recursive: true }); mkdirSync(outside);
   writeFileSync(join(dir, "LATEST"), "0.1.108\n");
+  writeFileSync(join(dir, "install.sh"), "#!/bin/sh\n");
   const tar = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
   writeFileSync(join(dir, "0.1.108", "orcie-0.1.108.tar.gz"), tar);
   writeFileSync(join(dir, "0.1.108", "orcie-0.1.108.tar.gz.sha256"), "ab".repeat(32) + "  orcie-0.1.108.tar.gz\n");
@@ -37,9 +38,10 @@ function folder() {
 }
 
 let served = 0;
-async function serve(dir: string) {
-  const r = createReleases({ dir, onBytes: (n) => { served += n; } });
-  const s = createServer((req, res) => { void r.handle(req, res, new URL(req.url ?? "/", "http://x").pathname, req.method ?? "GET").then((done) => { if (!done) { res.writeHead(418); res.end(); } }); });
+async function serve(dir: string, o: { perAddr?: number; total?: number; nowMs?: () => number } = {}) {
+  const r = createReleases({ dir, onBytes: (n) => { served += n; }, ...o });
+  // The test client names its address in a header; the cloud passes clientAddress(req).
+  const s = createServer((req, res) => { void r.handle(req, res, new URL(req.url ?? "/", "http://x").pathname, req.method ?? "GET", String(req.headers["x-addr"] ?? "a")).then((done) => { if (!done) { res.writeHead(418); res.end(); } }); });
   await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
   closers.push(() => s.close());
   return `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
@@ -65,6 +67,8 @@ describe("D139(b): the release mirror", () => {
     });
     const latest = await fetch(`${base}/releases/LATEST`);
     expect([latest.status, await latest.text(), latest.headers.get("cache-control")]).toEqual([200, "0.1.108\n", "public, max-age=60"]);
+    const inst = await fetch(`${base}/releases/install.sh`);
+    expect([inst.status, inst.headers.get("content-type"), inst.headers.get("cache-control")]).toEqual([200, "text/x-shellscript; charset=utf-8", "public, max-age=60"]);
     for (const p of ["/releases/0.1.108/SHA256SUMS", "/releases/0.1.108/SHA256SUMS.sig", "/releases/0.1.108/orcie-0.1.108.tar.gz.sha256", "/releases/node/v26.14.0/SHASUMS256.txt", "/releases/node/v26.14.0/node-v26.14.0-linux-arm64.tar.gz"]) {
       expect((await fetch(base + p)).status, p).toBe(200);
     }
@@ -127,6 +131,43 @@ describe("D139(b): the release mirror", () => {
     expect([all.status, (await all.arrayBuffer()).byteLength]).toEqual([200, 1000]);
     expect(parseRange("items=0-1", 10)).toBeUndefined();
     expect(parseRange("bytes=-", 10)).toBeUndefined();
+  });
+
+  it("a download budget per address and for the whole mirror, per hour (QA-2 on 23204e73): past it 429 with Retry-After", async () => {
+    const { dir } = folder();
+    let now = 1_000_000;
+    const base = await serve(dir, { perAddr: 2500, total: 4500, nowMs: () => now });
+    // Each body is read in full, as a real download would.
+    const tar = async (addr: string, headers: Record<string, string> = {}) => { const r = await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { headers: { "x-addr": addr, ...headers } }); const body = Buffer.from(await r.arrayBuffer()); return { status: r.status, headers: r.headers, text: async () => body.toString() }; };
+    expect((await tar("one")).status).toBe(200);
+    expect((await tar("one")).status).toBe(200); // 2000 of 2500
+    expect((await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { method: "HEAD", headers: { "x-addr": "one" } })).status).toBe(200); // HEAD spends nothing
+    expect((await tar("one", { range: "bytes=0-499" })).status).toBe(206); // a range spends its own length: 2500
+    const over = await tar("one");
+    expect([over.status, over.headers.get("retry-after"), await over.text()]).toEqual([429, "3600", "download budget spent\n"]);
+    expect((await tar("one", { range: "bytes=0-0" })).status).toBe(429);
+    // Another address has its own budget, until the mirror's total (4500) runs out: 2500 + 1000 + 1000 = 4500.
+    expect((await tar("two")).status).toBe(200);
+    expect((await tar("two")).status).toBe(200);
+    const all = await tar("three");
+    expect([all.status, all.headers.get("retry-after")]).toEqual([429, "3600"]);
+    // The hour ends: both budgets start again.
+    now += 3_600_000;
+    expect((await tar("one")).status).toBe(200);
+    expect((await tar("three")).status).toBe(200);
+  });
+
+  it("the cloud counts the budget per client address", async () => {
+    const { dir } = folder();
+    const c = makeCloud();
+    const { server } = createCloudServer({ store: c.store, releasesDir: dir });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    closers.push(() => { server.close(); c.store.close(); });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    // 500 MB a hour per address by default: the 1000-byte tarball goes through, and the count is per address (orcie-client-ip
+    // from loopback, as the relay sends it).
+    for (const ip of ["198.51.100.1", "198.51.100.2"]) expect((await fetch(`${base}/releases/0.1.108/orcie-0.1.108.tar.gz`, { headers: { "orcie-client-ip": ip } })).status).toBe(200);
+    expect(RELEASE_BYTES_PER_ADDR_HOUR).toBe(500 * 1024 * 1024);
   });
 
   it("the layout names: a version inside a file name must be its folder's", () => {

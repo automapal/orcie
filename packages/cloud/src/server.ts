@@ -101,7 +101,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   const limitSignedAddr = limiter(o.signedPerAddressPerMinute ?? 1200, nowMs);
   const limitStatements = limiter(o.statementsPerMinute ?? 600, nowMs);
   let bytesOut = 0;
-  const releases = o.releasesDir ? createReleases({ dir: o.releasesDir, onBytes: (n) => { bytesOut += n; } }) : undefined;
+  const releases = o.releasesDir ? createReleases({ dir: o.releasesDir, nowMs, onBytes: (n) => { bytesOut += n; } }) : undefined;
 
   const send = (res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}): void => {
     bytesOut += Buffer.byteLength(body);
@@ -147,7 +147,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
       // C0's pages and the exchange. Without the Google client they don't exist (404), so nothing can be approved and no name
       // taken without its owner signing in.
       if (web && await web.handle(req, res, url, m)) return;
-      if (releases && await releases.handle(req, res, path, m)) return;
+      if (releases && await releases.handle(req, res, path, m, clientAddress(req))) return;
       const page = o.site?.get(path);
       if (page && (m === "GET" || m === "HEAD")) {
         bytesOut += m === "GET" ? page.body.length : 0;

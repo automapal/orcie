@@ -18,6 +18,10 @@ RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases
 # SHA256SUMS is signed by this key (ed25519, base64 of the public key's DER): a mirror can't serve what the release didn't publish.
 MIRROR="${ORCIE_MIRROR_BASE:-https://orcie.automapal.com/releases}"
 RELEASE_PUBKEY=""
+# The release this installer came with, stamped when it is packaged (scripts/package-release.sh, release-brew.sh). From the
+# mirror, nothing older is installed: every old release's list stays validly signed, so a mirror could otherwise roll an
+# install back to a version with known holes (QA-2 on 23204e73). Empty in the source tree.
+RELEASE_FLOOR=""
 VERSION="${ORCIE_VERSION_WANTED:-}"
 DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
 BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
@@ -59,6 +63,13 @@ fetch() { # fetch URL-or-path OUT
 }
 # For "can GitHub be reached at all": a short connect timeout, so a blocked host fails fast instead of hanging.
 probe() { if have curl; then curl -fsSL --connect-timeout 8 --max-time 30 "$1" -o "$2"; elif have wget; then wget -q -T 15 -t 1 "$1" -O "$2"; else die "needs curl or wget"; fi; }
+# ver_lt A B: true when version A is older than B (both X.Y.Z, digits only).
+ver_lt() {
+  a1=${1%%.*}; ar=${1#*.}; a2=${ar%%.*}; a3=${ar#*.}; b1=${2%%.*}; br=${2#*.}; b2=${br%%.*}; b3=${br#*.}
+  [ "$a1" -lt "$b1" ] && return 0; [ "$a1" -gt "$b1" ] && return 1
+  [ "$a2" -lt "$b2" ] && return 0; [ "$a2" -gt "$b2" ] && return 1
+  [ "$a3" -lt "$b3" ]
+}
 # Checks SHA256SUMS.sig against RELEASE_PUBKEY: OpenSSL 3 first, then Node.js 22+ if one is already here.
 verify_sig() { # verify_sig FILE SIG
   [ -n "$RELEASE_PUBKEY" ] || die "this install.sh has no release key pinned yet, so it can't install from the mirror. Use GitHub, or a newer install.sh."
@@ -93,6 +104,10 @@ if [ -n "$USE_MIRROR" ]; then
     VERSION="$(tr -d ' \r\n' < "$tmp/latest")"
   fi
   case "$VERSION" in *[!0-9.]*|"") die "not a version: $VERSION" ;; esac
+  case "$VERSION" in *.*.*.*|.*|*.|*..*) die "not a version: $VERSION" ;; *.*.*) ;; *) die "not a version: $VERSION" ;; esac
+  if [ -n "$RELEASE_FLOOR" ] && ver_lt "$VERSION" "$RELEASE_FLOOR"; then
+    die "the mirror offers $VERSION, older than this installer's $RELEASE_FLOOR; nothing installed. To go back on purpose, use an older release's install.sh."
+  fi
   say "Downloading Orcie $VERSION from the mirror ..."
   fetch "$MIRROR/$VERSION/SHA256SUMS" "$tmp/SHA256SUMS" 2>/dev/null || die "couldn't get the checksum list for $VERSION from the mirror; nothing installed."
   fetch "$MIRROR/$VERSION/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" 2>/dev/null || die "couldn't get the checksum list's signature for $VERSION from the mirror; nothing installed."

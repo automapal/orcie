@@ -14,7 +14,10 @@ rm -rf "$out"; mkdir -p "$out"
 mkdir -p "$out/bin"; cp bin/orcie.cjs "$out/bin/"
 cp orcie LICENSE NOTICE THIRD_PARTY_NOTICES.md tsconfig.base.json "$out/"
 mkdir -p "$out/docs"; cp docs/THIRD_PARTY.md "$out/docs/" # NOTICE points readers at it
-cp scripts/install.sh "$out/install.sh" # `sudo orcie upgrade` (D117) runs the installer of the release already on the box
+# `sudo orcie upgrade` (D117) runs the installer of the release already on the box. D139(b): stamped with this version, the
+# oldest it installs from the mirror.
+sed 's/^RELEASE_FLOOR=""$/RELEASE_FLOOR="'"$version"'"/' scripts/install.sh > "$out/install.sh"
+grep -qx "RELEASE_FLOOR=\"$version\"" "$out/install.sh" || { echo "couldn't stamp install.sh with $version" >&2; exit 1; }
 cp .dockerignore "$out/" 2>/dev/null || true
 printf '%s\n' "$version" > "$out/RELEASE"
 

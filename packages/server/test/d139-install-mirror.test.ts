@@ -29,12 +29,14 @@ function keypair(d: string, name: string) {
 }
 
 /** A repo copy holding install.sh (with `pub` pinned, and GitHub replaced by a host that refuses at once) and sign-release.sh. */
-function scripts(pub: string | undefined) {
+function scripts(pub: string | undefined, floor?: string) {
   const d = tmp("orcie-scripts-");
   mkdirSync(join(d, "scripts")); mkdirSync(join(d, "tools"));
   let s = readFileSync(join(repo, "scripts/install.sh"), "utf8");
   expect(s).toContain('RELEASE_PUBKEY=""');
   if (pub) s = s.replace('RELEASE_PUBKEY=""', `RELEASE_PUBKEY="${pub}"`);
+  expect(s).toContain('\nRELEASE_FLOOR=""\n');
+  if (floor) s = s.replace('\nRELEASE_FLOOR=""\n', `\nRELEASE_FLOOR="${floor}"\n`);
   s = s.replace("https://github.com/automapal/orcie-releases/releases", "http://127.0.0.1:9/unreachable");
   writeFileSync(join(d, "scripts/install.sh"), s);
   copyFileSync(join(repo, "tools/sign-release.sh"), join(d, "tools/sign-release.sh"));
@@ -194,6 +196,31 @@ describe("D139(b): install.sh through the mirror", () => {
     const home = tmp("orcie-home-");
     const r = spawnSync("sh", [join(x.sc, "scripts/install.sh"), "--yes"], { encoding: "utf8", env: { PATH: b, HOME: home, ORCIE_MIRROR_BASE: x.m } });
     expect([r.status, r.stderr]).toEqual([1, "orcie install: needs curl or wget to download the release.\n"]);
+  });
+
+  it("never goes back past the installer's own release (QA-2 on 23204e73): older is refused, compared as numbers", () => {
+    const k = keypair(tmp("orcie-k-"), "release");
+    const mm = mirror();
+    expect(sign(scripts(k.pub), mm.m, k.key, mm.sums).status).toBe(0);
+    for (const [floor, ok] of [["0.9.2", false], ["0.10.0", false], ["1.0.0", false], ["0.9.1", true], ["0.8.10", true], ["0.9.0", true]] as const) {
+      const r = install(scripts(k.pub, floor), mm.m);
+      expect([floor, r.installed], r.out).toEqual([floor, ok]);
+      if (!ok) expect(r.out).toContain(`older than this installer's ${floor}`);
+    }
+    for (const v of ["0.9", "0.9.1.2", "0..1", ".9.1"]) {
+      expect(install(scripts(k.pub, "0.9.1"), mm.m, { env: { ORCIE_MIRROR: "automapal" }, args: ["--version", v] }).out).toContain(`not a version: ${v}`);
+    }
+  });
+
+  it("the release stamps its installer with its own version (package-release.sh), and release-brew publishes that copy", () => {
+    const pkg = readFileSync(join(repo, "scripts/package-release.sh"), "utf8");
+    const line = pkg.split("\n").find((l) => l.startsWith("sed 's/^RELEASE_FLOOR=") && l.includes('> "$out/install.sh"'));
+    expect(line).toBeDefined();
+    // Run that same sed on the real install.sh, as the packaging does.
+    const out = execFileSync("sh", ["-c", line!.replace('> "$out/install.sh"', "").replace("scripts/install.sh", join(repo, "scripts/install.sh"))], { encoding: "utf8", env: { PATH: process.env["PATH"], version: "1.2.3" } });
+    expect(out.split("\n")).toContain('RELEASE_FLOOR="1.2.3"');
+    expect(pkg).toContain('grep -qx "RELEASE_FLOOR=\\"$version\\"" "$out/install.sh" || {');
+    expect(readFileSync(join(repo, "scripts/release-brew.sh"), "utf8")).not.toContain('cp "$work/src/scripts/install.sh"');
   });
 
   it("checks the signature with Node.js when OpenSSL can't, and refuses when neither is there", () => {

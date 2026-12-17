@@ -17,6 +17,13 @@ answers single-range requests.
 /releases/node/v<A.B.C>/node-v<A.B.C>-<linux|darwin>-<x64|arm64>.tar.gz, SHASUMS256.txt
 ```
 
+`/releases/install.sh` is the newest release's installer, so a China install can start without GitHub:
+`curl -fsSL https://orcie.automapal.com/releases/install.sh | ORCIE_MIRROR=automapal sh`.
+
+**Download budget (QA-2 on 23204e73):** per client address, 500 MB an hour (about ten installs with Node); for the whole
+mirror, 20 GB an hour. Past either, 429 with Retry-After. A range counts its own length; HEAD counts nothing. This bounds the
+egress the owner pays for, and stops downloads crowding out sign-in on the same VM.
+
 The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<A.B.C>/` can be placed there unchanged.
 
 ## Installing (install.sh)
@@ -27,6 +34,10 @@ The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<
   public half pinned in install.sh. It does this with OpenSSL 3, or with Node.js 22+ if one is already on the machine. It then
   installs only files whose sha256 that list names: the Orcie tarball and Node. Node's `SHASUMS256.txt` on the mirror is never
   read. With no pinned key, mirror installs refuse.
+- **No going back:** every old release's list stays validly signed, so a mirror could serve an old version with known holes.
+  The packaged install.sh is stamped with its own version (`RELEASE_FLOOR`, set by `scripts/package-release.sh`; release-brew
+  publishes that copy). From the mirror, it refuses anything older. Versions are compared as numbers. To go back on purpose,
+  use an older release's install.sh.
 - **Fix in passing:** a machine with neither curl nor wget used to exit silently. install.sh now says so first.
 
 ## Signing (release step)
