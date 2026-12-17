@@ -113,6 +113,35 @@ export function NoAccessScreen({ onSignOut, code, host = window.location.host }:
   );
 }
 
+/**
+ * Owner bug on 0.1.101 (D136): the owner opened the home-network address before two-step sign-in was set up. Over any address
+ * but this computer's own, Orcie needs two-step, and setting it up shows its secret, so it happens on the computer Orcie runs
+ * on (over the home network it is refused: unencrypted). The first load then answers 403 `2fa_setup_required`: say exactly
+ * that and how, never "No access". Plain text only. Author: automapal-frontend-dev.
+ */
+export const SETUP_TWO_STEP_TEXT = {
+  heading: "Set up two-step sign-in first",
+  lead: "Over this address Orcie asks for your two-step code, and two-step sign-in isn't set up yet. Set it up on the computer Orcie runs on first.",
+  lan: "It can't be set up over the home network: this address isn't encrypted, and setting it up shows its secret.",
+  after: "When it's set up, sign in here again.",
+} as const;
+export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { onRetry: () => void; onSignOut: () => void; lan?: boolean }) {
+  return (
+    <main className="signed-out" data-testid="setup-two-step-first">
+      <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
+      <p data-testid="setup-two-step-lead">{SETUP_TWO_STEP_TEXT.lead}</p>
+      {lan ? <p data-testid="setup-two-step-lan">{SETUP_TWO_STEP_TEXT.lan}</p> : null}
+      <p data-testid="setup-two-step-how">On that computer, run <code>orcie signin</code> and open the link it prints in a browser there. Then choose Set up two-factor in the sidebar.</p>
+      <p className="admin-sub">On a server without a screen, forward its port over SSH from your own computer (<code>ssh -L PORT:127.0.0.1:PORT you@server</code>, with the port from the link) and open the link there.</p>
+      <p>{SETUP_TWO_STEP_TEXT.after}</p>
+      <div className="row">
+        <button type="button" className="primary" data-testid="setup-two-step-retry" onClick={onRetry}>Try again</button>
+        <button type="button" className="link" data-testid="setup-two-step-signout" onClick={onSignOut}>Sign out</button>
+      </div>
+    </main>
+  );
+}
+
 /** The first load failed for another reason (server error, network): say so and offer to try again, instead of "Loading…" for ever. */
 export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
   return (
