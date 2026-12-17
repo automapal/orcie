@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { copyText } from "./copyText";
 import { isJoinToken, type Api, type JoinInfo } from "./api";
 import type { MemberSessionState, SigninOutcome } from "./contract";
 import { Logo } from "./Icons";
@@ -55,7 +56,7 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   const kind = signedOutKind();
   const tr = useT();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => setGoogle(m.google)).catch(() => undefined); }, [api]);
-  const copy = (which: "brew" | "folder") => { void navigator.clipboard?.writeText(which === "brew" ? SIGNIN_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
+  const copy = (which: "brew" | "folder") => { void copyText(which === "brew" ? SIGNIN_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   return (
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>

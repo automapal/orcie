@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { HostAgentsSection } from "./HostAgentsSection";
-import { forbiddenText } from "./notEncrypted";
+import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { getLocale, t, useT } from "./i18n";
 
 // D140: read in the current language each time (getters); the English is the same as before.
@@ -29,7 +29,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     if (e instanceof ApiError && e.code === "2fa_required") return; // the two-step prompt asks, then the owner tries again
     if (e instanceof ApiError && e.code === "2fa_setup_required") { setNote({ ok: false, text: SAFETY_TEXT.needs2fa }); return; }
-    setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? forbiddenText(e) : t("common.tryAgain") });
+    setNote({ ok: false, text: e instanceof ApiError && e.status === 403 ? forbiddenText(e) : tryAgainText(e) });
   }, [onSignedOut]);
   useEffect(() => {
     let live = true;

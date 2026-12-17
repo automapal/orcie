@@ -63,6 +63,12 @@ export function forbiddenText(e: unknown): string {
   return lanRefusalText(e) ?? t("settings.lan.forbidden");
 }
 
+/** A catch's last resort: the LAN listener's own reason when it is one (D136, commander on the owner's home server), else
+ *  "That didn't work. Try again." Every generic catch uses this, so a home-network refusal never reads as a mystery. */
+export function tryAgainText(e: unknown): string {
+  return lanRefusalText(e) ?? t("common.tryAgain");
+}
+
 /** The server said this listener is encrypted or local (`via` other than "lan"): the URL check's banner goes away. */
 export function unmountNotEncryptedBanner(doc: Document = document): void {
   doc.getElementById("not-encrypted")?.remove();

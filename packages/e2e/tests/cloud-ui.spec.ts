@@ -22,9 +22,9 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       const section = page.getByTestId("cloud-section");
       await expect(section).toBeVisible();
       if (await page.getByTestId("cloud-connect").count()) {
-        // D99: link first. The button signs in with Google; there is no name field until this Orcie is linked.
+        // D99: link first. The button signs in (Google or email, D137); there is no name field until this Orcie is linked.
         await expect(page.getByTestId("cloud-connect")).toBeEnabled();
-        await expect(page.getByTestId("cloud-connect")).toHaveText("Sign in with Google to link this Orcie");
+        await expect(page.getByTestId("cloud-connect")).toHaveText("Sign in to link this Orcie");
         await expect(page.getByTestId("cloud-connect-name")).toHaveCount(0);
         await expect(page.getByTestId("cloud-name")).toHaveCount(0);
         // D97 (b): the connect step says the cloud could read or change public-address traffic.

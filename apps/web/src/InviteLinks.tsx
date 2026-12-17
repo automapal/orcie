@@ -4,6 +4,8 @@
 // page keeps it in memory until Done. The list never shows a token. A multi-use link queues each joiner in "Let in" unless the
 // owner ticked "Let them in without asking"; a single-use link counts as the owner's approval (server rule).
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { tryAgainText } from "./notEncrypted";
+import { copyText } from "./copyText";
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
@@ -31,7 +33,7 @@ export function linkErrorText(e: unknown): string {
     if (e.code === "bad_uses" || e.code === "bad_days") return t("people.links.err.range", { max: LINK_MAX_USES });
     if (e.status === 404) return t("people.links.err.gone");
   }
-  return t("common.tryAgain");
+  return tryAgainText(e);
 }
 
 export type LinkState = InviteLinkState;
@@ -98,8 +100,7 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
   function copyLink() {
     if (!made) return;
     const fallback = () => { linkField.current?.select(); setCopy("failed"); };
-    if (!navigator.clipboard) { fallback(); return; }
-    navigator.clipboard.writeText(made.url).then(() => setCopy("ok"), fallback);
+    copyText(made.url).then(() => setCopy("ok"), fallback);
   }
 
   return (

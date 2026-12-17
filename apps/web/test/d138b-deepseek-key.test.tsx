@@ -82,7 +82,7 @@ describe("DeepSeek key box", () => {
     expect(await screen.findByTestId("provider-state-deepseek")).toHaveTextContent("Signed in");
     fireEvent.click(screen.getByTestId("provider-signout-deepseek"));
     fireEvent.click(await screen.findByTestId("provider-signout-confirm-deepseek"));
-    expect(await screen.findByTestId("providers-note")).toHaveTextContent("Not over the home network");
+    expect(await screen.findByTestId("providers-note")).toHaveTextContent("This can't be done over the home-network address");
   });
   it("in Chinese: the button, the hint and each refusal are in zh-CN", async () => {
     act(() => setLocale("zh-CN"));

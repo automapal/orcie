@@ -37,8 +37,8 @@ describe("D140 Settings sections: the text constants follow the language", () =>
     expect(LAN_TEXT.how).toContain("orcie lan on"); // the command stays as written
     expect(TAILSCALE_TEXT.how).toContain("orcie public tailscale link");
     expect(updateText("0.2.0")).toBe("Orcie 0.2.0 已发布。");
-    expect(CLOUD_TEXT.link).toBe("使用 Google 登录以链接这个 Orcie");
-    expect(LINK_TEXT).toBe("Sign in with Google to link this Orcie"); // the fixed English
+    expect(CLOUD_TEXT.link).toBe("登录以链接这个 Orcie");
+    expect(LINK_TEXT).toBe("Sign in to link this Orcie"); // the fixed English (D137: Google or email)
     expect(certText({ state: "waiting", error: "rate_limited", retryAt: "2026-12-20T00:00:00.000Z" })).toBe("本周证书申请繁忙；这个 Orcie 会在 2026年12月20日 前获得证书。");
     expect(PAIRING_TEXT.spoiled).not.toBe(SPOILED_TEXT);
     expect(pairingErrorText(new ApiError(400, "code_expired"))).toBe("这个配对码已过期。请索取新的配对码。");
@@ -123,7 +123,7 @@ describe("D140 Settings sections in Chinese", () => {
     zh();
     const api = { cloudStatus: vi.fn(async () => ({ offered: true, registered: false, signInReady: false })), cloudRegister: vi.fn(), cloudClaimName: vi.fn() };
     render(<CloudSection api={api} onSignedOut={noop} pollMs={0} />);
-    expect(await screen.findByTestId("cloud-connect")).toHaveTextContent("使用 Google 登录以链接这个 Orcie");
+    expect(await screen.findByTestId("cloud-connect")).toHaveTextContent("登录以链接这个 Orcie");
     expect(screen.getByTestId("cloud-trust")).toHaveTextContent(CLOUD_TEXT.relayTrust);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Automapal 云");
   });
@@ -152,7 +152,7 @@ describe("D140 Settings sections in Chinese", () => {
   it("Export and import over the home network: says why in Chinese", () => {
     zh();
     render(<ExportImportSection api={{ listener: "lan", agents: vi.fn(async () => []) } as unknown as Api} onSignedOut={noop} />);
-    expect(screen.getByTestId("export-needs-encrypted")).toHaveTextContent("不能通过这个地址操作：它未加密。");
+    expect(screen.getByTestId("export-needs-encrypted")).toHaveTextContent("无法通过家庭网络地址执行此操作，因为它没有加密。");
   });
 
   it("Docker VM: facts, steppers and the warning", async () => {
