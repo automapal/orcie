@@ -33,27 +33,27 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
   const out: DoctorCheck[] = [];
   if (f.containers) {
     if (f.signedIn.length === 0) {
-      out.push({ id: "providers", name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in under Settings → AI providers.", action: "providers" });
+      out.push({ id: "providers", code: "providers.none_signed_in", name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in under Settings → AI providers.", action: "providers" });
     } else if (f.signedOutAgents.length > 0) {
       const providers = [...new Set(f.signedOutAgents.map((a) => a.provider))];
-      out.push({ id: "providers", name: "AI providers", level: "fail",
+      out.push({ id: "providers", code: "providers.agents_signed_out", params: { providers, agents: f.signedOutAgents.map((a) => a.name) }, name: "AI providers", level: "fail",
         detail: `${list(providers)} ${providers.length === 1 ? "is" : "are"} not signed in, so ${list(f.signedOutAgents.map((a) => a.name))} can't answer`,
         fix: "Sign in under Settings → AI providers.", action: "providers" });
     } else {
-      out.push({ id: "providers", name: "AI providers", level: "ok", detail: list(f.signedIn) });
+      out.push({ id: "providers", code: "providers.ok", params: { providers: f.signedIn }, name: "AI providers", level: "ok", detail: list(f.signedIn) });
     }
     out.push(f.startFailed.length > 0
-      ? { id: "agents", name: "Agents", level: "fail", detail: `the agent's container didn't start for ${list(f.startFailed.map((a) => a.name))}`,
+      ? { id: "agents", code: "agents.start_failed", params: { agents: f.startFailed.map((a) => a.name) }, name: "Agents", level: "fail", detail: `the agent's container didn't start for ${list(f.startFailed.map((a) => a.name))}`,
           fix: "Restart the agent. If it still doesn't start, see `orcie logs`.", action: "restart-agents", agentIds: f.startFailed.map((a) => a.id) }
-      : { id: "agents", name: "Agents", level: "ok", detail: `${f.agentCount} agent${f.agentCount === 1 ? "" : "s"}, none stuck` });
+      : { id: "agents", code: "agents.ok", params: { count: f.agentCount }, name: "Agents", level: "ok", detail: `${f.agentCount} agent${f.agentCount === 1 ? "" : "s"}, none stuck` });
     if (f.hostBlock) {
       const h = f.hostBlock;
       const parts = [...(h.reachable.length ? [`${list(h.reachable)} could still reach this computer after the host block, so ${h.reachable.length === 1 ? "it doesn't" : "they don't"} start`] : []),
         ...(h.failed.length ? [`the host block couldn't be set for ${list(h.failed)}, so ${h.failed.length === 1 ? "it doesn't" : "they don't"} start`] : []),
         ...(h.waiting.length ? [`waiting for host block: ${list(h.waiting)}`] : [])];
       out.push(parts.length === 0
-        ? { id: "agents-localhost", name: "Agents and localhost", level: "ok", detail: "every agent is blocked from this computer before it starts" }
-        : { id: "agents-localhost", name: "Agents and localhost", level: h.reachable.length || h.failed.length ? "fail" : "warn", detail: parts.join("; "),
+        ? { id: "agents-localhost", code: "agents-localhost.ok", name: "Agents and localhost", level: "ok", detail: "every agent is blocked from this computer before it starts" }
+        : { id: "agents-localhost", code: "agents-localhost.problem", params: { reachable: h.reachable, failed: h.failed, waiting: h.waiting }, name: "Agents and localhost", level: h.reachable.length || h.failed.length ? "fail" : "warn", detail: parts.join("; "),
             fix: h.reachable.length || h.failed.length ? "Update Docker Desktop, then restart the agent. If it still doesn't start, see `orcie logs`." : "This takes a few seconds per agent; run doctor again." });
     }
     if (f.browserOff.length > 0) {
@@ -61,17 +61,17 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
       const failed = f.browserOff.filter((b) => b.why === "start_failed").map((b) => b.name);
       const parts = [...(profile.length ? [`the browser sandbox isn't loaded, so ${list(profile)} work${profile.length === 1 ? "s" : ""} without a browser`] : []),
         ...(failed.length ? [`the browser didn't start for ${list(failed)}`] : [])];
-      out.push({ id: "browser-sandbox", name: "Browser sandbox", level: "warn", detail: parts.join("; "),
+      out.push({ id: "browser-sandbox", code: "browser-sandbox.off", params: { noBrowser: profile, notStarted: failed }, name: "Browser sandbox", level: "warn", detail: parts.join("; "),
         fix: "Agents still answer, with their browser off. Run `orcie doctor` on this computer for the exact fix." });
     }
   }
   if (f.diskFreeBytes !== undefined) {
     const gb = f.diskFreeBytes / GB;
-    out.push({ id: "disk", name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for the data folder`,
+    out.push({ id: "disk", code: "disk.free", params: { gb: Math.round(gb * 10) / 10 }, name: "Disk", level: gb < 2 ? "fail" : gb < 10 ? "warn" : "ok", detail: `${gb.toFixed(1)} GB free for the data folder`,
       ...(gb < 10 ? { fix: "Free some disk space; agents and their browsers write under the data folder." } : {}) });
   }
   if (f.logBytes !== undefined && f.logBytes > 200 * MB) {
-    out.push({ id: "server-log", name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
+    out.push({ id: "server-log", code: "server-log.big", params: { mb: Math.round(f.logBytes / MB) }, name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
   }
   return out;
 }

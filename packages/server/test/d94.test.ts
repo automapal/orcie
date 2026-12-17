@@ -574,7 +574,7 @@ describe("D94: every write needs the session's CSRF token (nothing else asks aft
     await boot();
     const owner = await ownerSession(srv!.url, dir, true);
     const other = await login({ as: "owner" });
-    const exempt = ["/api/test", "/api/local-signin", "/api/fleet", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/cloud/device", "/api/local/stop", "/api/owner/password/reset"]; // service-token routes, no session
+    const exempt = ["/api/test", "/api/local-signin", "/api/fleet", "/api/2fa/reset", "/api/2fa/setup-code", "/api/2fa/local-enroll", "/api/2fa/local-confirm", "/api/2fa/local-status", "/api/cloud/device", "/api/local/stop", "/api/owner/password/reset"]; // service-token routes, no session
     const writes = M1_ROUTES.filter((r) => r.method !== "GET" && r.access !== "public" && r.access !== "health" && !exempt.some((e) => r.pattern === e || r.pattern.startsWith(`${e}/`)));
     expect(writes.length).toBeGreaterThan(60);
     for (const r of writes) {

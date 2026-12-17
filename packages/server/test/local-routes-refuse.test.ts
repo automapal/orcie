@@ -37,12 +37,12 @@ describe("the local address alone grants nothing", () => {
 
   it("every contract route marked local is in the service-token list below", () => {
     const local = M1_ROUTES.filter((r) => r.access === "local").map((r) => `${r.method} ${r.pattern}`).sort();
-    expect(local).toEqual(["GET /api/status", "POST /api/2fa/local-confirm", "POST /api/2fa/local-enroll", "POST /api/2fa/reset", "POST /api/2fa/setup-code", "POST /api/cloud/device/cancel", "POST /api/cloud/device/confirm", "POST /api/cloud/device/poll", "POST /api/cloud/device/start", "POST /api/local/stop", "POST /api/owner/password/reset"]);
+    expect(local).toEqual(["GET /api/status", "POST /api/2fa/local-confirm", "POST /api/2fa/local-enroll", "POST /api/2fa/local-status", "POST /api/2fa/reset", "POST /api/2fa/setup-code", "POST /api/cloud/device/cancel", "POST /api/cloud/device/confirm", "POST /api/cloud/device/poll", "POST /api/cloud/device/start", "POST /api/local/stop", "POST /api/owner/password/reset"]);
   });
 
   it("the service-token routes refuse a missing, wrong or cookie-only caller", async () => {
     srv = await startServer({ port: 0, dataDir: dir });
-    for (const [method, path] of [["POST", "/api/2fa/reset"], ["POST", "/api/2fa/setup-code"], ["POST", "/api/2fa/local-enroll"], ["POST", "/api/2fa/local-confirm"], ["POST", "/api/cloud/device/start"], ["POST", "/api/cloud/device/poll"], ["POST", "/api/cloud/device/confirm"], ["POST", "/api/cloud/device/cancel"], ["POST", "/api/local-signin/new"], ["POST", "/api/local/stop"], ["POST", "/api/owner/password/reset"], ["GET", "/api/status"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"]] as const) {
+    for (const [method, path] of [["POST", "/api/2fa/reset"], ["POST", "/api/2fa/setup-code"], ["POST", "/api/2fa/local-enroll"], ["POST", "/api/2fa/local-confirm"], ["POST", "/api/2fa/local-status"], ["POST", "/api/cloud/device/start"], ["POST", "/api/cloud/device/poll"], ["POST", "/api/cloud/device/confirm"], ["POST", "/api/cloud/device/cancel"], ["POST", "/api/local-signin/new"], ["POST", "/api/local/stop"], ["POST", "/api/owner/password/reset"], ["GET", "/api/status"], ["GET", "/api/fleet"], ["POST", "/api/fleet/recreate"]] as const) {
       for (const h of [{}, { authorization: "Bearer not-the-token" }, { cookie: "sid=nothing" }] as Array<Record<string, string>>) {
         const r = await fetch(`${srv.url}${path}`, { method, headers: { ...h, ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: "{}" } : {}) });
         expect([path, r.status]).toEqual([path, 401]);
