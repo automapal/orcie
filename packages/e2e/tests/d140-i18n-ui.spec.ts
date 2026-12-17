@@ -155,3 +155,32 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     }
   });
 }
+
+// D140d (commander on 16f63e21): failing doctor rows in Chinese. GET /api/doctor is mocked with rows in the server's shape
+// (packages/server/src/domain/doctor.ts): no provider signed in, an agent whose container didn't start, a low disk, and a
+// CLI-style row with no code, which keeps the server's English.
+const FAILING_DOCTOR = { checks: [
+  { id: "providers", code: "providers.none_signed_in", name: "AI providers", level: "fail", detail: "none signed in, so no agent can answer", fix: "Sign in under Settings → AI providers.", action: "providers" },
+  { id: "agents", code: "agents.start_failed", params: { agents: ["echo"] }, name: "Agents", level: "fail", detail: "the agent's container didn't start for echo", fix: "Restart the agent. If it still doesn't start, see `orcie logs`.", action: "restart-agents", agentIds: ["a1"] },
+  { id: "disk", code: "disk.free", params: { gb: 1.4 }, name: "Disk", level: "fail", detail: "1.4 GB free for the data folder", fix: "Free some disk space; agents and their browsers write under the data folder." },
+  { id: "server-build", name: "Agent image", level: "warn", detail: "older than this Orcie", fix: "Run `orcie upgrade`." },
+] };
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`failing doctor rows in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.route("**/api/doctor", (route) => route.fulfill({ json: FAILING_DOCTOR }));
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/settings/system");
+    const problems = page.getByTestId("doctor-problems");
+    await expect(problems).toBeVisible();
+    await expect(problems.getByTestId("doctor-check")).toHaveCount(4);
+    await expect(problems.locator('[data-id="providers"]')).toContainText("没有登录任何 AI 服务，所以没有智能体能回复");
+    await expect(problems.locator('[data-id="providers"]')).toContainText("请在“设置 → AI 服务”中登录。");
+    await expect(problems.locator('[data-id="agents"]')).toContainText("智能体echo 的智能体容器没有启动");
+    await expect(problems.locator('[data-id="disk"]')).toContainText("数据文件夹还有 1.4 GB 可用空间");
+    await expect(problems.locator('[data-id="server-build"]')).toContainText("older than this Orcie"); // no code: the server's English
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: test.info().outputPath(`d140d-doctor-failing-zh-${w}.png`), fullPage: true });
+  });
+}
