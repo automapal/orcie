@@ -1254,5 +1254,37 @@
  "twostep.first.how": "也可以运行 {signin}（服务器安装请用 {sudoSignin}），在那台电脑的浏览器里打开它显示的链接，然后在侧栏中选择“设置双重验证”。",
  "twostep.first.ssh": "如果服务器没有屏幕，也可以在你自己的电脑上通过 SSH 转发它的端口（{ssh}，端口见链接），然后在那里打开链接。",
  "twostep.first.retry": "重试",
- "twostep.first.signOut": "退出登录"
+ "twostep.first.signOut": "退出登录",
+ "grants.legend.role": "可以做什么",
+ "grants.role.viewer": "只读",
+ "grants.role.member": "可以阅读和发送消息",
+ "grants.role.owner": "共同所有者：和你一起管理这个 Orcie（不包括你的密码库、云端名称、宽松模式、本机智能体和其他所有者）",
+ "grants.ownerNote": "共同所有者能看到所有房间，可以招聘和解雇智能体，并处理审批。他们必须先设置身份验证器才能进入，无论通过哪个地址。只邀请你信得过、可以托付这个 Orcie 的人。",
+ "grants.legend.rooms": "可以看到的房间",
+ "grants.noRooms": "还没有房间。",
+ "grants.legend.agents": "可以私信的智能体",
+ "grants.noAgents": "还没有可以共享的智能体。",
+ "grants.nothing": "什么都没有勾选，所以对方能登录，但什么也看不到。",
+ "orgtree.hide": {
+  "other": "隐藏 {name} 下的 {count} 个智能体"
+ },
+ "orgtree.show": {
+  "other": "显示 {name} 下的 {count} 个智能体"
+ },
+ "orgtree.hideTitle": "隐藏下属",
+ "orgtree.showTitle": {
+  "other": "显示 {count} 个下属"
+ },
+ "cloud.connectError.request_expired": "审批用时太长。请再按一次“连接”。",
+ "cloud.connectError.refused": "云端拒绝了连接。请按“连接”重试。",
+ "cloud.connectError.name_taken": "在你审批期间，这个名称被别人占用了。请换一个名称，然后按“连接”。",
+ "cloud.connectError.token_stale": "Google 登录返回得太晚，或者这台电脑的时钟不准。请检查时钟，然后再按一次“连接”。",
+ "cloud.connectError.token_invalid": "Google 登录验证未通过。请再按一次“连接”。",
+ "cloud.connectError.email_unverified": "这个 Google 账号的邮箱还没有验证。请在 Google 完成验证，或换一个账号。",
+ "cloud.connectError.owner_linked_elsewhere": "这个 Orcie 已经链接到另一个 Google 账号。请用那个账号审批，或先在设置中解除链接。",
+ "cloud.connectError.google_account_is_member": "这个 Google 账号是这个 Orcie 的成员。请先在“成员”中移除它，或用另一个账号审批。",
+ "cloud.connectError.google_account_disabled": "这个 Google 账号在这个 Orcie 上已被禁用。请先在“成员”中移除它，或用另一个账号审批。",
+ "cloud.connectError.other": "连接没有完成。请按“连接”重试。",
+ "grants.agentNote.one": "这个智能体了解你和它的对话；你允许私信它的人可以向它问起这些对话。你可以查看他们和它的每一次对话。",
+ "grants.agentNote.many": "这些智能体了解你和它们的对话；你允许私信它们的人可以向它们问起这些对话。你可以查看他们和这些智能体的每一次对话。"
 }
