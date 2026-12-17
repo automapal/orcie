@@ -10,6 +10,9 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 export const RESET_TTL_MS = 24 * 3_600_000;
 export const EMAIL_FAILS = { max: 5, windowMs: 15 * 60_000 } as const;
 export const ADDRESS_FAILS = { max: 20, windowMs: 3_600_000 } as const;
+export const BACKOFF_BASE_MS = 15 * 60_000;
+export const BACKOFF_CAP_MS = 24 * 3_600_000;
+export const BACKOFF_RESET_MS = 24 * 3_600_000;
 export const normalizeLogin = (e: string) => e.trim().toLowerCase();
 const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 export const RESET_TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
@@ -32,6 +35,21 @@ export interface PasswordStore {
   locked(email: string, address: string, at: Date): boolean;
   /** A success clears the email's own failures. */
   clearFailures(email: string): void;
+  /** D137: the owner's login name (an email, never verified or mailed), or undefined. At most one. */
+  ownerLogin(): string | undefined;
+  setOwnerLogin(email: string): void;
+  /** D137: removes the owner's login name and the backoff state (the password hash is removed with `remove`). */
+  clearOwnerLogin(): void;
+  remove(personId: string): void;
+  /**
+   * D137: the owner's lock escalates. After the failures that would close the email (5 in 15 minutes) a lock starts: 15 minutes, and each
+   * further lock within 24 hours of the last one doubles it (30, 60, ... capped at 24 hours). Never permanent. Returns the lock's end.
+   */
+  escalate(email: string, at: Date): number | undefined;
+  /** The end of an active escalated lock, in ms, or undefined. */
+  lockedUntil(email: string, at: Date): number | undefined;
+  /** A success clears the email's escalation (the next lock is 15 minutes again). */
+  clearBackoff(email: string): void;
   close(): void;
 }
 
@@ -48,6 +66,8 @@ export function openSqlitePasswords(dataDir: string, workspaceId: string): Passw
     CREATE UNIQUE INDEX IF NOT EXISTS password_resets_hash ON password_resets (token_hash);
     CREATE TABLE IF NOT EXISTS password_failures (workspace_id TEXT NOT NULL, scope TEXT NOT NULL, key TEXT NOT NULL, at_ms INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS password_failures_by_key ON password_failures (workspace_id, scope, key, at_ms);
+    CREATE TABLE IF NOT EXISTS owner_login (workspace_id TEXT PRIMARY KEY, email TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS password_backoff (workspace_id TEXT NOT NULL, key TEXT NOT NULL, level INTEGER NOT NULL, until_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL, PRIMARY KEY (workspace_id, key));
   `);
   const q = (sql: string) => db.prepare(sql);
   const count = (scope: string, key: string, since: number) => Number((q("SELECT COUNT(*) AS n FROM password_failures WHERE workspace_id=? AND scope=? AND key=? AND at_ms>?").get(workspaceId, scope, key, since) as { n: number }).n);
@@ -76,6 +96,23 @@ export function openSqlitePasswords(dataDir: string, workspaceId: string): Passw
     },
     locked: (email, address, at) => count("email", normalizeLogin(email), at.getTime() - EMAIL_FAILS.windowMs) >= EMAIL_FAILS.max || count("address", address, at.getTime() - ADDRESS_FAILS.windowMs) >= ADDRESS_FAILS.max,
     clearFailures(email) { q("DELETE FROM password_failures WHERE workspace_id=? AND scope='email' AND key=?").run(workspaceId, normalizeLogin(email)); },
+    ownerLogin: () => (q("SELECT email FROM owner_login WHERE workspace_id=?").get(workspaceId) as { email: string } | undefined)?.email,
+    setOwnerLogin(email) { q("INSERT INTO owner_login (workspace_id, email) VALUES (?,?) ON CONFLICT (workspace_id) DO UPDATE SET email=excluded.email").run(workspaceId, normalizeLogin(email)); },
+    clearOwnerLogin() { q("DELETE FROM owner_login WHERE workspace_id=?").run(workspaceId); q("DELETE FROM password_backoff WHERE workspace_id=?").run(workspaceId); },
+    remove(id) { q("DELETE FROM member_passwords WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },
+    escalate(email, at) {
+      const key = normalizeLogin(email), t = at.getTime();
+      const cur = q("SELECT level, until_ms, last_ms FROM password_backoff WHERE workspace_id=? AND key=?").get(workspaceId, key) as { level: number; until_ms: number; last_ms: number } | undefined;
+      if (cur && cur.until_ms > t) return cur.until_ms;
+      if (count("email", key, t - EMAIL_FAILS.windowMs) < EMAIL_FAILS.max) return undefined;
+      const level = cur && t - cur.last_ms < BACKOFF_RESET_MS ? cur.level + 1 : 0;
+      const until = t + Math.min(BACKOFF_BASE_MS * 2 ** level, BACKOFF_CAP_MS);
+      q("INSERT INTO password_backoff (workspace_id, key, level, until_ms, last_ms) VALUES (?,?,?,?,?) ON CONFLICT (workspace_id, key) DO UPDATE SET level=excluded.level, until_ms=excluded.until_ms, last_ms=excluded.last_ms").run(workspaceId, key, level, until, t);
+      q("DELETE FROM password_failures WHERE workspace_id=? AND scope='email' AND key=?").run(workspaceId, key); // the next lock needs 5 fresh failures
+      return until;
+    },
+    lockedUntil(email, at) { const r = q("SELECT until_ms FROM password_backoff WHERE workspace_id=? AND key=?").get(workspaceId, normalizeLogin(email)) as { until_ms: number } | undefined; return r && r.until_ms > at.getTime() ? r.until_ms : undefined; },
+    clearBackoff(email) { q("DELETE FROM password_backoff WHERE workspace_id=? AND key=?").run(workspaceId, normalizeLogin(email)); },
     close: () => db.close(),
   };
 }

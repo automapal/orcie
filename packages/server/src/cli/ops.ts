@@ -1040,6 +1040,20 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
   }
 }
 
+/** D137: `orcie owner-password reset`: removes the owner's password and login name (a forgotten password is reset only here, on this machine). */
+export async function ownerPasswordCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  if ((args[0] ?? "") !== "reset") { d.log("Usage: orcie owner-password reset"); return 1; }
+  let token = "";
+  try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
+  const r = await d.post(`${url(s.port)}/api/owner/password/reset`, { authorization: `Bearer ${token}` });
+  if (r?.status !== 200) { d.log("Could not reset: is Orcie running? (`orcie up`)"); return 1; }
+  const removed = (r.body as { removed?: boolean }).removed === true;
+  d.log(removed ? "The owner's password and login name are removed and every owner session is signed out. Sign in with Google or `orcie signin`, then set a new password in Settings." : "No owner password was set. Every owner session is signed out.");
+  return 0;
+}
+
 /**
  * Asks the running Orcie to open or close a listener now (POST /api/listeners, service token), so `on`/`off` need no restart.
  * Says what happened: applied, nothing running (the next start reads the settings), or the restart still needed and why.
