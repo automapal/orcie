@@ -148,7 +148,6 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     for (const id of ["agents", "safety", "connections", "export"] as const) {
       await page.goto(`/settings/${id}`);
       const s = page.getByTestId(`settings-section-${id}`);
-      if (id === "export" && !(await page.getByTestId("settings-nav-export").count())) continue; // listed only when the server serves it
       await expect(s).toBeVisible();
       await expect(s).toContainText(/\p{Script=Han}{4}/u);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), id).toBeLessThanOrEqual(0);
