@@ -68,7 +68,9 @@ async function settle(r: APIRequestContext) {
 async function run(r: APIRequestContext, agent: Agent, calls: Call[]) {
   await settle(r);
   const before = (await turns()).length;
-  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: calls }] })).status).toBe(200);
+  expect((await control("POST", "/api/test/script", { agentId: agent.id, replies: [{ text: "done", tools: calls }] })).status).toBe(200);
+  // The script is for this agent's turn only: the test provider keeps one queue, and a stray turn of another agent that starts
+  // first would eat it (release flake 786be1a, 'the ended turn ran every scripted call').
   // Follows the turn's own end, not a fixed 15 s (release flake on ffdc540, a Mac at load ~30): the router sends typing off for
   // this agent in this DM in the turn's finally, after every tool result is in. The test's own timeout is the only limit.
   const s = openStream(await cookieOf(r)); await s.ready;
