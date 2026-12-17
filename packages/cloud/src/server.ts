@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { CLOUD_ISSUER, type KeyStore } from "./keystore.js";
 import type { GoogleClient } from "./google.js";
 import type { Names } from "./names.js";
+import type { Activity } from "./activity.js";
 import type { Invites } from "./invites.js";
 import type { Registry } from "./registry.js";
 import { createWeb, type WebOptions } from "./web.js";
@@ -21,6 +22,10 @@ export interface CloudServerOptions {
   readonly certs?: CertOrders;
   /** D98: the invite mailbox and its limits. */
   readonly invites?: Invites;
+  /** D135: where the relay's signed report of open tunnels is counted. Unset: the route is closed (404). */
+  readonly activity?: Activity;
+  /** D135: the owner's Google `sub` for /admin (growth page). Unset: /admin does not exist. */
+  readonly adminSub?: string;
   /** The cloud's own public origin, used for links it hands out (the /approve page). */
   readonly publicOrigin?: string;
   readonly nowMs?: () => number;
@@ -112,7 +117,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}), ...(o.idp ? { idp: o.idp } : {}) }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ ...(o.adminSub && o.activity ? { admin: { sub: o.adminSub, summary: () => o.activity!.summary() } } : {}), google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}), ...(o.idp ? { idp: o.idp } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {
@@ -197,6 +202,18 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
           case "name_taken": return json(res, 409, { error: "name_taken" });
           default: return json(res, 404, { error: "not_found" });
         }
+      }
+      if (o.activity && o.names && path === "/api/v1/relay/seen" && m === "POST") {
+        const raw = await readBody(req, 65_536);
+        if (!raw) return json(res, 413, { error: "too_large" }, { connection: "close" });
+        // Only the relay's signature opens this route; anything else is the bare 404 every unknown path gets.
+        if (!o.names.relaySeenOk(req.headers["orcie-relay-iat"], req.headers["orcie-relay-signature"], raw)) return json(res, 404, { error: "not_found" });
+        let ids: unknown;
+        try { ids = (JSON.parse(raw.toString("utf8")) as { ids?: unknown }).ids; } catch { return json(res, 400, { error: "bad_body" }); }
+        if (!Array.isArray(ids) || ids.length > 1000) return json(res, 400, { error: "bad_body" });
+        for (const id of ids) if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)) { try { o.activity.note(id, "tunnel"); } catch { /* counting never fails the relay */ } }
+        res.writeHead(204).end();
+        return;
       }
       const inv = o.invites;
       if (inv && (path === "/api/v1/invites" || path === "/api/v1/mailbox" || path === "/api/v1/mailbox/received" || /^\/api\/v1\/invites\/[A-Za-z0-9_-]{1,64}(\/decline)?$/.test(path))) {

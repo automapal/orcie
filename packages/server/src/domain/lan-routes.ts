@@ -21,6 +21,8 @@ export const LAN_SECRET: ReadonlySet<string> = new Set([
   "POST /api/2fa/setup-code",
   "POST /api/agents/:id/browser/type",
   "POST /api/agents/:id/browser/take",
+  "PUT /api/owner/password",
+  "POST /api/owner/password/reset",
   "POST /api/agents/:id/token",
   "POST /api/agents/external",
   "POST /api/auth/password",

@@ -21,6 +21,17 @@ function setup(answer: (s: Seen) => { status: number; body?: unknown; retryAfter
 const goodSig = (s: Seen, path: string) => verify(null, Buffer.from(inviteRequestMessage({ method: s.method, path, iat: s.headers["orcie-iat"]!, nonce: s.headers["orcie-nonce"]!, body: Buffer.from(s.body) })), publicKey, Buffer.from(s.headers["orcie-instance-signature"]!, "base64url"));
 
 describe("D98 invite mailbox client", () => {
+  it("D135: sends the release and OS when given, and nothing extra when not", async () => {
+    const mk = (client?: { version: string; os: string }) => {
+      const seen: Seen[] = [];
+      const f = (async (url: string, init: { method: string; headers: Record<string, string> }) => { seen.push({ url, method: init.method, headers: init.headers, body: "" }); return { status: 200, headers: { get: () => null }, json: async () => ({ frames: [], ended: [] }) }; }) as unknown as typeof fetch;
+      return { seen, c: createInviteClient({ base: "http://127.0.0.1:9/", fetch: f, instanceId: () => "inst-1", sign: (m) => sign(null, Buffer.from(m), privateKey), nowS: () => 1_700_000_000, nonce: () => "n".repeat(16), ...(client ? { client } : {}) }) };
+    };
+    const a = mk({ version: "0.1.94", os: "darwin" }); await a.c.poll();
+    expect(a.seen[0]!.headers["orcie-version"]).toBe("0.1.94"); expect(a.seen[0]!.headers["orcie-os"]).toBe("darwin");
+    const b = mk(); await b.c.poll();
+    expect(Object.keys(b.seen[0]!.headers).some((k) => k === "orcie-version" || k === "orcie-os")).toBe(false);
+  });
   it("signs every request with the shared message and sends the four headers", async () => {
     const { c, seen } = setup(() => ({ status: 200, body: { frames: [], ended: [] } }));
     await c.send("beta", "invite", "inv1", { commit: "x" });

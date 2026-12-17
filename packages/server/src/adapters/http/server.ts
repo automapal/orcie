@@ -418,7 +418,7 @@ const PUBLIC_ACCESS = new Set(["health", "public", "session", "viewer", "member"
  * the service token (the fleet, local sign-in, `2fa reset` and `2fa setup-code`). First-time two-step setup is open there, but only
  * with a one-time setup code that `orcie 2fa setup-code` prints at the machine.
  */
-export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/local/stop"];
+export const PUBLIC_DENY = ["/api/test", "/api/fleet", "/api/local-signin", "/api/2fa/reset", "/api/2fa/setup-code", "/api/local/stop", "/api/owner/password/reset"];
 const publicRouteAllowed = (p: RoutePolicy) => PUBLIC_ACCESS.has(p.access) && !PUBLIC_DENY.some((d) => p.pattern === d || p.pattern.startsWith(`${d}/`));
 /** D109: public POSTs that take a secret in the body (a token or a password) and have no session yet, so no CSRF token to send. The public listener still requires the exact Origin. */
 const PASSWORD_PUBLIC_POSTS = new Set(["/api/join/:token/password", "/api/auth/password", "/api/reset/:token"]);
@@ -926,7 +926,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const nowS = () => Math.floor(cloudMs() / 1000);
     const p = createPairingStore({
       record: pairingRecord,
-      client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url") }),
+      client: createInviteClient({ base, fetch, instanceId: () => cloud.instanceId(), sign: (m) => edSign(null, m, key), nowS, nonce: () => randomBytes(16).toString("base64url"), client: { version: (process.env["ORCIE_VERSION"] ?? "").split("+")[0]!, os: process.platform } }),
       myName: () => cloudStore.nameState().active,
       myKey: () => peerId.publicKey,
       sign: (m) => edSign(null, m, key),
@@ -2319,8 +2319,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
         const setupRoute = pat === "/api/2fa" || pat === "/api/2fa/enroll" || pat === "/api/2fa/confirm";
-        if (!twofa.enrolled() && !before2fa && !setupRoute) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
-        if (!session.passed && !before2fa && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
+        // Owner's decision (D136): on the home network the one-time `orcie lan link` alone signs the owner in while two-step isn't set up.
+        // Once it is set up, the code is asked as everywhere else. Secret and owner-power routes stay refused either way (lan-routes.ts).
+        const lanLinkOnly = lan && !twofa.enrolled();
+        if (!twofa.enrolled() && !before2fa && !setupRoute && !lanLinkOnly) { req.resume(); return send(res, 403, { error: "set up two-step sign-in first: run `orcie 2fa setup-code` on this machine", code: "2fa_setup_required" }); }
+        if (!session.passed && !before2fa && !lanLinkOnly && !(setupRoute && !twofa.enrolled()) && pat !== "/api/2fa" && pat !== "/api/2fa/verify") { req.resume(); return send(res, 403, { error: "2fa_required" }); }
       }
       if (session && session.person.id === OWNER_ID && !session.passed && twofa.required() && (!hit || hit.policy.access === "owner" || hit.policy.access === "viewer")) {
         req.resume();
@@ -2337,7 +2340,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const allowed = access === "local" ? local || (!!session && session.person.role === "owner") : !!session;
         if (!allowed) return send(res, 401);
       }
-      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
+      if (method !== "GET" && hit.policy !== TEST_LOGIN && hit.policy !== MINT_LINK && hit.policy !== LISTENERS && hit.policy !== FLEET_RECREATE && !TEST_CONTROLS.includes(hit.policy) && !(method === "POST" && (hit.policy.pattern === "/api/2fa/reset" || hit.policy.pattern === "/api/2fa/setup-code" || hit.policy.pattern === "/api/local/stop" || hit.policy.pattern === "/api/owner/password/reset" || PASSWORD_PUBLIC_POSTS.has(hit.policy.pattern)))) {
         const tok = req.headers["x-csrf-token"];
         if (!session || typeof tok !== "string" || !sameToken(tok, session.csrf)) return send(res, 403, { error: "csrf" });
       }
@@ -2692,24 +2695,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const addr = clientAddress(req);
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
           const email = normalizeLogin(b["email"]);
-          if (passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
-          const person = people.byEmail(email);
-          const stored = person && person.id !== OWNER_ID ? passwords.hashOf(person.id) : undefined;
+          if (passwords.lockedUntil(email, clock.now()) !== undefined || passwords.locked(email, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          // D137: the owner's own login name (set with PUT /api/owner/password). Any other email goes the member way; a member can't take the owner's name.
+          const person = passwords.ownerLogin() === email ? people.get(OWNER_ID) : people.byEmail(email);
+          const stored = person && (person.id !== OWNER_ID || passwords.ownerLogin() === email) ? passwords.hashOf(person.id) : undefined;
           // An unknown email, a member without a password and a wrong password all do the same work and give the same answer.
           const matches = await verifyPassword(b["password"], stored ?? await dummyHash());
           if (!person || !stored || !matches) {
             passwords.fail(email, addr, clock.now());
+            if (passwords.escalate(email, clock.now()) !== undefined) audit.record({ kind: "password.locked", detail: "" }, clock.now());
             audit.record({ kind: "password.signin_failed", detail: "" }, clock.now());
             return send(res, 401, { error: "bad_credentials", code: "bad_credentials" });
           }
           if (person.state === "disabled") { audit.record({ kind: "google.signin_refused", detail: `${person.id} is disabled` }, clock.now()); return send(res, 403, { error: "disabled", code: "disabled" }); }
-          passwords.clearFailures(email);
-          const needs = passwordNeedsSecondFactor(req, person);
+          // D137: the owner's password is one factor. With no two-step enrolled (never set up, or reset) there is no second factor to ask
+          // for, so no session is made at all; the password is kept and works again once two-step is enrolled.
+          if (person.id === OWNER_ID && !twofa.enrolled()) { audit.record({ kind: "owner.password_refused", detail: "no two-step" }, clock.now()); return send(res, 403, { error: "set up two-step sign-in first", code: "2fa_setup_required" }); }
+          passwords.clearFailures(email); passwords.clearBackoff(email);
+          const needs = person.id === OWNER_ID || passwordNeedsSecondFactor(req, person);
           const sid = randomBytes(32).toString("base64url");
           const dev = addSession(req, sid, randomBytes(24).toString("base64url"), !needs, person.id);
           res.setHeader("Set-Cookie", [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])]);
           audit.record({ kind: "person.signed_in", detail: `${person.id} with a password` }, clock.now());
-          return send(res, 200, { state: person.state, ...(needs ? { secondFactor: memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
+          return send(res, 200, { state: person.state, ...(needs ? { secondFactor: person.id === OWNER_ID ? "verify" : memberTwofa(person.id, person.email ?? person.id).enrolled() ? "verify" : "enrol" } : {}) });
         }
         case "POST /api/members/:id/password-reset": {
           req.resume();
@@ -2723,16 +2731,48 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           audit.record({ kind: "password.reset_created", detail: person.id }, clock.now());
           return send(res, 201, { url: `${publicHost ? `https://${publicHost}` : `http://${linkHost()}`}/reset/${token}` });
         }
+        case "PUT /api/owner/password": {
+          // D137: the first owner sets their own password and login name. Two-step must be enrolled and passed; changing it later is PUT /api/me/password.
+          const body = await readJson(req);
+          const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
+          if (session!.person.id !== OWNER_ID) return send(res, 403, { error: "first_owner_only", code: "first_owner_only" });
+          if (!secondStepPassed(session!)) return send(res, 403, { error: "2fa_setup_required", code: "2fa_setup_required" });
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "email,password" || typeof b["email"] !== "string" || typeof b["password"] !== "string" || b["email"].length > 254 || b["password"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          const email = normalizeLogin(b["email"]);
+          if (!/^[^\s@]{1,64}@[^\s@]{1,190}$/.test(email)) return send(res, 400, { error: "bad_request", code: "bad_request" });
+          if (passwords.has(OWNER_ID)) return send(res, 409, { error: "already_set", code: "already_set" });
+          const taken = people.byEmail(email);
+          if (taken && taken.id !== OWNER_ID) return send(res, 409, { error: "email_taken", code: "email_taken" });
+          const refusal = passwordRefusal(b["password"]);
+          if (refusal) return send(res, 400, { error: refusal, code: refusal });
+          passwords.set(OWNER_ID, await hashPassword(b["password"]), clock.now());
+          passwords.setOwnerLogin(email);
+          audit.record({ kind: "owner.password_set", detail: "" }, clock.now());
+          return send(res, 204);
+        }
+        case "POST /api/owner/password/reset": {
+          // D137: the only way to reset a forgotten owner password: the CLI on this machine, with the service token. Removes the password and
+          // the login name and signs the owner out everywhere; the owner signs in another way (Google, `orcie signin`) and sets a new one.
+          const auth = req.headers.authorization ?? "";
+          const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+          req.resume();
+          if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
+          const had = passwords.has(OWNER_ID);
+          passwords.remove(OWNER_ID); passwords.clearOwnerLogin();
+          cutStreams(sessions.deletePerson(OWNER_ID));
+          audit.record({ kind: "owner.password_reset", detail: had ? "removed" : "none was set" }, clock.now());
+          return send(res, 200, { removed: had });
+        }
         case "PUT /api/me/password": {
           const body = await readJson(req);
           const b = body.ok ? (body.value as Record<string, unknown>) : undefined;
           const me = session!.person;
-          if (me.id === OWNER_ID || !passwords.has(me.id)) return send(res, 404, { error: "not_found", code: "not_found" });
+          if (!passwords.has(me.id) || (me.id === OWNER_ID && !secondStepPassed(session!))) return send(res, me.id === OWNER_ID && passwords.has(me.id) ? 403 : 404, me.id === OWNER_ID && passwords.has(me.id) ? { error: "2fa_setup_required", code: "2fa_setup_required" } : { error: "not_found", code: "not_found" });
           if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).sort().join() !== "current,next" || typeof b["current"] !== "string" || typeof b["next"] !== "string" || b["current"].length > 1024) return send(res, 400, { error: "bad_request", code: "bad_request" });
           const addr = clientAddress(req);
-          const key = normalizeLogin(me.email ?? me.id);
-          if (passwords.locked(key, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
-          if (!(await verifyPassword(b["current"], passwords.hashOf(me.id)!))) { passwords.fail(key, addr, clock.now()); return send(res, 401, { error: "bad_credentials", code: "bad_credentials" }); }
+          const key = normalizeLogin(me.id === OWNER_ID ? passwords.ownerLogin() ?? me.id : me.email ?? me.id);
+          if (passwords.lockedUntil(key, clock.now()) !== undefined || passwords.locked(key, addr, clock.now())) return send(res, 429, { error: "rate_limited", code: "rate_limited" });
+          if (!(await verifyPassword(b["current"], passwords.hashOf(me.id)!))) { passwords.fail(key, addr, clock.now()); passwords.escalate(key, clock.now()); return send(res, 401, { error: "bad_credentials", code: "bad_credentials" }); }
           const refusal = passwordRefusal(b["next"]);
           if (refusal) return send(res, 400, { error: refusal, code: refusal });
           passwords.set(me.id, await hashPassword(b["next"]), clock.now());
@@ -5200,7 +5240,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || lan || ts)) return refuseUpgrade(sock, 403); // D136/D107: the home network and the tailnet ask for the code on a WebSocket as on HTTP
+      if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403); // the public address and the tailnet always ask; the home network asks once two-step is set up (twofa.required()), and not before it (owner's decision, D136)
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);

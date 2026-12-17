@@ -42,6 +42,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/auth/password", access: "public" },
   { method: "POST", pattern: "/api/members/:id/password-reset", access: "owner" },
   { method: "PUT", pattern: "/api/me/password", access: "session" },
+  { method: "PUT", pattern: "/api/owner/password", access: "owner" },
+  { method: "POST", pattern: "/api/owner/password/reset", access: "local" },
   /** D115: the first owner clears a co-owner's authenticator and recovery codes (and ends their sessions); they enrol again. */
   { method: "POST", pattern: "/api/members/:id/two-factor-reset", access: "owner" },
   { method: "GET", pattern: "/api/reset/:token", access: "public" },
