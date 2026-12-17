@@ -3,6 +3,7 @@ import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentView } from "@orcie/contract";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { VaultEntryView } from "./contract";
+import { t, useT } from "./i18n";
 
 const startsWithAny = (name: string, prefixes: readonly string[]) =>
   prefixes.some((p) => p.trim() !== "" && name.toLowerCase().startsWith(p.trim().toLowerCase()));
@@ -23,12 +24,13 @@ export function codeHostTokensFor(a: Pick<AgentView, "id" | "name" | "role">, en
  * holding grants first lists the grants that stop working. A code-host token still reaches it (owner, #59), and root there can read it.
  */
 export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSignedOut: () => void; vault: boolean }) {
+  const tr = useT();
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
   const [note, setNote] = useState<{ ok: boolean; text: string } | undefined>(undefined);
   const [confirming, setConfirming] = useState<{ agent: AgentView; grants: readonly string[] } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [entries, setEntries] = useState<readonly VaultEntryView[]>([]);
-  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: "That didn't work. Try again." }); }, [onSignedOut]);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: t("common.tryAgain") }); }, [onSignedOut]);
   const load = useCallback(async () => {
     try { setAgents((await api.agents()).filter((a) => a.kind === "container")); } catch (e) { fail(e); }
     // The tokens beside each card; without the vault (or if it can't be read) the cards simply show none.
@@ -42,7 +44,7 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
       const v = await api.setAgentSudo(a.id, on, confirm);
       setAgents((list) => list?.map((x) => (x.id === v.id ? v : x)));
       setConfirming(undefined);
-      setNote({ ok: true, text: on ? `${a.name} has sudo in its own container now. It restarts to pick it up.` : `${a.name} no longer has sudo. It restarts without it.` });
+      setNote({ ok: true, text: t(on ? "settings.agents.on" : "settings.agents.off", { name: a.name }) });
     } catch (e) {
       if (e instanceof ApiError && e.code === "sudo_has_grants") {
         let grants: readonly string[] = [];
@@ -54,19 +56,19 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
 
   return (
     <>
-      <h2>Agents</h2>
-      <p className="admin-sub">Sudo lets an agent install tools in its own container (git, gh, compilers and so on). It can then run anything there as root, so it can no longer use passwords. A code-host token it's been given still works, but as root it could read that token and take it out, so give such an agent only a token limited to the repositories it needs, which you can revoke on GitHub. Its container stays cut off from this computer and its network limits stay.</p>
+      <h2>{tr("settings.agents.heading")}</h2>
+      <p className="admin-sub">{tr("settings.agents.lead")}</p>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="sudo-note">{note.text}</p> : null}
       {confirming ? (
         <div className="confirm-card" role="alert" data-testid="sudo-confirm">
-          <p>With sudo, {confirming.agent.name} can no longer use its passwords. Its fine-grained code-host tokens keep working, but it could read them, so use tokens limited to one repository: when you create one on GitHub, choose "Only select repositories", because a fine-grained token can still be set to all repositories. {confirming.grants.length > 0 ? `These grants will stop working: ${confirming.grants.join(", ")}.` : "Its password grants will stop working."}</p>
+          <p>{tr("settings.agents.confirm", { name: confirming.agent.name, grants: confirming.grants.length > 0 ? tr("settings.agents.confirm.grants", { list: confirming.grants.join(", ") }) : tr("settings.agents.confirm.noGrants") })}</p>
           <div className="row">
-            <button type="button" className="danger" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>Turn on sudo anyway</button>
-            <button type="button" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>Cancel</button>
+            <button type="button" className="danger" data-testid="sudo-confirm-yes" disabled={busy} onClick={() => void set(confirming.agent, true, true)}>{tr("settings.agents.confirm.yes")}</button>
+            <button type="button" data-testid="sudo-confirm-no" disabled={busy} onClick={() => setConfirming(undefined)}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : null}
-      {agents === undefined ? <p>Loading…</p> : agents.length === 0 ? <p className="admin-sub">No agents yet.</p> : (
+      {agents === undefined ? <p>{tr("common.loading")}</p> : agents.length === 0 ? <p className="admin-sub">{tr("settings.agents.none")}</p> : (
         // Owner request (2026-12-16): the org chart's order, reports indented under their manager, a fold per manager; an agent
         // with sudo on always shows (QA), as a granted agent does in Passwords.
         <OrgTreeList items={withPeople(agents)} scope="sudo" className="provider-list" testId="sudo-agents" keepOpen={new Set(agents.filter((a) => a.sudo === true).map((a) => a.id))} renderItem={(it) => {
@@ -79,15 +81,15 @@ export function AgentsSudoSection({ api, onSignedOut, vault }: { api: Api; onSig
                 <label className="sudo-label">
                   <span className="sudo-text">
                     <strong>{a.name}</strong>
-                    <span className={on ? "provider-state on" : "provider-state todo"} data-testid={`sudo-state-${a.name}`}>{on ? "Sudo on: can't use passwords" : "No sudo"}</span>
+                    <span className={on ? "provider-state on" : "provider-state todo"} data-testid={`sudo-state-${a.name}`}>{tr(on ? "settings.agents.state.on" : "settings.agents.state.off")}</span>
                   </span>
                   <input type="checkbox" role="switch" className="switch" data-testid={`sudo-${a.name}`} checked={on} disabled={busy}
-                    aria-label={`Sudo for ${a.name} in its own container`} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
+                    aria-label={tr("settings.agents.switch", { name: a.name })} onChange={(ev) => void set(a, ev.currentTarget.checked)} />
                 </label>
                 {tokens.length > 0 ? (
                   <p className="admin-sub sudo-token" data-testid={`sudo-token-${a.name}`}>
-                    {tokens.map((t) => `${t.service} (${t.host}, ${t.access === "write" ? "read and write" : "read only"})`).join("; ")}
-                    {on ? " · with sudo it could read this token, so keep it limited to one repository (on GitHub, choose \"Only select repositories\")" : ""}
+                    {tokens.map((x) => tr("settings.agents.token", { service: x.service, host: String(x.host), access: tr(x.access === "write" ? "settings.agents.token.write" : "settings.agents.token.read") })).join("; ")}
+                    {on ? ` · ${tr("settings.agents.token.warn")}` : ""}
                   </p>
                 ) : null}
               </div>

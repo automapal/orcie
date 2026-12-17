@@ -4,6 +4,7 @@
 // "something went wrong". Design: docs/design/d131-web.md. Author: automapal-frontend-dev.
 import { PASSPHRASE_MAX, PASSPHRASE_MIN, type ExportScope, type ExportView, type ImportFailure, type ImportPreview, type ImportResult } from "./contract";
 import { isValidId } from "./contract";
+import { getLocale, t } from "./i18n";
 
 export const EXPORT_AGENTS_MAX = 200;
 /** As long as the routes allow an agent name (AGENT_NAME_PATTERN) or a room title (ROOM_TITLE_MAX). */
@@ -12,51 +13,52 @@ const NAME_MAX = 40, TITLE_MAX = 60;
 export const PASSPHRASE_IDLE_MS = 5 * 60_000;
 export const EXPORT_POLL_MS = 2_000;
 
+// D140: read in the current language each time (getters); the English is the same as before.
 export const EXPORT_TEXT = {
-  needs2fa: "Export and import need two-step sign-in. Set it up, then come back here.",
-  scopeAgents: "Some agents", scopeTeam: "A team", scopeWorkspace: "Everything",
-  workspaceNote: "Every agent, room, member and file. Members come back as invited, never signed in.",
-  browser: "Browser sign-ins",
-  browserWarn: "Anyone with this file and the passphrase is signed in as your agents on those sites.",
-  vault: "Passwords from the vault",
-  vaultWarn: "The file holds these passwords. They are locked with the passphrase, but anyone with both can use them.",
-  vaultWarnAll: "The file holds all vault entries. They are locked with the passphrase, but anyone with both can use them.",
-  noRecovery: "There's no way to recover it. Without it, nobody can open the file, you included.",
-  mismatch: "The two passphrases don't match yet.",
+  get needs2fa() { return t("settings.export.needs2fa"); },
+  get scopeAgents() { return t("settings.export.scopeAgents"); }, get scopeTeam() { return t("settings.export.scopeTeam"); }, get scopeWorkspace() { return t("settings.export.scopeWorkspace"); },
+  get workspaceNote() { return t("settings.export.workspaceNote"); },
+  get browser() { return t("settings.export.browser"); },
+  get browserWarn() { return t("settings.export.browserWarn"); },
+  get vault() { return t("settings.export.vault"); },
+  get vaultWarn() { return t("settings.export.vaultWarn"); },
+  get vaultWarnAll() { return t("settings.export.vaultWarnAll"); },
+  get noRecovery() { return t("settings.export.noRecovery"); },
+  get mismatch() { return t("settings.export.mismatch"); },
   failure: {
-    disk_full: "There isn't enough free disk here to write the file.",
-    agent_running_export: "An agent couldn't be paused for the export. Try again when it has finished its turn.",
-    internal: "Something went wrong, so there is no file. Try again.",
-  } as Record<NonNullable<ExportView["failure"]>, string>,
-  expired: "That file was deleted after 24 hours. Export again for a new one.",
+    get disk_full() { return t("settings.export.failure.diskFull"); },
+    get agent_running_export() { return t("settings.export.failure.agentRunning"); },
+    get internal() { return t("settings.export.failure.internal"); },
+  } as Readonly<Record<NonNullable<ExportView["failure"]>, string>>,
+  get expired() { return t("settings.export.expired"); },
   // Backend-dev on c73d7283: what a slice not built yet refuses with (400).
-  includeNotYet: "Browser sign-ins and vault passwords can't be exported on this Orcie yet. Untick them and try again.",
-  scopeNotYet: "Exporting a team or everything isn't available on this Orcie yet. Pick agents instead.",
-} as const;
+  get includeNotYet() { return t("settings.export.includeNotYet"); },
+  get scopeNotYet() { return t("settings.export.scopeNotYet"); },
+};
 
 export const IMPORT_TEXT: Readonly<Record<ImportFailure | "rerun_preview" | "too_large_here" | "generic" | "needs_encrypted_connection", string>> = {
-  wrong_passphrase_or_damaged: "That passphrase doesn't open this file, or the file is damaged.",
-  too_many_attempts: "Too many tries. Wait 10 minutes and upload it again.",
-  not_a_bundle: "That isn't an Orcie export file.",
-  version_unsupported: "This file was made by a newer Orcie. Update this Orcie, then try again.",
-  kdf_out_of_bounds: "This file's lock settings are outside what Orcie accepts, so it wasn't opened.",
-  too_large: "This file is too large to import.",
-  too_large_here: "This file is larger than an import can be (50 GB).",
-  bad_entry: "Something in the file doesn't pass the checks, so nothing was imported.",
-  expired: "The upload has expired. Upload it again.",
-  disk_full: "There isn't enough free disk here to unpack this file.",
-  rerun_preview: "Run the preview again: enter the passphrase once more.",
-  generic: "That didn't work. Try again.",
+  get wrong_passphrase_or_damaged() { return t("settings.export.import.wrongPassphrase"); },
+  get too_many_attempts() { return t("settings.export.import.tooManyAttempts"); },
+  get not_a_bundle() { return t("settings.export.import.notABundle"); },
+  get version_unsupported() { return t("settings.export.import.versionUnsupported"); },
+  get kdf_out_of_bounds() { return t("settings.export.import.kdf"); },
+  get too_large() { return t("settings.export.import.tooLarge"); },
+  get too_large_here() { return t("settings.export.import.tooLargeHere"); },
+  get bad_entry() { return t("settings.export.import.badEntry"); },
+  get expired() { return t("settings.export.import.expired"); },
+  get disk_full() { return t("settings.export.import.diskFull"); },
+  get rerun_preview() { return t("settings.export.import.rerunPreview"); },
+  get generic() { return t("common.tryAgain"); },
   // D136: refused over a plain-http network address.
-  needs_encrypted_connection: "Not over this address: it isn't encrypted. Use Orcie on this computer itself, or its encrypted address.",
+  get needs_encrypted_connection() { return t("settings.lan.needsEncrypted"); },
 };
 
 export const WARNING_TEXT: Readonly<Record<ImportPreview["warnings"][number], string>> = {
-  browser_signins: "It holds browser sign-ins: these agents will be signed in to those sites here.",
-  vault: "It holds vault passwords, which will be added to this Orcie's vault.",
-  names_changed: "Some names are taken here, so those agents get new names (shown above).",
-  provider_not_signed_in: "An AI provider these agents use isn't signed in here yet: they won't answer until it is.",
-  newer_version: "It was made by a newer Orcie. Some settings may not come across.",
+  get browser_signins() { return t("settings.export.warn.browser"); },
+  get vault() { return t("settings.export.warn.vault"); },
+  get names_changed() { return t("settings.export.warn.names"); },
+  get provider_not_signed_in() { return t("settings.export.warn.provider"); },
+  get newer_version() { return t("settings.export.warn.newer"); },
 };
 
 const IMPORT_FAILURES: readonly string[] = Object.keys(IMPORT_TEXT);
@@ -136,10 +138,10 @@ export function normalizePreview(v: unknown): Preview | undefined {
       if (typeof r.dailyBudget === "number" && Number.isFinite(r.dailyBudget) && r.dailyBudget > 0) raised.dailyBudget = Math.round(r.dailyBudget * 100) / 100;
       if (count(r.vaultGrants) > 0) raised.vaultGrants = count(r.vaultGrants);
       const newName = plain(a?.newName, NAME_MAX);
-      return { name: plain(a?.name, NAME_MAX) || "(no name)", ...(newName ? { newName } : {}), conversations: count(a?.conversations), messages: count(a?.messages),
+      return { name: plain(a?.name, NAME_MAX) || t("settings.export.noName"), ...(newName ? { newName } : {}), conversations: count(a?.conversations), messages: count(a?.messages),
         notes: count(a?.notes), dataBytes: count(a?.dataBytes), browser: a?.browser === true, raised };
     }),
-    rooms: (Array.isArray(o.rooms) ? o.rooms : []).slice(0, 1000).map((r) => ({ title: plain(r?.title, TITLE_MAX) || "(no title)", agents: count(r?.agents), linked: r?.linked === true })),
+    rooms: (Array.isArray(o.rooms) ? o.rooms : []).slice(0, 1000).map((r) => ({ title: plain(r?.title, TITLE_MAX) || t("settings.export.noTitle"), agents: count(r?.agents), linked: r?.linked === true })),
     vaultEntries: count(o.vaultEntries), people: count(o.people), schedules: count(o.schedules),
     warnings: (Array.isArray(o.warnings) ? o.warnings : []).filter((w): w is ImportPreview["warnings"][number] => WARNINGS.includes(w)),
   };
@@ -153,7 +155,7 @@ export function normalizeResult(v: unknown): ImportDone | undefined {
   return {
     agents: o.agents.filter((a) => a && typeof a.id === "string" && isValidId(a.id)).map((a) => {
       const dmId = (a as { dmId?: unknown }).dmId; // backend-dev 9d01c8ad: the agent's DM here
-      return { sourceId: typeof a.sourceId === "string" ? a.sourceId : "", id: a.id, name: plain(a.name, NAME_MAX) || "(no name)", ...(typeof dmId === "string" && isValidId(dmId) ? { dmId } : {}) };
+      return { sourceId: typeof a.sourceId === "string" ? a.sourceId : "", id: a.id, name: plain(a.name, NAME_MAX) || t("settings.export.noName"), ...(typeof dmId === "string" && isValidId(dmId) ? { dmId } : {}) };
     }),
     rooms: count(o.rooms), messages: count(o.messages), vaultEntries: count(o.vaultEntries), schedulesPaused: count(o.schedulesPaused),
   };
@@ -162,21 +164,22 @@ export function normalizeResult(v: unknown): ImportDone | undefined {
 /** "Turns on: sudo, …": sudo and vault first (they matter most), then the rest; undefined when nothing is raised. */
 export function raisedText(r: Raised): { first: string[]; rest: string[] } | undefined {
   const first: string[] = [], rest: string[] = [];
-  if (r.sudo) first.push("sudo");
-  if (r.vaultGrants) first.push(`${r.vaultGrants} vault ${r.vaultGrants === 1 ? "password" : "passwords"}`);
-  if (r.web) rest.push("web access");
-  if (r.browser) rest.push("the browser");
-  if (r.diskGb) rest.push(`a ${r.diskGb} GB disk`);
-  if (r.autonomy) rest.push("autonomy");
+  const nf = getLocale() === "en" ? "en-US" : getLocale();
+  if (r.sudo) first.push(t("settings.export.raised.sudo"));
+  if (r.vaultGrants) first.push(t("settings.export.raised.vault", { count: r.vaultGrants }));
+  if (r.web) rest.push(t("settings.export.raised.web"));
+  if (r.browser) rest.push(t("settings.export.raised.browser"));
+  if (r.diskGb) rest.push(t("settings.export.raised.disk", { n: r.diskGb }));
+  if (r.autonomy) rest.push(t("settings.export.raised.autonomy"));
   // The lead's words: "a 500,000-token daily budget", "a 40 actions-a-day limit"; money as "a $5 daily budget".
-  if (r.dailyTokens) rest.push(`a ${r.dailyTokens.toLocaleString("en-US")}-token daily budget`);
-  if (r.dailyActions) rest.push(`a ${r.dailyActions.toLocaleString("en-US")} actions-a-day limit`);
-  if (r.dailyBudget) rest.push(`a $${r.dailyBudget} daily budget`);
+  if (r.dailyTokens) rest.push(t("settings.export.raised.tokens", { n: r.dailyTokens.toLocaleString(nf) }));
+  if (r.dailyActions) rest.push(t("settings.export.raised.actions", { n: r.dailyActions.toLocaleString(nf) }));
+  if (r.dailyBudget) rest.push(t("settings.export.raised.money", { n: r.dailyBudget }));
   return first.length + rest.length ? { first, rest } : undefined;
 }
 
 export function bytesText(n: number): string {
-  if (n < 1024) return `${n} bytes`;
+  if (n < 1024) return t("settings.export.bytes", { n });
   const units = ["KB", "MB", "GB", "TB"]; let v = n / 1024, i = 0;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
