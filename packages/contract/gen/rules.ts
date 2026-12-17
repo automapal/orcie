@@ -600,6 +600,9 @@ export const RULES = {
     },
     "lan": {
       "kind": "bool"
+    },
+    "tailscale": {
+      "kind": "bool"
     }
   },
   "orcie.v1.TooManyAttempts": {
