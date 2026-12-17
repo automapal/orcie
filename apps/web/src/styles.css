@@ -1742,3 +1742,7 @@ select:disabled { opacity: .55; cursor: default; }
   .xi-field input, .xi-field select { max-width: none; min-height: 44px; font-size: 16px; }
   .xi-tree { max-height: none; }
 }
+/* D136: the not-encrypted banner on a plain-http network address. The body becomes a column: the banner, then the app. */
+.not-encrypted { flex: 0 0 auto; padding: 6px 12px; background: #8a1c1c; color: #fff; font-size: 13px; font-weight: 600; text-align: center; line-height: 1.35; }
+body.has-not-encrypted { display: flex; flex-direction: column; }
+body.has-not-encrypted > #root { flex: 1 1 auto; min-height: 0; height: auto; }
