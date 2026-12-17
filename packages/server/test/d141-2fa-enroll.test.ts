@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { runEnroll, qrText, type EnrollIo } from "../src/cli/twofa-enroll-core.js";
 import { base32Decode, codeAt } from "../src/domain/totp.js";
@@ -44,6 +44,30 @@ describe("D141 orcie 2fa enroll", () => {
     const again = io(() => "000000");
     expect(await runEnroll(again.io)).toBe(1);
     expect(again.lines.join("\n")).toContain("already set up");
+  });
+  it("the secret and the recovery codes are in no audit row and no log line (the rows say only that enrolment started and finished); a recovery code from the terminal works at sign-in", async () => {
+    const logged: string[] = [];
+    const spies = (["log", "error", "warn", "info"] as const).map((m) => vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(" ")); }));
+    try {
+      await boot();
+      const t = io((secret) => codeAt(base32Decode(secret), Math.floor(Date.now() / 30_000)));
+      expect(await runEnroll(t.io)).toBe(0);
+      const secret = t.lines.join("\n").match(/by hand: ([A-Z2-7]+)/)![1]!;
+      const recovery = t.lines.filter((l) => /^ {2}\S+$/.test(l)).map((l) => l.trim());
+      expect(recovery.length).toBeGreaterThanOrEqual(8);
+      // Sign in again as the owner and pass two-step with one of the terminal's recovery codes, to read the audit.
+      const login = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "owner" }) });
+      let cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      let csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+      const v = await fetch(`${srv!.url}/api/2fa/verify`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ recoveryCode: recovery[0] }) });
+      expect(v.status).toBe(204);
+      cookie = (v.headers.get("set-cookie") ?? "").split(";")[0] || cookie;
+      csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+      const audit = await (await fetch(`${srv!.url}/api/audit?limit=500`, { headers: { cookie, "x-csrf-token": csrf } })).text();
+      expect(audit).toContain("2fa.local_enroll_started");
+      expect(audit).toContain("2fa.local_enrolled");
+      for (const secretish of [secret, ...recovery]) { expect(audit).not.toContain(secretish); expect(logged.join("\n")).not.toContain(secretish); }
+    } finally { for (const s of spies) s.mockRestore(); }
   });
   it("a wrong code three times turns nothing on, and a later run with the right code works", async () => {
     await boot();
