@@ -312,16 +312,27 @@ describe("D143 setup ends by linking the account", () => {
       expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
     }
   });
-  it("2: home network turns `lan on` then `lan link` on as orcie, and never connects; a failed `lan on` never fails setup", async () => {
-    const w = world({ typed: "2" });
+  const seq = (...a: string[]) => { const q = [...a]; return async () => q.shift() ?? ""; };
+  it("2 then y: two-step is enrolled, then `lan on`, then `lan link`; never connect", async () => {
+    const w = world({ ask: seq("2", "y") });
     expect(await serverSetup(w.io, {})).toBe(0);
-    const on = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" lan on"));
-    const link = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" lan link"));
-    expect(on).toBeGreaterThan(-1); expect(link).toBeGreaterThan(on);
+    const at = (end: string) => w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(end));
+    expect(at(" 2fa enroll")).toBeGreaterThan(-1); expect(at(" lan on")).toBeGreaterThan(at(" 2fa enroll")); expect(at(" lan link")).toBeGreaterThan(at(" lan on"));
     expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
-    const f = world({ typed: "2", fail: (c, a) => c === "runuser" && a.at(-1) === "on" });
+  });
+  it("2 then n or a failed enrol: lan on, no link, and it says the link needs two-step until the HTTPS address is ready", async () => {
+    for (const w of [world({ ask: seq("2", "n") }), world({ ask: seq("2", "y"), fail: (c, a) => c === "runuser" && a.at(-1) === "enroll" })]) {
+      expect(await serverSetup(w.io, {})).toBe(0);
+      expect(w.ran.some((c) => c.endsWith(" lan on"))).toBe(true);
+      expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
+      expect(w.out.join("\n")).toMatch(/needs two-step sign-in until the HTTPS address is ready/);
+    }
+  });
+  it("2: a failed `lan on` never fails setup and gives no link", async () => {
+    const f = world({ ask: seq("2", "n"), fail: (c, a) => c === "runuser" && a.at(-1) === "on" });
     expect(await serverSetup(f.io, {})).toBe(0);
     expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
     expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
   });
+
 });

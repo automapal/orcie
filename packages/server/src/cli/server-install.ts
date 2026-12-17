@@ -184,8 +184,16 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     else {
       await asUser(["wait"]);
       if (pick === "2") {
+        // Until the HTTPS address is ready the home-network link needs two-step (D136), so ask once, as `connect` does.
+        const yn = (await io.ask("Set up two-step sign-in now? It asks for a code from your phone as well. [y/N]")).trim().toLowerCase();
+        let twoStep = false;
+        if (yn === "y" || yn === "yes") {
+          if ((await asUser(["2fa", "enroll"])).code === 0) twoStep = true;
+          else say("Two-step sign-in was not set up. Run `sudo orcie 2fa enroll` when you are ready.");
+        }
         if ((await asUser(["lan", "on"])).code !== 0) say("Home network access is not on. The server answers on this machine only (127.0.0.1); run `sudo orcie lan on` when you are ready.");
-        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (two-step)
+        else if (twoStep) await asUser(["lan", "link"]); // prints the one-time link
+        else say("No home-network link yet: it needs two-step sign-in until the HTTPS address is ready. Run `sudo orcie 2fa enroll`, then `sudo orcie lan link`.");
       } else if ((await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code !== 0) {
         say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
       }
