@@ -1327,7 +1327,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </main>
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label="Agent plan" hidden={planHidden}>
-        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ Back to the chat</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
+        <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
           proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (

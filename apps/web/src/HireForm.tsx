@@ -8,6 +8,8 @@ import type { ProviderModels } from "./api";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 import { ApiError, SignedOutError } from "./api";
+import { t, useT, type TKey } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /** D114: a hire that runs Claude Code on the owner's Mac. The owner makes it directly (HR's hire tool never makes one). */
 export interface HostHire {
@@ -20,23 +22,11 @@ export interface HostHire {
 /** D114: the plain sentence for a refused host hire. */
 export function hostHireErrorText(e: unknown): string {
   const code = e instanceof ApiError ? e.code : undefined;
-  switch (code) {
-    case "folder_not_absolute": return "Give the full folder path, starting with / or ~/.";
-    case "folder_missing": return "That folder doesn't exist on this Mac. Create it first, or pick another.";
-    case "folder_outside_home": return "The folder must be inside your home folder.";
-    case "folder_is_home": return "Pick a folder inside your home folder, not the home folder itself.";
-    case "folder_in_data": return "That folder is inside Orcie's own data. Pick another.";
-    case "folder_unsafe": return "Pick a folder outside ~/Library, ~/Applications and hidden folders (names starting with a dot): files there can run as you later.";
-    case "host_agents_unavailable": return "Host agents need Orcie running on your own Mac, so this server install can't hire one.";
-    case "host_agents_off": return "Host agents are off. Turn them on under Settings → Safety first.";
-    case "first_owner_only": return "Only the first owner of this Orcie can hire an agent on this Mac.";
-    case "host_claude_only": return "An agent on this Mac runs on Claude only.";
-    case "host_no_container_options": return "An agent on this Mac has no size, web access or browser to set.";
-    case "name_taken": return "An agent already has that name.";
-    case "provider_not_signed_in": return "Claude isn't signed in on this Orcie. Sign in under Settings → AI providers first.";
-    default: return "The hire didn't work. Try again.";
-  }
+  const key = `hire.err.${code}` as TKey;
+  return t(code !== undefined && HOST_ERRORS.includes(code) ? key : "hire.err.default");
 }
+const HOST_ERRORS: readonly string[] = ["folder_not_absolute", "folder_missing", "folder_outside_home", "folder_is_home", "folder_in_data", "folder_unsafe",
+  "host_agents_unavailable", "host_agents_off", "first_owner_only", "host_claude_only", "host_no_container_options", "name_taken", "provider_not_signed_in"];
 const FOLDER_MAX = 1024;
 /** A folder the server may accept: absolute, or ~/ and more. The server does the real checks. */
 export const hostFolderOk = (f: string): boolean => { const t = f.trim(); return t.length <= FOLDER_MAX && !/[\0\n\r]/.test(t) && (/^\/./.test(t) || /^~\/./.test(t)); };
@@ -98,6 +88,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   onSkip: () => void;
   onCancel: () => void;
 }) {
+  const tr = useT();
   const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
   // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
@@ -169,124 +160,124 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
     } finally { setHiring(false); }
   }
   return (
-    <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label="Hire an agent">
-      <h1>{side ? "Agent plan" : "Hire an agent"}</h1>
-      <p className="hint">{side
-        ? "Fill in the plan and send it to HR, in the chat beside it. HR asks about anything missing, then hires. You can also just tell HR what you need in the chat."
-        : "HR does the hiring. Fill this in and HR gets a clear request: you'll see it in HR's message box to check before you send it."}</p>
-      {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">HR filled this in at {clock(proposal.at)}. Change anything before you send it.</p> : null}
-      {proposal?.plan.notes ? <div className="hire-plan-note" data-testid="hire-plan-note"><span className="label-text">HR's note</span><p>{proposal.plan.notes}</p></div> : null}
-      {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">HR wrote this plan after reading something from outside (a web page, a file or someone else's message). Check every field, especially the starting memory, before you send it.</p> : null}
-      <label><span className="label-text">Name <span className="req">(required)</span></span>
-        <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder="e.g. Ada" aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
-        {nameBad ? <span className="field-error" data-testid="hire-name-error">Use letters, digits, spaces, - and _ only, up to 40.</span> : null}
-        {taken ? <span className="field-error" data-testid="hire-name-error">An agent already has that name.</span> : null}
+    <form className="create-form hire-form" data-testid="hire-form" onSubmit={submit} aria-label={tr("hire.title")}>
+      <h1>{side ? tr("hire.titleSide") : tr("hire.title")}</h1>
+      <p className="hint">{side ? tr("hire.hintSide") : tr("hire.hint")}</p>
+      {proposal ? <p className="notice" role="status" data-testid="hire-plan-from-hr">{tr("hire.fromHr", { time: clock(proposal.at) })}</p> : null}
+      {proposal?.plan.notes ? <div className="hire-plan-note" data-testid="hire-plan-note"><span className="label-text">{tr("hire.hrNote")}</span><p>{proposal.plan.notes}</p></div> : null}
+      {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">{tr("hire.tainted")}</p> : null}
+      <label><span className="label-text">{tr("hire.name")} <span className="req">{tr("hire.required")}</span></span>
+        <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder={tr("hire.namePh")} aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
+        {nameBad ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameBad")}</span> : null}
+        {taken ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameTaken")}</span> : null}
       </label>
-      <label><span className="label-text">Role <span className="req">(required)</span></span>
-        <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder="e.g. Backend engineer" onChange={(e) => set("role", e.target.value)} />
+      <label><span className="label-text">{tr("hire.role")} <span className="req">{tr("hire.required")}</span></span>
+        <input data-testid="hire-role" value={d.role} maxLength={LIMITS.role} placeholder={tr("hire.rolePh")} onChange={(e) => set("role", e.target.value)} />
       </label>
-      <label>What is it for?
-        <textarea data-testid="hire-purpose" rows={3} value={d.purpose} maxLength={LIMITS.purpose} placeholder="What should it work on, and what does good work look like?" onChange={(e) => set("purpose", e.target.value)} />
+      <label>{tr("hire.purpose")}
+        <textarea data-testid="hire-purpose" rows={3} value={d.purpose} maxLength={LIMITS.purpose} placeholder={tr("hire.purposePh")} onChange={(e) => set("purpose", e.target.value)} />
         <span className="counter">{d.purpose.length}/{LIMITS.purpose}</span>
       </label>
       <div className="hire-row">
-        <label>Team <input data-testid="hire-team" value={d.team} maxLength={LIMITS.team} placeholder="optional" onChange={(e) => set("team", e.target.value)} /></label>
-        <label>Reports to
+        <label>{tr("hire.team")} <input data-testid="hire-team" value={d.team} maxLength={LIMITS.team} placeholder={tr("hire.teamPh")} onChange={(e) => set("team", e.target.value)} /></label>
+        <label>{tr("hire.reportsTo")}
           <select data-testid="hire-manager" value={d.managerName} onChange={(e) => set("managerName", e.target.value)}>
-            <option value="">You</option>
+            <option value="">{tr("hire.you")}</option>
             {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.name}>{o.label}</option>)}
           </select>
         </label>
       </div>
       {onHireHost ? (
         <fieldset className="ai-pick" data-testid="hire-where">
-          <legend>Where it runs</legend>
-          <div className="ai-cards" role="radiogroup" aria-label="Where it runs">
+          <legend>{tr("hire.where")}</legend>
+          <div className="ai-cards" role="radiogroup" aria-label={tr("hire.where")}>
             <label className={`ai-card${where === "container" ? " on" : ""}`} data-testid="hire-where-container">
               <input type="radio" name="hire-where" value="container" checked={where === "container"} onChange={() => { setWhere("container"); setHostError(undefined); }} />
-              <span className="ai-card-name">Its own container</span>
-              <span className="ai-card-sub">HR hires it</span>
+              <span className="ai-card-name">{tr("hire.where.container")}</span>
+              <span className="ai-card-sub">{tr("hire.where.containerSub")}</span>
             </label>
             <label className={`ai-card${where === "host" ? " on" : ""}`} data-testid="hire-where-host">
               <input type="radio" name="hire-where" value="host" checked={where === "host"} onChange={() => { setWhere("host"); setHostError(undefined); }} />
-              <span className="ai-card-name">Run on this Mac</span>
-              <span className="ai-card-sub">Claude Code, as you</span>
+              <span className="ai-card-name">{tr("hire.where.host")}</span>
+              <span className="ai-card-sub">{tr("hire.where.hostSub")}</span>
             </label>
           </div>
           {host ? <>
-            <p className="notice warn" role="status" data-testid="hire-host-warn">It runs as you, in the folder you pick, with your files and programs and no container. You hire it here directly, not through HR.</p>
-            <label><span className="label-text">Folder <span className="req">(required)</span></span>
-              <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder="e.g. ~/projects/site"
+            <p className="notice warn" role="status" data-testid="hire-host-warn">{tr("hire.hostWarn")}</p>
+            <label><span className="label-text">{tr("hire.folder")} <span className="req">{tr("hire.required")}</span></span>
+              <input data-testid="hire-host-folder" value={folder} maxLength={FOLDER_MAX} autoComplete="off" spellCheck={false} placeholder={tr("hire.folderPh")}
                 aria-invalid={folder.trim() !== "" && !hostFolderOk(folder)} onChange={(e) => { setFolder(e.target.value); setHostError(undefined); }} />
-              {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">Start with / or ~/, for a folder inside your home folder.</span> : null}
+              {folder.trim() !== "" && !hostFolderOk(folder) ? <span className="field-error" data-testid="hire-host-folder-error">{tr("hire.folderBad")}</span> : null}
             </label>
-            {claude ? <label>Model
+            {claude ? <label>{tr("hire.model")}
               <select data-testid="hire-host-model" value={hostModel ?? claude.defaultModel} onChange={(e) => setHostModel(claude.models.includes(e.target.value) ? e.target.value : claude.defaultModel)}>
-                {claude.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === claude.defaultModel ? " (recommended)" : ""}</option>)}
+                {claude.models.map((m) => <option key={m} value={m}>{m === claude.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m)}</option>)}
               </select>
             </label> : null}
           </> : null}
         </fieldset>
       ) : null}
       {host ? null : <>
-      {noProvider ? <p className="notice warn" role="status" data-testid="hire-no-provider">No AI provider is signed in, so HR will refuse the hire. {onOpenSettings ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>Sign in under Settings</button> : "Sign in under Settings"} first.</p> : null}
+      {noProvider ? <p className="notice warn" role="status" data-testid="hire-no-provider">{rich(tr("hire.noProvider"), { link: onOpenSettings ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>{tr("hire.signInLink")}</button> : tr("hire.signInLink") })}</p> : null}
       {chosen ? (
         <fieldset className="ai-pick" data-testid="hire-provider">
-          <legend>Which AI it runs on</legend>
-          <div className="ai-cards" role="radiogroup" aria-label="AI provider">
+          <legend>{tr("hire.ai")}</legend>
+          <div className="ai-cards" role="radiogroup" aria-label={tr("hire.aiGroup")}>
             {known.filter((p) => p.models.length > 0).map((p) => {
               const ok = providers!.some((x) => x.id === p.id);
               return (
                 <label key={p.id} className={`ai-card${chosen.id === p.id ? " on" : ""}${ok ? "" : " off"}`} data-testid={`hire-ai-${p.id}`}>
                   <input type="radio" name="hire-ai" value={p.id} checked={chosen.id === p.id} disabled={!ok} onChange={() => pick(providers!.find((x) => x.id === p.id))} />
                   <span className="ai-card-name" {...(chosen.id === p.id ? { "data-testid": "hire-provider-name" } : {})}>{p.name}</span>
-                  <span className="ai-card-sub">{ok ? `${p.models.length} ${p.models.length === 1 ? "model" : "models"}` : "Not signed in"}</span>
+                  <span className="ai-card-sub">{ok ? (p.models.length === 1 ? tr("hire.models.one") : tr("hire.models.many", { n: p.models.length })) : tr("hire.notSignedIn")}</span>
                 </label>
               );
             })}
           </div>
           {known.some((p) => !p.signedIn && p.models.length > 0) ? (
-            <p className="hint" data-testid="hire-ai-signin">To hire on {known.filter((p) => !p.signedIn && p.models.length > 0).map((p) => p.name).join(" or ")}, {onOpenSettings
-              ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>sign in under Settings</button> : "sign in under Settings"} first.</p>
+            <p className="hint" data-testid="hire-ai-signin">{rich(tr("hire.aiSignIn", { names: known.filter((p) => !p.signedIn && p.models.length > 0).map((p) => p.name).join(tr("hire.or")) }), { link: onOpenSettings
+              ? <button type="button" className="link" data-testid="hire-settings-link" onClick={onOpenSettings}>{tr("hire.signInLinkLower")}</button> : tr("hire.signInLinkLower") })}</p>
           ) : null}
-          <ModelSelect className="hire-model-field" caption="Model" testId="hire-model" value={d.model ?? chosen.defaultModel}
+          <ModelSelect className="hire-model-field" caption={tr("hire.model")} testId="hire-model" value={d.model ?? chosen.defaultModel}
             onChange={(v) => set("model", chosen.models.includes(v) ? v : chosen.defaultModel)}
-            options={[...chosen.models.map((m) => ({ value: m, label: `${modelLabel(m)}${m === chosen.defaultModel ? " (recommended)" : ""}` })),
-              ...(chosen.unsupported ?? []).map((m) => ({ value: m, label: `${modelLabel(m)} (not supported yet)`, disabled: true }))]} />
-          <p className="hint" data-testid="hire-provider-note">The AI and its model can both change later, under Manage → Resources and model.</p>
+            options={[...chosen.models.map((m) => ({ value: m, label: m === chosen.defaultModel ? tr("hire.recommended", { model: modelLabel(m) }) : modelLabel(m) })),
+              ...(chosen.unsupported ?? []).map((m) => ({ value: m, label: tr("hire.notSupported", { model: modelLabel(m) }), disabled: true }))]} />
+          <p className="hint" data-testid="hire-provider-note">{tr("hire.providerNote")}</p>
         </fieldset>
       ) : null}
       <div className="hire-row">
-        <label>Size
+        <label>{tr("hire.size")}
           <select data-testid="hire-size" value={d.size} onChange={(e) => set("size", e.target.value === "small" || e.target.value === "large" ? e.target.value : "standard")}>
-            {(Object.keys(SIZES) as (keyof typeof SIZES)[]).map((k) => <option key={k} value={k}>{SIZES[k]}</option>)}
+            {(Object.keys(SIZES) as (keyof typeof SIZES)[]).map((k) => <option key={k} value={k}>{tr(`hire.size.${k}`)}</option>)}
           </select>
         </label>
         {/* HR can't set web access or the browser (B1/B2, D62), so the form doesn't ask: the owner switches them in Profile. */}
-        <p className="hint" data-testid="hire-web-note">Web access and its own browser are yours to switch, in its Profile after the hire.</p>
+        <p className="hint" data-testid="hire-web-note">{tr("hire.webNote")}</p>
       </div>
       </>}
-      <label>Skills
-        <input data-testid="hire-skills" value={d.skills ?? ""} maxLength={LIMITS.skills} placeholder="optional, e.g. TypeScript, code review" onChange={(e) => set("skills", e.target.value)} />
+      <label>{tr("hire.skills")}
+        <input data-testid="hire-skills" value={d.skills ?? ""} maxLength={LIMITS.skills} placeholder={tr("hire.skillsPh")} onChange={(e) => set("skills", e.target.value)} />
       </label>
-      <label>Starting memory
-        <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder="optional: background it should know from day one (people, projects, how you like things)" onChange={(e) => set("startingMemory", e.target.value)} />
+      <label>{tr("hire.memory")}
+        <textarea data-testid="hire-memory" rows={3} value={d.startingMemory ?? ""} maxLength={LIMITS.startingMemory} placeholder={tr("hire.memoryPh")} onChange={(e) => set("startingMemory", e.target.value)} />
         <span className="counter">{(d.startingMemory ?? "").length}/{LIMITS.startingMemory}</span>
       </label>
       {/* Notes are for HR to read; a host hire has no HR step, so there is nowhere for them to go. */}
-      {host ? null : <label>Anything else
-        <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder="optional: tools, skills, people it works with" onChange={(e) => set("notes", e.target.value)} />
+      {host ? null : <label>{tr("hire.notes")}
+        <textarea data-testid="hire-notes" rows={2} value={d.notes} maxLength={LIMITS.notes} placeholder={tr("hire.notesPh")} onChange={(e) => set("notes", e.target.value)} />
       </label>}
       <div className="form-actions">
-        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? "Hiring…" : "Hire it on this Mac") : side ? "Send the plan to HR" : "Write the request to HR"}</button>
-        {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>Just talk to HR</button>}
-        <button type="button" data-testid="hire-cancel" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="primary" data-testid="hire-submit" disabled={!valid || hiring}>{host ? (hiring ? tr("hire.submitHiring") : tr("hire.submitHost")) : side ? tr("hire.submitSide") : tr("hire.submit")}</button>
+        {side || host ? null : <button type="button" data-testid="hire-skip" onClick={onSkip}>{tr("hire.skip")}</button>}
+        <button type="button" data-testid="hire-cancel" onClick={onCancel}>{tr("common.cancel")}</button>
       </div>
       {hostError ? <p className="error" role="alert" data-testid="hire-host-error">{hostError}</p> : null}
       {side && valid && !host ? (
-        <details className="hire-preview" data-testid="hire-preview"><summary>What HR gets</summary><pre>{hirePrompt(d)}</pre></details>
+        <details className="hire-preview" data-testid="hire-preview"><summary>{tr("hire.preview")}</summary><pre>{hirePrompt(d)}</pre></details>
       ) : null}
-      {!valid ? <p className="hint" data-testid="hire-why">{host && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? "To hire it on this Mac, give it a folder." : name === "" || d.role.trim() === "" ? `To write the request, give it ${name === "" && d.role.trim() === "" ? "a name and a role" : name === "" ? "a name" : "a role"}. ${side ? "Or describe what you need to HR in the chat." : "Or press \"Just talk to HR\" and describe what you need in your own words."}` : "Fix the field marked in red to write the request."}</p> : null}
+      {!valid ? <p className="hint" data-testid="hire-why">{host && name !== "" && d.role.trim() !== "" && !hostFolderOk(folder) ? tr("hire.why.folder") : name === "" || d.role.trim() === ""
+        ? tr("hire.why.missing", { what: tr(name === "" && d.role.trim() === "" ? "hire.why.nameRole" : name === "" ? "hire.why.name" : "hire.why.role"), or: tr(side ? "hire.why.orSide" : "hire.why.orPlain") })
+        : tr("hire.why.fix")}</p> : null}
     </form>
   );
 }
