@@ -143,3 +143,17 @@ describe("vault_request end to end", () => {
     expect(reqs.length).toBe(1); expect(reqs[0].tainted).toBe(true);
   });
 });
+
+// QA on 882d67a7: the gate (GATED, agent-tools) refuses a tainted vault_request before the server's handler runs, so the
+// handler's own refusal can't be reached end to end. Pin it in the source: with relaxed off a tainted turn is refused and
+// audited there too, before the request is parsed or filed.
+describe("vault_request: the handler's own taint refusal (defence in depth)", () => {
+  it("refuses guarded(ctx) and audits it before parsing", () => {
+    const src = readFileSync(new URL("../src/adapters/http/server.ts", import.meta.url), "utf8");
+    const at = src.indexOf('if (name === "vault_request")');
+    expect(at).toBeGreaterThan(0);
+    const body = src.slice(at, src.indexOf("parseVaultRequest(args", at));
+    expect(body).toMatch(/if \(guarded\(ctx\)\) \{ audit\.record\(\{ kind: "tool\.refused", agentId: ctx\.agentId, detail: "vault_request: tainted" \}, now\); throw new Error\("not available while handling untrusted input"\); \}/);
+    expect(GATED.has("vault_request")).toBe(true);
+  });
+});
