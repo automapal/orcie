@@ -982,6 +982,12 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
         // Decided by the serve config afterwards, not by the call's output: warnings go to stderr, and sudo's output isn't captured.
         const after = tsJson(await d.run(bin, ["serve", "status", "--json"], { timeoutMs: 15_000 }));
         if (!after || !pointsHere(after, name, port) || funnelReaches(after, port)) {
+          // Serve is off for the tailnet until an admin enables it: pass on Tailscale's own enable link (only a login.tailscale.com one).
+          const link = /https:\/\/login\.tailscale\.com\/f\/serve\?[A-Za-z0-9=&._~%-]+/.exec(tsText(r))?.[0];
+          if (/serve is not enabled on your tailnet/i.test(tsText(r))) {
+            d.log(`tailscale_serve_disabled: Serve is not enabled on your tailnet. ${link ? `Enable it here: ${link}` : "Enable it in the Tailscale admin console (Settings, Serve)."}\nThen run \`orcie public tailscale on\` again. Nothing was saved.`);
+            return 1;
+          }
           const why = tsText(r) || (r.code === 124 ? "it did not finish within 15 seconds" : `exit code ${r.code}`);
           d.log(`Tailscale did not set up serve for Orcie (exit ${r.code}): ${why}\nNothing was saved.`);
           return 1;

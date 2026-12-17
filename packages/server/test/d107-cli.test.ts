@@ -24,6 +24,7 @@ case "$*" in
   "serve --bg --https=443 "*|"serve --https=443 off")
     if [ -f "$FAKE_TS/deny" ] && [ -z "$FAKE_TS_ROOT" ]; then echo "Access denied: serve config denied" >&2; exit 1; fi
     if [ -f "$FAKE_TS/broken" ]; then echo "serve: invalid target" >&2; exit 1; fi
+    if [ -f "$FAKE_TS/noserve" ]; then printf '\nServe is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nTEST123\n\n'; exit 1; fi
     if [ "$2" = "--bg" ]; then printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"%s:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$FAKE_NAME" "$4" > "$FAKE_TS/serve.json"; else echo '{}' > "$FAKE_TS/serve.json"; fi ;;
   *) echo "unexpected" >&2; exit 2 ;;
 esac
@@ -90,6 +91,16 @@ describe("D107: orcie public tailscale", () => {
     expect(await publicCommand(w.deps, ["tailscale", "off"])).toBe(0);
     expect(w.sudo).toEqual([]);
     never();
+  });
+
+  it("a tailnet without Serve enabled: tailscale_serve_disabled with Tailscale's enable link; nothing saved", async () => {
+    writeFileSync(join(fake, "noserve"), ""); writeFileSync(join(fake, "warn"), "");
+    const w = world();
+    expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(1);
+    expect(w.text()).toContain("tailscale_serve_disabled");
+    expect(w.text()).toContain("Enable it here: https://login.tailscale.com/f/serve?node=nTEST123");
+    expect(w.sudo).toEqual([]);
+    expect(readSettings(w.deps)?.tailscalePort).toBeUndefined();
   });
 
   it("asks sudo only for the serve call, and only after access denied", async () => {
