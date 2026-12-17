@@ -5169,7 +5169,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || ts)) return refuseUpgrade(sock, 403);
+      if (!session.passed && (twofa.required() || pub || lan || ts)) return refuseUpgrade(sock, 403); // D136/D107: the home network and the tailnet ask for the code on a WebSocket as on HTTP
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
