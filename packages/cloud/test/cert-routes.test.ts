@@ -51,10 +51,10 @@ async function world(o: { lan?: boolean; weekFull?: boolean } = {}) {
     acme: { order: async (n) => { if (fail) throw new Error("x"); issued.push(n); return `CHAIN ${n}`; }, revoke: async () => {} },
   });
   // D144: a fake zone for the home-network A records.
-  const zone: Array<{ id: string; name: string; ip: string }> = []; let seq = 0, dnsFail = false;
+  const zone: Array<{ id: string; name: string; ip: string }> = []; let seq = 0, dnsFail = false, onAdd: (() => void) | undefined;
   const lan = lanDns({
     listA: async (n) => { if (dnsFail) throw new Error("x"); return zone.filter((r) => r.name === n).map((r) => ({ id: r.id, ip: r.ip })); },
-    addA: async (n, ip) => { const id = `a${++seq}`; zone.push({ id, name: n, ip }); return id; },
+    addA: async (n, ip) => { onAdd?.(); const id = `a${++seq}`; zone.push({ id, name: n, ip }); return id; },
     removeRecord: async (id) => { const i = zone.findIndex((r) => r.id === id); if (i >= 0) zone.splice(i, 1); },
   });
   const { server } = createCloudServer({ store: makeCloud().store, registry, names, certs, ...(o.lan ? { lanDns: lan } : {}), nowMs: () => clock.s * 1000 });
@@ -67,7 +67,7 @@ async function world(o: { lan?: boolean; weekFull?: boolean } = {}) {
     return fetch(`${base}/api/v1/certs/${orderId}`, { headers: { "orcie-instance-id": who, "orcie-instance-iat": iat, "orcie-instance-signature": s2 } });
   };
   const report = (b: object, label = SIGN_LAN_ADDRESS) => { const raw = body(b); return fetch(`${base}/api/v1/names/lan-address`, { method: "POST", body: raw, headers: { "orcie-instance-signature": sig(label, raw) } }); };
-  return { server, base, order, get, id, issued, clock, names, setFail: (v: boolean) => { fail = v; }, body, sig, report, zone, lan, setDnsFail: (v: boolean) => { dnsFail = v; } };
+  return { server, base, order, get, id, issued, clock, names, setFail: (v: boolean) => { fail = v; }, body, sig, report, zone, lan, setDnsFail: (v: boolean) => { dnsFail = v; }, setOnAdd: (f: (() => void) | undefined) => { onAdd = f; } };
 }
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
@@ -310,6 +310,18 @@ describe.skipIf(!hasOpenssl)("home-network records go when the name goes or afte
       expect((await w.report({ name: "ann", addresses: ["10.0.0.7"] })).status).toBe(200);
       expect(await lanSweep(w.names, w.lan, LAN_DOMAIN, () => {})).toEqual([]);
       expect(w.zone.map((z) => z.ip)).toEqual(["10.0.0.7"]);
+    } finally { w.server.close(); }
+  });
+});
+describe.skipIf(!hasOpenssl)("a name that goes during the DNS write (D144, QA-sec)", () => {
+  it("stores nothing for it, so the sweep still clears the records just written", async () => {
+    const w = await world({ lan: true });
+    try {
+      w.setOnAdd(() => { w.setOnAdd(undefined); expect(w.names.release(w.id)).toBe("ann"); }); // released while the record is written
+      expect((await w.report({ name: "ann", addresses: ["192.168.1.20"] })).status).toBe(200);
+      expect(w.zone.map((z) => z.name)).toEqual([`ann.${LAN_DOMAIN}`]);
+      expect(await lanSweep(w.names, w.lan, LAN_DOMAIN, () => {})).toEqual(["ann"]);
+      expect(w.zone).toEqual([]);
     } finally { w.server.close(); }
   });
 });
