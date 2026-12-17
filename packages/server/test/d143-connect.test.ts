@@ -1,5 +1,5 @@
 // D143: `orcie connect` end to end against a real server and the in-process cloud: two-step first, the code, the typed y.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -84,7 +84,7 @@ describe("orcie connect", () => {
     expect(w.calls).toEqual([]);
   });
   it("two-step that is not finished stops before any link is started", async () => {
-    const w = await world({ enrolled: false, enrollCode: 1, answers: ["y"] });
+    const w = await world({ enrolled: false, enrollCode: 1, answers: ["y", "alice", "y"] });
     expect(await runConnect(w.io)).toBe(1);
     expect(w.calls).not.toContain("/api/cloud/device/start");
   });
@@ -94,6 +94,8 @@ describe("orcie connect", () => {
     expect(w.calls).not.toContain("enroll");
     expect(w.questions[0]).toMatch(/Set up two-step sign-in now\?.*\[y\/N\]/);
     expect(text(w)).toMatch(/Settings/);
+    expect(text(w)).toMatch(/account alone/);
+    expect(existsSync(join(dir, "twofa-skipped"))).toBe(true); // the confirm carried the skip
   });
   it("a code nobody approves in 10 minutes ends with nothing linked", async () => {
     const w = await world({ enrolled: true, approve: null });

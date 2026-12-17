@@ -43,13 +43,14 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
   // Two-step first: the cloud address is on the internet, so it never serves an owner who has only a cloud account.
   const st = await io.post("/api/2fa/local-status");
   if (st.status !== 200) { io.log(`The server refused (${st.status}). Is it running, and is it the one for this data folder?`); return 1; }
+  let skippedTwoStep = false;
   if ((st.json as { enrolled?: boolean } | undefined)?.enrolled !== true) {
     // Optional (owner decision #142): offered, never forced. Only a typed y starts it.
     const yn = ((await io.ask("Set up two-step sign-in now? It asks for a code from your phone as well. [y/N] ")) ?? "").trim().toLowerCase();
     if (yn === "y" || yn === "yes") {
       if ((await io.enroll()) !== 0) { io.log("\nTwo-step sign-in was not set up. Nothing is linked yet; run `orcie connect` again."); return 1; }
       io.log("");
-    } else io.log("Skipped. You can turn it on later in Settings or with `sudo orcie 2fa enroll`.\n");
+    } else { skippedTwoStep = true; io.log("Skipped: the cloud address will sign you in with your account alone. Turn two-step on later in Settings or with `sudo orcie 2fa enroll`.\n"); }
   }
   let name = opts.name;
   let started: { userCode: string; linkUrl: string; keyPrefix: string } | undefined;
@@ -85,7 +86,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
       const who = plain(pj.email), as = plain(pj.name);
       const a = ((await io.ask(`\nLink ${who} as the owner of "${as}"? [y/N] `)) ?? "").trim().toLowerCase();
       if (a !== "y" && a !== "yes") { await io.post("/api/cloud/device/cancel"); io.log("Not linked. Nothing was kept."); return 1; }
-      const c = await io.post("/api/cloud/device/confirm");
+      const c = await io.post("/api/cloud/device/confirm", skippedTwoStep ? { twoStep: "skip" } : undefined);
       const cj = c.json as { state?: string; code?: unknown } | undefined;
       if (c.status !== 200 || cj?.state !== "done") { io.log(WHY[plain(cj?.code)] ?? `Not linked (${c.status}).`); return 1; }
       io.log(`\nLinked. ${who} is the owner, and this Orcie is named "${as}". Sign in at its cloud address with the same account.`);

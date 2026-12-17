@@ -1,7 +1,7 @@
 // L2.5 public mode (QA's design in #automapal): a second listener for the tunnel, told apart by the socket it came in on, with
 // an allow-list of browser routes, the exact public Host and https Origin, the relay's client address read only there, and
 // two-step sign-in required (enrolling only on the local page).
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,6 +183,20 @@ describe("signing in on the public address", () => {
     }
     // No pending secret was made: confirming has nothing to confirm.
     expect((await pub("POST", "/api/2fa/confirm", h, JSON.stringify({ code: "000000" }))).status).toBe(403);
+  });
+  it("#142: an owner who skipped two-step at connect gets the cloud address on the account alone; enrolling turns the gate back on", async () => {
+    await start();
+    writeFileSync(join(dir, "twofa-skipped"), "skip\n", { mode: 0o600 }); // what POST /api/cloud/device/confirm {twoStep:"skip"} leaves
+    const s = await publicSession(srv!);
+    expect((await pub("GET", "/api/conversations", [["Cookie", s.cookie]])).status).toBe(200);
+    const key = await enrolLocally(srv!);
+    const half = await publicSession(srv!);
+    const j = await pub("GET", "/api/conversations", [["Cookie", half.cookie]]);
+    expect(existsSync(join(dir, "twofa-skipped"))).toBe(false); // the choice ends with enrolment, however it was done
+    expect(j.status).toBe(403);
+    expect(JSON.parse(j.body).error).toBe("2fa_required");
+    const full = await publicSession(srv!, key);
+    expect((await pub("GET", "/api/conversations", [["Cookie", full.cookie]])).status).toBe(200);
   });
   it("after enrolling locally: the public link alone gets nothing until the code; then the owner's routes work", async () => {
     await start();

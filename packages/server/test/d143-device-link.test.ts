@@ -1,6 +1,6 @@
 // D143 (D86's instance side): the four service-token routes behind `orcie connect` and `setup --server`. The code is typed at the
 // cloud's /link; the token that comes back is checked here and binds nothing until the terminal confirms.
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -71,6 +71,16 @@ describe("D143: the device routes", () => {
     expect((await w.get("/api/cloud"))["registered"]).toBe(true);
     expect((await w.get("/api/audit"))["entries"].filter((e: { kind: string }) => e.kind === "owner.linked")).toEqual([expect.objectContaining({ detail: "owner@example.com" })]);
     expect((await dev("confirm")).status).toBe(409); // once
+  });
+
+  for (const [label, body, kept] of [["twoStep skip is kept", { twoStep: "skip" }, true], ["no body is not a skip", {}, false], ["any other value is not a skip", { twoStep: "no" }, false]] as const) it(`#142: confirm: ${label}`, async () => {
+    const w = await boot();
+    await dev("start", { name: "alice" });
+    await poll();
+    w.names.approveConnect({ sub: "111222333", email: "owner@example.com" });
+    await poll();
+    expect((await dev("confirm", body)).status).toBe(200);
+    expect(existsSync(join(dir, "twofa-skipped"))).toBe(kept);
   });
 
   it("cancel after the cloud approved: nothing is bound and the registration is deleted at the cloud", async () => {
