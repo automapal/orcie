@@ -347,5 +347,42 @@
  "status.nBrowsing": "{count} 个浏览中",
  "status.listSep": "，",
  "status.allIdle": "全部空闲",
- "side.memberEmpty.agents": "还没有共享给你的智能体。"
+ "side.memberEmpty.agents": "还没有共享给你的智能体。",
+ "pause.err.unsupported": "此服务器暂不支持这项操作。",
+ "pause.err.pause": "没能暂停。请再试一次，或逐个停止智能体。",
+ "pause.err.resume": "没能恢复，请再试一次。",
+ "pause.banner": "所有智能体都已暂停。",
+ "pause.banner.since": "所有智能体自 {at} 起已暂停。",
+ "pause.banner.detail": "消息会保留，在你恢复之前什么都不会唤醒。有未读消息的智能体届时会回复。",
+ "pause.resuming": "正在恢复…",
+ "pause.resume": "恢复",
+ "pause.tag.title": "所有智能体都已暂停。可在顶部横幅中恢复。",
+ "pause.button.title": "紧急停止：所有智能体立即停止，在你恢复之前什么都不会唤醒。消息会保留。",
+ "pause.pausing": "正在暂停…",
+ "pause.button.aria": "暂停所有智能体",
+ "banner.claude.some": "Claude 未登录，所以使用 Claude 的智能体无法回复。",
+ "banner.claude": "Claude 未登录，所以你的智能体无法回复。",
+ "banner.signIn": "登录",
+ "doctor.title": "健康检查",
+ "doctor.lead": "与运行 Orcie 的电脑上的 `orcie doctor` 相同的检查。",
+ "doctor.allOk": {
+  "other": "全部 {count} 项检查都通过了。"
+ },
+ "doctor.okCount": {
+  "other": "另外 {count} 项检查已通过。"
+ },
+ "doctor.failed": "健康检查没有运行。请再试一次。",
+ "doctor.homeTitle": "有问题需要先修复，你的智能体才能工作",
+ "doctor.homeWarn": "这个 Orcie 有些地方需要看一下",
+ "doctor.restarted": "正在重启。一分钟后再运行一次检查。",
+ "doctor.restartFailed": "重启没有成功。请再试一次，或在运行 Orcie 的电脑上运行 `orcie doctor`。",
+ "doctor.action.providers": "打开 AI 服务",
+ "doctor.action.restartOne": "重启这个智能体",
+ "doctor.action.restartAll": "重启这些智能体",
+ "doctor.level.ok": "通过",
+ "doctor.level.warn": "警告",
+ "doctor.level.fail": "失败",
+ "doctor.fix": "修复：",
+ "doctor.checking": "正在检查…",
+ "doctor.checkAgain": "再检查一次"
 }

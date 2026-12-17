@@ -1145,8 +1145,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const showClaudeBanner = isOwner && claudeSignedIn === false && (!otherProviderIn || agentsOnClaude) && !(panel === "none" && page === "settings") && location.kind !== "twofa" && !codesUp;
   const claudeBanner = (testId: string) => (
     <p className="notice claude-banner" role="status" data-testid={testId}>
-      <span>{otherProviderIn ? "Claude isn't signed in, so your agents on Claude can't answer." : "Claude isn't signed in, so your agents can't answer."}</span>
-      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>Sign in</button>
+      <span>{otherProviderIn ? t("banner.claude.some") : t("banner.claude")}</span>
+      <button type="button" className="gs-action primary" data-testid={`${testId}-signin`} onClick={signInClaude}>{t("banner.signIn")}</button>
     </p>
   );
   // D134: relaxed mode in effect for the open chat hides the outside-content warnings (the server says so; unknown is not relaxed).

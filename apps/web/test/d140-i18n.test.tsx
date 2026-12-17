@@ -19,10 +19,11 @@ import type { Pending } from "../src/outbox";
 import { MessageItem } from "../src/MessageItem";
 import { headingFor } from "../src/timeline";
 import { noticeActionLabel } from "../src/noticeActions";
-import type { ConversationView, MessageView } from "../src/contract";
+import type { ConversationView, MessageView, PauseState } from "../src/contract";
 import { ChatHeader } from "../src/ChatHeader";
 import { AgentMenu, type AgentMenuActions } from "../src/AgentMenu";
 import { Sidebar } from "../src/Sidebar";
+import { PauseBanner, PauseButton } from "../src/PauseControls";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -258,5 +259,18 @@ describe("D140 sidebar in Chinese", () => {
     expect(screen.getByTestId("sidebar-footer").textContent).toContain("2 个智能体 · 1 个工作中");
     fireEvent.click(screen.getByTestId("tools-more"));
     expect(screen.getByTestId("more-sign-out").textContent).toBe("退出登录");
+  });
+});
+
+describe("D140 pause controls in Chinese", () => {
+  it("Pause all, the paused tag and the banner", () => {
+    act(() => setLocale("zh-CN"));
+    const { unmount } = render(<PauseButton paused={false} onPause={async () => undefined} />);
+    expect(screen.getByTestId("pause-all").textContent).toBe("全部暂停");
+    unmount();
+    render(<><PauseButton paused onPause={async () => undefined} /><PauseBanner state={{ paused: true } as PauseState} onResume={async () => undefined} /></>);
+    expect(screen.getByTestId("paused-tag").textContent).toBe("已暂停");
+    expect(screen.getByTestId("pause-banner")).toHaveTextContent("所有智能体都已暂停。");
+    expect(screen.getByTestId("resume-all").textContent).toBe("恢复");
   });
 });

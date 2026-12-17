@@ -2,18 +2,21 @@
 // each with its fix. The server runs the same checks as the CLI (GET /api/doctor, owner only); this only shows them.
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { SignedOutError, type Api, type DoctorCheck } from "./api";
+import { t, useT } from "./i18n";
 
+// D140: read in the current language each time (getters, as PASSWORD_TEXT). The checks' own names, details and fixes are the
+// server's words and stay as sent.
 export const DOCTOR_TEXT = {
-  title: "Health check",
-  lead: "The same checks as `orcie doctor` on the computer running Orcie.",
-  allOk: (n: number) => `All ${n} checks passed.`,
-  okCount: (n: number) => `${n} other ${n === 1 ? "check" : "checks"} passed.`,
-  failed: "The health check didn't run. Try again.",
-  homeTitle: "Something needs fixing before your agents can work",
-  homeWarn: "Something on this Orcie needs a look",
-  restarted: "Restarting. Run the check again in a minute.",
-  restartFailed: "Restarting didn't work. Try again, or run `orcie doctor` on the computer running Orcie.",
-} as const;
+  get title() { return t("doctor.title"); },
+  get lead() { return t("doctor.lead"); },
+  allOk: (n: number) => t("doctor.allOk", { count: n }),
+  okCount: (n: number) => t("doctor.okCount", { count: n }),
+  get failed() { return t("doctor.failed"); },
+  get homeTitle() { return t("doctor.homeTitle"); },
+  get homeWarn() { return t("doctor.homeWarn"); },
+  get restarted() { return t("doctor.restarted"); },
+  get restartFailed() { return t("doctor.restartFailed"); },
+};
 
 /** Text with `code` spans, as the CLI writes its fixes; React text nodes only. */
 export function withCode(text: string): ReactNode[] {
@@ -21,8 +24,8 @@ export function withCode(text: string): ReactNode[] {
 }
 
 export function actionLabel(c: DoctorCheck): string | undefined {
-  if (c.action === "providers") return "Open AI providers";
-  if (c.action === "restart-agents" && c.agentIds && c.agentIds.length > 0) return c.agentIds.length === 1 ? "Restart the agent" : "Restart the agents";
+  if (c.action === "providers") return t("doctor.action.providers");
+  if (c.action === "restart-agents" && c.agentIds && c.agentIds.length > 0) return c.agentIds.length === 1 ? t("doctor.action.restartOne") : t("doctor.action.restartAll");
   return undefined;
 }
 
@@ -43,14 +46,15 @@ function useDoctor(api: DoctorApi, onSignedOut: () => void) {
 }
 
 function CheckRow({ c, onAction, busy }: { c: DoctorCheck; onAction: (c: DoctorCheck) => void; busy: boolean }) {
+  const tr = useT();
   const label = actionLabel(c);
   return (
     <li className={`doctor-check ${c.level}`} data-testid="doctor-check" data-level={c.level} data-id={c.id} data-name={c.name}>
-      <span className="doctor-mark" role="img" aria-label={c.level === "ok" ? "Passed" : c.level === "warn" ? "Warning" : "Failed"}>{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
+      <span className="doctor-mark" role="img" aria-label={c.level === "ok" ? tr("doctor.level.ok") : c.level === "warn" ? tr("doctor.level.warn") : tr("doctor.level.fail")}>{c.level === "ok" ? "✓" : c.level === "warn" ? "!" : "✕"}</span>
       <span className="doctor-body">
         <b>{c.name}</b>
         <small data-testid="doctor-detail">{withCode(c.detail)}</small>
-        {c.level !== "ok" && c.fix ? <small className="doctor-fix" data-testid="doctor-fix">Fix: {withCode(c.fix)}</small> : null}
+        {c.level !== "ok" && c.fix ? <small className="doctor-fix" data-testid="doctor-fix">{tr("doctor.fix")}{withCode(c.fix)}</small> : null}
       </span>
       {c.level !== "ok" && label ? <button type="button" className="gs-action" data-testid="doctor-action" data-action={c.action} disabled={busy} onClick={() => onAction(c)}>{label}</button> : null}
     </li>
@@ -99,19 +103,20 @@ export function DoctorSection({ api, onSignedOut, onOpenProviders }: { api: Doct
 
 /** Home (first run and after): only what's wrong, failures before warnings, with the same fixes. Nothing when all is well. */
 export function DoctorHomeBanner({ api, onSignedOut, onOpenProviders }: { api: DoctorApi; onSignedOut: () => void; onOpenProviders?: (() => void) | undefined }) {
+  const tr = useT();
   const { checks, busy, run } = useDoctor(api, onSignedOut);
   const { note, acting, act } = useActions(api, run, onOpenProviders, onSignedOut);
   const problems = (checks ?? []).filter((c) => c.level !== "ok").sort((a, b) => (a.level === b.level ? 0 : a.level === "fail" ? -1 : 1));
   if (problems.length === 0 && !note) return null;
   const failing = problems.some((c) => c.level === "fail");
   return (
-    <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label="Health check">
+    <div className={`notice doctor-home${failing ? " fail" : ""}`} data-testid="doctor-home" role="region" aria-label={tr("doctor.title")}>
       {problems.length > 0 ? <>
         <b data-testid="doctor-home-title">{failing ? DOCTOR_TEXT.homeTitle : DOCTOR_TEXT.homeWarn}</b>
         <ul className="doctor-list">{problems.map((c) => <CheckRow key={c.id} c={c} onAction={act} busy={acting} />)}</ul>
       </> : null}
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="doctor-note">{withCode(note.text)}</p> : null}
-      <div className="row"><button type="button" data-testid="doctor-home-run" disabled={busy || acting} onClick={() => void run()}>{busy ? "Checking…" : "Check again"}</button></div>
+      <div className="row"><button type="button" data-testid="doctor-home-run" disabled={busy || acting} onClick={() => void run()}>{busy ? tr("doctor.checking") : tr("doctor.checkAgain")}</button></div>
     </div>
   );
 }
