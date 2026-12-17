@@ -49,5 +49,16 @@
  "password.field.password": "Password",
  "password.signin.submit": "Sign in",
  "password.signin.busy": "Signing in…",
- "password.signin.forgot": "Forgot it? Ask the owner of this Orcie for a reset link."
+ "password.signin.forgot": "Forgot it? Ask the owner of this Orcie for a reset link.",
+ "settings.providers.deepseek.open": "Add your DeepSeek key",
+ "settings.providers.deepseek.hint": "Use your own DeepSeek key. Paste it here, or on the computer running Orcie run orcie provider signin deepseek (sudo orcie provider signin deepseek on a server install).",
+ "settings.providers.deepseek.steps": "Copy your key from the DeepSeek platform (it starts with sk-) and paste it here.",
+ "settings.providers.deepseek.label": "DeepSeek key",
+ "settings.providers.deepseek.save": "Save key",
+ "settings.providers.deepseek.saving": "Saving…",
+ "settings.providers.deepseek.invalid": "That doesn't look like a DeepSeek key. It starts with sk- and has no spaces. Copy it again, then paste.",
+ "settings.providers.deepseek.needsHttps": "A key can't be pasted over the home network, because this address isn't encrypted. Open Orcie on the computer itself or over https, or run orcie provider signin deepseek on the computer.",
+ "settings.providers.deepseek.failed": "That didn't work. Try again.",
+ "settings.providers.deepseek.privacy": "Orcie keeps the key on the computer running Orcie; agents and this page never see it again. Usage is billed to your DeepSeek account.",
+ "settings.providers.deepseek.cancel": "Cancel"
 }

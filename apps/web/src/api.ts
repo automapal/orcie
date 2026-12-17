@@ -1134,6 +1134,10 @@ export class Api {
   async cancelProviderSignIn(providerId: string, flow?: string): Promise<void> {
     await this.call("DELETE", `/api/providers/${Api.id(providerId)}/signin${flow === undefined ? "" : `/${Api.id(flow)}`}`);
   }
+  /** D138b: the owner's own key for a provider that signs in with one (DeepSeek). Sent once, whitespace trimmed; the server checks its shape (400 token_invalid) and refuses plain http (403 needs_encrypted_connection). */
+  async saveProviderKey(providerId: string, pasted: string): Promise<void> {
+    await this.call("PUT", `/api/providers/${encodeURIComponent(providerId)}`, { token: pasted.trim() });
+  }
   /**
    * Owner only, D59 step 1: store a token made with `claude setup-token`. The page cleans and checks it the same way the server
    * does (normalizeClaudeToken, then the contract pattern) and sends only the cleaned value; the server answers 204 and never

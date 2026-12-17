@@ -48,5 +48,16 @@
  "password.field.password": "密码",
  "password.signin.submit": "登录",
  "password.signin.busy": "正在登录…",
- "password.signin.forgot": "忘记密码？请向此 Orcie 的所有者索取重置链接。"
+ "password.signin.forgot": "忘记密码？请向此 Orcie 的所有者索取重置链接。",
+ "settings.providers.deepseek.open": "添加你的 DeepSeek 密钥",
+ "settings.providers.deepseek.hint": "使用你自己的 DeepSeek 密钥。可以在此粘贴，或在运行 Orcie 的电脑上执行 orcie provider signin deepseek（服务器安装请用 sudo orcie provider signin deepseek）。",
+ "settings.providers.deepseek.steps": "从 DeepSeek 开放平台复制你的密钥（以 sk- 开头），粘贴到这里。",
+ "settings.providers.deepseek.label": "DeepSeek 密钥",
+ "settings.providers.deepseek.save": "保存密钥",
+ "settings.providers.deepseek.saving": "正在保存…",
+ "settings.providers.deepseek.invalid": "这不像是 DeepSeek 密钥。密钥以 sk- 开头，不含空格。请重新复制后粘贴。",
+ "settings.providers.deepseek.needsHttps": "无法通过家庭网络粘贴密钥，因为此地址未加密。请在这台电脑上直接打开 Orcie，或使用 https 访问；也可以在电脑上执行 orcie provider signin deepseek。",
+ "settings.providers.deepseek.failed": "操作失败，请重试。",
+ "settings.providers.deepseek.privacy": "Orcie 会把密钥保存在运行 Orcie 的电脑上；智能体和此页面都不会再看到它。费用由你的 DeepSeek 账户结算。",
+ "settings.providers.deepseek.cancel": "取消"
 }
