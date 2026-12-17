@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkPrerequisites, down, imagesCommand, imagesFor, imageTag, namespaceFor, providerCommand, readSettings, setup, status, uninstall, reset, dataFolderRefusal, type ResetDeps, up, validPort, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { mirrorsFromEnv, NODE_IMAGE_DIGEST } from "../src/cli/mirrors.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
 let root: string; let dataDir: string;
@@ -506,6 +507,33 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(codex.w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
     expect(codex.builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1); // not tried again in the same up
+  });
+  it("D139(c): mirrors reach every image build as build args, including an image up adds later; a malformed one builds nothing", async () => {
+    const mirrors = mirrorsFromEnv({ ORCIE_NODE_IMAGE: "registry.example.org/library/node:22.23.4-slim", ORCIE_NPM_REGISTRY: "https://npm.example.org/", ORCIE_APT_MIRROR: "http://apt.example.org", ORCIE_PROTOC_BASE: "https://files.example.org/protobuf" });
+    const args = `--build-arg NODE_IMAGE=registry.example.org/library/node:22.23.4-slim@${NODE_IMAGE_DIGEST} --build-arg NPM_REGISTRY=https://npm.example.org --build-arg APT_MIRROR=http://apt.example.org --build-arg PROTOC_BASE=https://files.example.org/protobuf`;
+    const { w } = labelled({});
+    w.deps = { ...w.deps, mirrors };
+    expect(await setup(w.deps)).toBe(0);
+    for (const f of ["packages/agent/Dockerfile ", "packages/browser/Dockerfile ", "packages/agent/Dockerfile.codex ", "packages/agent/Dockerfile.gemini "])
+      expect(w.ran.find((c) => c.includes(`-f ${f}`))).toContain(`--label com.automapal.orcie.version=${BUILD} ${args} .`);
+    // up adding a missing image uses them too.
+    await down(w.deps);
+    const later = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    later.w.deps = { ...later.w.deps, mirrors };
+    withoutGemini();
+    expect(await up(later.w.deps)).toBe(0);
+    expect(later.w.ran.find((c) => c.includes("-f packages/agent/Dockerfile.gemini "))).toContain(args);
+    // A malformed setting: no image is built, and the log names the setting.
+    const bad = labelled({});
+    bad.w.deps = { ...bad.w.deps, mirrors: mirrorsFromEnv({ ORCIE_NPM_REGISTRY: "https://npm.example.org/?x=1" }) };
+    expect(await setup(bad.w.deps)).not.toBe(0);
+    expect(bad.builds).toEqual([]);
+    expect(bad.w.logs.join("\n")).toContain("ORCIE_NPM_REGISTRY must be a plain http(s) address");
+    const badUp = labelled({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD });
+    badUp.w.deps = { ...badUp.w.deps, mirrors: mirrorsFromEnv({ ORCIE_APT_MIRROR: "ftp://apt.example.org" }) };
+    withoutGemini();
+    await up(badUp.w.deps);
+    expect(badUp.builds).toEqual([]);
   });
   // An install set up before Gemini existed (owner's 0.1.19 had no Gemini card): settings never recorded its image.
   const withoutGemini = () => { const f = join(dataDir, "settings.json"); const j = JSON.parse(readFileSync(f, "utf8")); delete j.geminiImage; writeFileSync(f, JSON.stringify(j)); };

@@ -1,39 +1,56 @@
 # Agent image: non-root user, the agent service and the Claude CLI. Build from the repository root:
 #   docker build -f packages/agent/Dockerfile -t orcie-agent:1 .
 # Versions are pinned; bump them on purpose (the CLI version is also what the allowlist in src/claude.ts was written against).
+# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY and PROTOC_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
 ARG NODE_IMAGE=node:22.23.4-slim
 
 FROM ${NODE_IMAGE} AS build
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 WORKDIR /src
-# Only the compiler is needed to build; install it standalone at the versions the repository locks.
+# Only the compiler is needed to build. D139(c): from a lockfile (image/build-tools), so npm checks every tarball against the
+# integrity hash committed here, whichever registry (or mirror) serves it. /src/node_modules is found from packages/agent.
+COPY packages/agent/image/build-tools/package.json packages/agent/image/build-tools/package-lock.json ./
+RUN sh /tmp/docker-mirrors.sh && npm ci --ignore-scripts --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages/agent packages/agent
 WORKDIR /src/packages/agent
-RUN npm install --no-save --no-package-lock --ignore-scripts typescript@5.9.3 @types/node@22.20.7 \
- && npx tsc -p tsconfig.build.json
+RUN /src/node_modules/.bin/tsc -p tsconfig.build.json
 
 # exec-reaper (reaper/reaper.c): the subreaper the Codex runner's exec tool runs every command under. Built here, so the final
 # image has no compiler.
 FROM ${NODE_IMAGE} AS reaper
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
+RUN sh /tmp/docker-mirrors.sh && apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY packages/agent/reaper/reaper.c /src/reaper.c
 RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
 
 FROM ${NODE_IMAGE}
-ARG CLAUDE_CODE_VERSION=2.1.335
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
+# The Claude CLI at the version in image/claude-code's lockfile (2.1.335; the allowlist in src/claude.ts was written against it).
+# D139(c): npm ci checks it and its platform package against the integrity hashes committed there, whichever registry serves
+# them; its install script only copies the platform binary (no download). Root-owned, on PATH as /usr/local/bin/claude.
+COPY packages/agent/image/claude-code/package.json packages/agent/image/claude-code/package-lock.json /opt/claude-code/
+RUN sh /tmp/docker-mirrors.sh && cd /opt/claude-code && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
+ && ln -s /opt/claude-code/node_modules/.bin/claude /usr/local/bin/claude && claude --version
 # git is also what the code-host credential (D66) works through.
 # D71: what an agent with sudo (the owner's per-agent switch) uses to work in its own container. sudo is passwordless for any
 # user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,
 # no-new-privileges and a read-only root, where the setuid bit does nothing. gh from Debian (no extra apt source).
-RUN apt-get update \
+RUN sh /tmp/docker-mirrors.sh && apt-get update \
  && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq iptables \
  && rm -rf /var/lib/apt/lists/* \
  && echo "ALL ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/orcie-agent && chmod 0440 /etc/sudoers.d/orcie-agent && visudo -cf /etc/sudoers.d/orcie-agent
 # protoc (pinned, SHA-256 checked) through the repository's own tools/fetch-protoc.sh, run in this image with its own curl and
 # unzip: the build fails if the script can't run here, which is the check the owner's developer agents need (lead, 0.0.86).
+ARG PROTOC_BASE=
 COPY tools/fetch-protoc.sh tools/versions.env /tmp/protoc-tools/
-RUN bin="$(HOME=/tmp/protoc-home sh /tmp/protoc-tools/fetch-protoc.sh)" \
+RUN bin="$(HOME=/tmp/protoc-home ORCIE_PROTOC_BASE="$PROTOC_BASE" sh /tmp/protoc-tools/fetch-protoc.sh)" \
  && install -m 0755 "$bin" /usr/local/bin/protoc && cp -r "$(dirname "$(dirname "$bin")")/include/." /usr/local/include/ \
  && rm -rf /tmp/protoc-tools /tmp/protoc-home \
  && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null
