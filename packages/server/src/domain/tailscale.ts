@@ -56,6 +56,9 @@ export function clientFromForwarded(h: string | string[] | undefined): string | 
 }
 
 /** Identity headers tailscaled adds. Dropped before the handler sees a request, so nothing can come to trust them. */
+/** A tailnet MagicDNS name (`<machine>.<tailnet>.ts.net`), lower case: the only Host the listener answers. */
+export const TAILSCALE_NAME_RE = /^(?=.{8,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net$/;
+
 export const TAILSCALE_IDENTITY_HEADERS = ["tailscale-user-login", "tailscale-user-name", "tailscale-user-profile-pic", "tailscale-headers-info"] as const;
 
 export type TailscaleBlock = "tailscale_funnel_on" | "tailscale_status_unknown";

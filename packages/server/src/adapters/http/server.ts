@@ -17,7 +17,7 @@ import { stat, statfs } from "node:fs/promises";
 import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
-import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS } from "../../domain/tailscale.js";
+import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
 import { readServeStatus } from "../tailscale-cli.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
@@ -401,8 +401,6 @@ const PUBLIC_SIGNIN_TTL_MS = 10 * 60_000;
 const PUBLIC_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/public-signin", access: "public" };
 /** One DNS name, lower case, at least one dot; never an IP literal or a loopback name. */
 const PUBLIC_HOST_RE = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-/** D107: a MagicDNS name, `<machine>.<tailnet>.ts.net`. */
-const TAILSCALE_NAME_RE = /^(?=.{8,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}ts\.net$/;
 /** How many Host headers a request carried (a duplicate is refused on the public listener). */
 const hostCount = (raw: readonly string[]) => { let n = 0; for (let i = 0; i < raw.length; i += 2) if (raw[i]!.toLowerCase() === "host") n++; return n; };
 /**

@@ -9,6 +9,8 @@ import { basename, join, relative, isAbsolute, resolve } from "node:path";
 import type { ContainerRuntime, CredentialStore } from "../ports.js";
 import { ensureEngine, findCommand, offer, type EngineEnv, type EngineIo } from "./engine.js";
 import { consentQuestion, currentVm, hardenVm, readConsent, readVmHardening, unloadShared, writeConsent } from "./vm-harden.js";
+import { findTailscale } from "../adapters/tailscale-cli.js";
+import { funnelReaches, pointsHere, proxyPort, TAILSCALE_NAME_RE } from "../domain/tailscale.js";
 
 export interface Settings {
   readonly version: 1;
@@ -71,6 +73,8 @@ export interface Deps {
   readonly startDetached?: (cmd: string, args: readonly string[]) => void;
   /** Windows audit B3: on win32 `down` never sends SIGTERM (it would end the server at once); unset counts as POSIX. */
   readonly os?: NodeJS.Platform;
+  /** D107: the `tailscale` binary (tests give a fake one); unset finds it on PATH or in the macOS app. */
+  readonly tailscaleBin?: () => string | undefined;
   readonly sleep: (ms: number) => Promise<void>;
   readonly nodeVersion: string;
   readonly credentials: CredentialStore;
@@ -887,6 +891,7 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
   const s = readSettings(d);
   if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const sub = args[0] ?? "status";
+  if (sub === "tailscale") return tailscaleCommand(d, s, args.slice(1));
   switch (sub) {
     case "on": {
       const host = (args[1] ?? "").toLowerCase();
@@ -919,7 +924,102 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
       return 0;
     }
     default:
-      d.log("Usage: orcie public on <name> [--port=N] | off | status | link");
+      d.log("Usage: orcie public on <name> [--port=N] | off | status | link, or orcie public tailscale on [--port=N] | off | status | link");
+      return 1;
+  }
+}
+
+/**
+ * D107: `orcie public tailscale on [--port=N] | off | status | link` (design docs/design/d107-tailscale.md § 5). Only `tailscale serve`,
+ * never `funnel`. Each tailscale call runs first as this user (macOS, or Linux with `tailscale set --operator=$USER`); only after an
+ * access-denied answer does it rerun that one call as `sudo tailscale …`, with the terminal attached. Takes effect at `orcie restart`.
+ */
+export const TAILSCALE_DEFAULT_PORT = 7797;
+const TS_DENIED = /access denied|permission denied|--operator|run.*sudo|must be root/i;
+type TsOut = { code: number; stdout: string; stderr: string };
+async function tsCall(d: Deps, bin: string, args: readonly string[], change: boolean): Promise<TsOut> {
+  if (args.includes("funnel")) throw new Error("orcie never runs tailscale funnel");
+  const r = await d.run(bin, args, { timeoutMs: 15_000 });
+  if (r.code === 0 || !change || !TS_DENIED.test(r.stderr + r.stdout)) return r;
+  d.log(`Tailscale needs administrator rights for this step: running \`sudo tailscale ${args.join(" ")}\`.`);
+  return d.run("sudo", [bin, ...args], { inherit: true, timeoutMs: 120_000 });
+}
+const tsJson = (r: TsOut): Record<string, unknown> | undefined => {
+  if (r.code !== 0) return undefined;
+  try { const v: unknown = JSON.parse(r.stdout.trim() === "" ? "{}" : r.stdout); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { return undefined; }
+};
+/** What else `serve` already does on `<name>:443`: another target there, or a raw TCP forward of 443. */
+function tsBusy(status: Record<string, unknown>, name: string, port: number): boolean {
+  const web = (status["Web"] ?? {}) as Record<string, { Handlers?: Record<string, { Proxy?: unknown }> }>;
+  const here = web[`${name}:443`]?.Handlers;
+  if (here && Object.values(here).some((h) => proxyPort(h?.Proxy) !== port)) return true;
+  const tcp = ((status["TCP"] ?? {}) as Record<string, { TCPForward?: unknown }>)["443"];
+  return tcp?.TCPForward !== undefined;
+}
+async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): Promise<number> {
+  const sub = args[0] ?? "status";
+  const bin = (d.tailscaleBin ?? findTailscale)();
+  switch (sub) {
+    case "on": {
+      if (!bin) { d.log("tailscale_missing: the Tailscale CLI isn't installed here (https://tailscale.com/download)."); return 1; }
+      const self = tsJson(await d.run(bin, ["status", "--json"], { timeoutMs: 15_000 }));
+      if (!self || self["BackendState"] !== "Running") { d.log("tailscale_logged_out: Tailscale isn't running or signed in on this machine. Run `tailscale up`, then try again."); return 1; }
+      const name = String((self["Self"] as { DNSName?: unknown } | undefined)?.DNSName ?? "").replace(/\.$/, "").toLowerCase();
+      if (!TAILSCALE_NAME_RE.test(name)) { d.log("tailscale_no_name: this machine has no tailnet name; turn on MagicDNS in the Tailscale admin console."); return 1; }
+      const pf = args.find((a) => a.startsWith("--port="));
+      let port = pf ? Number(pf.slice(7)) : s.tailscalePort ?? 0;
+      if (!pf && !port) { for (let p = TAILSCALE_DEFAULT_PORT; p < TAILSCALE_DEFAULT_PORT + 20; p++) if (await d.portFree(p)) { port = p; break; } }
+      if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === s.port || port === s.publicPort || port === s.lanPort) { d.log(pf ? "--port must be 1024 to 65535 and not one of Orcie's own ports." : `No free port from ${TAILSCALE_DEFAULT_PORT} to ${TAILSCALE_DEFAULT_PORT + 19}: pass --port=N.`); return 1; }
+      const serve = tsJson(await d.run(bin, ["serve", "status", "--json"], { timeoutMs: 15_000 }));
+      if (!serve) { d.log("tailscale_status_unknown: could not read `tailscale serve status`; nothing was changed."); return 1; }
+      const allow = (serve["AllowFunnel"] ?? {}) as Record<string, unknown>;
+      if (allow[`${name}:443`] === true || funnelReaches(serve, port)) { d.log("tailscale_funnel_on: Tailscale Funnel is on for this address, which would put Orcie on the public internet. Turn it off (`tailscale funnel --https=443 off`), then try again. Nothing was changed."); return 1; }
+      if (tsBusy(serve, name, port)) { d.log(`tailscale_port_busy: \`tailscale serve\` already serves something else on https://${name}. Remove it first (\`tailscale serve status\`). Nothing was changed.`); return 1; }
+      if (!pointsHere(serve, name, port)) {
+        const r = await tsCall(d, bin, ["serve", "--bg", "--https=443", `http://127.0.0.1:${port}`], true);
+        if (r.code !== 0) { d.log(`Tailscale refused: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}. Nothing was saved.`); return 1; }
+      }
+      writeSettings(d, { ...s, tailscalePort: port, tailscaleName: name });
+      d.log(`Tailscale access set: https://${name}, served by \`tailscale serve\` (inside your tailnet only, never Funnel) to 127.0.0.1:${port}.`);
+      d.log("Run `orcie restart` to apply it, then `orcie public tailscale link` for a sign-in link. Two-step sign-in is required there.");
+      return 0;
+    }
+    case "off": {
+      if (!s.tailscalePort) { d.log("Tailscale access was not on."); return 0; }
+      const { tailscalePort: _p, tailscaleName: _n, ...rest } = s;
+      writeSettings(d, rest);
+      const r = bin ? await tsCall(d, bin, ["serve", "--https=443", "off"], true) : undefined;
+      d.log(r?.code === 0 ? "Tailscale access removed and its serve entry deleted. Run `orcie restart` to close the listener." : "Tailscale access removed from Orcie (`orcie restart` closes the listener), but the serve entry could not be deleted: run `tailscale serve --https=443 off`.");
+      return 0;
+    }
+    case "status": {
+      if (!s.tailscalePort || !s.tailscaleName) { d.log("Tailscale access: off. `orcie public tailscale on` turns it on."); return 0; }
+      const serve = bin ? tsJson(await d.run(bin, ["serve", "status", "--json"], { timeoutMs: 15_000 })) : undefined;
+      d.log(`Tailscale access: on, https://${s.tailscaleName} -> 127.0.0.1:${s.tailscalePort} (after \`orcie restart\` if it was just set).`);
+      if (!serve) d.log("Could not read `tailscale serve status`: the listener refuses requests until it can (tailscale_status_unknown).");
+      else {
+        if (funnelReaches(serve, s.tailscalePort)) d.log("Funnel is on for it: the listener refuses every request (tailscale_funnel_on) until Funnel is off.");
+        if (!pointsHere(serve, s.tailscaleName, s.tailscalePort)) d.log("`tailscale serve` no longer points at Orcie: run `orcie public tailscale on` again.");
+      }
+      let token = "";
+      try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* not running */ }
+      const v = token ? await d.get(`${url(s.port)}/api/tailscale`, { authorization: `Bearer ${token}` }) : undefined;
+      const until = v?.status === 200 ? (v.body as { lockedUntil?: unknown }).lockedUntil : undefined;
+      if (typeof until === "string") d.log(`Sign-in over Tailscale is locked until ${until} after too many failed attempts. This computer and your cloud address still work.`);
+      return 0;
+    }
+    case "link": {
+      if (!s.tailscalePort) { d.log("Tailscale access is off."); return 1; }
+      let token = "";
+      try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
+      const r = await d.post(`${url(s.port)}/api/local-signin/new?tailscale=1`, { authorization: `Bearer ${token}` });
+      const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running server has no Tailscale address yet: run `orcie restart`." : r?.status === 429 ? "Sign-in over Tailscale is locked after too many failed attempts: see `orcie public tailscale status`." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      d.log(`One-time link for your tailnet address (10 minutes, works once, only there; your two-step code is asked next):\n${link}`);
+      return 0;
+    }
+    default:
+      d.log("Usage: orcie public tailscale on [--port=N] | off | status | link");
       return 1;
   }
 }
