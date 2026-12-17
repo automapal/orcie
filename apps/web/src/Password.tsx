@@ -3,31 +3,20 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Logo } from "./Icons";
 import { ApiError, isResetToken, PASSWORD_MAX, PASSWORD_MIN, type Api } from "./api";
+import { t, type TVars, useT } from "./i18n";
 
-export const PASSWORD_TEXT: Readonly<Record<string, string>> = {
-  bad_email: "That doesn't look like an email address.",
-  bad_request: "Fill in both fields.",
-  email_taken: "Someone here already uses that email. Sign in instead, or use another address.",
-  email_mismatch: "This invite was sent to a different email address. Use that address.",
-  password_too_short: `Use at least ${PASSWORD_MIN} characters.`,
-  password_too_long: `Use at most ${PASSWORD_MAX} characters.`,
-  password_too_common: "That password is too easy to guess. Choose another.",
-  link_unknown: "That link doesn't work any more: it was used, expired or revoked. Ask whoever sent it for a new one.",
-  rate_limited: "Too many tries. Wait 15 minutes and try again.",
-  requests_full: "Too many requests to use this Orcie are waiting. Try again later.",
-  bad_credentials: "That email and password don't match.",
-  bad_current: "Your current password isn't right.",
-  disabled: "This account has been turned off by the owner of this Orcie.",
-  no_own_password: "This account signs in with Google, so it has no password here.",
-  no_password: "This person signs in with Google, so there's no password to reset.",
-};
-const FALLBACK = "That didn't work. Try again.";
+// D140: the words are in the catalogs (i18n/*.json); each entry is read in the current language when it is used.
+const PASSWORD_CODES = ["bad_email", "bad_request", "email_taken", "email_mismatch", "password_too_short", "password_too_long", "password_too_common", "link_unknown", "rate_limited", "requests_full", "bad_credentials", "bad_current", "disabled", "no_own_password", "no_password"] as const;
+const PASSWORD_VARS: Readonly<Record<string, TVars>> = { password_too_short: { min: PASSWORD_MIN }, password_too_long: { max: PASSWORD_MAX } };
+export const PASSWORD_TEXT: Readonly<Record<string, string>> = Object.defineProperties({} as Record<string, string>,
+  Object.fromEntries(PASSWORD_CODES.map((c) => [c, { enumerable: true, get: () => t(`password.error.${c}`, PASSWORD_VARS[c]) }])));
+const fallback = () => t("password.error.generic");
 
 export function passwordErrorText(e: unknown, context: "join" | "signin" | "reset" | "change" = "join"): string {
-  if (!(e instanceof ApiError)) return FALLBACK;
+  if (!(e instanceof ApiError)) return fallback();
   if (e.code === "bad_credentials" && context === "change") return PASSWORD_TEXT["bad_current"]!;
   if (context === "change" && e.status === 404) return PASSWORD_TEXT["no_own_password"]!;
-  return (e.code && PASSWORD_TEXT[e.code]) ?? (e.status === 429 ? PASSWORD_TEXT["rate_limited"]! : FALLBACK);
+  return (e.code && PASSWORD_TEXT[e.code]) ?? (e.status === 429 ? PASSWORD_TEXT["rate_limited"]! : fallback());
 }
 
 /** The same length rule as the server, counted in characters as typed. */
@@ -88,6 +77,7 @@ export function PasswordSignIn({ api, onSignedIn }: { api: Pick<Api, "signInWith
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const tr = useT();
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     if (busy) return;
@@ -98,17 +88,17 @@ export function PasswordSignIn({ api, onSignedIn }: { api: Pick<Api, "signInWith
   };
   return (
     <details className="so-card password-signin" data-testid="password-signin">
-      <summary>Joined with an email and password?</summary>
+      <summary>{tr("password.signin.summary")}</summary>
       <form className="password-form" onSubmit={submit} noValidate>
-        <label>Email
+        <label>{tr("password.field.email")}
           <input type="email" data-testid="password-signin-email" autoComplete="username" inputMode="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        <label>Password
+        <label>{tr("password.field.password")}
           <input type="password" data-testid="password-signin-password" autoComplete="current-password" maxLength={1024} value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error ? <p className="error" role="alert" data-testid="password-signin-error">{error}</p> : null}
-        <button type="submit" className="primary" data-testid="password-signin-submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-        <p className="admin-sub">Forgot it? Ask the owner of this Orcie for a reset link.</p>
+        <button type="submit" className="primary" data-testid="password-signin-submit" disabled={busy}>{tr(busy ? "password.signin.busy" : "password.signin.submit")}</button>
+        <p className="admin-sub">{tr("password.signin.forgot")}</p>
       </form>
     </details>
   );

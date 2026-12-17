@@ -3,4 +3,5 @@
 export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/SignedOut.tsx": ["SignedOut"],
   "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
+  "src/Password.tsx": ["PasswordSignIn"],
 };

@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogs, getLocale, guessLocale, LOCALES, setLocale, t, type TKey } from "../src/i18n";
 import { CONVERTED } from "../src/i18n/converted";
 import { SignedOut } from "../src/SignedOut";
-import type { Api } from "../src/api";
+import { ApiError, type Api } from "../src/api";
+import { PASSWORD_TEXT, passwordErrorText } from "../src/Password";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -100,3 +101,21 @@ describe("D140 sign-in page", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Sign in to Orcie");
   });
 });
+
+describe("D140 the password sign-in box", () => {
+  it("is in Chinese with the page, and so are its errors (read in the current language)", async () => {
+    const api = { authMethods: vi.fn(async () => ({ google: false })), signInWithPassword: vi.fn(async () => { throw new ApiError(401, "bad_credentials"); }) } as unknown as Api;
+    render(<SignedOut api={api} onSignedIn={() => undefined} />);
+    expect(PASSWORD_TEXT["bad_credentials"]).toBe("That email and password don't match.");
+    fireEvent.change(screen.getByTestId("language-picker"), { target: { value: "zh-CN" } });
+    expect(screen.getByTestId("password-signin")).toHaveTextContent("使用电子邮件和密码加入的？");
+    expect(screen.getByTestId("password-signin-submit")).toHaveTextContent("登录");
+    fireEvent.change(screen.getByTestId("password-signin-email"), { target: { value: "a@example.com" } });
+    fireEvent.change(screen.getByTestId("password-signin-password"), { target: { value: "x" } });
+    fireEvent.click(screen.getByTestId("password-signin-submit"));
+    expect(await screen.findByTestId("password-signin-error")).toHaveTextContent("电子邮件和密码不匹配。");
+    expect(PASSWORD_TEXT["password_too_short"]).toMatch(/^至少使用 \d+ 个字符。$/);
+    expect(passwordErrorText(new Error("x"))).toBe("操作未成功，请重试。");
+  });
+});
+
