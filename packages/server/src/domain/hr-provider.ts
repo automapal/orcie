@@ -7,6 +7,6 @@ export interface HrChoice { readonly providerId: "claude" | "deepseek"; readonly
 
 /** `has(id)` is whether that provider has a stored sign-in; `claudeModel` is the configured Claude model (default "sonnet"). */
 export function hrProviderFor(has: (providerId: string) => boolean, claudeModel: string): HrChoice {
-  if (!has("claude") && has("deepseek")) return { providerId: "deepseek", model: defaultModel("deepseek") ?? "deepseek-chat" };
+  if (!has("claude") && has("deepseek")) return { providerId: "deepseek", model: defaultModel("deepseek") ?? "deepseek-flash" };
   return { providerId: "claude", model: claudeModel };
 }
