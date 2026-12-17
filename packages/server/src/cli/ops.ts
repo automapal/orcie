@@ -1,6 +1,7 @@
 // The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
 // delete anything, and only after the owner says yes to each step.
+import { mirrorBuildArgs, type mirrorsFromEnv } from "./mirrors.js";
 import { createHash } from "node:crypto";
 import { uptime } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -98,6 +99,8 @@ export interface Deps {
   readonly signInDeepSeek?: () => Promise<void>;
   /** D79: this machine, for starting Orcie's engine (Docker). Absent (tests): nothing is found on disk, and `docker` is run by name. */
   readonly engineEnv?: EngineEnv;
+  /** D139(c): the image builds' mirrors (mirrors.ts's mirrorsFromEnv); undefined: none. A malformed one stops every build. */
+  readonly mirrors?: ReturnType<typeof mirrorsFromEnv>;
   /** Milliseconds, for the times setup prints. */
   readonly now?: () => number;
 }
@@ -173,7 +176,8 @@ export async function imageBuild(d: Deps, image: string): Promise<string | undef
  * Codex images may fail (agents work without them). Shared by setup and by `up` when the images are from another build.
  */
 async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promise<{ agent: boolean; codex: boolean; gemini: boolean }> {
-  const label = d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : [];
+  if (d.mirrors && !d.mirrors.ok) { d.log(`Not building the images: ${d.mirrors.error}.`); return { agent: false, codex: false, gemini: false }; }
+  const label = [...(d.buildId ? ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`] : []), ...mirrorBuildArgs(d.mirrors?.mirrors)];
   const img = imagesFor(d.buildId);
   const r = await d.run("docker", ["build", "-f", "packages/agent/Dockerfile", "-t", img.agent, ...label, "."], { cwd: d.root, inherit: true });
   if (r.code !== 0) { d.log("Building the agent image failed (see above)."); return { agent: false, codex: false, gemini: false }; }
@@ -195,10 +199,10 @@ async function buildImages(d: Deps, hadCodex: boolean, hadGemini = false): Promi
  * recorded. Builds each optional image settings lacks, once per build, and records it when it builds. `added`: the providers it added.
  */
 async function addMissingImages(d: Deps, s0: Settings): Promise<{ s: Settings; added: string[] }> {
-  if (s0.mode !== "docker" || !d.buildId) return { s: s0, added: [] };
+  if (s0.mode !== "docker" || !d.buildId || (d.mirrors && !d.mirrors.ok)) return { s: s0, added: [] };
   let s = s0;
   const img = imagesFor(d.buildId);
-  const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`];
+  const label = ["--label", `${IMAGE_BUILD_LABEL}=${d.buildId}`, ...mirrorBuildArgs(d.mirrors?.ok ? d.mirrors.mirrors : undefined)];
   const want = [
     ...(!s.codexImage ? [{ key: "codex" as const, name: "Codex (OpenAI)", file: "packages/agent/Dockerfile.codex", tag: img.codex, record: { codexImage: CODEX_IMAGE } }] : []),
     ...(!s.geminiImage ? [{ key: "gemini" as const, name: "Gemini", file: "packages/agent/Dockerfile.gemini", tag: img.gemini, record: { geminiImage: GEMINI_IMAGE } }] : []),

@@ -16,7 +16,9 @@ esac
 dest="$HOME/.cache/orcie-protoc-$PROTOC_VERSION"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 zip="$tmp/protoc.zip"
-curl -fsSLo "$zip" "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-${plat}.zip"
+# ORCIE_PROTOC_BASE (D139(c)): a mirror of the GitHub releases folder; the SHA-256 pin below still decides what is accepted.
+base="${ORCIE_PROTOC_BASE:-https://github.com/protocolbuffers/protobuf/releases/download}"
+curl -fsSLo "$zip" "${base%/}/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-${plat}.zip"
 got="$( (sha256sum "$zip" 2>/dev/null || shasum -a 256 "$zip") | cut -d' ' -f1)"
 [ "$got" = "$want" ] || { echo "protoc ${PROTOC_VERSION} ${plat}: SHA-256 $got does not match the pin $want" >&2; exit 1; }
 mkdir -p "$tmp/x" && (cd "$tmp/x" && unzip -q "$zip")
