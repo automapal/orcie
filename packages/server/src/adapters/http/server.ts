@@ -1,5 +1,6 @@
 import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
+import { guarded } from "../../domain/taint-guard.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
@@ -1457,7 +1458,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const agent = store.agent(ctx.agentId);
         if (!agent) throw new Error("unknown agent");
         // The gate (GATED) refuses it in a tainted turn first; this is the same refusal if the gate is ever bypassed.
-        if (ctx.tainted) { audit.record({ kind: "tool.refused", agentId: ctx.agentId, detail: "vault_request: tainted" }, now); throw new Error("not available while handling untrusted input"); }
+        if (guarded(ctx)) { audit.record({ kind: "tool.refused", agentId: ctx.agentId, detail: "vault_request: tainted" }, now); throw new Error("not available while handling untrusted input"); }
         const a = parseVaultRequest(args, agent.name);
         if (typeof a === "string") throw new Error(a);
         const r = requests.ask(ctx.agentId, agent.dmId, a, ctx.tainted, now);

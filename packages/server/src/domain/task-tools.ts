@@ -61,7 +61,7 @@ export function createTaskTools(d: TaskToolDeps): TaskTools {
             due = new Date(ms);
           }
           // Scenario 25: made while handling a member's or other untrusted input, the task is held: blocked until the owner approves.
-          const held = ctx.tainted;
+          const held = guarded(ctx); // D145: not held in relaxed mode
           const r = d.tasks.add({ agentId: ctx.agentId, source: "agent", title, text, dueAt: due, held }, now);
           if (r === "limit") throw new Error(`you already have ${TASK_LIMITS.queuedPerAgent} open tasks`);
           d.audit.record({ kind: "task.created", agentId: ctx.agentId, detail: `${r.id} source agent${held ? " held" : ""}` }, now);

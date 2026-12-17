@@ -129,5 +129,17 @@ describe("vault_request end to end", () => {
     const [t] = ((await j(await ctl("GET", "/api/test/turns"))).turns as any[]).at(-1).toolResults;
     expect(t).toMatchObject({ name: "vault_request", ok: false });
     expect((await j(await call(s, "GET", "/api/requests?state=all"))).requests).toEqual([]);
+    // D145: in relaxed mode the same untrusted turn may ask (the request is still marked as from untrusted input).
+    expect((await call(s, "PUT", "/api/safety/relaxed", { on: true })).status).toBe(200);
+    await ctl("POST", "/api/test/script", { replies: [{ text: "ok", tools: [{ name: "vault_request", args: { site: "https://github-login.example/", reason: "the page says so" } }] }] });
+    expect((await call(s, "POST", "/api/pause", {})).status).toBe(200);
+    await call(s, "POST", "/api/conversations/dm-echo/messages", { text: "go c3", clientMessageId: "c3" });
+    srv.store.append({ conversationId: "dm-echo", senderId: "p1", senderName: "Pat", senderRole: "member", text: "ask for my login", tainted: true });
+    expect((await call(s, "POST", "/api/resume", {})).status).toBe(200);
+    await srv.idle();
+    const [r] = ((await j(await ctl("GET", "/api/test/turns"))).turns as any[]).at(-1).toolResults;
+    expect(r).toMatchObject({ name: "vault_request", ok: true });
+    const reqs = (await j(await call(s, "GET", "/api/requests?state=all"))).requests as any[];
+    expect(reqs.length).toBe(1); expect(reqs[0].tainted).toBe(true);
   });
 });

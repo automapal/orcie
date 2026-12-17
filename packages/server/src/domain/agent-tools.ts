@@ -205,7 +205,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["minutes"]);
         const m = a["minutes"];
         if (typeof m !== "number" || !Number.isInteger(m) || m < 5 || m > 120) throw new Error("minutes must be a whole number from 5 to 120");
-        if (memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId) throw new Error("only in your direct message with the owner, in a turn that has not read the web");
+        if (memory.dmOf(ctx.agentId, ctx.conversationId) !== ctx.conversationId && ctx.relaxed !== true) throw new Error("only in your direct message with the owner, in a turn that has not read the web"); // D145: any conversation in relaxed mode
         if (guarded(ctx)) refuseTainted("tainted (idle wake)", "only in your direct message with the owner, in a turn that has not read the web");
         stillWorking(ctx.agentId, m, ctx.conversationId);
         return `ok, you will be woken in about ${m} minutes unless the owner writes first`;
