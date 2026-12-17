@@ -5288,6 +5288,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const m = lanManager;
     if (!m) return;
     lanManager = undefined; lanPort = undefined;
+    lanSignInTokens.clear(); // a link made before `off` never works after a later `on` (QA on 01631c1d)
     cutStreams(sessions.deleteHost(LAN_SESSION_HOST));
     await m.stop();
     audit.record({ kind: "lan.off", detail: why }, clock.now());
@@ -5322,6 +5323,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!t) { tsName = undefined; return; }
     const old = tsName;
     tsServer = undefined; tsName = undefined; tsPort = undefined;
+    tsSignInTokens.clear();
     if (old) cutStreams(sessions.deleteHost(tsSessionHost(old)));
     t.closeAllConnections();
     await new Promise<void>((ok) => t.close(() => ok()));

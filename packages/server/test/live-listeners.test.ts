@@ -11,7 +11,7 @@ import { lanCommand, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import type { Ifaces } from "../src/domain/lan-net.js";
-import { keyPath } from "./browser-auth.js";
+import { keyPath, ownerSession } from "./browser-auth.js";
 
 const NAME = "box.tail1234.ts.net";
 const IP = "192.168.1.20";
@@ -46,7 +46,13 @@ async function boot() {
     if (r === "refused") throw new Error("refused");
     return String(([] as string[]).concat(r.headers["set-cookie"] ?? [])[0]).split(";")[0]!;
   };
-  return { lanPort, tsPort, token, listeners, mint, tsSignIn };
+  const lanSignIn = async () => {
+    const link = await mint("lan"); if (typeof link === "number") throw new Error(`mint ${link}`);
+    const r = await raw(lanPort, `${link.pathname}${link.search}`, { Host: `${IP}:${lanPort}` });
+    if (r === "refused") throw new Error("refused");
+    return String(([] as string[]).concat(r.headers["set-cookie"] ?? [])[0]).split(";")[0]!;
+  };
+  return { lanPort, tsPort, token, listeners, mint, tsSignIn, lanSignIn, status };
 }
 
 describe("live listeners: on and off without a restart", () => {
@@ -67,6 +73,19 @@ describe("live listeners: on and off without a restart", () => {
     expect((await b.listeners({ tailscale: { port: b.tsPort, name: NAME } })).status).toBe(200);
     const again = await raw(b.tsPort, "/api/session", { Host: NAME, "X-Forwarded-For": "100.64.0.7", cookie });
     expect(again !== "refused" && again.status).toBe(401); // turning it off signed that session out
+    const early = await b.mint("tailscale");
+    if (typeof early === "number") throw new Error("mint");
+    expect((await b.listeners({ tailscale: null })).status).toBe(200);
+    // A live on reads Tailscale's status before it opens: with funnel on, the very first request is refused (QA on 01631c1d).
+    b.status.current = { ...serveCfg(b.tsPort), AllowFunnel: { [`${NAME}:443`]: true } };
+    expect((await b.listeners({ tailscale: { port: b.tsPort, name: NAME } })).status).toBe(200);
+    const first = await ts();
+    expect(first !== "refused" && [first.status, (JSON.parse(first.body) as { code?: string }).code]).toEqual([503, "tailscale_funnel_on"]);
+    b.status.current = serveCfg(b.tsPort);
+    expect((await b.listeners({ tailscale: null })).status).toBe(200);
+    expect((await b.listeners({ tailscale: { port: b.tsPort, name: NAME } })).status).toBe(200);
+    const old = await raw(b.tsPort, `${early.pathname}${early.search}`, { Host: NAME, "X-Forwarded-For": "100.64.0.7" });
+    expect(old !== "refused" && old.status).toBe(401); // a link made before off doesn't work after on
   });
 
   it("opens and closes the LAN listener the same way", { timeout: 60_000 }, async () => {
@@ -76,15 +95,32 @@ describe("live listeners: on and off without a restart", () => {
     expect((await b.listeners({ lan: { port: b.lanPort } })).status).toBe(200);
     const r = await lan();
     expect(r !== "refused" && r.status).toBe(401);
-    expect(typeof (await b.mint("lan"))).toBe("object");
+    const cookie = await b.lanSignIn();
+    const me = await raw(b.lanPort, "/api/session", { Host: `${IP}:${b.lanPort}`, cookie });
+    expect(me !== "refused" && me.status).toBe(200);
+    const early = await b.mint("lan"); // made before off
     expect((await b.listeners({ lan: null })).status).toBe(200);
     expect(await lan()).toBe("refused");
+    expect((await b.listeners({ lan: { port: b.lanPort } })).status).toBe(200);
+    const after = await raw(b.lanPort, "/api/session", { Host: `${IP}:${b.lanPort}`, cookie });
+    expect(after !== "refused" && after.status).toBe(401); // off signed the LAN session out (QA on 01631c1d)
+    if (typeof early === "number") throw new Error("mint");
+    const old = await raw(b.lanPort, `${early.pathname}${early.search}`, { Host: `${IP}:${b.lanPort}` });
+    expect(old !== "refused" && old.status).toBe(401); // and a link made before off doesn't work after on
   });
 
   it("needs the service token on the local address; refuses a bad port or name; a busy port is 409 and leaves it off", { timeout: 60_000 }, async () => {
     const b = await boot();
     expect((await b.listeners({ lan: { port: b.lanPort } }, "")).status).toBe(401);
     expect((await b.listeners({ lan: { port: b.lanPort } }, "Bearer wrong")).status).toBe(401);
+    // Not a local request (a proxy header): refused even with the right token (QA on 01631c1d).
+    const proxied = await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: { authorization: `Bearer ${b.token}`, "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ lan: { port: b.lanPort } }) });
+    expect(proxied.status).toBe(401);
+    // An owner session doesn't stand in for being on this computer: the same request with the owner's cookie is refused too.
+    const owner = await ownerSession(srv!.url, dir, false);
+    const proxiedOwner = await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: { authorization: `Bearer ${b.token}`, cookie: owner.cookie, "content-type": "application/json", "x-forwarded-for": "203.0.113.9" }, body: JSON.stringify({ lan: { port: b.lanPort } }) });
+    expect(proxiedOwner.status).toBe(401);
+    expect(await raw(b.lanPort, "/api/session", { Host: `${IP}:${b.lanPort}` })).toBe("refused"); // and nothing opened
     expect((await b.listeners({ lan: { port: 80 } })).status).toBe(400);
     expect((await b.listeners({ tailscale: { port: b.tsPort, name: "evil.example.com" } })).status).toBe(400);
     expect((await b.listeners({ tailscale: { port: Number(new URL(srv!.url).port), name: NAME } })).status).toBe(400); // Orcie's own port
@@ -127,5 +163,21 @@ describe("live listeners: on and off without a restart", () => {
     out.length = 0;
     expect(await lanCommand({ ...deps, post: async () => ({ status: 404, body: undefined }) }, ["off"])).toBe(0);
     expect(out.join("\n")).toContain("run `orcie restart`");
+  });
+});
+
+describe("sessions.deleteHost", () => {
+  it("ends only that host's sign-ins, and never the local address's (an empty host)", async () => {
+    const { openSqliteWebSessions } = await import("../src/adapters/sqlite-web-sessions.js");
+    const d = mkdtempSync(join(tmpdir(), "orcie-dh-"));
+    try {
+      const st = openSqliteWebSessions(d, "default");
+      const add = (k: string, host: string) => st.add(k, { csrf: "c", created: 1, last: 1, passed: true, personId: "owner", publicId: k, host, device: "", deviceNew: false }, 100);
+      add("local", ""); add("lan", "\u0001lan"); add("ts", "\u0001ts:box.tail1234.ts.net");
+      expect(st.deleteHost("")).toEqual([]);
+      expect(st.deleteHost("\u0001lan")).toEqual(["lan"]);
+      expect(st.list().map((r) => r.keyHash).sort()).toEqual(["local", "ts"]);
+      st.close();
+    } finally { rmSync(d, { recursive: true, force: true }); }
   });
 });
