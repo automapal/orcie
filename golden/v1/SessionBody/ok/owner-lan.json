@@ -15,7 +15,7 @@
     "vm": false,
     "invites": false,
     "exports": false,
-    "lan": true
+    "lan": true, "tailscale": false
   },
   "publicAddress": false,
   "via": "lan"

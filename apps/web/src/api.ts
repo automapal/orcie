@@ -80,6 +80,24 @@ export function normalizeLan(v: unknown): LanStatus {
   };
 }
 
+// D107: GET /api/tailscale (backend-dev's 30b819e7): { on: false } or { on: true, name, port, funnel, statusUnknown,
+// pointsHere: boolean | null, lockedUntil? }. The name must be a host name; anything else reads as no name.
+export interface TailscaleStatus { readonly on: boolean; readonly name?: string; readonly port?: number; readonly funnel: boolean;
+  readonly statusUnknown: boolean; readonly pointsHere: boolean | null; readonly lockedUntil?: string }
+export function normalizeTailscale(v: unknown): TailscaleStatus {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const name = o["name"], port = o["port"], until = o["lockedUntil"];
+  return {
+    on: o["on"] === true,
+    ...(typeof name === "string" && LAN_NAME.test(name) ? { name } : {}),
+    ...(typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536 ? { port } : {}),
+    funnel: o["funnel"] === true,
+    statusUnknown: o["statusUnknown"] === true,
+    pointsHere: o["pointsHere"] === true ? true : o["pointsHere"] === false ? false : null,
+    ...(isIso(until) ? { lockedUntil: until } : {}),
+  };
+}
+
 // D98/D101: invites by cloud name. One row per invite, from this Orcie's point of view. The 6-digit code comes from this Orcie's
 // own server (it computes it; the cloud never sends it) and is kept only while the row is in a state that shows it.
 // The route and field names follow orcie-backend-dev's D98 owner API (on main since 2e20bead).
@@ -763,14 +781,16 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
       exports: f?.exports === true,
       // D136: Settings → Connections reads GET /api/lan only once the server serves it.
-      lan: f?.lan === true };
+      lan: f?.lan === true,
+      // D107: Settings → Connections reads GET /api/tailscale only once the server serves it.
+      tailscale: f?.tailscale === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -786,12 +806,16 @@ export class Api {
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
   /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
-  listener: "local" | "public" | "lan" | undefined = undefined;
+  listener: "local" | "public" | "lan" | "tailscale" | undefined = undefined;
   /** D136: the last GET /api/session said `via: "lan"` (the unencrypted home-network listener). */
   get lanListener(): boolean { return this.listener === "lan"; }
   /** D136: the home-network listener as the owner sees it (GET /api/lan, read-only here). Untrusted: see normalizeLan. */
   async lan(): Promise<LanStatus> {
     return normalizeLan(await this.call<unknown>("GET", "/api/lan"));
+  }
+  /** D107: Tailscale access as the owner sees it (GET /api/tailscale, read-only here). Untrusted: see normalizeTailscale. */
+  async tailscale(): Promise<TailscaleStatus> {
+    return normalizeTailscale(await this.call<unknown>("GET", "/api/tailscale"));
   }
   async session(): Promise<SessionBody> {
     const s = await this.call<SessionBody>("GET", "/api/session");
@@ -799,7 +823,7 @@ export class Api {
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
     // D136: the listener this page came in on. Only a literal "lan" counts; the page's own URL check stays as the fallback.
     const via = (s as { via?: unknown }).via;
-    this.listener = via === "local" || via === "public" || via === "lan" ? via : undefined;
+    this.listener = via === "local" || via === "public" || via === "lan" || via === "tailscale" ? via : undefined; // D107: tailscale
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     return s;
   }

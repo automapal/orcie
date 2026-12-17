@@ -33,7 +33,7 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
   }, [api, onSignedOut]);
   return <section data-testid="lan-section" aria-labelledby="lan-heading">
     <h2 id="lan-heading">{LAN_TEXT.heading}</h2>
-    {error ? <p className="form-error" role="alert" data-testid="lan-error">{error}</p>
+    {error ? <p className="error" role="alert" data-testid="lan-error">{error}</p>
       : !lan ? null
       : <div data-testid={lan.on ? "lan-on" : "lan-off"}>
         {!lan.on ? <p>{LAN_TEXT.off}</p> : lan.addresses.length === 0 ? <p>{LAN_TEXT.noAddress}</p> : <>

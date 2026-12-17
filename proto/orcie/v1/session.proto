@@ -57,6 +57,9 @@ message SessionFeatures {
   bool exports = 7;
   // D136: GET /api/lan (Settings -> Connections -> Home network, read only). On for an owner's session once the route is served.
   bool lan = 8;
+  // D107: GET /api/tailscale (Settings -> Remote access, read only: the tailnet name, whether serve points here, funnel, a lock).
+  // On for an owner's session while Tailscale access is on.
+  bool tailscale = 9;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

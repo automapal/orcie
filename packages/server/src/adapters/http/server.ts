@@ -17,6 +17,8 @@ import { stat, statfs } from "node:fs/promises";
 import type { DoctorBody, ExportView, VaultEntryView } from "@orcie/contract";
 import { ExportRace, exportAgents } from "../bundle-export.js";
 import { createImports } from "../bundle-imports.js";
+import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
+import { readServeStatus } from "../tailscale-cli.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
 import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
@@ -205,6 +207,11 @@ export interface ServerOptions {
   readonly publicHost?: string;
   readonly publicPort?: number;
   /** D136: the home-network listener. Off unless `on`; `orcie lan on` writes it to the config. Owners only, plain http, private addresses. */
+  /**
+   * D107: the Tailscale listener, on `127.0.0.1:<port>` only, for `tailscale serve` on `name`. `statusRead` reads `tailscale serve
+   * status --json` (undefined on any failure); tests pass a fake. `statusEveryMs` defaults to 60 s.
+   */
+  readonly tailscale?: { readonly on: boolean; readonly port: number; readonly name: string; readonly statusRead?: () => Promise<unknown>; readonly statusEveryMs?: number };
   readonly lan?: { readonly on: boolean; readonly port: number; readonly names?: readonly string[]; /** Tests only (ignored without testLogin): fake interfaces and a source check. */ readonly test?: { readonly ifaces: () => never; readonly listenOn: (b: { address: string }) => string; readonly sourceCheck: (...a: Parameters<typeof import("../../domain/lan-net.js").sourceAllowed>) => ReturnType<typeof import("../../domain/lan-net.js").sourceAllowed> } };
   /**
    * C1: the relay this instance's tunnel goes to once the cloud confirms its name (`{name}.user.orcie.automapal.com`). Without it,
@@ -342,6 +349,10 @@ const LOOPBACK_BIND = new Set(["127.0.0.1", "::1", "localhost"]);
 const LAN_COOKIE = "orcie_lan_sid";
 /** The `host` a LAN session is stored with: not a valid host name, so it can never equal a public name. */
 const LAN_SESSION_HOST = "\u0001lan";
+/** D107: the Tailscale listener's own cookie (Secure, host-only on the tailnet name) and the session host it binds to. */
+const TS_COOKIE = "orcie_ts_sid";
+const tsSessionHost = (name: string) => `\u0001ts:${name}`;
+const TAILSCALE_SIGNIN: RoutePolicy = { method: "GET", pattern: "/api/tailscale-signin", access: "public" };
 const LAN_SESSION_MAX_MS = 2 * 3600_000;
 const LAN_SESSION_IDLE_MS = 20 * 60_000;
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -509,7 +520,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const lanReqs = new WeakSet<IncomingMessage>();
   const isLan = (req: IncomingMessage) => lanReqs.has(req);
   /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
-  const viaOf = (req: IncomingMessage): "local" | "public" | "lan" => (isLan(req) ? "lan" : isPub(req) ? "public" : "local");
+  /** D107: requests that came in on the Tailscale listener (127.0.0.1, behind `tailscale serve`). Membership alone makes one. */
+  const tsReqs = new WeakSet<IncomingMessage>();
+  const isTs = (req: IncomingMessage) => tsReqs.has(req);
+  const tsName = opts.tailscale?.on && TAILSCALE_NAME_RE.test(opts.tailscale.name.toLowerCase()) ? opts.tailscale.name.toLowerCase() : undefined;
+  if (opts.tailscale?.on && !tsName) throw new Error("refusing to start: Tailscale is on but its name is not a tailnet name (run `orcie public tailscale on` again)");
+  const tsGate = createStatusGate({ port: opts.tailscale?.port ?? 0, name: tsName ?? "" });
+  const tsCap = createSigninCap();
+  /** Which listener a request arrived on, from the socket's own listener and nothing the client sent. */
+  const viaOf = (req: IncomingMessage): "local" | "public" | "lan" | "tailscale" => (isTs(req) ? "tailscale" : isLan(req) ? "lan" : isPub(req) ? "public" : "local");
   const sessionIdleMs = opts.sessionIdleMs ?? DEFAULT_SESSION_IDLE_MS;
   const sessionMaxMs = opts.sessionMaxMs ?? DEFAULT_SESSION_MAX_MS;
   // The cookie lasts as long as the absolute limit, so closing the browser does not sign out either; the server still ends it when idle.
@@ -518,7 +537,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const publicCookieAttrs = sessionCookieAttrs({ publicMode: true, maxAgeSec: Math.floor(sessionMaxMs / 1000) });
   // D136: the LAN cookie is plain http (no Secure, no __Host-), Strict, and lasts 2 hours at most.
   const lanCookieAttrs = `Path=/; HttpOnly; SameSite=Strict; Max-Age=${LAN_SESSION_MAX_MS / 1000}`;
-  const cookieAttrsOf = (req: IncomingMessage) => (isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
+  // D107: Secure (https at tailscale serve), host-only on the tailnet name, Lax (the one-time link is a top-level navigation).
+  const tsCookieAttrs = `Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(sessionMaxMs / 1000)}`;
+  const cookieAttrsOf = (req: IncomingMessage) => (isTs(req) ? tsCookieAttrs : isLan(req) ? lanCookieAttrs : isPub(req) ? publicCookieAttrs : localCookieAttrs);
   const workspaceId = opts.workspaceId ?? "default";
   // D131 slice 2: exports in flight or ready, in memory; their files under <data>/exports, all removed at start-up (a file whose
   // record was lost with a restart could no longer be listed or deleted from the page).
@@ -1726,7 +1747,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(data) });
     res.end(data);
   };
-  const sidOf = (req: IncomingMessage) => (isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
+  const sidOf = (req: IncomingMessage) => (isTs(req) ? TS_COOKIE : isLan(req) ? LAN_COOKIE : sessionCookieName(isPub(req)));
+  /** The session host a request's sessions bind to: one per listener (and per name), so a cookie works only where it was made. */
+  const sessionHostOf = (req: IncomingMessage) => (isTs(req) ? tsSessionHost(tsName ?? "") : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "");
+  /** Cookies a browser keeps only over https: the public and Tailscale listeners. */
+  const secureReq = (req: IncomingMessage) => isPub(req) || isTs(req);
   const cookieToken = (req: IncomingMessage) => readCookie(req.headers.cookie, sidOf(req));
   const sessionOf = (req: IncomingMessage) => {
     const t = cookieToken(req);
@@ -1737,7 +1762,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C1 (QA): only on the Host it was made on. A cookie from an old name fails at the new one even if the instance never heard
     // of the rename; sign-ins from before C1 (no Host) work only on the local address.
     // D136: a LAN session belongs to the LAN listener alone, so its token is no session anywhere else (and the reverse).
-    if ((s.host ?? "") !== (isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "\u0000" : "")) return undefined;
+    if ((s.host ?? "") !== sessionHostOf(req)) return undefined;
     const now = clock.now().getTime();
     // Ends after the idle limit without use, or the absolute limit after sign-in, whichever comes first.
     const lan = isLan(req);
@@ -1757,7 +1782,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return /^[0-9A-Fa-f:.]{2,45}$/.test(v) ? v : undefined;
   };
   // Only on the public listener, where the relay sets it (and every request there has one); on the local one anyone could send it.
-  const clientAddress = (req: IncomingMessage) => (isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
+  // D107: on the Tailscale listener, the last X-Forwarded-For entry (tailscaled's); every request there has one (checked in handle).
+  const clientAddress = (req: IncomingMessage) => (isTs(req) ? clientFromForwarded(req.headers["x-forwarded-for"]) : isPub(req) ? relayClient(req) : undefined) ?? req.socket.remoteAddress ?? "unknown";
   // 2FA refusals are the contract's TwoFactorRefusal / TooManyAttempts shapes: the code alone, no text (spec 04 section 2).
   const TWOFA_STATUS: Record<TwoFactorRefusalCode, number> = { bad_code: 400, too_many_attempts: 429, not_enrolled: 409, already_enrolled: 409, "2fa_key_unavailable": 503 };
   // D85: the one-time code that first-time two-step setup on the public address needs. Only `orcie 2fa setup-code` (this machine, service
@@ -1767,6 +1793,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** The session that started the public enrolment with a valid code: only it may confirm. */
   let enrollingSession: string | undefined;
   const setupHash = (c: string) => createHash("sha256").update(c.toUpperCase().replace(/[^A-Z0-9]/g, "")).digest("hex");
+  /** D107 (lead's decision): the listener-wide lock, said plainly, with its end. */
+  const tsLocked = (res: ServerResponse, until: number) => send(res, 429, {
+    error: `Sign-in over Tailscale is locked until ${new Date(until).toISOString().slice(11, 16)} UTC after too many failed attempts. This computer and your cloud address still work.`,
+    code: "tailscale_locked", lockedUntil: new Date(until).toISOString(),
+  });
   const twofaRefuse = (res: ServerResponse, r: TwoFactorRefusalCode) => {
     if (r === "2fa_key_unavailable") console.error("owner 2FA: the server key is missing or does not match the stored secret; run `orcie 2fa-reset` on this machine");
     return send(res, TWOFA_STATUS[r], r === "too_many_attempts" ? { error: r, retryAfter: 900 } : { error: r });
@@ -2066,12 +2097,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     let devCookie: string | undefined;
     let device = carry?.device, deviceNew = carry?.deviceNew;
     if (!carry) {
-      let dev = readCookie(req.headers.cookie, deviceCookieName(isPub(req)));
-      if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: isPub(req), value: dev }); }
-      deviceNew = !sessions.knownDevice(personId, hash(dev), now, !isPub(req));
+      let dev = readCookie(req.headers.cookie, deviceCookieName(secureReq(req)));
+      if (!dev || !/^[A-Za-z0-9_-]{43}$/.test(dev)) { dev = randomBytes(32).toString("base64url"); devCookie = deviceCookie({ publicMode: secureReq(req), value: dev }); }
+      deviceNew = !sessions.knownDevice(personId, hash(dev), now, !secureReq(req));
       device = deviceLabel(req.headers["user-agent"]);
     }
-    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
+    sessions.add(hash(sid), { csrf, created: carry?.created ?? now, last: now, passed, personId, publicId: randomBytes(16).toString("base64url"), host: isTs(req) ? tsSessionHost(tsName ?? "") : isLan(req) ? LAN_SESSION_HOST : isPub(req) ? publicHost ?? "" : "", device: device ?? "", deviceNew: deviceNew === true }, MAX_SESSIONS);
     return devCookie;
   };
   /** The owner's open live browser views (B3), by session key and agent id. */
@@ -2100,6 +2131,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     publicSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
     return `https://${publicHost}/api/public-signin?token=${token}`;
   };
+  /** D107: a one-time link for the Tailscale listener only (`orcie signin --tailscale`). The two-step code still follows. */
+  const tsSignInTokens = new Map<string, number>();
+  const mintTsSignInLink = (): string => {
+    const now = clock.now().getTime();
+    for (const [k, exp] of tsSignInTokens) if (exp < now) tsSignInTokens.delete(k);
+    while (tsSignInTokens.size >= MAX_PENDING_LINKS) tsSignInTokens.delete(tsSignInTokens.keys().next().value as string);
+    const token = randomBytes(32).toString("base64url");
+    tsSignInTokens.set(hash(token), now + PUBLIC_SIGNIN_TTL_MS);
+    return `https://${tsName}/api/tailscale-signin?token=${token}`;
+  };
   /** D136: a one-time link for the home-network listener only (`orcie signin --lan`). The two-step code still follows. */
   const lanSignInTokens = new Map<string, number>();
   const mintLanSignInLink = (): string | undefined => {
@@ -2120,7 +2161,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
       const lan = isLan(req);
-      if (lan) {
+      const ts = isTs(req);
+      if (ts) {
+        // D107: remote level, like the public listener. Exactly one Host, the tailnet name (serve keeps the browser's Host).
+        if (!target.startsWith("/") || target.startsWith("//") || hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== tsName) { req.resume(); return send(res, 421, { error: "bad_host" }); }
+        // Identity headers are never trusted: dropped before anything can read them (a tailnet member is a stranger until sign-in).
+        for (const h of TAILSCALE_IDENTITY_HEADERS) delete req.headers[h];
+        // Funnel reaching our port, or two failed status reads in a row: nothing answers (design § 4, fails closed).
+        const blocked = tsGate.blocked();
+        if (blocked) { req.resume(); return send(res, 503, { error: blocked === "tailscale_funnel_on" ? "Tailscale Funnel is on for Orcie's port, so Orcie isn't answering here. Turn Funnel off." : "Orcie can't read Tailscale's status, so it isn't answering here until it can.", code: blocked }); }
+        res.setHeader("Strict-Transport-Security", "max-age=31536000");
+        if (!clientFromForwarded(req.headers["x-forwarded-for"])) { req.resume(); return send(res, 400, { error: "no client address from tailscale", code: "no_client_address" }); }
+        if (req.method !== "GET" && req.method !== "HEAD" && req.headers.origin === undefined) { req.resume(); return send(res, 403, { error: "bad_origin" }); }
+      } else if (lan) {
         // D136: exactly one Host, a bound address or the configured name, on this port; anything else is a rebinding try. The
         // source was checked when the connection was made. X-Forwarded-For and the like are never read here.
         if (!target.startsWith("/") || target.startsWith("//") || !lanManager?.hostOk(req)) { req.resume(); return send(res, 421, { error: "bad_host" }); }
@@ -2158,12 +2211,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // D114: the host agents' model tunnel, on this loopback listener only (never the public one), for Claude Code on this Mac.
       // A browser never calls it, so a request with an Origin is refused.
       if (path.startsWith(HOST_TUNNEL_PREFIX + "/") || path === HOST_TUNNEL_PREFIX) {
-        if (pub || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        if (pub || ts || lan || !hostTunnel || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         return hostTunnelRequest(req, res, hostTunnel, target.slice(HOST_TUNNEL_PREFIX.length) || "/");
       }
       // Slice 2: the hook's decision, under the same rules (loopback only, no Origin), with the session's own tunnel key.
       if (path === HOST_HOOK_PATH) {
-        if (pub || !hostHook || req.headers.origin !== undefined || req.method !== "POST") { req.resume(); return notFound(res); }
+        if (pub || ts || lan || !hostHook || req.headers.origin !== undefined || req.method !== "POST") { req.resume(); return notFound(res); }
         const auth = req.headers.authorization ?? "";
         const body = await readJson(req);
         if (!body.ok) return send(res, body.status, { allow: false, reason: "the call could not be read" });
@@ -2172,7 +2225,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       // Slice 2b: Orcie's tools over MCP, under the same rules. No event stream: a GET (or a DELETE) answers 405, as the transport allows.
       if (path === HOST_MCP_PATH) {
-        if (pub || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
+        if (pub || ts || lan || !hostHook || req.headers.origin !== undefined) { req.resume(); return notFound(res); }
         if (req.method !== "POST") { req.resume(); res.writeHead(405, { Allow: "POST", "Content-Length": 0 }); res.end(); return; }
         const auth = req.headers.authorization ?? "";
         const body = await readJson(req);
@@ -2183,7 +2236,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (!path.startsWith("/api/") && path !== "/api") return serveStatic(req, res, path);
 
       const origin = req.headers.origin;
-      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
+      if (origin !== undefined && origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `http://${hostHeader}`)) return send(res, 403, { error: "bad_origin" });
 
       const hit = registry.lookup(method, path);
       const session = sessionOf(req);
@@ -2210,7 +2263,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       // The public listener serves a browser user only: an allow-list of routes; the rest looks like it does not exist.
       // D136 (QA on 4d9fa55f): the home network sees the same route list, so a local-only, host-agent or hook route is a 404 there too.
-      if ((pub || lan) && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
+      if ((pub || lan || ts) && hit && !publicRouteAllowed(hit.policy)) { req.resume(); return notFound(res); }
       // D136: the home network. Secrets and owner-power actions are refused whoever asks; only owners may use it at all.
       if (lan && hit) {
         const ref = lanRefusal(method, hit.policy.pattern, session?.person);
@@ -2256,7 +2309,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
       }
       // Public listener and home network: two-step sign-in is required, and enrolling happens only on this computer's own page.
-      if ((pub || lan) && session && session.person.id === OWNER_ID) {
+      if ((pub || lan || ts) && session && session.person.id === OWNER_ID) {
         const pat = hit?.policy.pattern ?? "";
         const before2fa = pat === "/api/session" || pat === "/api/session/logout" || pat === "/api/auth/methods";
         // Not set up yet: only the setup routes open, and enrolment itself needs a one-time code from this machine's terminal.
@@ -2270,7 +2323,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
       if (!hit) return session ? notFound(res) : send(res, 401);
 
-      const local = !pub && !lan && isLocalRequest({
+      const local = !pub && !lan && !ts && isLocalRequest({
         remoteAddress: req.socket.remoteAddress, host: hostHeader, headers: req.headers,
         rawHeaders: req.rawHeaders, requestTarget: target,
       });
@@ -2354,6 +2407,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           req.resume();
+          if (url.searchParams.get("tailscale") === "1") {
+            if (!tsName) return send(res, 409, { error: "Tailscale access is off", code: "tailscale_off" });
+            audit.record({ kind: "tailscale.signin_link", detail: "a one-time link for the Tailscale address was made" }, clock.now());
+            return send(res, 200, { link: mintTsSignInLink() });
+          }
           if (url.searchParams.get("lan") === "1") {
             const link = mintLanSignInLink();
             if (!link) return send(res, 409, { error: "home network access is off", code: "lan_off" });
@@ -2366,6 +2424,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             return send(res, 200, { link: mintPublicSignInLink() });
           }
           return send(res, 200, { link: mintSignInLink() });
+        }
+        case "GET /api/tailscale-signin": {
+          // Only on the Tailscale listener, only with a token minted locally for it. Wrong, expired and reused tokens look the
+          // same, and each counts towards the listener-wide cap.
+          if (!ts) return notFound(res);
+          const lockedTs = tsCap.lockedUntil(clock.now().getTime());
+          if (lockedTs !== undefined) return tsLocked(res, lockedTs);
+          const token = url.searchParams.get("token") ?? "";
+          const k = hash(token);
+          const expiry = tsSignInTokens.get(k);
+          if (token === "" || expiry === undefined || expiry < clock.now().getTime()) { tsCap.fail(clock.now().getTime()); return send(res, 401); }
+          tsSignInTokens.delete(k);
+          const sid = randomBytes(32).toString("base64url");
+          const dev = addSession(req, sid, randomBytes(24).toString("base64url"));
+          audit.record({ kind: "tailscale.signin", detail: `from ${clientAddress(req).slice(0, 45)}` }, clock.now());
+          res.writeHead(303, { Location: "/", "Set-Cookie": [`${sidOf(req)}=${sid}; ${cookieAttrsOf(req)}`, ...(dev ? [dev] : [])], "Content-Length": 0 });
+          return res.end();
+        }
+        case "GET /api/tailscale": {
+          if (!tsName) return send(res, 200, { on: false });
+          const locked = tsCap.lockedUntil(clock.now().getTime());
+          return send(res, 200, { on: true, name: tsName, port: opts.tailscale!.port, ...tsGate.view(), ...(locked !== undefined ? { lockedUntil: new Date(locked).toISOString() } : {}) });
         }
         case "GET /api/lan-signin": {
           // Only on the LAN listener, only with a token minted locally for it. Wrong, expired and reused tokens look the same.
@@ -2710,10 +2790,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const orcieName = opts.instanceName ?? cloudStore.nameState().active;
           return send(res, 200, { ...(orcieName ? { orcieName } : {}), kind });
         }
-        case "GET /api/auth/methods": return send(res, 200, { google: googleConfigured() });
+        // D107: Google is hidden on the Tailscale name (the cloud accepts only its own callback); the one-time link signs in there.
+        case "GET /api/auth/methods": return send(res, 200, { google: !ts && googleConfigured() });
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();
+          if (ts) return notFound(res);
           const client = googleClient();
           const redirect = (where: string) => { res.writeHead(302, { Location: where, "Content-Length": 0 }); return res.end(); };
           const linking = key === "GET /api/auth/google/link";
@@ -3196,7 +3278,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           sessions.delete(r.keyHash);
           cutStreams([r.keyHash]);
           audit.record({ kind: "session.revoked", detail: r.personId }, clock.now());
-          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isPub(req) ? "; Secure" : ""}`);
+          if (r.keyHash === session!.key) res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
           return send(res, 204);
         }
         case "GET /api/test/google/authorize": {
@@ -3459,7 +3541,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && lanManager ? { lan: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             via: viaOf(req),
@@ -3520,8 +3602,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             else sessions.deleteOthers(kept, false); // enrolling signs out every other session
             return send(res, 200, { recoveryCodes: r.recoveryCodes });
           }
+          const nowTs = clock.now().getTime();
+          if (ts) { const until = tsCap.lockedUntil(nowTs); if (until !== undefined) return tsLocked(res, until); }
           const r = tf!.verify(value, scopes);
-          if (!r.ok) return twofaRefuse(res, r.refusal);
+          if (!r.ok) { if (ts && r.refusal === "bad_code") tsCap.fail(nowTs); return twofaRefuse(res, r.refusal); }
           const kept = rotate(req, res, session!.key, true, session!.person.id);
           if (!memberTf) sessions.deleteOthers(kept, true); // other devices that already passed stay signed in
           return send(res, 204);
@@ -3567,7 +3651,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/session/logout": {
           const t = cookieToken(req);
           if (t) { sessions.delete(hash(t)); cutStreams([hash(t)]); } // its streams and live views end now, not at the next check
-          res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isPub(req) ? "; Secure" : ""}`);
+          res.setHeader("Set-Cookie", `${sidOf(req)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureReq(req) ? "; Secure" : ""}`);
           return send(res, 204);
         }
         case "GET /api/events": return sse(req, res, session!.key, session!.person);
@@ -5106,18 +5190,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const hostHeader = req.headers.host ?? "";
       const pub = isPub(req);
       const lan = isLan(req);
-      if (lan ? !lanManager?.hostOk(req) : pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
+      const ts = isTs(req);
+      if (ts) {
+        if (hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== tsName) return refuseUpgrade(sock, 421);
+        for (const h of TAILSCALE_IDENTITY_HEADERS) delete req.headers[h];
+        if (tsGate.blocked() || !clientFromForwarded(req.headers["x-forwarded-for"])) return refuseUpgrade(sock, tsGate.blocked() ? 503 : 400);
+      } else if (lan ? !lanManager?.hostOk(req) : pub ? hostCount(req.rawHeaders) !== 1 || hostHeader.toLowerCase() !== publicHost : !LOCAL_HOSTNAMES.has(hostHeader.replace(/:\d+$/, ""))) return refuseUpgrade(sock, 421);
       if (pub && !relayClient(req)) return refuseUpgrade(sock, 400);
       // D80: a paired (or pairing) Orcie through the relay. Not a browser: no Origin check, no cookie read or set. A bad or
       // missing orcie-peer-auth gets exactly what any unknown upgrade path gets, below.
       if (pub && target === PEER_RELAY_PATH && peers?.relayUpgrade(req.headers.upgrade, req.headers[PEER_RELAY_AUTH_HEADER], sock, head)) return;
       const m = /^\/api\/agents\/([^/?#]+)\/browser\/live$/.exec(target);
       if (!m || !isValidId(m[1]!)) return refuseUpgrade(sock, 404);
-      if (req.headers.origin !== (pub ? `https://${publicHost}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
+      if (req.headers.origin !== (pub ? `https://${publicHost}` : ts ? `https://${tsName}` : `http://${hostHeader}`)) return refuseUpgrade(sock, 403);
       const session = sessionOf(req);
       if (!session) return refuseUpgrade(sock, 401);
       if (session.person.role !== "owner") return refuseUpgrade(sock, 404);
-      if (!session.passed && (twofa.required() || pub || lan)) return refuseUpgrade(sock, 403); // D136: the home network asks for the code on a WebSocket as on HTTP
+      if (!session.passed && (twofa.required() || pub || lan || ts)) return refuseUpgrade(sock, 403); // D136/D107: the home network and the tailnet ask for the code on a WebSocket as on HTTP
       const a = store.agent(m[1]!);
       if (!a || a.providerId === EXTERNAL_PROVIDER) return refuseUpgrade(sock, 404);
       if (!browserAvailable || !a.browser || !opts.containers || opts.containers.hasBrowser?.(a.id) === false) return refuseUpgrade(sock, 409);
@@ -5197,6 +5286,25 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     });
     await lanManager.start();
     audit.record({ kind: "lan.on", detail: `port ${opts.lan.port}, ${lanManager.status().addresses.length} address(es)` }, clock.now());
+  }
+  // D107: the Tailscale listener, 127.0.0.1 only, behind `tailscale serve`. Tailscale's status is read once before it opens, then
+  // every minute; funnel on our port, or two failed reads in a row, make it answer 503 (tsGate).
+  let tsServer: ReturnType<typeof createServer> | undefined;
+  let tsTimer: NodeJS.Timeout | undefined;
+  if (tsName && opts.tailscale) {
+    const t = opts.tailscale;
+    const read = t.statusRead ?? (() => readServeStatus());
+    const readOnce = async () => { tsGate.note(await read().catch(() => undefined)); };
+    await readOnce();
+    tsTimer = setInterval(() => { void readOnce(); }, t.statusEveryMs ?? 60_000);
+    tsTimer.unref();
+    const tsrv = createServer((req, res) => { tsReqs.add(req); void handle(req, res); });
+    tsrv.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => { tsReqs.add(req); upgrade(req, sock, head); });
+    keepAlive(tsrv);
+    await new Promise<void>((ok, bad) => { tsrv.once("error", bad); tsrv.listen(t.port, "127.0.0.1", ok); });
+    tsServer = tsrv;
+    registry.register(TAILSCALE_SIGNIN);
+    audit.record({ kind: "tailscale.on", detail: `port ${t.port}` }, clock.now());
   }
   // C1: this instance's name and its tunnel to the relay.
   const c1PublicHost = (name: string) => `${name}.${nameDomain}`;
@@ -5529,6 +5637,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       await new Promise<void>((ok) => server.close(() => ok()));
       if (lanManager) { await lanManager.stop(); audit.record({ kind: "lan.off", detail: "stopped" }, clock.now()); }
       if (publicServer) { const ps = publicServer; ps.closeAllConnections(); await new Promise<void>((ok) => ps.close(() => ok())); }
+      if (tsTimer) clearInterval(tsTimer);
+      if (tsServer) { const t = tsServer; t.closeAllConnections(); await new Promise<void>((ok) => t.close(() => ok())); }
       // Turns still running finish (or give up) before their stores close: up to 2 s, then the stores close anyway.
       let waited: NodeJS.Timeout | undefined;
       await Promise.race([router.idle(), new Promise<void>((ok) => { waited = setTimeout(ok, 2000); })]);
