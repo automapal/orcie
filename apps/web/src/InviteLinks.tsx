@@ -7,28 +7,31 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ApiError, SignedOutError, type Api, type InviteLinkCreated, type InviteLinkRow, type InviteLinkState } from "./api";
 import { GrantsPicker, useGrants, type GrantAgent } from "./GrantsPicker";
 import { until } from "./relativeTime";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 export const LINK_DAYS = [1, 3, 7, 14, 30] as const;
 export const LINK_MAX_USES = 25;
 
+/** D140: read in the current language each time. */
 export const LINK_TEXT = {
-  title: "Invite links",
-  lead: "A link anyone can use to join, without knowing their email first. They sign in with Google or set an email and password. You choose how many people may use it, for how long, and what they can do.",
-  once: "Copy it now: you won't see this link again. Anyone who has it can use it until it's used up, expires or you revoke it.",
-  copied: "Copied.",
-  copyFailed: "Couldn't copy. Select the link and copy it yourself.",
-  unavailable: "Invite links aren't available here. This Orcie's server may need an update.",
-  queueNote: "Each person waits in Let in until you let them in.",
-  autoNote: "Each person gets in straight away with these choices.",
-} as const;
+  get title() { return t("people.links.title"); },
+  get lead() { return t("people.links.lead"); },
+  get once() { return t("people.links.once"); },
+  get copied() { return t("people.copied"); },
+  get copyFailed() { return t("people.links.copyFailed"); },
+  get unavailable() { return t("people.links.unavailable"); },
+  get queueNote() { return t("people.links.queueNote"); },
+  get autoNote() { return t("people.links.autoNote"); },
+};
 
 export function linkErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "bad_grants") return "Those choices weren't accepted. Check them and try again.";
-    if (e.code === "bad_uses" || e.code === "bad_days") return `Pick 1 to ${LINK_MAX_USES} people and 1 to 30 days.`;
-    if (e.status === 404) return "That link no longer exists.";
+    if (e.code === "bad_grants") return t("people.err.badGrants");
+    if (e.code === "bad_uses" || e.code === "bad_days") return t("people.links.err.range", { max: LINK_MAX_USES });
+    if (e.status === 404) return t("people.links.err.gone");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 export type LinkState = InviteLinkState;
@@ -40,16 +43,17 @@ export function linkState(l: InviteLinkRow, now = Date.now()): LinkState {
   if (Date.parse(l.expiresAt) <= now) return "expired";
   return "active";
 }
-const STATE_WORD: Readonly<Record<LinkState, string>> = { active: "Active", used_up: "Used up", expired: "Expired", revoked: "Revoked" };
+const STATE_KEY = { active: "people.links.state.active", used_up: "people.links.state.usedUp", expired: "people.invite.status.expired", revoked: "people.links.state.revoked" } as const satisfies Record<LinkState, string>;
 
 /** Commander on 14c10984: "0 rooms" read like a mistake. */
-export function roomsWord(n: number): string { return n === 0 ? "no rooms yet" : n === 1 ? "1 room" : `${n} rooms`; }
+export function roomsWord(n: number): string { return n === 0 ? t("people.links.noRooms") : t("people.links.rooms", { count: n }); }
 
 export function usesLine(l: Pick<InviteLinkRow, "uses" | "used">): string {
-  return l.uses === 1 ? (l.used ? "Single-use, used" : "Single-use") : `${l.used} of ${l.uses} used`;
+  return l.uses === 1 ? t(l.used ? "people.links.singleUsed" : "people.links.single") : t("people.links.usedOf", { used: l.used, uses: l.uses });
 }
 
 export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; rooms: readonly { id: string; title: string }[]; onSignedOut: () => void; agents?: readonly GrantAgent[] | undefined }) {
+  const tr = useT();
   const [links, setLinks] = useState<readonly InviteLinkRow[] | undefined | null>(null); // null: loading; undefined: not served
   const [error, setError] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
@@ -105,40 +109,40 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
       {error ? <p className="error" role="alert" data-testid="link-error">{error}</p> : null}
       {made ? (
         <div className="link-made" data-testid="link-made">
-          <label htmlFor="link-url"><strong>Your link</strong></label>
+          <label htmlFor="link-url"><strong>{tr("people.links.yours")}</strong></label>
           <div className="row">
             <input id="link-url" ref={linkField} data-testid="link-url" type="text" readOnly value={made.url} spellCheck={false} autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className="primary" data-testid="link-copy" onClick={copyLink}>Copy</button>
+            <button type="button" className="primary" data-testid="link-copy" onClick={copyLink}>{tr("common.copy")}</button>
           </div>
           <p className="admin-sub" data-testid="link-once">{LINK_TEXT.once}</p>
-          <p className="admin-sub" data-testid="link-made-meta">{usesLine(made)} · expires {until(made.expiresAt)}{made.uses > 1 ? ` · ${made.letInWithoutAsking ? LINK_TEXT.autoNote : LINK_TEXT.queueNote}` : ""}</p>
+          <p className="admin-sub" data-testid="link-made-meta">{usesLine(made)} · {tr("people.expires", { when: until(made.expiresAt) })}{made.uses > 1 ? ` · ${made.letInWithoutAsking ? LINK_TEXT.autoNote : LINK_TEXT.queueNote}` : ""}</p>
           {copy ? <p className={copy === "ok" ? "admin-ok" : "error"} role="status" data-testid="link-copied">{copy === "ok" ? LINK_TEXT.copied : LINK_TEXT.copyFailed}</p> : null}
-          <div className="req-options"><button type="button" data-testid="link-done" onClick={() => { setMade(undefined); setCopy(""); }}>Done</button></div>
+          <div className="req-options"><button type="button" data-testid="link-done" onClick={() => { setMade(undefined); setCopy(""); }}>{tr("people.done")}</button></div>
         </div>
       ) : creating ? (
         <form className="access-picker" data-testid="link-form" onSubmit={(e) => void create(e)}>
           <fieldset>
-            <legend>Who can use it</legend>
-            <label><input type="radio" name="link-uses" data-testid="link-single" checked={!multi} onChange={() => setSeveral(false)} /> One person (the link then counts as you letting them in)</label>
-            <label><input type="radio" name="link-uses" data-testid="link-several" checked={multi} disabled={grants.state.choice === "owner"} onChange={() => setSeveral(true)} /> Several people, up to{" "}
-              <input type="number" className="link-count" data-testid="link-uses" aria-label="How many people" min={2} max={LINK_MAX_USES} value={uses} disabled={!multi}
-                onChange={(e) => setUses(Number(e.target.value))} /></label>
-            {multi ? <label className="link-auto"><input type="checkbox" data-testid="link-auto" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Let them in without asking</label> : null}
+            <legend>{tr("people.links.who")}</legend>
+            <label><input type="radio" name="link-uses" data-testid="link-single" checked={!multi} onChange={() => setSeveral(false)} /> {tr("people.links.one")}</label>
+            <label><input type="radio" name="link-uses" data-testid="link-several" checked={multi} disabled={grants.state.choice === "owner"} onChange={() => setSeveral(true)} /> {rich(tr("people.links.several"), { n: (
+              <input type="number" className="link-count" data-testid="link-uses" aria-label={tr("people.links.howMany")} min={2} max={LINK_MAX_USES} value={uses} disabled={!multi}
+                onChange={(e) => setUses(Number(e.target.value))} />) })}</label>
+            {multi ? <label className="link-auto"><input type="checkbox" data-testid="link-auto" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> {tr("people.links.auto")}</label> : null}
             {multi ? <p className="req-meta" data-testid="link-approval-note">{auto ? LINK_TEXT.autoNote : LINK_TEXT.queueNote}</p> : null}
           </fieldset>
-          <label className="link-days">Expires after{" "}
+          <label className="link-days">{rich(tr("people.links.expiresAfter"), { days: (
             <select data-testid="link-days" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              {LINK_DAYS.map((d) => <option key={d} value={d}>{d === 1 ? "1 day" : `${d} days`}</option>)}
-            </select>
+              {LINK_DAYS.map((d) => <option key={d} value={d}>{tr("people.links.days", { count: d })}</option>)}
+            </select>) })}
           </label>
           <GrantsPicker name="link" rooms={rooms} state={grants.state} onChange={grants.set} allowOwner={api.firstOwner} agents={agents} />
           <div className="req-options">
-            <button type="submit" className="primary" data-testid="link-create" disabled={busy || (multi && !(uses >= 2 && uses <= LINK_MAX_USES))}>Make the link</button>
-            <button type="button" data-testid="link-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>Cancel</button>
+            <button type="submit" className="primary" data-testid="link-create" disabled={busy || (multi && !(uses >= 2 && uses <= LINK_MAX_USES))}>{tr("people.links.create")}</button>
+            <button type="button" data-testid="link-cancel" disabled={busy} onClick={() => { setCreating(false); setError(undefined); }}>{tr("common.cancel")}</button>
           </div>
         </form>
-      ) : <button type="button" className="primary" data-testid="link-new" onClick={() => setCreating(true)}>Make an invite link…</button>}
-      {links === null ? null : links.length === 0 ? <p className="admin-note" data-testid="link-empty">No invite links yet.</p> : (
+      ) : <button type="button" className="primary" data-testid="link-new" onClick={() => setCreating(true)}>{tr("people.links.new")}</button>}
+      {links === null ? null : links.length === 0 ? <p className="admin-note" data-testid="link-empty">{tr("people.links.empty")}</p> : (
         <ul className="admin-list">
           {links.map((l) => {
             const st = linkState(l);
@@ -146,17 +150,17 @@ export function InviteLinks({ api, rooms, onSignedOut, agents }: { api: Api; roo
               <li key={l.id} className="admin-row" data-testid="link-row" data-state={st}>
                 <div className="admin-main">
                   <span className="admin-name" data-testid="link-uses-text">{usesLine(l)}</span>
-                  <span className="admin-sub"><span data-testid="link-state">{STATE_WORD[st]}</span>{st === "active" ? ` · expires ${until(l.expiresAt)}` : ""}
-                    {l.role === "owner" ? " · co-owner" : ` · ${l.role === "viewer" ? "read only" : "read and send"}, ${roomsWord(l.rooms.length)}`}
-                    {l.uses > 1 ? (l.letInWithoutAsking ? " · no asking" : " · you let each in") : ""}</span>
+                  <span className="admin-sub"><span data-testid="link-state">{tr(STATE_KEY[st])}</span>{st === "active" ? ` · ${tr("people.expires", { when: until(l.expiresAt) })}` : ""}
+                    {l.role === "owner" ? ` · ${tr("people.links.coOwner")}` : ` · ${tr("people.links.access", { access: tr(l.role === "viewer" ? "people.scope.readOnly" : "people.links.readSend"), rooms: roomsWord(l.rooms.length) })}`}
+                    {l.uses > 1 ? ` · ${tr(l.letInWithoutAsking ? "people.links.noAsking" : "people.links.youLetIn")}` : ""}</span>
                 </div>
                 {st === "active" ? (
                   <div className="admin-actions">
                     {confirming === l.id
-                      ? <span className="admin-confirm"><span>Revoke this link? Nobody new can use it.</span>
-                          <button type="button" className="danger" data-testid="link-revoke-confirm" disabled={busy} onClick={() => void revoke(l.id)}>Revoke</button>
-                          <button type="button" onClick={() => setConfirming(undefined)}>Cancel</button></span>
-                      : <button type="button" data-testid="link-revoke" disabled={busy} onClick={() => setConfirming(l.id)}>Revoke…</button>}
+                      ? <span className="admin-confirm"><span>{tr("people.links.revokeAsk")}</span>
+                          <button type="button" className="danger" data-testid="link-revoke-confirm" disabled={busy} onClick={() => void revoke(l.id)}>{tr("people.revoke")}</button>
+                          <button type="button" onClick={() => setConfirming(undefined)}>{tr("common.cancel")}</button></span>
+                      : <button type="button" data-testid="link-revoke" disabled={busy} onClick={() => setConfirming(l.id)}>{tr("people.revokeDots")}</button>}
                   </div>
                 ) : null}
               </li>

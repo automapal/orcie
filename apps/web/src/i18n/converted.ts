@@ -21,4 +21,8 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/NeedsPage.tsx": ["NeedsPage", "RequestCard"],
   "src/TasksPage.tsx": ["TasksPage"],
   "src/RemindersPage.tsx": ["RemindersPage"],
+  "src/PeoplePage.tsx": ["ResetLink", "EditAccess", "PeoplePage"],
+  "src/Invites.tsx": ["Invites", "EditInvite"],
+  "src/InviteLinks.tsx": ["InviteLinks"],
+  "src/PasswordsPage.tsx": ["PasswordsPage", "FitName", "VaultForm", "GrantToggles", "CodeHostForm", "CodeHostShareForm"],
 };
