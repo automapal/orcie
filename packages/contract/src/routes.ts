@@ -105,6 +105,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/2fa/local-enroll", access: "local" },
   /** D141: `orcie 2fa enroll`, second step: the code from the phone confirms it and returns the recovery codes. */
   { method: "POST", pattern: "/api/2fa/local-confirm", access: "local" },
+  /** `orcie lan on`: whether two-step is set up (read-only, service token), so the CLI can say what the home network will ask. */
+  { method: "POST", pattern: "/api/2fa/local-status", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },
   { method: "GET", pattern: "/api/conversations", access: "viewer" },
   /** D125: the caller's managed agents (org-managers.ts OrgBody); any approved person, filtered: a non-manager gets an empty list. */
