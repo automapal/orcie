@@ -1167,7 +1167,8 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Prom
     // The certificate is in; the listener picks it up within a minute: keep looking, but only as long as the wait (QA-1: it must never hang setup).
     if (st?.tls.state === "active" && waited < (o.timeoutS ?? 90)) { await d.sleep(3000); continue; }
     if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
-    if (st?.tls.state === "none") { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
+    if (st?.tls.state === "none" && waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }

@@ -50,7 +50,11 @@ describe("D144 setup waits for the HTTPS name", () => {
     const e = mk(() => ({ on: true, https: false, tls: { state: "error", error: "no_lan_address" } }));
     expect(await ensureLanTls(e.deps)).toBe(false); expect(e.out.join("\n")).toContain("isn't ready (no_lan_address)");
     const n = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
-    expect(await ensureLanTls(n.deps)).toBe(false); expect(n.out.join("\n")).toContain("needs this server linked to the Automapal cloud");
+    expect(await ensureLanTls(n.deps, { timeoutS: 9 })).toBe(false); expect(n.out.join("\n")).toContain("needs this server linked to the Automapal cloud");
+    expect(n.polls()).toBeGreaterThan(1); // it kept looking for the wait first: the name is still being claimed right after a link
+    // Right after a link the server answers "none" for a few seconds, then the order starts and HTTPS comes up.
+    let j = 0; const l = mk(() => (++j < 3 ? { on: true, https: false, tls: { state: "none" } } : { on: true, https: true, port: 7787, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
+    expect(await ensureLanTls(l.deps)).toBe(true); expect(l.polls()).toBe(3);
     let k = 0; const a = mk(() => (++k < 3 ? { on: true, https: false, tls: { state: "active" } } : { on: true, https: true, port: 7787, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
     expect(await ensureLanTls(a.deps)).toBe(true); expect(a.polls()).toBe(3);
   });
