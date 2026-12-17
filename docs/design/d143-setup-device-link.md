@@ -65,3 +65,12 @@ device code, accept another origin.
 - automapal-backend-dev: `/device/start`, `/device/token` (or reuse register's finish), the `/device` page with the key tail, code lock rules.
   Please confirm the field names above before I build, or give me yours.
 - Owner/lead: (a) mandatory two-step for a linked server? (b) ask for the cloud name in this step, or let the cloud assign one?
+
+## Decisions from the lead (2026-12-17, D143 in ARCHITECTURE as 363a747f) — these replace the points above where they differ
+
+- **No new cloud endpoint.** The cloud already has D84/D86 `/link`: 8-character, 10-minute, single-use code, rate-limited per address and
+  per hour, the instance signs its polls (`packages/cloud/src/web.ts`). `setup --server` uses it, so `/device` and `/device/start`
+  above are dropped; backend-dev makes `/link` accept email accounts with D137's token checks.
+- **Binding needs a typed `y`.** After the account approves, the terminal shows which account (email) asked and binds it as owner only on `y`.
+- **Order:** link, then `orcie 2fa enroll`, before the name is claimed or the tunnel starts.
+- **Offline or skipped:** setup finishes on LAN only and prints `orcie connect`.
