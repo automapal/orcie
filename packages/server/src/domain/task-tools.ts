@@ -1,5 +1,6 @@
 // Agent tools for the task queue (spec 06.3; scenarios 25 and 26): task_next, task_add, task_finish. An agent sees only its own tasks.
 import { TASK_LIMITS, type TaskView } from "@orcie/contract";
+import { guarded } from "./taint-guard.js";
 import type { AuditLog, Clock, ToolContext } from "../ports.js";
 import type { TaskStore } from "../adapters/sqlite-tasks.js";
 import { flatten, neutralize } from "./memory-block.js";
@@ -39,7 +40,10 @@ export function createTaskTools(d: TaskToolDeps): TaskTools {
         case "task_next": {
           KEYS(a, []);
           // Not while handling a member's or other untrusted input, not paused, not over budget.
-          if (ctx.tainted) return "no task: this turn is handling input from a member or the web; the owner's own turn can take tasks";
+          if (guarded(ctx)) { // D102: not in relaxed mode
+            d.audit.record({ kind: "task.refused", agentId: ctx.agentId, detail: "task_next: tainted" }, now);
+            return "no task: this turn is handling input from a member or the web; the owner's own turn can take tasks";
+          }
           const why = d.blocked(ctx.agentId);
           if (why) return `no task: ${why}`;
           const t = d.tasks.take(ctx.agentId, now);

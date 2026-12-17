@@ -64,13 +64,15 @@ describe("who gets a code-host entry (D66)", () => {
     for (const id of ["hr", "far", "sess"]) expect(ch.credential(ctx(id), "github.com"), id).toBeUndefined();
     expect(ch.credential(ctx("root"), "github.com")).toEqual({ username: "x-access-token", password: TOKEN }); // sudo: given (owner, #59)
     expect(ch.credential(ctx("dev-ada", true), "github.com")).toBeUndefined();
+    // D102: in relaxed mode a tainted turn gets the credential too (owner bug, 0.1.117: git push was still refused).
+    expect(ch.credential({ ...ctx("dev-ada", true), relaxed: true }, "github.com")).toEqual({ username: "x-access-token", password: TOKEN });
     expect(ch.credential(ctx("dev-ada"), "gitlab.com")).toBeUndefined();
     expect(ch.credential(ctx("dev-ada"), "github.com:443\nx")).toBeUndefined();
     expect(createCodeHost({ enabled: false, vault: () => vault, agent: (id) => agents[id], containerProviders: new Set(["claude"]), audit: { record: () => undefined } as any, clock: { now: () => new Date(AT) } as any })
       .credential(ctx("dev-ada"), "github.com")).toBeUndefined();
     expect(rows.map((r) => r.detail)).toEqual([
       "v_aaaaaaaaaaaa github.com given read", "github.com refused hr", "github.com refused not_container", "github.com refused not_container",
-      "v_aaaaaaaaaaaa github.com given read (sudo)", "github.com refused tainted", "gitlab.com refused not_granted", "refused bad_host",
+      "v_aaaaaaaaaaaa github.com given read (sudo)", "github.com refused tainted", "v_aaaaaaaaaaaa github.com given read", "gitlab.com refused not_granted", "refused bad_host",
     ]);
     expect(rows.every((r) => r.kind === "codehost.use")).toBe(true);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);

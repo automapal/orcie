@@ -8,6 +8,7 @@
 // The token goes only to git's credential helper in that agent's own container, over the running turn's stream; never into a
 // tool result, the turn's text or a file. Every ask is audited codehost.use with the entry id and host, never the token.
 import { codeHostSudoScopeOk, isCodeHost, type VaultEntryView } from "@orcie/contract";
+import { guarded } from "./taint-guard.js";
 import type { AgentRow, AuditLog, Clock, ToolContext } from "../ports.js";
 import type { VaultStore } from "../adapters/sqlite-vault.js";
 
@@ -79,7 +80,7 @@ export function createCodeHost(o: {
       if (!isCodeHost(host)) { record("refused bad_host"); return undefined; }
       const refuse = (why: string) => { record(`${host} refused ${why}`); return undefined; };
       if (!o.enabled) return refuse("vault_off");
-      if (ctx.tainted) return refuse("tainted");
+      if (guarded(ctx)) return refuse("tainted"); // D102: not in relaxed mode (already audited as codehost.use refused)
       const agent = o.agent(ctx.agentId);
       if (!agent) return refuse("no_agent");
       const el = eligible(agent);
