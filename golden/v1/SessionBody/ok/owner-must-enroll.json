@@ -7,5 +7,6 @@
   "secondFactorRequired": true,
   "secondFactorEnrolled": false,
   "personState": "approved",
-  "publicAddress": false
+  "publicAddress": false,
+  "via": "local"
 }
