@@ -1,5 +1,6 @@
 // D75: reading the server's answers about the Docker VM. Every field is checked; anything unexpected is dropped, never shown.
 import type { VmAlsoStops, VmDetail, VmResizeAccepted, VmSize, VmStatus, VmWarning } from "./contract";
+import { t } from "./i18n";
 
 const RUNTIMES = ["colima", "docker-desktop", "linux"] as const;
 const STATES = ["ok", "restarting", "failed"] as const;
@@ -57,6 +58,6 @@ export function normalizeVmAccepted(v: unknown): VmResizeAccepted {
 
 /** One line per thing a resize also stops, e.g. "Orcie stack acceptance (3 containers)". */
 export function alsoStopsText(s: VmAlsoStops): string {
-  if (s.kind === "container") return `Container ${s.name}`;
-  return s.count !== undefined ? `Orcie stack ${s.name} (${s.count} container${s.count === 1 ? "" : "s"})` : `Orcie stack ${s.name}`;
+  if (s.kind === "container") return t("settings.vm.stops.container", { name: s.name });
+  return s.count !== undefined ? t("settings.vm.stops.stackCount", { name: s.name, count: s.count }) : t("settings.vm.stops.stack", { name: s.name });
 }

@@ -9,38 +9,44 @@ import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type Co
 import { QrCode } from "./QrCode";
 import { ago } from "./relativeTime";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
-export const SPOILED_TEXT = "This code was used up by a failed pairing attempt from another device. Make a new code, and check who can reach this machine.";
+// D140: PAIRING_TEXT reads the current language (a getter); SPOILED_TEXT is its English (a fixed string).
+export const PAIRING_TEXT = { get spoiled() { return t("settings.pairing.spoiled"); } };
+export const SPOILED_TEXT = t("settings.pairing.spoiled", undefined, "en");
+/** Every pairing code starts with this, in every language. */
+const CODE_PREFIX = "orcie-pair:1:";
 
 /** Our own text for a pairing refusal. */
 export function pairingErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.code) {
-      case "bad_code": return "That isn't a pairing code this Orcie can use. Codes must point to a private-network or Tailscale address, or to an Orcie connected to the Automapal cloud.";
-      case "code_expired": return "That code has expired. Ask for a new one.";
-      case "code_spoiled": return "That code was used up by a failed pairing attempt. Ask for a new one, and check who can reach the other machine.";
-      case "already_paired": return "You're already paired with that Orcie.";
-      case "peer_refused": return "The other Orcie refused. The code may already have been used or cancelled.";
-      case "peer_closed": return "The other Orcie stopped answering. Check that both computers' clocks are right, within 5 minutes of each other.";
-      case "peer_unreachable": return "Couldn't reach the other Orcie. Check that it's running, and that both machines are on the same private network or Tailscale, or both connected to the Automapal cloud.";
-      case "too_many": return "Too many attempts. Wait a minute and try again.";
-      case "fingerprint_mismatch": return "The fingerprint no longer matches. Cut this pairing and start again.";
-      case "no_listener": return "This Orcie can't take pairings yet. Connect it to the Automapal cloud in Settings, or set ORCIE_PEER_HOST and ORCIE_PEER_PORT and restart it.";
-      case "not_found": return "That pairing or code no longer exists.";
+      case "bad_code": return t("settings.pairing.err.badCode");
+      case "code_expired": return t("settings.pairing.err.expired");
+      case "code_spoiled": return t("settings.pairing.err.spoiled");
+      case "already_paired": return t("settings.pairing.err.alreadyPaired");
+      case "peer_refused": return t("settings.pairing.err.peerRefused");
+      case "peer_closed": return t("settings.pairing.err.peerClosed");
+      case "peer_unreachable": return t("settings.pairing.err.peerUnreachable");
+      case "too_many": return t("settings.pairing.err.tooMany");
+      case "fingerprint_mismatch": return t("settings.pairing.err.mismatch");
+      case "no_listener": return t("settings.pairing.err.noListener");
+      case "not_found": return t("settings.pairing.err.notFound");
       default: break;
     }
     if (e.status === 403) return forbiddenText(e);
-    if (e.status === 501) return "This server can't pair with other Orcies yet.";
+    if (e.status === 501) return t("settings.pairing.err.unsupported");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 /** Checks a pasted code locally before anything is sent. Undefined when it looks usable. */
 export function pasteProblem(raw: string, now: number = Date.now()): string | undefined {
-  if (raw.trim() === "") return "Paste the code from the other Orcie.";
+  if (raw.trim() === "") return t("settings.pairing.paste.empty");
   const body = decodePairingCode(raw);
-  if (!body) return "That isn't a pairing code this Orcie can use. Copy the whole code, starting with orcie-pair:1:.";
-  if (Date.parse(body.e) <= now) return "That code has expired. Ask for a new one.";
+  if (!body) return t("settings.pairing.paste.bad", { prefix: CODE_PREFIX });
+  if (Date.parse(body.e) <= now) return t("settings.pairing.err.expired");
   return undefined;
 }
 
@@ -64,6 +70,7 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
   api: Api; made: { id: string; code: string; expiresAt: string };
   onAccepted: (peerId: string) => void; onClose: () => void; onFail: (e: unknown) => void; pollMs?: number;
 }) {
+  const tr = useT();
   const [state, setState] = useState<CodeStateView["state"]>("waiting");
   const [copied, setCopied] = useState<"yes" | "no" | undefined>(undefined);
   const now = useNow(1000, state === "waiting");
@@ -94,22 +101,22 @@ export function CodePanel({ api, made, onAccepted, onClose, onFail, pollMs = 200
     <div className="pair-panel" data-testid="pair-code-panel">
       {shown === "waiting" || shown === "accepted" ? (
         <>
-          <p>On the other Orcie, open Settings, choose <b>Enter a code</b>, and scan this QR code or paste the code. It works once, for {Math.round(PEER_LIMITS.codeTtlMs / 60_000)} minutes.</p>
-          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label="Pairing code as a QR code" size={220} /></div>
+          <p>{rich(tr("settings.pairing.code.how", { count: Math.round(PEER_LIMITS.codeTtlMs / 60_000) }), { enter: <b>{tr("settings.pairing.enter")}</b> })}</p>
+          <div className="pair-qr" data-testid="pair-qr"><QrCode text={made.code} label={tr("settings.pairing.code.qr")} size={220} /></div>
           <div className="pair-code-row">
             <code className="pair-code" data-testid="pair-code">{made.code}</code>
-            <button type="button" data-testid="pair-code-copy" onClick={() => void copy()}>{copied === "yes" ? "Copied" : "Copy"}</button>
+            <button type="button" data-testid="pair-code-copy" onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : "common.copy")}</button>
           </div>
-          {copied === "no" ? <p className="error" role="alert">The browser didn't allow copying. Select the code and copy it by hand.</p> : null}
-          <p className="muted" data-testid="pair-countdown" aria-live="off">Expires in {countdown(made.expiresAt, now)}. Waiting for the other Orcie…</p>
-          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" onClick={() => void cancel()}>Cancel the code</button></div>
+          {copied === "no" ? <p className="error" role="alert">{tr("settings.pairing.code.copyFailed")}</p> : null}
+          <p className="muted" data-testid="pair-countdown" aria-live="off">{tr("settings.pairing.code.countdown", { time: countdown(made.expiresAt, now) })}</p>
+          <div className="modal-actions"><button type="button" data-testid="pair-code-cancel" onClick={() => void cancel()}>{tr("settings.pairing.code.cancel")}</button></div>
         </>
       ) : (
         <>
           <p className={shown === "spoiled" ? "error" : "muted"} role="alert" data-testid="pair-code-state">
-            {shown === "spoiled" ? SPOILED_TEXT : "Expired. Make a new code."}
+            {shown === "spoiled" ? PAIRING_TEXT.spoiled : tr("settings.pairing.code.expired")}
           </p>
-          <div className="modal-actions"><button type="button" data-testid="pair-code-close" onClick={onClose}>Close</button></div>
+          <div className="modal-actions"><button type="button" data-testid="pair-code-close" onClick={onClose}>{tr("settings.pairing.close")}</button></div>
         </>
       )}
     </div>
@@ -121,6 +128,7 @@ type DetectorCtor = new (o: { formats: string[] }) => Detector;
 
 /** Paste a code, or scan it where the browser can read QR codes. The camera opens only on a click and stops at once after. */
 export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onAccepted: (p: PeerView) => void; onClose: () => void; onFail: (e: unknown) => void }) {
+  const tr = useT();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -150,7 +158,7 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
         setTimeout(() => void tick(), 300);
       };
       void tick();
-    } catch { stop(); setError("The camera couldn't be opened. Paste the code instead."); }
+    } catch { stop(); setError(t("settings.pairing.scan.failed")); }
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -163,18 +171,18 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
   }
   return (
     <form className="pair-panel" data-testid="pair-paste-panel" onSubmit={(e) => void submit(e)}>
-      <label>Code from the other Orcie
+      <label>{tr("settings.pairing.paste.label")}
         <textarea data-testid="pair-paste" value={code} rows={3} maxLength={2000} spellCheck={false} autoComplete="off" onChange={(e) => { setCode(e.target.value); setError(undefined); }} />
       </label>
       {canScan ? (
         scanning
-          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" onClick={stop}>Stop the camera</button></div>
-          : <button type="button" className="link" data-testid="pair-scan" onClick={() => void scan()}>Scan the QR code with the camera</button>
+          ? <div className="pair-scan"><video ref={video} className="pair-video" muted playsInline /><button type="button" onClick={stop}>{tr("settings.pairing.scan.stop")}</button></div>
+          : <button type="button" className="link" data-testid="pair-scan" onClick={() => void scan()}>{tr("settings.pairing.scan")}</button>
       ) : null}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
       <div className="modal-actions">
-        <button type="button" onClick={() => { stop(); onClose(); }} disabled={busy}>Cancel</button>
-        <button type="submit" className="primary" data-testid="pair-accept" disabled={busy}>{busy ? "Connecting…" : "Connect"}</button>
+        <button type="button" onClick={() => { stop(); onClose(); }} disabled={busy}>{tr("common.cancel")}</button>
+        <button type="submit" className="primary" data-testid="pair-accept" disabled={busy}>{tr(busy ? "settings.pairing.connecting" : "settings.pairing.connect")}</button>
       </div>
     </form>
   );
@@ -182,6 +190,7 @@ export function PastePanel({ api, onAccepted, onClose, onFail }: { api: Api; onA
 
 /** Both owners read the same fingerprint aloud or side by side; it must match before the pairing becomes active. */
 export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer: PeerView; onDone: (p: PeerView | undefined) => void; onFail: (e: unknown) => void }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   async function act(match: boolean) {
@@ -192,14 +201,14 @@ export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer
   }
   return (
     <div className="pair-panel" data-testid="pair-fingerprint-panel">
-      <p>Check that the other Orcie, <b className="pair-name">{peer.name}</b>, shows exactly this fingerprint. Compare it in person or over a call you trust, not through a message.</p>
+      <p>{rich(tr("settings.pairing.fp.check"), { name: <b className="pair-name">{peer.name}</b> })}</p>
       <p className="pair-fingerprint" data-testid="pair-fingerprint">{peer.fingerprint}</p>
       {peer.confirmedByMe
-        ? <p className="muted" data-testid="pair-waiting">You confirmed it. Waiting for the other owner to confirm on their side.</p>
+        ? <p className="muted" data-testid="pair-waiting">{tr("settings.pairing.fp.waiting")}</p>
         : (
           <div className="modal-actions">
-            <button type="button" data-testid="pair-mismatch" disabled={busy} onClick={() => void act(false)}>They don't match</button>
-            <button type="button" className="primary" data-testid="pair-match" disabled={busy} onClick={() => void act(true)}>They match</button>
+            <button type="button" data-testid="pair-mismatch" disabled={busy} onClick={() => void act(false)}>{tr("settings.pairing.fp.mismatch")}</button>
+            <button type="button" className="primary" data-testid="pair-match" disabled={busy} onClick={() => void act(true)}>{tr("settings.pairing.fp.match")}</button>
           </div>
         )}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
@@ -208,20 +217,21 @@ export function FingerprintPanel({ api, peer, onDone, onFail }: { api: Api; peer
 }
 
 function statusLine(p: PeerView, now: number): string {
-  if (p.state === "pending_confirm") return p.confirmedByMe ? "Waiting for the other owner to confirm" : "Fingerprint not checked yet";
-  if (p.connected) return "Connected";
-  if (p.state === "active" && p.via === "tunnel") return p.lastSeenAt ? `This Orcie is offline · last seen ${ago(p.lastSeenAt, now)}` : "This Orcie is offline";
-  return p.lastSeenAt ? `Last seen ${ago(p.lastSeenAt, now)}` : "Not connected yet";
+  if (p.state === "pending_confirm") return t(p.confirmedByMe ? "settings.pairing.status.waitingOther" : "settings.pairing.status.unchecked");
+  if (p.connected) return t("settings.pairing.status.connected");
+  if (p.state === "active" && p.via === "tunnel") return p.lastSeenAt ? t("settings.pairing.status.offlineSeen", { ago: ago(p.lastSeenAt, now) }) : t("settings.pairing.status.offline");
+  return p.lastSeenAt ? t("settings.pairing.status.seen", { ago: ago(p.lastSeenAt, now) }) : t("settings.pairing.status.never");
 }
 
 /** How this side reaches the peer: through the Automapal cloud (with its cloud address when known) or directly. */
 export function routeLine(p: PeerView, domain: string = NAME_DOMAIN): string {
-  if (p.via !== "tunnel") return "Direct";
+  if (p.via !== "tunnel") return t("settings.pairing.route.direct");
   const name = parseRelayAddress(p.address);
-  return name ? `Through the Automapal cloud (${name}.${domain})` : "Through the Automapal cloud";
+  return name ? t("settings.pairing.route.cloudName", { address: `${name}.${domain}` }) : t("settings.pairing.route.cloud");
 }
 
 function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void> }) {
+  const tr = useT();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -232,13 +242,13 @@ function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerVi
         <span className="muted pair-meta"><span data-testid="pair-row-route">{routeLine(p, domain)}</span> · <span className="pair-fp-small">{p.fingerprint}</span></span>
       </div>
       <div className="pair-row-actions">
-        {p.state === "pending_confirm" && !p.confirmedByMe ? <button type="button" data-testid="pair-row-check" onClick={onCheck}>Check fingerprint</button> : null}
+        {p.state === "pending_confirm" && !p.confirmedByMe ? <button type="button" data-testid="pair-row-check" onClick={onCheck}>{tr("settings.pairing.row.check")}</button> : null}
         {sure
           ? <>
-              <button type="button" className="danger" data-testid="pair-cut-confirm" disabled={busy} onClick={() => { setBusy(true); void onCut().finally(() => { setBusy(false); setSure(false); }); }}>Cut the pairing</button>
-              <button type="button" onClick={() => setSure(false)} disabled={busy}>Keep</button>
+              <button type="button" className="danger" data-testid="pair-cut-confirm" disabled={busy} onClick={() => { setBusy(true); void onCut().finally(() => { setBusy(false); setSure(false); }); }}>{tr("settings.pairing.row.cutConfirm")}</button>
+              <button type="button" onClick={() => setSure(false)} disabled={busy}>{tr("settings.pairing.row.keep")}</button>
             </>
-          : <button type="button" data-testid="pair-cut" onClick={() => setSure(true)}>Cut</button>}
+          : <button type="button" data-testid="pair-cut" onClick={() => setSure(true)}>{tr("settings.pairing.row.cut")}</button>}
       </div>
     </li>
   );
@@ -248,6 +258,7 @@ type Panel = { kind: "none" } | { kind: "code"; made: { id: string; code: string
 
 /** Settings section: pairings with other Orcies. Hidden entirely while the server answers 501. */
 export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = false, invitesChanges = 0 }: { api: Api; onSignedOut: () => void; pollMs?: number; invites?: boolean; invitesChanges?: number }) {
+  const tr = useT();
   const [available, setAvailable] = useState<boolean | undefined>(undefined);
   const [peers, setPeers] = useState<readonly PeerView[]>([]);
   const [nameDomain, setNameDomain] = useState<string>(NAME_DOMAIN);
@@ -267,7 +278,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       // The side that confirmed first learns here that the other owner confirmed too.
       const done = v.peers.find((p) => p.state === "active" && waiting.current.has(p.id));
       waiting.current = new Set(v.peers.filter((p) => p.state === "pending_confirm" && p.confirmedByMe).map((p) => p.id));
-      if (done) setNote(`Paired with ${done.name}.`);
+      if (done) setNote(t("settings.pairing.paired", { name: done.name }));
       setPeers(v.peers); setCodes(v.codes); setNameDomain(v.nameDomain ?? NAME_DOMAIN); return v.peers;
     }
     catch (e) { fail(e); return []; }
@@ -296,7 +307,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   }
   async function cut(id: string) {
     setError(undefined);
-    try { await api.cutPeer(id); setNote("The pairing was cut. The other Orcie can no longer connect."); await load(); }
+    try { await api.cutPeer(id); setNote(t("settings.pairing.cut")); await load(); }
     catch (e) { fail(e); }
   }
 
@@ -305,15 +316,15 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   // them here says so in one line.
   if (!available) return (
     <section className="pair-section" data-testid="pair-section" aria-labelledby="pair-title">
-      <h2 id="pair-title">Other Orcies</h2>
-      <p className="admin-sub" data-testid="pair-unavailable">Pairing with other Orcies isn't available here. This Orcie's server may need an update.</p>
+      <h2 id="pair-title">{tr("settings.pairing.heading")}</h2>
+      <p className="admin-sub" data-testid="pair-unavailable">{tr("settings.pairing.unavailable")}</p>
     </section>
   );
   const checking = panel.kind === "check" ? peers.find((p) => p.id === panel.peerId) : undefined;
   return (
     <section className="pair-section" data-testid="pair-section" aria-labelledby="pair-title">
-      <h2 id="pair-title">Other Orcies</h2>
-      <p className="admin-sub">Pair this Orcie with another one on your private network, on Tailscale, or through the Automapal cloud once this Orcie has a name, so the two can work together. Each pairing is checked with a fingerprint and can be cut at any time.</p>
+      <h2 id="pair-title">{tr("settings.pairing.heading")}</h2>
+      <p className="admin-sub">{tr("settings.pairing.lead")}</p>
       {note ? <p className="admin-ok" role="status" data-testid="pair-note">{note}</p> : null}
       {error ? <p className="error" role="alert" data-testid="pair-error">{error}</p> : null}
       {/* D98/D101: invite by cloud name first; the code and fingerprint pairing below stays as the option without the cloud. */}
@@ -321,12 +332,12 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
         liveRelayNames={peers.map((p) => parseRelayAddress(p.address)).filter((n): n is string => n !== undefined)} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
       {panel.kind === "none" ? (
         <div className="pair-start">
-          <label className="pair-label">Label for the code (optional)
+          <label className="pair-label">{tr("settings.pairing.label")}
             <input data-testid="pair-label" value={label} maxLength={PEER_LIMITS.labelMax} onChange={(e) => setLabel(e.target.value)} autoComplete="off" />
           </label>
           <div className="pair-buttons">
-            <button type="button" className="primary" data-testid="pair-create" disabled={busy} onClick={() => void makeCode()}>{busy ? "Making…" : "Make a pairing code"}</button>
-            <button type="button" data-testid="pair-enter" onClick={() => { setError(undefined); setNote(undefined); setPanel({ kind: "paste" }); }}>Enter a code</button>
+            <button type="button" className="primary" data-testid="pair-create" disabled={busy} onClick={() => void makeCode()}>{tr(busy ? "settings.pairing.making" : "settings.pairing.make")}</button>
+            <button type="button" data-testid="pair-enter" onClick={() => { setError(undefined); setNote(undefined); setPanel({ kind: "paste" }); }}>{tr("settings.pairing.enter")}</button>
           </div>
         </div>
       ) : null}
@@ -334,13 +345,13 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       {panel.kind === "paste" ? <PastePanel api={api} onClose={close} onFail={fail} onAccepted={(p) => { void load(); setPanel({ kind: "check", peerId: p.id }); }} /> : null}
       {panel.kind === "check" && checking ? (
         <FingerprintPanel api={api} peer={checking} onFail={fail} onDone={(p) => {
-          setNote(p && p.state === "cut" ? "The pairing was cancelled because the fingerprints didn't match." : p?.state === "active" ? `Paired with ${p.name}.` : undefined);
+          setNote(p && p.state === "cut" ? t("settings.pairing.cancelled") : p?.state === "active" ? t("settings.pairing.paired", { name: p.name }) : undefined);
           close();
         }} />
       ) : null}
-      {codes.length > 0 && panel.kind === "none" ? <p className="muted" data-testid="pair-codes-waiting">{codes.length === 1 ? "One code is" : `${codes.length} codes are`} still waiting to be used. They expire on their own.</p> : null}
+      {codes.length > 0 && panel.kind === "none" ? <p className="muted" data-testid="pair-codes-waiting">{codes.length === 1 ? tr("settings.pairing.codesWaiting.one") : tr("settings.pairing.codesWaiting.other", { count: codes.length })}</p> : null}
       {peers.length === 0
-        ? <p className="muted" data-testid="pair-empty">No other Orcies yet.</p>
+        ? <p className="muted" data-testid="pair-empty">{tr("settings.pairing.empty")}</p>
         : (
           <ul className="pair-list" data-testid="pair-list">
             {peers.map((p) => <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)} />)}

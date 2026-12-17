@@ -13,7 +13,9 @@ import {
 import { OrgTreeList, orgOptions, withPeople } from "./OrgTreeList";
 import { sidebarTree } from "./sidebarTree";
 import { formatLocation } from "./routes";
-import { NEEDS_ENCRYPTED_TEXT, notEncrypted, forbiddenText, lanRefusalText } from "./notEncrypted";
+import { LAN_REFUSAL_TEXT, notEncrypted, forbiddenText, lanRefusalText } from "./notEncrypted";
+import { getLocale, t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /** The latest export of this page session, so reopening Settings shows it again (an id only, kept in memory, never storage). */
 let lastExport: { id: string; agentIds: readonly string[] } | undefined;
@@ -27,7 +29,6 @@ function useIdleClear(value: string, clear: () => void) {
   }, [value, clear]);
 }
 
-const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const dmHref = (dmId: string) => formatLocation({ kind: "conversation", id: dmId, seq: undefined });
 
 export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, plain = api.listener !== undefined ? api.listener === "lan" : notEncrypted() }: {
@@ -39,6 +40,7 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
   plain?: boolean;
   onSetUpTwoFactor?: (() => void) | undefined;
 }) {
+  const tr = useT();
   const [needs2fa, setNeeds2fa] = useState(twoFactor === false);
   const [agents, setAgents] = useState<readonly AgentView[] | undefined>(undefined);
   const fail = useCallback((e: unknown): boolean => {
@@ -55,18 +57,18 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
 
   if (needs2fa) {
     return (
-      <section data-testid="export-section" aria-label="Export and import">
-        <h2>Export and import</h2>
+      <section data-testid="export-section" aria-label={tr("settings.section.export")}>
+        <h2>{tr("settings.section.export")}</h2>
         <p className="admin-sub" data-testid="export-needs-2fa">{EXPORT_TEXT.needs2fa}{" "}
-          {onSetUpTwoFactor ? <button type="button" className="link" onClick={onSetUpTwoFactor}>Set up two-step</button> : null}</p>
+          {onSetUpTwoFactor ? <button type="button" className="link" onClick={onSetUpTwoFactor}>{tr("settings.export.setUp2fa")}</button> : null}</p>
       </section>
     );
   }
   return (
-    <section data-testid="export-section" aria-label="Export and import">
-      <h2>Export and import</h2>
-      <p className="admin-sub">Move agents to another Orcie, or keep a copy. The file is locked with a passphrase you choose.</p>
-      {plain ? <p className="xi-warn xi-warn-flat" data-testid="export-needs-encrypted">{NEEDS_ENCRYPTED_TEXT}</p> : <>
+    <section data-testid="export-section" aria-label={tr("settings.section.export")}>
+      <h2>{tr("settings.section.export")}</h2>
+      <p className="admin-sub">{tr("settings.export.lead")}</p>
+      {plain ? <p className="xi-warn xi-warn-flat" data-testid="export-needs-encrypted">{LAN_REFUSAL_TEXT.needs_encrypted_connection}</p> : <>
         <ExportCard api={api} agents={agents} fail={fail} />
         <ImportCard api={api} fail={fail} />
       </>}
@@ -75,6 +77,7 @@ export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFac
 }
 
 function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentView[] | undefined; fail: (e: unknown) => boolean }) {
+  const tr = useT();
   const [open, setOpen] = useState(lastExport !== undefined);
   const [kind, setKind] = useState<ScopePick["kind"]>("agents");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -144,43 +147,43 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
     if (!view) return;
     setBusy(true);
     try { await api.deleteExport(view.id); lastExport = undefined; setView(undefined); setRetire(false); }
-    catch (e) { if (!fail(e)) setError("Couldn't delete it. Try again."); }
+    catch (e) { if (!fail(e)) setError(t("settings.export.deleteFailed")); }
     finally { setBusy(false); }
   }
   async function copySha(sha: string) {
     try { await navigator.clipboard.writeText(sha); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the hash stays on screen */ }
   }
 
-  if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => setOpen(true)}>Export…</button></div>;
+  if (!open) return <div className="xi-card"><button type="button" data-testid="export-open" onClick={() => setOpen(true)}>{tr("settings.export.open")}</button></div>;
 
   if (view) {
     return (
       <div className="xi-card" data-testid="export-card">
-        <h3>Export</h3>
+        <h3>{tr("settings.export.heading")}</h3>
         {view.state === "running" ? (
           <div data-testid="export-running" role="status">
-            <p>Packing {view.agents} {view.agents === 1 ? "agent" : "agents"}…</p>
+            <p>{tr("settings.export.packing", { count: view.agents })}</p>
             {view.progress
-              ? <><progress data-testid="export-progress" max={view.progress.total} value={view.progress.done} aria-label="Export progress, an estimate" />
-                <p className="admin-sub">About {Math.round((view.progress.done / view.progress.total) * 100)}% done.</p></>
-              : <progress aria-label="Exporting" />}
+              ? <><progress data-testid="export-progress" max={view.progress.total} value={view.progress.done} aria-label={tr("settings.export.progress")} />
+                <p className="admin-sub">{tr("settings.export.percent", { pct: Math.round((view.progress.done / view.progress.total) * 100) })}</p></>
+              : <progress aria-label={tr("settings.export.exporting")} />}
           </div>
         ) : view.state === "ready" ? (
           <div data-testid="export-ready">
-            <p className="admin-ok">The file is ready{view.bytes !== undefined ? ` (${bytesText(view.bytes)})` : ""}.</p>
-            <p><a className="xi-download" data-testid="export-download" href={Api.exportFilePath(view.id)} download>Download</a></p>
+            <p className="admin-ok">{view.bytes !== undefined ? tr("settings.export.readySize", { size: bytesText(view.bytes) }) : tr("settings.export.ready")}</p>
+            <p><a className="xi-download" data-testid="export-download" href={Api.exportFilePath(view.id)} download>{tr("settings.export.download")}</a></p>
             {view.sha256 ? (
-              <p className="xi-sha">SHA-256, to compare after you copy the file: <code data-testid="export-sha">{view.sha256}</code>{" "}
-                <button type="button" className="link" onClick={() => void copySha(view.sha256!)}>{copied ? "Copied" : "Copy"}</button></p>
+              <p className="xi-sha">{rich(tr("settings.export.sha"), { sha: <code data-testid="export-sha">{view.sha256}</code> })}{" "}
+                <button type="button" className="link" onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
             ) : null}
-            {view.expiresAt ? <p className="admin-sub">Kept until {new Date(view.expiresAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}, then deleted.</p> : null}
+            {view.expiresAt ? <p className="admin-sub">{tr("settings.export.keptUntil", { date: new Date(view.expiresAt).toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
             <div className="xi-actions">
-              <button type="button" data-testid="export-delete" disabled={busy} onClick={() => void remove()}>Delete now</button>
-              {sent.length > 0 ? <button type="button" data-testid="export-retire" aria-expanded={retire} onClick={() => setRetire((r) => !r)}>Retire the original…</button> : null}
+              <button type="button" data-testid="export-delete" disabled={busy} onClick={() => void remove()}>{tr("settings.export.deleteNow")}</button>
+              {sent.length > 0 ? <button type="button" data-testid="export-retire" aria-expanded={retire} onClick={() => setRetire((r) => !r)}>{tr("settings.export.retire")}</button> : null}
             </div>
             {retire ? (
               <div className="xi-retire" data-testid="export-retire-list">
-                <p className="admin-sub">Once the copy works on the other Orcie, lay off each original here: open its chat, then Lay off in its menu.</p>
+                <p className="admin-sub">{tr("settings.export.retireHow")}</p>
                 <ul>{sent.map((id) => { const a = all.find((x) => x.id === id); return a ? <li key={id}><a href={dmHref(a.dmId)}>{a.name}</a></li> : null; })}</ul>
               </div>
             ) : null}
@@ -188,7 +191,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
         ) : (
           <div data-testid="export-failed" role="alert">
             <p className="error">{view.state === "expired" ? EXPORT_TEXT.expired : exportFailureText(view.failure)}</p>
-            <button type="button" onClick={() => { lastExport = undefined; setView(undefined); }}>Start again</button>
+            <button type="button" onClick={() => { lastExport = undefined; setView(undefined); }}>{tr("settings.export.startAgain")}</button>
           </div>
         )}
         {error ? <p className="error" role="alert">{error}</p> : null}
@@ -198,54 +201,54 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
 
   return (
     <div className="xi-card" data-testid="export-card">
-      <h3>Export</h3>
+      <h3>{tr("settings.export.heading")}</h3>
       <fieldset className="xi-scope" data-testid="export-scope">
-        <legend>What to export</legend>
+        <legend>{tr("settings.export.what")}</legend>
         <label><input type="radio" name="xi-scope" data-testid="export-scope-agents" checked={kind === "agents"} onChange={() => setKind("agents")} /> {EXPORT_TEXT.scopeAgents}</label>
         <label><input type="radio" name="xi-scope" data-testid="export-scope-team" checked={kind === "team"} onChange={() => setKind("team")} /> {EXPORT_TEXT.scopeTeam}</label>
         <label><input type="radio" name="xi-scope" data-testid="export-scope-workspace" checked={kind === "workspace"} onChange={() => setKind("workspace")} /> {EXPORT_TEXT.scopeWorkspace}</label>
       </fieldset>
       {kind === "agents" ? (
-        agents === undefined ? <p>Loading…</p> : all.length === 0 ? <p className="admin-sub">There are no agents to export.</p> : <>
+        agents === undefined ? <p>{tr("common.loading")}</p> : all.length === 0 ? <p className="admin-sub">{tr("settings.export.noAgents")}</p> : <>
           <OrgTreeList items={withPeople(all)} scope="export" className="xi-tree" renderItem={(item) => item.kind !== "agent" ? <span>{item.name}</span> : (
             <span className="xi-agent">
               <label><input type="checkbox" data-testid="export-agent" data-agent={item.id} checked={picked.has(item.id)} onChange={(e) => toggle(item.id, e.target.checked)} /> {item.name}</label>
-              {under(item.id).length > 0 ? <button type="button" className="link" onClick={() => setPicked((s) => new Set([...s, item.id, ...under(item.id)]))}>Tick everyone under {item.name}</button> : null}
+              {under(item.id).length > 0 ? <button type="button" className="link" onClick={() => setPicked((s) => new Set([...s, item.id, ...under(item.id)]))}>{tr("settings.export.tickUnder", { name: item.name })}</button> : null}
             </span>
           )} />
-          <p className="admin-sub" data-testid="export-count">{picked.size === 0 ? "Tick at least one agent." : `${picked.size} ${picked.size === 1 ? "agent" : "agents"}${picked.size > EXPORT_AGENTS_MAX ? `: at most ${EXPORT_AGENTS_MAX} at once` : ""}.`}</p>
+          <p className="admin-sub" data-testid="export-count">{picked.size === 0 ? tr("settings.export.count.none") : picked.size > EXPORT_AGENTS_MAX ? tr("settings.export.count.tooMany", { count: picked.size, max: EXPORT_AGENTS_MAX }) : tr("settings.export.count", { count: picked.size })}</p>
         </>
       ) : kind === "team" ? (
-        <label className="xi-field">The team of
+        <label className="xi-field">{tr("settings.export.teamOf")}
           <select data-testid="export-team-root" value={root} onChange={(e) => setRoot(e.target.value)}>
-            <option value="">Pick an agent</option>
+            <option value="">{tr("settings.export.pickAgent")}</option>
             {orgOptions(all).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
           </select>
-          {root ? <span className="admin-sub" data-testid="export-team-count">{team.length} {team.length === 1 ? "agent" : "agents"}: the agent and everyone under it.</span> : null}
+          {root ? <span className="admin-sub" data-testid="export-team-count">{tr("settings.export.teamCount", { count: team.length })}</span> : null}
         </label>
       ) : <p className="admin-sub">{EXPORT_TEXT.workspaceNote}</p>}
 
       <fieldset className="xi-extras">
-        <legend>What else to include</legend>
+        <legend>{tr("settings.export.extras")}</legend>
         <label><input type="checkbox" data-testid="export-browser" checked={browser} onChange={(e) => setBrowser(e.target.checked)} /> {EXPORT_TEXT.browser}</label>
         {browser ? <p className="xi-warn" data-testid="export-browser-warn">{EXPORT_TEXT.browserWarn}</p> : null}
         <label><input type="checkbox" data-testid="export-vault" checked={vault} onChange={(e) => setVault(e.target.checked)} /> {EXPORT_TEXT.vault}</label>
         {vault ? <p className="xi-warn" data-testid="export-vault-warn">{kind === "workspace" ? EXPORT_TEXT.vaultWarnAll : EXPORT_TEXT.vaultWarn}</p> : null}
       </fieldset>
 
-      <label className="xi-field">Passphrase
+      <label className="xi-field">{tr("settings.export.passphrase")}
         <input type="password" data-testid="export-pass" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={pass} onChange={(e) => setPass(e.target.value)} />
-        <span className="admin-sub">{passLength(pass)} of at least {PASSPHRASE_MIN} characters</span>
+        <span className="admin-sub">{tr("settings.export.passLength", { n: passLength(pass), min: PASSPHRASE_MIN })}</span>
       </label>
-      <label className="xi-field">The passphrase again
+      <label className="xi-field">{tr("settings.export.passAgain")}
         <input type="password" data-testid="export-pass-again" autoComplete="new-password" maxLength={PASSPHRASE_MAX * 2} value={again} onChange={(e) => setAgain(e.target.value)} />
         {again && !match ? <span className="admin-sub" data-testid="export-pass-mismatch">{EXPORT_TEXT.mismatch}</span> : null}
       </label>
       <p className="admin-sub">{EXPORT_TEXT.noRecovery}</p>
       {error ? <p className="error" role="alert">{error}</p> : null}
       <div className="xi-actions">
-        <button type="button" className="primary" data-testid="export-start" disabled={!ready} onClick={() => void start()}>Export</button>
-        <button type="button" onClick={() => { clearPass(); setOpen(false); }}>Cancel</button>
+        <button type="button" className="primary" data-testid="export-start" disabled={!ready} onClick={() => void start()}>{tr("settings.export.start")}</button>
+        <button type="button" onClick={() => { clearPass(); setOpen(false); }}>{tr("common.cancel")}</button>
       </div>
     </div>
   );
@@ -254,6 +257,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
 type ImportStep = { at: "pick" } | { at: "upload"; done: number; total: number } | { at: "pass"; id: string } | { at: "preview"; id: string; p: PreviewView } | { at: "done"; r: ImportDone };
 
 function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<ImportStep>({ at: "pick" });
   const [pass, setPass] = useState("");
@@ -315,62 +319,65 @@ function ImportCard({ api, fail }: { api: Api; fail: (e: unknown) => boolean }) 
     if (id) await api.cancelImport(id).catch((e) => { fail(e); });
   }
 
-  if (!open) return <div className="xi-card"><button type="button" data-testid="import-open" onClick={() => setOpen(true)}>Import…</button></div>;
+  if (!open) return <div className="xi-card"><button type="button" data-testid="import-open" onClick={() => setOpen(true)}>{tr("settings.export.importOpen")}</button></div>;
   return (
     <div className="xi-card" data-testid="import-card">
-      <h3>Import</h3>
+      <h3>{tr("settings.export.import.heading")}</h3>
       {step.at === "pick" ? (
-        <label className="xi-field">An Orcie export file
+        <label className="xi-field">{tr("settings.export.import.file")}
           <input type="file" data-testid="import-file" onChange={(e) => void choose(e)} />
         </label>
       ) : step.at === "upload" ? (
-        <div role="status"><p>Uploading…</p>
-          <progress data-testid="import-upload" max={step.total || 1} value={step.done} aria-label="Upload progress" />
-          <p className="admin-sub">{bytesText(step.done)} of {bytesText(step.total)}</p></div>
+        <div role="status"><p>{tr("settings.export.import.uploading")}</p>
+          <progress data-testid="import-upload" max={step.total || 1} value={step.done} aria-label={tr("settings.export.import.uploadProgress")} />
+          <p className="admin-sub">{tr("settings.export.import.uploaded", { done: bytesText(step.done), total: bytesText(step.total) })}</p></div>
       ) : step.at === "pass" ? (
         <form onSubmit={(e) => { e.preventDefault(); void preview(step.id); }}>
-          <label className="xi-field">The file's passphrase
+          <label className="xi-field">{tr("settings.export.import.pass")}
             <input type="password" data-testid="import-pass" autoComplete="off" maxLength={PASSPHRASE_MAX * 2} value={pass} onChange={(e) => setPass(e.target.value)} />
           </label>
-          <div className="xi-actions"><button type="submit" className="primary" data-testid="import-open-preview" disabled={busy || !pass}>Open the file</button></div>
+          <div className="xi-actions"><button type="submit" className="primary" data-testid="import-open-preview" disabled={busy || !pass}>{tr("settings.export.import.openFile")}</button></div>
         </form>
       ) : step.at === "preview" ? (
         <Preview p={step.p} busy={busy} onApply={() => void apply(step.id)} />
       ) : (
         <div data-testid="import-done" role="status">
-          <p className="admin-ok">Imported {step.r.agents.length} {step.r.agents.length === 1 ? "agent" : "agents"}{step.r.messages ? ` and ${step.r.messages} messages` : ""}.</p>
+          <p className="admin-ok">{step.r.messages ? tr("settings.export.import.doneMessages", { count: step.r.agents.length, messages: step.r.messages }) : tr("settings.export.import.done", { count: step.r.agents.length })}</p>
           <ul>{step.r.agents.map((a) => { const dm = a.dmId ?? dms.get(a.id); return <li key={a.id}>{dm ? <a href={dmHref(dm)}>{a.name}</a> : a.name}</li>; })}</ul>
-          <p className="admin-sub">They are all paused: resume each from its profile when you're ready.{step.r.schedulesPaused ? ` ${step.r.schedulesPaused} schedules are paused too.` : ""}</p>
+          <p className="admin-sub">{step.r.schedulesPaused ? tr("settings.export.import.pausedSchedules", { count: step.r.schedulesPaused }) : tr("settings.export.import.paused")}</p>
         </div>
       )}
       {error ? <p className="error" role="alert" data-testid="import-error">{error}</p> : null}
-      {step.at !== "done" ? <div className="xi-actions"><button type="button" data-testid="import-cancel" onClick={() => void cancel()}>Cancel</button></div>
-        : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); }}>Close</button></div>}
+      {step.at !== "done" ? <div className="xi-actions"><button type="button" data-testid="import-cancel" onClick={() => void cancel()}>{tr("common.cancel")}</button></div>
+        : <div className="xi-actions"><button type="button" onClick={() => { setStep({ at: "pick" }); setOpen(false); }}>{tr("settings.export.import.close")}</button></div>}
     </div>
   );
 }
 
 function Preview({ p, busy, onApply }: { p: PreviewView; busy: boolean; onApply: () => void }) {
+  const tr = useT();
+  const sep = tr("settings.export.preview.sep");
   const n = p.agents.length;
   return (
     <div data-testid="import-preview">
-      <p className="admin-sub">Nothing is written until you press Import.</p>
+      <p className="admin-sub">{tr("settings.export.preview.nothing")}</p>
       <ul className="xi-list">
         {p.agents.map((a, i) => {
           const r = raisedText(a.raised);
           return (
             <li key={i} data-testid="import-agent">
-              <strong>{a.name}</strong>{a.newName ? <> will be called <strong>{a.newName}</strong></> : null}
-              <span className="admin-sub"> · {[plural(a.conversations, "conversation"), plural(a.messages, "message"), plural(a.notes, "note"), a.dataBytes ? `${bytesText(a.dataBytes)} of files` : "no files", ...(a.browser ? ["browser sign-ins"] : [])].join(", ")}</span>
-              {r ? <p className="xi-raised" data-testid="import-raised">Turns on: {r.first.map((t) => <mark key={t} className="xi-mark">{t}</mark>).reduce<ReactNode[]>((acc, el, j) => (j ? [...acc, ", ", el] : [el]), [])}{r.first.length && r.rest.length ? ", " : ""}{r.rest.join(", ")}</p> : null}
+              {a.newName ? rich(tr("settings.export.preview.renamed"), { name: <strong>{a.name}</strong>, newName: <strong>{a.newName}</strong> }) : <strong>{a.name}</strong>}
+              <span className="admin-sub"> · {[tr("settings.export.preview.conversations", { count: a.conversations }), tr("settings.export.preview.messages", { count: a.messages }), tr("settings.export.preview.notes", { count: a.notes }),
+                a.dataBytes ? tr("settings.export.preview.files", { size: bytesText(a.dataBytes) }) : tr("settings.export.preview.noFiles"), ...(a.browser ? [tr("settings.export.preview.browser")] : [])].join(sep)}</span>
+              {r ? <p className="xi-raised" data-testid="import-raised">{rich(tr("settings.export.preview.turnsOn"), { list: <>{r.first.map((x) => <mark key={x} className="xi-mark">{x}</mark>).reduce<ReactNode[]>((acc, el, j) => (j ? [...acc, sep, el] : [el]), [])}{r.first.length && r.rest.length ? sep : ""}{r.rest.join(sep)}</> })}</p> : null}
             </li>
           );
         })}
       </ul>
-      {p.rooms.length ? <ul className="xi-list">{p.rooms.map((r, i) => <li key={i} data-testid="import-room">#{r.title}<span className="admin-sub"> · {plural(r.agents, "agent")}{r.linked ? " · linked: some members stay on the other Orcie" : ""}</span></li>)}</ul> : null}
-      <p className="admin-sub">{[p.vaultEntries ? `${p.vaultEntries} vault ${p.vaultEntries === 1 ? "entry" : "entries"}` : "", p.people ? `${p.people} people, as invited` : "", p.schedules ? `${p.schedules} schedules arrive paused` : ""].filter(Boolean).join(" · ")}</p>
+      {p.rooms.length ? <ul className="xi-list">{p.rooms.map((r, i) => <li key={i} data-testid="import-room">#{r.title}<span className="admin-sub">{` · ${tr("common.agents", { count: r.agents })}`}{r.linked ? ` · ${tr("settings.export.preview.linked")}` : ""}</span></li>)}</ul> : null}
+      <p className="admin-sub">{[p.vaultEntries ? tr("settings.export.preview.vault", { count: p.vaultEntries }) : "", p.people ? tr("settings.export.preview.people", { count: p.people }) : "", p.schedules ? tr("settings.export.preview.schedules", { count: p.schedules }) : ""].filter(Boolean).join(" · ")}</p>
       {p.warnings.map((w) => <p key={w} className="xi-warn xi-warn-flat" data-testid="import-warning" data-kind={w}>{WARNING_TEXT[w]}</p>)}
-      <div className="xi-actions"><button type="button" className="primary" data-testid="import-apply" disabled={busy} onClick={onApply}>Import {n} {n === 1 ? "agent" : "agents"}</button></div>
+      <div className="xi-actions"><button type="button" className="primary" data-testid="import-apply" disabled={busy} onClick={onApply}>{tr("settings.export.preview.apply", { count: n })}</button></div>
     </div>
   );
 }

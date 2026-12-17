@@ -6,21 +6,27 @@ import { useEffect, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { TailscaleStatus } from "./api";
 import { forbiddenText } from "./notEncrypted";
+import { getLocale, t, useT } from "./i18n";
 
-const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+// English keeps its 24-hour en-GB clock; other languages use their own.
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString(getLocale() === "en" ? "en-GB" : getLocale(), { hour: "2-digit", minute: "2-digit" });
+/** The commands, the same in every language; they go into the sentences as {cmd}. */
+const TS_ON_CMD = "orcie public tailscale on", TS_LINK_CMD = "orcie public tailscale link";
+// D140: read in the current language each time (getters); the English is the same as before.
 export const TAILSCALE_TEXT = {
-  heading: "Tailscale",
-  off: "Off. To reach Orcie from your own devices over Tailscale, run orcie public tailscale on on this computer.",
-  on: "On. Your devices on your tailnet can open Orcie at:",
-  notHere: "Tailscale no longer points at Orcie. Run orcie public tailscale on again on this computer.",
-  funnel: "Tailscale Funnel is on for Orcie's port, which would put it on the public internet. Orcie refuses every request over Tailscale until Funnel is off.",
-  statusUnknown: "Orcie can't read Tailscale's status, so it refuses requests over Tailscale until it can. Check that Tailscale is running on this computer.",
-  locked: (iso: string) => `Sign-in over Tailscale is locked until ${hhmm(iso)} after too many failed attempts. This computer and your cloud address still work.`,
-  how: "Only you, on your own tailnet, can reach it, over an encrypted address. Sign in there with a link from orcie public tailscale link on this computer.",
-  failed: "Couldn't read the Tailscale setting. Try again later.",
-} as const;
+  get heading() { return t("settings.tailscale.heading"); },
+  get off() { return t("settings.tailscale.off", { cmd: TS_ON_CMD }); },
+  get on() { return t("settings.tailscale.on"); },
+  get notHere() { return t("settings.tailscale.notHere", { cmd: TS_ON_CMD }); },
+  get funnel() { return t("settings.tailscale.funnel"); },
+  get statusUnknown() { return t("settings.tailscale.statusUnknown"); },
+  locked: (iso: string) => t("settings.tailscale.locked", { time: hhmm(iso) }),
+  get how() { return t("settings.tailscale.how", { cmd: TS_LINK_CMD }); },
+  get failed() { return t("settings.tailscale.failed"); },
+};
 
 export function TailscaleSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
+  useT(); // re-render in the new language (TAILSCALE_TEXT reads it)
   const [ts, setTs] = useState<TailscaleStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
   useEffect(() => {
