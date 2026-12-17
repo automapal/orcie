@@ -10,6 +10,12 @@ import { CONVERTED } from "../src/i18n/converted";
 import { SignedOut } from "../src/SignedOut";
 import { ApiError, type Api } from "../src/api";
 import { PASSWORD_TEXT, passwordErrorText } from "../src/Password";
+import { GetStarted } from "../src/GetStarted";
+import { MessageBox } from "../src/MessageBox";
+import { TypingIndicator } from "../src/TypingIndicator";
+import { PendingItem } from "../src/MessagePane";
+import { composerPlaceholder } from "../src/App";
+import type { Pending } from "../src/outbox";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
@@ -63,8 +69,8 @@ describe("D140 catalogs", () => {
 
 describe("D140 guard: no hard-coded words in converted components", () => {
   const ATTRS = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
-  // Names that are the same in every language (the product, the company).
-  const BRAND = new Set(["Orcie", "Automapal"]);
+  // Names that are the same in every language: the product, the company, and the keys printed on a keyboard.
+  const BRAND = new Set(["Orcie", "Automapal", "Ctrl", "K", "Shift", "Enter"]);
   const wordy = (s: string) => /\p{L}/u.test(s) && !BRAND.has(s.trim());
   const words = (file: string, fns: readonly string[]): string[] => {
     const src = ts.createSourceFile(file, readFileSync(join(__dirname, "..", file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -143,5 +149,35 @@ describe("D140 the person's saved language (backend-dev-2's 26521c9c)", () => {
     await api.saveLocale("zh-CN");
     expect(calls.at(-1)).toEqual({ method: "PATCH", url: "/api/me", body: JSON.stringify({ locale: "zh-CN" }) });
     await expect(api.saveLocale("fr" as never)).rejects.toThrow();
+  });
+});
+
+describe("D140 first-run setup and chat in Chinese", () => {
+  const state = { twoFactorEnrolled: false, providerSignedIn: false, workers: 1, hasHr: true, roomsWithAgents: 0, roomsWithMessages: 0,
+    firstChat: { agentName: "Ada", stage: "sent" as const } };
+  it("Get started: heading, progress, steps with the agent's name, and tips with their keys and link", () => {
+    act(() => setLocale("zh-CN"));
+    render(<GetStarted state={state} actions={{ onOpenProviders: () => undefined, onOpenOrg: () => undefined, onNewRoom: () => undefined }} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("欢迎使用 Orcie");
+    expect(screen.getByTestId("gs-progress").textContent).toBe("已完成 2/7 步。你的智能体在这台电脑上运行，并保有自己的记忆。");
+    expect(screen.getByTestId("gs-provider").textContent).toBe("选择服务");
+    expect(screen.getByText("给 Ada 发第一条消息")).toBeTruthy();
+    expect(screen.getByText("Ada 正在处理。回复会出现在你的聊天里，这一步也会在这里打勾。")).toBeTruthy();
+    expect(screen.getByTestId("gs-org").textContent).toBe("组织结构图");
+    expect(screen.getByRole("list", { name: "提示" }).querySelectorAll("kbd")).toHaveLength(2);
+    act(() => setLocale("en"));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Welcome to Orcie");
+  });
+  it("the composer, the typing line and a message that wasn't sent", () => {
+    act(() => setLocale("zh-CN"));
+    render(<><MessageBox onSend={() => undefined} mentionables={[{ id: "a", name: "Ada" }]} /><TypingIndicator agentIds={["a", "b"]} names={{ a: "Ada", b: "Bo" }} />
+      <ol><PendingItem p={{ clientId: "c", clientMessageId: "m", conversationId: "x", text: "hi", state: "failed", error: "archived" } as unknown as Pending} onRetry={() => undefined} onDiscard={() => undefined} /></ol></>);
+    expect(screen.getByTestId("composer-input").getAttribute("placeholder")).toBe("发消息");
+    expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("发送");
+    expect(screen.getByTestId("composer-at").getAttribute("title")).toBe("提及智能体");
+    expect(screen.getByTestId("typing").textContent).toBe("Ada 和 Bo 正在输入…");
+    expect(screen.getByTestId("pending-reason").textContent).toBe("未发送。此房间已归档。");
+    expect(screen.getByTestId("pending-retry").textContent).toBe("重试");
+    expect(composerPlaceholder("room", "general", false)).toBe("发消息到 #general");
   });
 });

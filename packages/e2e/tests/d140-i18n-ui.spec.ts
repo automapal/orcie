@@ -60,3 +60,33 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d140-settings-language-${w}.png`) });
   });
 }
+
+// D140 screens (commander's list): first-run setup and the DM composer in Simplified Chinese, at 1280 and 390.
+for (const [w, h] of [[1280, 800], [390, 844]] as const) {
+  test(`first-run setup and the chat composer in Chinese at ${w}`, async ({ page }) => {
+    await signInAsOwner(page.request);
+    await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
+    await page.setViewportSize({ width: w, height: h });
+    const noSideways = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    if (w === 1280) {
+      await page.goto("/");
+      const gs = page.getByTestId("get-started");
+      await expect(gs).toBeVisible();
+      await expect(gs.getByRole("heading", { level: 1 })).toHaveText(/^(欢迎使用 Orcie|一切就绪)$/);
+      await expect(gs.getByRole("list", { name: "提示" })).toContainText("搜索对话");
+      await noSideways();
+      await page.screenshot({ path: test.info().outputPath(`d140-get-started-zh-${w}.png`), fullPage: true });
+    }
+    await page.goto("/c/dm-echo");
+    const input = page.getByTestId("composer-input");
+    await expect(input).toHaveAttribute("placeholder", w === 1280 ? /^发消息到 / : "发消息");
+    await expect(page.getByTestId("composer-send")).toHaveAttribute("aria-label", "发送");
+    await expect(page.getByTestId("message-list")).toHaveAttribute("aria-label", "消息");
+    const text = `你好 ${w} ${Date.now()}`;
+    await input.fill(text);
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("message-list")).toContainText(text);
+    await noSideways();
+    await page.screenshot({ path: test.info().outputPath(`d140-chat-zh-${w}.png`) });
+  });
+}
