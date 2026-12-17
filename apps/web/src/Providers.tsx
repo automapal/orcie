@@ -322,7 +322,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
               {p.notSetUp ? <p className="hint" data-testid={`provider-setup-${p.id}`}>{nameOf(p)} agents aren't set up on this Orcie yet. On the Mac, run <code>orcie setup</code> to add them.</p> : null}
               {p.id === "claude" && !p.signedIn ? <ClaudeTokenSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} startOpen={claudeOpen} onOpened={onClaudeOpened} /> : null}
               {p.id === "gemini" && !p.signedIn && !p.notSetUp ? <GeminiSignIn api={api} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
-              {p.id === "deepseek" && !p.signedIn && !p.notSetUp ? <p className="admin-sub" data-testid="provider-hint-deepseek">Use your own DeepSeek key. On the computer running Orcie, run <code>orcie provider signin deepseek</code> and paste it there; the key is never shown here.</p> : null}
+              {p.id === "deepseek" && !p.signedIn && !p.notSetUp ? <p className="admin-sub" data-testid="provider-hint-deepseek">Use your own DeepSeek key. On the computer running Orcie, run <code>orcie provider signin deepseek</code> (<code>sudo orcie provider signin deepseek</code> on a server install) and paste it there; the key is never shown here.</p> : null}
               {CHATGPT_PROVIDERS.has(p.id) && !p.signedIn && !p.notSetUp ? <ChatGPTSignIn api={api} provider={p} onSignedIn={() => signedIn(p)} onSignedOut={onSignedOut} /> : null}
             </li>
           ))}
