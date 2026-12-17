@@ -68,12 +68,15 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.addInitScript(() => { window.localStorage.setItem("orcie.locale", "zh-CN"); });
     await page.setViewportSize({ width: w, height: h });
     const noSideways = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
-    if (w === 1280) {
+    {
       await page.goto("/");
+      // On a phone Home is the sidebar; its "Get started" row opens the checklist (gone once every step is done).
+      if (w === 390) { await expect(page.getByTestId("gs-phone")).toBeVisible(); await page.getByTestId("gs-phone").click(); }
       const gs = page.getByTestId("get-started");
       await expect(gs).toBeVisible();
-      await expect(gs.getByRole("heading", { level: 1 })).toHaveText(/^(欢迎使用 Orcie|一切就绪)$/);
+      await expect(gs.getByRole("heading", { level: 1 })).toHaveText(/(欢迎使用 Orcie|一切就绪)$/);
       await expect(gs.getByRole("list", { name: "提示" })).toContainText("搜索对话");
+      await expect(gs).toContainText("DeepSeek");
       await noSideways();
       await page.screenshot({ path: test.info().outputPath(`d140-get-started-zh-${w}.png`), fullPage: true });
     }

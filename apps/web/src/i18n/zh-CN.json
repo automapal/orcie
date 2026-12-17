@@ -50,7 +50,7 @@
  "password.signin.busy": "正在登录…",
  "password.signin.forgot": "忘记密码？请向此 Orcie 的所有者索取重置链接。",
  "gs.provider.title": "连接 AI 服务",
- "gs.provider.detail": "你的智能体用你自己的 Claude、ChatGPT 或 Gemini 套餐思考。登录其中一个之前，它们无法回复。",
+ "gs.provider.detail": "你的智能体用你自己的 Claude、ChatGPT、Gemini 或 DeepSeek 套餐或密钥思考。登录其中一个之前，它们无法回复。",
  "gs.provider.choose": "选择服务",
  "gs.claude.title": "登录 Claude",
  "gs.claude.detail": "你的智能体用你的 Claude 套餐回复。登录 Claude 之前，它们无法回复。",

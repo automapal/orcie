@@ -51,7 +51,7 @@
  "password.signin.busy": "Signing in…",
  "password.signin.forgot": "Forgot it? Ask the owner of this Orcie for a reset link.",
  "gs.provider.title": "Connect an AI provider",
- "gs.provider.detail": "Your agents think with your own Claude, ChatGPT or Gemini plan. Until one is signed in, they can't reply.",
+ "gs.provider.detail": "Your agents think with your own Claude, ChatGPT, Gemini or DeepSeek plan or key. Until one is signed in, they can't reply.",
  "gs.provider.choose": "Choose a provider",
  "gs.claude.title": "Sign in to Claude",
  "gs.claude.detail": "Your agents answer with your Claude plan. Until Claude is signed in, they can't reply.",
