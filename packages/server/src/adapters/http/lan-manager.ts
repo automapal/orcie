@@ -26,7 +26,7 @@ export interface LanManagerOptions {
   /** `tls` is true for a request that arrived on a TLS listener (D144), which is a different class of listener from the plain one. */
   readonly tag: (req: IncomingMessage, tls: boolean) => void;
   /** D144: the name the certificate is for, and the current key and certificate (undefined: none valid, plain http). */
-  readonly tls?: { readonly name: string; readonly creds: () => TlsCreds | undefined };
+  readonly tls?: { readonly name: () => string | undefined; readonly creds: () => TlsCreds | undefined };
   readonly keepAlive?: (s: Server) => void;
   readonly refreshMs?: number;
   /** Tests only: replaces the source check (a test can't connect from a second machine). */
@@ -53,7 +53,7 @@ export interface LanManager {
 export function createLanManager(o: LanManagerOptions): LanManager {
   const reqBind = new WeakMap<IncomingMessage, { bind: LanBind; tls: boolean }>();
   const servers = new Map<string, { bind: LanBind; server: Server | TlsServer; tls: boolean }>();
-  const tlsName = o.tls?.name.toLowerCase();
+  const tlsName = () => o.tls?.name()?.toLowerCase();
   let skipped: LanSkip[] = [];
   let dropped = 0;
   let on = false;
@@ -112,7 +112,7 @@ export function createLanManager(o: LanManagerOptions): LanManager {
     async stop() { on = false; if (timer) clearInterval(timer); for (const k of [...servers.keys()]) await close(k); },
     status: () => {
       const tls = [...servers.values()].some((s) => s.tls);
-      return { on, port: o.port, addresses: binds().map((b) => `${tls ? "https" : "http"}://${b.family === 6 ? `[${b.address}]` : b.address}:${o.port}`), names: o.names ?? [], skipped: skipped.map((s) => ({ iface: s.iface, why: s.why })), dropped, ...(tls && tlsName ? { tls: { name: tlsName } } : {}) };
+      return { on, port: o.port, addresses: binds().map((b) => `${tls ? "https" : "http"}://${b.family === 6 ? `[${b.address}]` : b.address}:${o.port}`), names: o.names ?? [], skipped: skipped.map((s) => ({ iface: s.iface, why: s.why })), dropped, ...(tls && tlsName() ? { tls: { name: tlsName()! } } : {}) };
     },
     // The address the connection arrived at decides: a Host for another bound address is a different (rebinding) name.
     hostOk(req) {
@@ -122,8 +122,9 @@ export function createLanManager(o: LanManagerOptions): LanManager {
       if (!mine || hosts !== 1) return false;
       // D144: the certificate's name is https-only. The plain listener never accepts it as a Host (a page loaded over http under that
       // name would be one a rebinding site could script); the TLS one accepts it besides the bound addresses.
-      const plainNames = (o.names ?? []).filter((n) => n.toLowerCase() !== tlsName);
-      return hostAllowed(req.headers.host, [mine.bind], o.port, mine.tls && tlsName ? [tlsName, ...plainNames] : plainNames);
+      const tn = tlsName();
+      const plainNames = (o.names ?? []).filter((n) => n.toLowerCase() !== tn);
+      return hostAllowed(req.headers.host, [mine.bind], o.port, mine.tls && tn ? [tn, ...plainNames] : plainNames);
     },
     refresh,
   };

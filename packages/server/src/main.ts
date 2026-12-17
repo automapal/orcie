@@ -274,9 +274,9 @@ const server = await startServer({
   ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
   // D136: home-network access, only with the port `orcie lan on` saved.
-  ...(env["ORCIE_LAN_PORT"] && Number.isInteger(Number(env["ORCIE_LAN_PORT"])) ? { lan: { on: true, port: Number(env["ORCIE_LAN_PORT"]),
-    // D144: TLS on the same port once the cloud has issued the certificate for the name `orcie setup` saved; the server's own key and the chain live in <data>/lan-tls.
-    ...(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(env["ORCIE_LAN_TLS_NAME"] ?? "") ? { tls: { name: env["ORCIE_LAN_TLS_NAME"]!, keyFile: join(dataDir, "lan-tls", "key.pem"), certFile: join(dataDir, "lan-tls", "chain.pem"), twoStep: env["ORCIE_LAN_TLS_TWOSTEP"] === "required" ? "required" as const : "skip" as const } } : {}) } } : {}),
+  ...(env["ORCIE_LAN_PORT"] && Number.isInteger(Number(env["ORCIE_LAN_PORT"])) ? { lan: { on: true, port: Number(env["ORCIE_LAN_PORT"]) } } : {}),
+  // D144: TLS on the home network's port once the cloud has issued the certificate for `<cloud name>.lan.…`; the server's own key and the chain live in <data>/lan-tls.
+  lanTls: { dir: join(dataDir, "lan-tls"), twoStep: env["ORCIE_LAN_TLS_TWOSTEP"] === "required" ? "required" as const : "skip" as const },
   // D107: the Tailscale listener, only with the port and tailnet name `orcie public tailscale on` saved (the server refuses a bad name).
   ...(env["ORCIE_TAILSCALE_PORT"] && Number.isInteger(Number(env["ORCIE_TAILSCALE_PORT"])) && env["ORCIE_TAILSCALE_NAME"]
     ? { tailscale: { on: true, port: Number(env["ORCIE_TAILSCALE_PORT"]), name: env["ORCIE_TAILSCALE_NAME"] } } : {}),

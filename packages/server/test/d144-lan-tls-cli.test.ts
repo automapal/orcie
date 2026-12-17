@@ -1,0 +1,70 @@
+// D144: what `orcie lan link|status` and the setup wait (`ensureLanTls`) say about the home network's HTTPS name. Author: automapal-backend-dev-2.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ensureLanTls, lanCommand, type Deps } from "../src/cli/ops.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+type Tls = { on: boolean; https: boolean; port?: number; tls: { state: string; name?: string; readyBy?: number; error?: string; notAfter?: string } };
+const mk = (tls: () => Tls, link?: { link: string; twofa: boolean; https?: boolean }) => {
+  const d = mkdtempSync(join(tmpdir(), "orcie-d144cli-")); dirs.push(d); mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "settings.json"), JSON.stringify({ version: 1, port: 8088, lanPort: 7787, mode: "fake", image: "orcie-agent:1", model: "m" }));
+  writeFileSync(join(d, "service-token"), "t".repeat(40));
+  const out: string[] = []; let polls = 0, sleeps = 0;
+  const deps: Deps = {
+    root: d, dataDir: d, workspaceId: "default", credentials: openFileCredentials(d, "default"), runtime: new FakeRuntime(), nodeVersion: "v22.1.0",
+    log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f,
+    run: async () => ({ code: 0, stdout: "", stderr: "" }), portFree: async () => true, get: async () => undefined,
+    post: async (u: string) => u.includes("lan-tls=1") ? (polls++, { status: 200, body: tls() }) : u.includes("lan=1") && link ? { status: 200, body: link } : { status: 200, body: {} },
+    spawnServer: () => 1, alive: () => false, signal: () => {}, sleep: async () => { sleeps++; }, signInClaude: async () => {},
+  };
+  return { deps, out, polls: () => polls, sleeps: () => sleeps };
+};
+
+describe("D144 setup waits for the HTTPS name", () => {
+  it("ready: says so with the https address and stops at once", async () => {
+    const w = mk(() => ({ on: true, https: true, port: 7787, tls: { state: "active", name: "h4k2xq.lan.orcie.automapal.com" } }));
+    expect(await ensureLanTls(w.deps)).toBe(true);
+    expect(w.out.join("\n")).toContain("HTTPS is ready on the home network: https://h4k2xq.lan.orcie.automapal.com:7787"); expect(w.polls()).toBe(1);
+  });
+  it("queued: says it is queued with the ready-by time and that the http link works meanwhile", async () => {
+    const w = mk(() => ({ on: true, https: false, tls: { state: "queued", readyBy: Date.parse("2026-12-25T08:30:00Z") / 1000 } }));
+    expect(await ensureLanTls(w.deps)).toBe(false);
+    expect(w.out.join("\n")).toBe("Your HTTPS name is queued; it's ready by 2026-12-25 08:30 UTC; the http link works meanwhile.");
+  });
+  it("ordering for longer than the wait: says so, doesn't fail, and polled several times", async () => {
+    const w = mk(() => ({ on: true, https: false, tls: { state: "ordering" } }));
+    expect(await ensureLanTls(w.deps, { timeoutS: 9 })).toBe(false);
+    expect(w.out.join("\n")).toContain("isn't ready yet; the http link works meanwhile"); expect(w.polls()).toBeGreaterThan(2); expect(w.sleeps()).toBeGreaterThan(2);
+  });
+  it("an error, an unlinked server and the certificate being in but not yet served each say the right thing", async () => {
+    const e = mk(() => ({ on: true, https: false, tls: { state: "error", error: "no_lan_address" } }));
+    expect(await ensureLanTls(e.deps)).toBe(false); expect(e.out.join("\n")).toContain("isn't ready (no_lan_address)");
+    const n = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
+    expect(await ensureLanTls(n.deps)).toBe(false); expect(n.out.join("\n")).toContain("needs this server linked to the Automapal cloud");
+    let k = 0; const a = mk(() => (++k < 3 ? { on: true, https: false, tls: { state: "active" } } : { on: true, https: true, port: 7787, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
+    expect(await ensureLanTls(a.deps)).toBe(true); expect(a.polls()).toBe(3);
+  });
+});
+
+describe("D144 orcie lan link and status", () => {
+  it("link: an https link is given without two-step (not forced there), says it is encrypted and doesn't say a code is asked; an http link still needs two-step", async () => {
+    const s = mk(() => ({ on: true, https: true, tls: { state: "active" } }), { link: "https://h4k2xq.lan.orcie.automapal.com:7787/api/lan-signin?token=x", twofa: false, https: true });
+    expect(await lanCommand(s.deps, ["link"])).toBe(0);
+    expect(s.out.join("\n")).toContain("encrypted"); expect(s.out.join("\n")).not.toContain("two-step code is asked"); expect(s.out.join("\n")).toContain("https://h4k2xq.lan.orcie.automapal.com:7787/api/lan-signin?token=x");
+    const p = mk(() => ({ on: true, https: false, tls: { state: "none" } }), { link: "http://192.168.1.20:7787/api/lan-signin?token=x", twofa: false, https: false });
+    expect(await lanCommand(p.deps, ["link"])).toBe(1); expect(p.out.join("\n")).not.toContain("http://192.168");
+  });
+  it("status: shows the HTTPS address and certificate end, or why not", async () => {
+    const a = mk(() => ({ on: true, https: true, port: 7787, tls: { state: "active", name: "h4k2xq.lan.orcie.automapal.com", notAfter: "2027-03-01T00:00:00.000Z" } }));
+    expect(await lanCommand(a.deps, ["status"])).toBe(0); expect(a.out.join("\n")).toContain("HTTPS: on, https://h4k2xq.lan.orcie.automapal.com:7787 (certificate until 2027-03-01");
+    const q = mk(() => ({ on: true, https: false, tls: { state: "queued" } }));
+    await lanCommand(q.deps, ["status"]); expect(q.out.join("\n")).toContain("HTTPS: your name is queued");
+    const n = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
+    await lanCommand(n.deps, ["status"]); expect(n.out.join("\n")).toContain("HTTPS: not yet (link this server with `sudo orcie connect` first)");
+  });
+});
