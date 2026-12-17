@@ -538,13 +538,20 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     // D59 (owner, 2026-12-05): setup offers the Claude sign-in but never needs it. Without it Orcie still starts; HR and the
     // other Claude agents show "not signed in" and the page asks for the sign-in. `--yes` skips the offer when not signed in.
     const have = d.credentials.get("provider", "claude") !== undefined;
+    let claudeFailed = false;
     const offer = have ? !flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false)
       : !flags.yes && await d.confirm("Sign in to Claude now? (You can also do it later on the page.)", true);
     if (offer) {
       d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
-      try { await d.signInClaude(); } catch (e) { d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
+      try { await d.signInClaude(); } catch (e) { claudeFailed = true; d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
     }
-    if (d.credentials.get("provider", "claude") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
+    // D138c: where Claude can't be reached (China), setup still finishes with only a DeepSeek key. Offered when Claude isn't signed
+    // in and DeepSeek isn't either; the default is yes after a failed Claude sign-in. `--yes` never asks (the key is typed, never a flag).
+    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined && d.signInDeepSeek && !flags.yes
+      && await d.confirm("Use DeepSeek instead? You paste your own DeepSeek API key (it is not shown); agents then run on DeepSeek, which works where Claude can't be reached.", claudeFailed)) {
+      try { await d.signInDeepSeek(); d.log("DeepSeek is signed in. Agents can use it now."); } catch (e) { d.log(`DeepSeek sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Setup carries on; add it later with \`./orcie provider signin deepseek\`.`); }
+    }
+    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
   }
 
   d.log("\nBuilding (this can take a few minutes the first time)...");
