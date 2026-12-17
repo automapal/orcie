@@ -118,21 +118,29 @@ describe("D144 the TLS listener", () => {
     expect((await send(false, "GET", "/api/health", [hostName()])).status).toBe(421);
     expect((await send(false, "GET", "/api/health", [["Host", `orcie.home.example:${port}`]])).status).not.toBe(421); // other configured names stay
   });
-  it("applies the public address's route policy: secrets are not refused as unencrypted, two-step is required first", async () => {
-    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+  it("applies the public address's route policy: secrets are not refused as unencrypted, and with twoStep=required two-step is asked first", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert, twoStep: "required" });
     const u = new URL(await mint());
     const sc = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
     const csrf = JSON.parse((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).body).csrfToken;
     const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], "{}");
     expect([r.status, r.body]).toEqual([403, expect.stringContaining("2fa_setup_required")]); // required (the default); never needs_encrypted_connection
   });
-  it("with twoStep=skip the one-time link alone signs the owner in while two-step isn't enrolled", async () => {
-    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert, twoStep: "skip" });
+  it("by default (owner's decision) the one-time link alone signs the owner in while two-step isn't enrolled, and once it is enrolled the code is asked", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const u = new URL(await mint());
     const sc = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
     const csrf = JSON.parse((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).body).csrfToken;
     const r = await send(true, "POST", "/api/vault", [hostName(), ["Cookie", sc], ["Origin", `https://${NAME}:${port}`], ["x-csrf-token", csrf], ["content-type", "application/json"]], JSON.stringify({ name: "x" }));
     expect(r.status).not.toBe(403); expect(r.body).not.toContain("2fa_setup_required"); expect(r.body).not.toContain("needs_encrypted_connection"); expect(r.body).not.toContain("bad_origin");
+    // Enabling two-step later (from Settings or `orcie 2fa enroll`) turns the code on for this address too: the link-only session is now asked.
+    const { ownerSession } = await import("./browser-auth.js");
+    await ownerSession(srv!.url, dir, true);
+    expect((await send(true, "GET", "/api/agents", [hostName(), ["Cookie", sc]])).status).toBe(401); // enrolling ends the sessions made before it
+    const u2 = new URL(await mint());
+    const sc2 = String([(await send(true, "GET", u2.pathname + u2.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    const after = await send(true, "GET", "/api/agents", [hostName(), ["Cookie", sc2]]);
+    expect([after.status, after.body]).toEqual([403, expect.stringContaining("2fa_required")]);
   });
   it("swaps a renewed certificate in without a restart", async () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
@@ -140,6 +148,20 @@ describe("D144 the TLS listener", () => {
     const n = makeCert(NAME, "n"); writeFileSync(c.key, readFileSync(n.key)); writeFileSync(c.cert, readFileSync(n.cert)); chmodSync(c.key, 0o600);
     await waitFor(async () => (await seen()) !== before);
     expect((await send(true, "GET", "/api/health", [hostName()])).status).not.toBe(421);
+  });
+});
+
+describe("D144 turning the home network off", () => {
+  it("ends a TLS session: after `lan off` and `lan on` its cookie is no session", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const u = new URL(await mint());
+    const sc = String([(await send(true, "GET", u.pathname + u.search, [hostName()])).headers["set-cookie"]].flat()[0]).split(";")[0]!;
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).status).toBe(200);
+    const auth = { authorization: `Bearer ${token()}`, "content-type": "application/json" };
+    expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: null }) })).status).toBe(200);
+    expect((await fetch(`${srv!.url}/api/listeners`, { method: "POST", headers: auth, body: JSON.stringify({ lan: { port } }) })).status).toBe(200);
+    await waitFor(async () => { try { await seen(); return true; } catch { return false; } });
+    expect((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sc]])).status).toBe(401);
   });
 });
 

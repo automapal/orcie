@@ -71,9 +71,9 @@ plan is assumed.
 - **HSTS** on every `lan-tls` response (`Strict-Transport-Security: max-age=31536000`), so a browser that has seen the https name
   never falls back to http for it.
 - Route policy on `lan-tls`: the same as the public address (`publicRouteAllowed`), because it is encrypted: SECRET and owner-power
-  routes are allowed for the owner, local-only routes stay 404. Two-step: **required** on `lan-tls` and enrolled inside setup, as
-  the lead ruled at 6c408d00, until the owner answers whether to skip it on the LAN https address (the cloud account already signs
-  in). The code is one setting, `lan.tls.twoStep` (`required` default, `skip`); the owner's answer flips only the default.
+  routes are allowed for the owner, local-only routes stay 404. Two-step: **not forced** on `lan-tls`
+  (owner's answer on D144: the cloud account already signs in). While it isn't enrolled the one-time link alone signs in; once it is
+  enrolled (Settings or `orcie 2fa enroll`, at any time) the code is asked as everywhere. One setting, `lan.tls.twoStep` (`skip` default, `required`).
 - The one printed link is the existing one-time LAN sign-in (`/api/lan-signin?token=`, 10 minutes, once), minted over the https name.
 - The Host check accepts `<name>.lan.orcie.automapal.com:<lanPort>` as well as the bound IPs; Origin must equal it on writes.
 
@@ -105,7 +105,7 @@ setup prints the queued line after 90 s; a session made on plain-http LAN is ref
 
 ## 9. Questions for the owner and lead
 
-- Skip the forced two-step on the LAN https address? (Section 6; one setting; built as "required" until the owner answers.)
+- Skip the forced two-step on the LAN https address? (Section 6; one setting; owner answered: not forced, default `skip`.)
 - Fleet cap: settled by the commander: 50 a week at Let's Encrypt, queue past 40, alert at 35, free increase request, second free CA.
   I still ask before filing any request or buying a domain.
 
@@ -117,7 +117,7 @@ setup prints the queued line after 90 s; a session made on plain-http LAN is ref
   `lan-tls`: cookie `orcie_lan_tls_sid` (Secure), session host `\u0001lan-tls`, HSTS, the public address's route policy (no
   `lanRefusal`), `via: "public"` in `GET /api/session` so the page treats the encrypted address like the public one. The one-time
   link records its class; a link of the other class gets 401 and is not spent. `?lan=1` mints `https://<name>:<port>/...` when TLS is on.
-- Two-step: required as on the public address; `lan.tls.twoStep: "skip"` (env `ORCIE_LAN_TLS_TWOSTEP=skip`) lets the link alone sign in
-  while two-step isn't enrolled. Env `ORCIE_LAN_TLS_NAME` turns the TLS listener on.
+- Two-step: not forced; `lan.tls.twoStep: "required"` (env `ORCIE_LAN_TLS_TWOSTEP=required`) asks for it as the public address does.
+  Env `ORCIE_LAN_TLS_NAME` turns the TLS listener on.
 - Not in this slice: the CSR, ordering and address report (the one function `setup` calls after the device link), and
   `orcie lan status` wording.
