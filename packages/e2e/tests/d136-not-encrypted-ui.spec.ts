@@ -68,8 +68,14 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.getByTestId("composer-input").fill(parentText);
     await page.getByTestId("composer-send").click();
     const parent = page.getByTestId("message").filter({ hasText: parentText }).first();
-    await parent.hover();
-    await parent.getByTestId("open-thread").click();
+    // Under load (0.1.117's release run) the echo reply landed between the hover and the click, the list re-rendered, the
+    // hover-only tools went away and the click waited out its 60 s. Let the reply land first, then hover and click as one
+    // retried step.
+    await expect(page.getByTestId("message").filter({ hasText: `echo: ${parentText}` }).first()).toBeVisible();
+    await expect(async () => {
+      await parent.hover();
+      await parent.getByTestId("open-thread").click({ timeout: 3000 });
+    }).toPass({ timeout: 30_000 });
     const panel = page.getByTestId("thread-panel");
     await expect(panel).toBeVisible();
     expect(await uncovered(page), "the thread panel does not cover the banner").toBe(true);
