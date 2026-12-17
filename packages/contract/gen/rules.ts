@@ -17,6 +17,7 @@ export type SigninOutcomeSignin = "failed" | "rate_limited" | "disabled";
 export type PeopleRefusalError = "pending" | "not_found" | "owner_record" | "bad_request";
 export type SessionBodyRole = "owner" | "member" | "viewer";
 export type SessionBodyPersonState = "pending" | "approved" | "disabled";
+export type SessionBodyVia = "local" | "public" | "lan" | "tailscale";
 export type TooManyAttemptsError = "too_many_attempts";
 export type TwoFactorRefusalError = "bad_code" | "not_enrolled" | "already_enrolled" | "2fa_key_unavailable" | "2fa_required";
 export type VaultEntryViewKind = "login" | "code_host";
@@ -564,6 +565,15 @@ export const RULES = {
     },
     "publicAddress": {
       "kind": "bool"
+    },
+    "via": {
+      "kind": "string",
+      "allowed": [
+        "local",
+        "public",
+        "lan",
+        "tailscale"
+      ]
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -586,6 +596,9 @@ export const RULES = {
       "kind": "bool"
     },
     "exports": {
+      "kind": "bool"
+    },
+    "lan": {
       "kind": "bool"
     }
   },

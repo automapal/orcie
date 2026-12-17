@@ -25,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from orcie.v1 import options_pb2 as orcie_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16orcie/v1/session.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xaa\x04\n\x0bSessionBody\x12:\n\tperson_id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x31\n\x04role\x18\x03 \x01(\tB\x1d\x8a\xb5\x18\x19\n\x05owner\n\x06member\n\x06viewer \x01R\x04role\x12\x38\n\x14second_factor_passed\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\x12%\n\ncsrf_token\x18\x05 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcsrfToken\x12<\n\x16second_factor_required\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorRequired\x12<\n\x16second_factor_enrolled\x18\x07 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorEnrolled\x12\x46\n\x0cperson_state\x18\x08 \x01(\tB#\x8a\xb5\x18\x1f\n\x07pending\n\x08\x61pproved\n\x08\x64isabled \x01R\x0bpersonState\x12\x35\n\x08\x66\x65\x61tures\x18\t \x01(\x0b\x32\x19.orcie.v1.SessionFeaturesR\x08\x66\x65\x61tures\x12%\n\x0epublic_address\x18\n \x01(\x08R\rpublicAddress\"\xb7\x01\n\x0fSessionFeatures\x12\x1a\n\x08requests\x18\x01 \x01(\x08R\x08requests\x12\x14\n\x05\x66iles\x18\x02 \x01(\x08R\x05\x66iles\x12\x18\n\x07\x62rowser\x18\x03 \x01(\x08R\x07\x62rowser\x12\x14\n\x05vault\x18\x04 \x01(\x08R\x05vault\x12\x0e\n\x02vm\x18\x05 \x01(\x08R\x02vm\x12\x18\n\x07invites\x18\x06 \x01(\x08R\x07invites\x12\x18\n\x07\x65xports\x18\x07 \x01(\x08R\x07\x65xports\"n\n\x0fTooManyAttempts\x12/\n\x05\x65rror\x18\x01 \x01(\tB\x19\x8a\xb5\x18\x15\n\x11too_many_attempts \x01R\x05\x65rror\x12*\n\x0bretry_after\x18\x02 \x01(\rB\t\x8a\xb5\x18\x05\x18\x84\x07 \x01R\nretryAfterb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16orcie/v1/session.proto\x12\x08orcie.v1\x1a\x16orcie/v1/options.proto\"\xe1\x04\n\x0bSessionBody\x12:\n\tperson_id\x18\x01 \x01(\tB\x1d\x8a\xb5\x18\x19\x12\x15^[A-Za-z0-9_-]{1,64}$ \x01R\x08personId\x12)\n\x0c\x64isplay_name\x18\x02 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\x0b\x64isplayName\x12\x31\n\x04role\x18\x03 \x01(\tB\x1d\x8a\xb5\x18\x19\n\x05owner\n\x06member\n\x06viewer \x01R\x04role\x12\x38\n\x14second_factor_passed\x18\x04 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x12secondFactorPassed\x12%\n\ncsrf_token\x18\x05 \x01(\tB\x06\x8a\xb5\x18\x02 \x01R\tcsrfToken\x12<\n\x16second_factor_required\x18\x06 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorRequired\x12<\n\x16second_factor_enrolled\x18\x07 \x01(\x08\x42\x06\x8a\xb5\x18\x02 \x01R\x14secondFactorEnrolled\x12\x46\n\x0cperson_state\x18\x08 \x01(\tB#\x8a\xb5\x18\x1f\n\x07pending\n\x08\x61pproved\n\x08\x64isabled \x01R\x0bpersonState\x12\x35\n\x08\x66\x65\x61tures\x18\t \x01(\x0b\x32\x19.orcie.v1.SessionFeaturesR\x08\x66\x65\x61tures\x12%\n\x0epublic_address\x18\n \x01(\x08R\rpublicAddress\x12\x35\n\x03via\x18\x0b \x01(\tB#\x8a\xb5\x18\x1f\n\x05local\n\x06public\n\x03lan\n\ttailscaleR\x03via\"\xc9\x01\n\x0fSessionFeatures\x12\x1a\n\x08requests\x18\x01 \x01(\x08R\x08requests\x12\x14\n\x05\x66iles\x18\x02 \x01(\x08R\x05\x66iles\x12\x18\n\x07\x62rowser\x18\x03 \x01(\x08R\x07\x62rowser\x12\x14\n\x05vault\x18\x04 \x01(\x08R\x05vault\x12\x0e\n\x02vm\x18\x05 \x01(\x08R\x02vm\x12\x18\n\x07invites\x18\x06 \x01(\x08R\x07invites\x12\x18\n\x07\x65xports\x18\x07 \x01(\x08R\x07\x65xports\x12\x10\n\x03lan\x18\x08 \x01(\x08R\x03lan\"n\n\x0fTooManyAttempts\x12/\n\x05\x65rror\x18\x01 \x01(\tB\x19\x8a\xb5\x18\x15\n\x11too_many_attempts \x01R\x05\x65rror\x12*\n\x0bretry_after\x18\x02 \x01(\rB\t\x8a\xb5\x18\x05\x18\x84\x07 \x01R\nretryAfterb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -48,14 +48,16 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SESSIONBODY'].fields_by_name['second_factor_enrolled']._serialized_options = b'\212\265\030\002 \001'
   _globals['_SESSIONBODY'].fields_by_name['person_state']._loaded_options = None
   _globals['_SESSIONBODY'].fields_by_name['person_state']._serialized_options = b'\212\265\030\037\n\007pending\n\010approved\n\010disabled \001'
+  _globals['_SESSIONBODY'].fields_by_name['via']._loaded_options = None
+  _globals['_SESSIONBODY'].fields_by_name['via']._serialized_options = b'\212\265\030\037\n\005local\n\006public\n\003lan\n\ttailscale'
   _globals['_TOOMANYATTEMPTS'].fields_by_name['error']._loaded_options = None
   _globals['_TOOMANYATTEMPTS'].fields_by_name['error']._serialized_options = b'\212\265\030\025\n\021too_many_attempts \001'
   _globals['_TOOMANYATTEMPTS'].fields_by_name['retry_after']._loaded_options = None
   _globals['_TOOMANYATTEMPTS'].fields_by_name['retry_after']._serialized_options = b'\212\265\030\005\030\204\007 \001'
   _globals['_SESSIONBODY']._serialized_start=61
-  _globals['_SESSIONBODY']._serialized_end=615
-  _globals['_SESSIONFEATURES']._serialized_start=618
-  _globals['_SESSIONFEATURES']._serialized_end=801
-  _globals['_TOOMANYATTEMPTS']._serialized_start=803
-  _globals['_TOOMANYATTEMPTS']._serialized_end=913
+  _globals['_SESSIONBODY']._serialized_end=670
+  _globals['_SESSIONFEATURES']._serialized_start=673
+  _globals['_SESSIONFEATURES']._serialized_end=874
+  _globals['_TOOMANYATTEMPTS']._serialized_start=876
+  _globals['_TOOMANYATTEMPTS']._serialized_end=986
 # @@protoc_insertion_point(module_scope)

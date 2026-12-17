@@ -29,6 +29,9 @@ message SessionBody {
   // request arrived, never from a client header. Absent means false. The page uses it for display only
   // (a lighter live browser stream); cookies, 2FA and session host binding are decided on the server.
   bool public_address = 10;
+  // D136: which listener this request came in on: "local" (this computer), "public" (the relay) or "lan" (the home network). Set from
+  // the socket's own listener, never a header. The page shows its not-encrypted banner for "lan". Absent: an older server.
+  string via = 11 [(rules) = {allowed: ["local", "public", "lan", "tailscale"]}];
 }
 
 // Route groups that land after the first release. Each flag turns true in the change that serves it.
@@ -52,6 +55,8 @@ message SessionFeatures {
   // D131: Settings -> Export and import (/api/exports, /api/imports). On for an owner's session; the routes also need two-step
   // passed. Off, the page shows no Export and import section.
   bool exports = 7;
+  // D136: GET /api/lan (Settings -> Connections -> Home network, read only). On for an owner's session once the route is served.
+  bool lan = 8;
 }
 
 // Same body for every locked attempt, whichever scope tripped (spec 04 section 2).

@@ -12,7 +12,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -282,6 +282,7 @@ const run = async (): Promise<number> => {
     }
     case "provider": return providerCommand(deps, rest);
     case "public": return publicCommand(deps, rest);
+    case "lan": return lanCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     case "browser-profile": return browserProfileCommand(deps, rest);
     // ORCIE_SERVER_KEY given: there is no key file of ours to offer.
@@ -322,7 +323,7 @@ const run = async (): Promise<number> => {
     }
     case "uninstall": if (flag("--server")) return serverUninstall(serverIo(), serverFlags()); return uninstall(deps, process.env["ORCIE_SERVER_KEY"] ? {} : { keyPath: defaultKeyPath() });
     default:
-      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
+      console.log("Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link | lan on [--port=N]|off|status|link | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|remove claude|openai|openrouter | images [list|prune] | uninstall | reset [--offline]");
       return cmd === undefined || cmd === "help" ? 0 : 1;
   }
 };

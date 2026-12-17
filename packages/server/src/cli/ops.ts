@@ -34,6 +34,8 @@ export interface Settings {
   /** L2.5: the public name (`orcie public on`) and the loopback port its tunnel points at. Both or neither. */
   readonly publicHost?: string;
   readonly publicPort?: number;
+  /** D136: the home-network listener's port, once `orcie lan on` has chosen it. Absent: off. */
+  readonly lanPort?: number;
 }
 
 export interface Deps {
@@ -421,6 +423,7 @@ export async function up(d: Deps): Promise<number> {
       ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}), ...(s.geminiImage ? { ORCIE_GEMINI_IMAGE: img.gemini } : {}),
       ...(s.dockerNamespace ? { ORCIE_DOCKER_NAMESPACE: s.dockerNamespace } : {}),
     } : {}),
+    ...(s.lanPort ? { ORCIE_LAN_PORT: String(s.lanPort) } : {}),
     ...(s.publicHost && s.publicPort ? { ORCIE_PUBLIC_HOST: s.publicHost, ORCIE_PUBLIC_PORT: String(s.publicPort) } : {}),
     // The server reports these in /api/status and refuses to start an agent from an image labelled with another build.
     ...(d.buildId ? { ORCIE_BUILD: d.buildId, ORCIE_VERSION: d.buildId.split("+")[0]! } : {}),
@@ -913,6 +916,53 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
     }
     default:
       d.log("Usage: orcie public on <name> [--port=N] | off | status | link");
+      return 1;
+  }
+}
+
+/** D136: `orcie lan on [--port=N] | off | status | link`. Plain http on private addresses only; owners only; no secrets over it. */
+export const LAN_DEFAULT_PORT = 7787;
+export async function lanCommand(d: Deps, args: readonly string[]): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
+  const sub = args[0] ?? "status";
+  switch (sub) {
+    case "on": {
+      const pf = args.find((a) => a.startsWith("--port="));
+      let port = pf ? Number(pf.slice(7)) : s.lanPort ?? 0;
+      if (!pf && !port) { for (let p = LAN_DEFAULT_PORT; p < LAN_DEFAULT_PORT + 20; p++) if (await d.portFree(p)) { port = p; break; } }
+      if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === s.port || port === s.publicPort) { d.log(pf ? "--port must be 1024 to 65535 and not one of Orcie's own ports." : `No free port from ${LAN_DEFAULT_PORT} to ${LAN_DEFAULT_PORT + 19}: pass --port=N.`); return 1; }
+      writeSettings(d, { ...s, lanPort: port });
+      d.log(`Home-network access set on port ${port}. Run \`orcie restart\` to apply it, then \`orcie lan link\` for a sign-in link.`);
+      d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
+      return 0;
+    }
+    case "off": {
+      const { lanPort: _l, ...rest } = s;
+      writeSettings(d, rest);
+      d.log(s.lanPort ? "Home-network access removed. Run `orcie restart` to close it." : "Home-network access was not on.");
+      return 0;
+    }
+    case "status": {
+      if (!s.lanPort) { d.log("Home-network access: off. `orcie lan on` turns it on."); return 0; }
+      let token = "";
+      try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* shown as not running below */ }
+      d.log(`Home-network access: on, port ${s.lanPort} (after \`orcie restart\` if it was just set). See Settings -> Connections for the addresses.`);
+      void token;
+      return 0;
+    }
+    case "link": {
+      if (!s.lanPort) { d.log("Home-network access is off."); return 1; }
+      let token = "";
+      try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { d.log("No service token: is Orcie set up here?"); return 1; }
+      const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
+      const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running server has no home-network address yet: run `orcie restart`, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      d.log(`One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
+      return 0;
+    }
+    default:
+      d.log("Usage: orcie lan on [--port=N] | off | status | link");
       return 1;
   }
 }

@@ -266,6 +266,8 @@ const server = await startServer({
   // L2.5: the public name and the loopback port a tunnel points at; both or neither (the server refuses one without the other).
   ...(env["ORCIE_PUBLIC_HOST"] ? { publicHost: env["ORCIE_PUBLIC_HOST"] } : {}),
   ...(env["ORCIE_PUBLIC_PORT"] ? { publicPort: Number(env["ORCIE_PUBLIC_PORT"]) } : {}),
+  // D136: home-network access, only with the port `orcie lan on` saved.
+  ...(env["ORCIE_LAN_PORT"] && Number.isInteger(Number(env["ORCIE_LAN_PORT"])) ? { lan: { on: true, port: Number(env["ORCIE_LAN_PORT"]) } } : {}),
   // L2.3: member posting is off unless this is 1; each person also needs the owner's can-send grant.
   // Owner 2FA (spec 04 section 2): required once enrolled, or from the start with ORCIE_REQUIRE_2FA=1.
   require2fa: env["ORCIE_REQUIRE_2FA"] === "1",

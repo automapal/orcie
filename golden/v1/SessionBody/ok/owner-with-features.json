@@ -7,6 +7,16 @@
   "secondFactorRequired": false,
   "secondFactorEnrolled": false,
   "personState": "approved",
-  "features": { "requests": false, "files": false, "browser": false, "vault": false, "vm": false, "invites": false, "exports": false },
-  "publicAddress": false
+  "features": {
+    "requests": false,
+    "files": false,
+    "browser": false,
+    "vault": false,
+    "vm": false,
+    "invites": false,
+    "exports": false,
+    "lan": false
+  },
+  "publicAddress": false,
+  "via": "local"
 }

@@ -18,6 +18,7 @@ SigninOutcomeSignin = Literal["failed", "rate_limited", "disabled"]
 PeopleRefusalError = Literal["pending", "not_found", "owner_record", "bad_request"]
 SessionBodyRole = Literal["owner", "member", "viewer"]
 SessionBodyPersonState = Literal["pending", "approved", "disabled"]
+SessionBodyVia = Literal["local", "public", "lan", "tailscale"]
 TooManyAttemptsError = Literal["too_many_attempts"]
 TwoFactorRefusalError = Literal["bad_code", "not_enrolled", "already_enrolled", "2fa_key_unavailable", "2fa_required"]
 VaultEntryViewKind = Literal["login", "code_host"]
@@ -565,6 +566,15 @@ RULES = {
     },
     "publicAddress": {
       "kind": "bool"
+    },
+    "via": {
+      "kind": "string",
+      "allowed": [
+        "local",
+        "public",
+        "lan",
+        "tailscale"
+      ]
     }
   },
   "orcie.v1.SessionFeatures": {
@@ -587,6 +597,9 @@ RULES = {
       "kind": "bool"
     },
     "exports": {
+      "kind": "bool"
+    },
+    "lan": {
       "kind": "bool"
     }
   },
