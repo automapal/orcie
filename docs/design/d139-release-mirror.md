@@ -39,6 +39,12 @@ The Node folder keeps nodejs.org's `v`, so a copy of `https://nodejs.org/dist/v<
   - **its own release:** `RELEASE_FLOOR`, stamped by `scripts/package-release.sh` (release-brew publishes that copy);
   - **the installed version:** the one the `orcie` launcher runs now, from whichever install folder.
   Versions are compared as numbers. `--allow-downgrade` goes back on purpose and says so.
+- **Which install.sh (QA-2's note 1 on 8121fd91, the lead's ruling):** the mirror also serves `/releases/install.sh`, and
+  that copy is no safer than the mirror itself. It stays served. The China install docs (docs/publish/INSTALL.md) say plainly
+  that the signature protects only an install.sh that pins the real key. install.sh prints `RELEASE_KEY_FP` (SHA256 of the
+  key's DER, base64, as ssh writes it; `tools/release-key-fp.sh`) as its first line, and the docs list the same
+  fingerprint, so a person can compare the two. The key and its fingerprint are pinned together: sign-release.sh refuses to
+  sign while they disagree, and a unit test checks the pair in the source tree.
 - **Fix in passing:** a machine with neither curl nor wget used to exit silently. install.sh now says so first.
 
 ## Signing (release step)
