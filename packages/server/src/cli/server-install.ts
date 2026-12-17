@@ -183,13 +183,14 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     if (pick === "1") say("Orcie answers on this machine only (127.0.0.1). Later: `sudo orcie lan on` for your home network, or `sudo orcie connect` to link your account.");
     else {
       await asUser(["wait"]);
+      // Both 2 and 3 link the account first (connect asks the two-step y/N, the name, shows the code, and asks for a typed y). The home
+      // network (2) then goes on: `lan on --wait` waits up to 90 s for the HTTPS name, and `lan link` prints the one https link (no two-step
+      // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
+      const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
+      if (!linked) say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
       if (pick === "2") {
-        // D144: `lan on --wait` turns it on and waits (up to 90 s) for the HTTPS name; `lan link` then prints the https link, which needs
-        // no two-step. If HTTPS isn't ready it falls back to plain http, whose link needs two-step: `lan link` says so itself.
-        if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. The server answers on this machine only (127.0.0.1); run `sudo orcie lan on` when you are ready.");
+        if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. Run `sudo orcie lan on` when you are ready.");
         else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first
-      } else if ((await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code !== 0) {
-        say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
       }
     }
   }
