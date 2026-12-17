@@ -50,11 +50,16 @@ The row refuses `on` when funnel already serves port 443. Funnel can also be swi
 app, which would put Orcie on the public internet without the tunnel's checks. So the server reads `tailscale serve status --json`
 (no sudo: a status read) every 60 s while Tailscale is on:
 
-- **`AllowFunnel` for `<tailnet name>:443`:** the listener answers every request with 503 `tailscale_funnel_on`, the owner gets a
-  notice, and `status` says so. It starts answering again by itself once funnel is off.
+- **Funnel on any port that reaches us** (QA on ffb1c190): funnel also serves 8443 and 10000, and a handler on any of them can proxy
+  to our port. So the check is every `AllowFunnel` entry whose `Web` handler's proxy target is `127.0.0.1:<our port>` (or
+  `localhost:<our port>`), whatever its port. If there is one, the listener answers every request with 503 `tailscale_funnel_on`, the
+  owner gets a notice, and `status` says so. It starts answering again by itself once funnel is off. `on` refuses on the same
+  rule, not only for 443.
 - **Serve no longer points at our port:** Settings shows "Tailscale no longer points at Orcie", and nothing else changes.
-- **The status read fails** (tailscaled stopped, CLI missing): shown as unknown, and the listener keeps answering. Funnel can't be
-  on while tailscaled is down.
+- **The status read fails** (CLI missing, denied, timed out after 5 s, or bad JSON): it fails closed (QA on ffb1c190). A request
+  arriving proves tailscaled is up, so a failed read can't mean funnel is off. After 2 failed reads in a row (up to about 2
+  minutes), the listener answers 503 `tailscale_status_unknown` until a read succeeds. `status` and Settings show why. A fresh
+  start reads once before the listener opens.
 
 ## 5. The `tailscale` binary and sudo
 
@@ -93,7 +98,10 @@ this listener, and audited as `tailscale.signin_link` (never the link). `Tailsca
 
 - `viaOf` comes from the accepting listener: a request on the local port with every Tailscale header set is still local.
 - With `AllowFunnel` on in the fake status, every route is 503 `tailscale_funnel_on`. With it off again, they answer (mutation: skip
-  the watch).
+  the watch). The same with funnel on `<name>:8443` proxying to our port (mutation: check 443 only), and nothing happens for a
+  funnel on another port that proxies elsewhere.
+- Two failed status reads in a row make every route 503 `tailscale_status_unknown`, and one good read ends it. One failed read alone
+  changes nothing (mutation: keep answering on a failed read).
 - 31 failed two-step codes, each with a different forged `X-Forwarded-For`, lock the listener (mutation: per-address limit only).
 - A request carrying `Tailscale-User-Login: <the owner's email>` with no cookie gets the same answer as one without it.
 - The bound address is `127.0.0.1`. A request from inside an agent container to that port never reaches the handler.
