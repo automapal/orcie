@@ -25,7 +25,7 @@ case "$*" in
     if [ -f "$FAKE_TS/deny" ] && [ -z "$FAKE_TS_ROOT" ]; then echo "Access denied: serve config denied" >&2; exit 1; fi
     if [ -f "$FAKE_TS/broken" ]; then echo "serve: invalid target" >&2; exit 1; fi
     if [ -f "$FAKE_TS/noserve" ]; then printf '\nServe is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=nTEST123\n\n'; exit 1; fi
-    if [ "$2" = "--bg" ]; then printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"%s:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$FAKE_NAME" "$4" > "$FAKE_TS/serve.json"; else echo '{}' > "$FAKE_TS/serve.json"; fi ;;
+    if [ "$2" = "--bg" ]; then F=""; [ -f "$FAKE_TS/funnelafter" ] && F=',"AllowFunnel":{"'"$FAKE_NAME"':443":true}'; printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"%s:443":{"Handlers":{"/":{"Proxy":"%s"}}}}%s}' "$FAKE_NAME" "$4" "$F" > "$FAKE_TS/serve.json"; else echo '{}' > "$FAKE_TS/serve.json"; fi ;;
   *) echo "unexpected" >&2; exit 2 ;;
 esac
 `;
@@ -100,6 +100,13 @@ describe("D107: orcie public tailscale", () => {
     expect(w.text()).toContain("tailscale_serve_disabled");
     expect(w.text()).toContain("Enable it here: https://login.tailscale.com/f/serve?node=nTEST123");
     expect(w.sudo).toEqual([]);
+    expect(readSettings(w.deps)?.tailscalePort).toBeUndefined();
+  });
+
+  it("funnel found on the re-read after serve (switched on meanwhile): nothing saved (QA nit on 5c029270)", async () => {
+    writeFileSync(join(fake, "funnelafter"), "");
+    const w = world();
+    expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(1);
     expect(readSettings(w.deps)?.tailscalePort).toBeUndefined();
   });
 
