@@ -367,8 +367,6 @@
  "pause.button.title": "Emergency stop: every agent stops now, and nothing wakes until you resume. Messages are kept.",
  "pause.pausing": "Pausing…",
  "pause.button.aria": "Pause all agents",
- "banner.claude.some": "Claude isn't signed in, so your agents on Claude can't answer.",
- "banner.claude": "Claude isn't signed in, so your agents can't answer.",
  "banner.signIn": "Sign in",
  "doctor.title": "Health check",
  "doctor.lead": "The same checks as `orcie doctor` on the computer running Orcie.",
@@ -393,5 +391,8 @@
  "doctor.level.fail": "Failed",
  "doctor.fix": "Fix: ",
  "doctor.checking": "Checking…",
- "doctor.checkAgain": "Check again"
+ "doctor.checkAgain": "Check again",
+ "banner.provider.all": "{provider} isn't signed in, so your agents can't answer.",
+ "banner.provider.some": "{provider} isn't signed in, so {names} can't answer.",
+ "banner.more": " and {count} more"
 }

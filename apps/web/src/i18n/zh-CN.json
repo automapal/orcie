@@ -360,8 +360,6 @@
  "pause.button.title": "紧急停止：所有智能体立即停止，在你恢复之前什么都不会唤醒。消息会保留。",
  "pause.pausing": "正在暂停…",
  "pause.button.aria": "暂停所有智能体",
- "banner.claude.some": "Claude 未登录，所以使用 Claude 的智能体无法回复。",
- "banner.claude": "Claude 未登录，所以你的智能体无法回复。",
  "banner.signIn": "登录",
  "doctor.title": "健康检查",
  "doctor.lead": "与运行 Orcie 的电脑上的 `orcie doctor` 相同的检查。",
@@ -384,5 +382,8 @@
  "doctor.level.fail": "失败",
  "doctor.fix": "修复：",
  "doctor.checking": "正在检查…",
- "doctor.checkAgain": "再检查一次"
+ "doctor.checkAgain": "再检查一次",
+ "banner.provider.all": "{provider} 未登录，所以你的智能体无法回复。",
+ "banner.provider.some": "{provider} 未登录，所以 {names} 无法回复。",
+ "banner.more": " 等另外 {count} 个"
 }
