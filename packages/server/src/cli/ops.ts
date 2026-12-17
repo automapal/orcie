@@ -937,10 +937,12 @@ export async function publicCommand(d: Deps, args: readonly string[]): Promise<n
 export const TAILSCALE_DEFAULT_PORT = 7797;
 const TS_DENIED = /access denied|permission denied|--operator|run.*sudo|must be root/i;
 type TsOut = { code: number; stdout: string; stderr: string };
+/** The CLI's own message, without the version-skew warning a Homebrew CLI beside the macOS app's daemon prints on every call. */
+const tsText = (r: TsOut) => `${r.stderr}\n${r.stdout}`.split("\n").map((l) => l.trim()).filter((l) => l !== "" && !/^Warning: client version /i.test(l)).join("\n");
 async function tsCall(d: Deps, bin: string, args: readonly string[], change: boolean): Promise<TsOut> {
   if (args.includes("funnel")) throw new Error("orcie never runs tailscale funnel");
   const r = await d.run(bin, args, { timeoutMs: 15_000 });
-  if (r.code === 0 || !change || !TS_DENIED.test(r.stderr + r.stdout)) return r;
+  if (r.code === 0 || !change || !TS_DENIED.test(tsText(r))) return r;
   d.log(`Tailscale needs administrator rights for this step: running \`sudo tailscale ${args.join(" ")}\`.`);
   return d.run("sudo", [bin, ...args], { inherit: true, timeoutMs: 120_000 });
 }
@@ -977,7 +979,13 @@ async function tailscaleCommand(d: Deps, s: Settings, args: readonly string[]): 
       if (tsBusy(serve, name, port)) { d.log(`tailscale_port_busy: \`tailscale serve\` already serves something else on https://${name}. Remove it first (\`tailscale serve status\`). Nothing was changed.`); return 1; }
       if (!pointsHere(serve, name, port)) {
         const r = await tsCall(d, bin, ["serve", "--bg", "--https=443", `http://127.0.0.1:${port}`], true);
-        if (r.code !== 0) { d.log(`Tailscale refused: ${(r.stderr || r.stdout).trim().split("\n")[0] ?? ""}. Nothing was saved.`); return 1; }
+        // Decided by the serve config afterwards, not by the call's output: warnings go to stderr, and sudo's output isn't captured.
+        const after = tsJson(await d.run(bin, ["serve", "status", "--json"], { timeoutMs: 15_000 }));
+        if (!after || !pointsHere(after, name, port) || funnelReaches(after, port)) {
+          const why = tsText(r) || (r.code === 124 ? "it did not finish within 15 seconds" : `exit code ${r.code}`);
+          d.log(`Tailscale did not set up serve for Orcie (exit ${r.code}): ${why}\nNothing was saved.`);
+          return 1;
+        }
       }
       writeSettings(d, { ...s, tailscalePort: port, tailscaleName: name });
       d.log(`Tailscale access set: https://${name}, served by \`tailscale serve\` (inside your tailnet only, never Funnel) to 127.0.0.1:${port}.`);

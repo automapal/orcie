@@ -13,12 +13,18 @@ import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 
 const NAME = "box.tail1234.ts.net";
 let root: string, dataDir: string, fake: string, bin: string;
+// Like the real CLI, a successful serve call changes what \`serve status\` says next. "warn" makes every call print the version-skew
+// warning a Homebrew CLI beside the macOS app prints; "broken" makes the serve call fail after it.
 const FAKE = `#!/bin/sh
 echo "$*" >> "$FAKE_TS/calls"
+[ -f "$FAKE_TS/warn" ] && echo 'Warning: client version "1.102.2-t1" != tailscaled server version "1.100.0-t2"' >&2
 case "$*" in
   "status --json") cat "$FAKE_TS/status.json" ;;
   "serve status --json") [ -f "$FAKE_TS/serve.fail" ] && exit 1; cat "$FAKE_TS/serve.json" ;;
-  "serve --bg --https=443 "*|"serve --https=443 off") if [ -f "$FAKE_TS/deny" ]; then echo "Access denied: serve config denied" >&2; exit 1; fi ;;
+  "serve --bg --https=443 "*|"serve --https=443 off")
+    if [ -f "$FAKE_TS/deny" ] && [ -z "$FAKE_TS_ROOT" ]; then echo "Access denied: serve config denied" >&2; exit 1; fi
+    if [ -f "$FAKE_TS/broken" ]; then echo "serve: invalid target" >&2; exit 1; fi
+    if [ "$2" = "--bg" ]; then printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"%s:443":{"Handlers":{"/":{"Proxy":"%s"}}}}}' "$FAKE_NAME" "$4" > "$FAKE_TS/serve.json"; else echo '{}' > "$FAKE_TS/serve.json"; fi ;;
   *) echo "unexpected" >&2; exit 2 ;;
 esac
 `;
@@ -42,8 +48,9 @@ function world(o: { bin?: string | undefined; free?: (p: number) => boolean; get
     root, dataDir, workspaceId: "default", credentials: openFileCredentials(dataDir, "default"), runtime: new FakeRuntime(), nodeVersion: "v22.1.0",
     log: (l) => out.push(l), ask: async (_q, f) => f, confirm: async (_q, f) => f,
     run: (cmd, args, opts) => new Promise((res) => {
-      if (cmd === "sudo") { sudo.push([...args]); expect(opts?.inherit).toBe(true); res({ code: 0, stdout: "", stderr: "" }); return; }
-      execFile(cmd, [...args], { env: { ...process.env, FAKE_TS: fake } }, (err, stdout, stderr) => res({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr }));
+      const asRoot = cmd === "sudo";
+      if (asRoot) { sudo.push([...args]); expect(opts?.inherit).toBe(true); [cmd, ...args] = args as [string, ...string[]]; }
+      execFile(cmd, [...args], { env: { ...process.env, FAKE_TS: fake, FAKE_NAME: NAME, ...(asRoot ? { FAKE_TS_ROOT: "1" } : {}) } }, (err, stdout, stderr) => res({ code: err ? Number((err as { code?: number }).code ?? 1) : 0, stdout, stderr }));
     }),
     portFree: async (p) => o.free?.(p) ?? true,
     get: async () => o.get?.(), post: async (u) => { posted.push(u); return { status: 200, body: { link: `https://${NAME}/api/tailscale-signin?token=t` } }; },
@@ -59,7 +66,7 @@ describe("D107: orcie public tailscale", () => {
     const w = world({ free: (p) => p !== 7797 });
     expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(0);
     expect(readSettings(w.deps)).toMatchObject({ tailscalePort: 7798, tailscaleName: NAME });
-    expect(calls()).toEqual(["status --json", "serve status --json", "serve --bg --https=443 http://127.0.0.1:7798"]);
+    expect(calls()).toEqual(["status --json", "serve status --json", "serve --bg --https=443 http://127.0.0.1:7798", "serve status --json"]);
     expect(w.sudo).toEqual([]);
     expect(w.text()).toMatch(/never Funnel[\s\S]*orcie restart/);
     serve({ TCP: { "443": { HTTPS: true } }, Web: proxyTo(7798) });
@@ -71,6 +78,17 @@ describe("D107: orcie public tailscale", () => {
     const n = calls().length;
     expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(0);
     expect(calls().slice(n)).toEqual(["status --json", "serve status --json"]);
+    never();
+  });
+
+  it("a CLI that warns about a version mismatch on stderr and exits 0 still turns it on (decided by the serve config, not stderr)", async () => {
+    writeFileSync(join(fake, "warn"), "");
+    const w = world();
+    expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(0);
+    expect(readSettings(w.deps)).toMatchObject({ tailscalePort: 7797, tailscaleName: NAME });
+    expect(w.sudo).toEqual([]);
+    expect(await publicCommand(w.deps, ["tailscale", "off"])).toBe(0);
+    expect(w.sudo).toEqual([]);
     never();
   });
 
@@ -86,10 +104,12 @@ describe("D107: orcie public tailscale", () => {
   });
 
   it("another failure is not retried with sudo, and nothing is saved", async () => {
-    writeFileSync(bin, FAKE.replace('echo "Access denied: serve config denied"', 'echo "serve: invalid target"')); writeFileSync(join(fake, "deny"), "");
+    writeFileSync(join(fake, "broken"), ""); writeFileSync(join(fake, "warn"), "");
     const w = world();
     expect(await publicCommand(w.deps, ["tailscale", "on"])).toBe(1);
     expect(w.sudo).toEqual([]);
+    expect(w.text()).toContain("serve: invalid target"); // the real error, not the version warning before it
+    expect(w.text()).not.toContain("Warning: client version");
     expect(readSettings(w.deps)?.tailscalePort).toBeUndefined();
   });
 
