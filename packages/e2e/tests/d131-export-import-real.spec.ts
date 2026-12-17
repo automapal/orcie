@@ -79,7 +79,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
 
     // A tampered file: one byte changed past the header.
     const bad = join(dir, `tampered-${w}.orcie`);
-    const t = Buffer.from(bytes); t[t.length - 40] ^= 0xff; writeFileSync(bad, t);
+    const t = Buffer.from(bytes); const at = t.length - 40; t[at] = (t[at] ?? 0) ^ 0xff; writeFileSync(bad, t);
     await upload(b.page, bad);
     await b.page.getByTestId("import-pass").fill(PASS);
     await b.page.getByTestId("import-open-preview").click();
