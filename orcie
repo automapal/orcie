@@ -17,6 +17,7 @@ usage() {
 Usage: ./orcie <command>
   setup [--fake|--docker] [--yes] [--port=N]   install, sign in to an AI provider, build, start, print the URL
   up                                            start the platform (prints the URL and a sign-in link)
+  wait [--timeout=SECONDS]                      wait until the server answers and print its address (up to 60 s; a server install runs it after up/restart)
   down                                          stop the platform and the agent containers
   restart [--now] [--wait=SECONDS]              restart once no agent is working (up to 10 minutes; --now: don't wait)
   recreate <agent> | --all [--now]              a new container for an agent, on the same storage (memory and files stay)
@@ -51,7 +52,7 @@ case "$cmd" in
     if [ -f RELEASE ]; then v=$(sed -n 1p RELEASE); c=$(sed -n 2p RELEASE); echo "orcie $v${c:+ (built from ${c:0:7})}"
     else echo "orcie dev ($(git rev-parse --short HEAD 2>/dev/null || echo unknown))"; fi
     exit 0 ;;
-  setup|up|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|uninstall|reset) ;;
+  setup|up|wait|down|update|upgrade|restart|status|logs|doctor|recreate|autostart|watch|signin|2fa-reset|2fa|provider|public|lan|owner-password|images|browser-profile|uninstall|reset) ;;
   *) echo "orcie: unknown command '$cmd'" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -74,13 +75,14 @@ if [ -f "$server_env" ] && { [ "$cmd" = down ] || [ "$cmd" = up ] || [ "$cmd" = 
       rc=0; out="$(as_service down 2>&1)" || rc=$?; printf '%s\n' "$out"
       case "$out" in *"Nothing was running"*) rc=0 ;; esac
       exit $rc ;;
-    restart) systemctl restart orcie.service; exit $? ;;
+    # D142: `systemctl restart` returns before the server answers, so wait for it (up to 60 s) and print the address, or point at the journal.
+    restart) systemctl restart orcie.service || exit $?; as_service wait; exit $? ;;
     # Only the unit starts the server, so it always runs under the unit's hardening and `systemctl stop` ends it: clear the owner-stopped
     # mark `down` left, then (re)start the unit, whose watchdog starts the server.
-    up) rm -f "$(sed -n 's/^ORCIE_DATA_DIR=//p' "$server_env")/stopped"; systemctl restart orcie.service; exit $? ;;
+    up) rm -f "$(sed -n 's/^ORCIE_DATA_DIR=//p' "$server_env")/stopped"; systemctl restart orcie.service || exit $?; as_service wait; exit $? ;;
     upgrade)
       [ -f install.sh ] || { echo "orcie upgrade: this release has no installer; run the install command again." >&2; exit 1; }
-      ORCIE_BIN_DIR="$(dirname "$ORCIE_LAUNCHER")" sh ./install.sh --yes --dir "$(dirname "$(dirname "$PWD")")" "${@:2}" && systemctl restart orcie.service; exit $? ;;
+      ORCIE_BIN_DIR="$(dirname "$ORCIE_LAUNCHER")" sh ./install.sh --yes --dir "$(dirname "$(dirname "$PWD")")" "${@:2}" && systemctl restart orcie.service && as_service wait; exit $? ;;
   esac
 fi
 if [ -f "$server_env" ] && { [ "$server_flag" = 0 ] || { [ "$cmd" != setup ] && [ "$cmd" != uninstall ]; }; }; then
