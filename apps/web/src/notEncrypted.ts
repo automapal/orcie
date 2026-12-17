@@ -59,3 +59,10 @@ export function lanRefusalText(e: unknown): string | undefined {
 export function forbiddenText(e: unknown): string {
   return lanRefusalText(e) ?? "You are not allowed to do that.";
 }
+
+/** The server said this listener is encrypted or local (`via` other than "lan"): the URL check's banner goes away. */
+export function unmountNotEncryptedBanner(doc: Document = document): void {
+  doc.getElementById("not-encrypted")?.remove();
+  doc.body.classList.remove("has-not-encrypted");
+  doc.body.style.removeProperty("--ne-h");
+}

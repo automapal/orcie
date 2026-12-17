@@ -94,3 +94,31 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await page.screenshot({ path: test.info().outputPath(`d136-lan-settings-${w}.png`) });
   });
 }
+
+// QA (via first): a plain-http address the server knows is not the LAN listener (a Tailscale address, D107: encrypted by the
+// tunnel) loses the URL check's banner once GET /api/session says `via: "public"`. The banner is put in before the app runs,
+// as the URL check would on such an address.
+test("via public takes the URL check's banner away", async ({ page }) => {
+  await signInAsOwner(page.request);
+  await page.addInitScript((text) => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const bar = document.createElement("div");
+      bar.id = "not-encrypted"; bar.className = "not-encrypted"; bar.setAttribute("data-testid", "not-encrypted"); bar.textContent = text;
+      document.body.insertBefore(bar, document.body.firstChild);
+      document.body.classList.add("has-not-encrypted");
+    });
+  }, TEXT);
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  await page.route("**/api/session", async (route) => {
+    await held;
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json() as object), via: "public" } });
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("not-encrypted")).toBeVisible(); // before the session answers
+  release();
+  await expect(page.getByTestId("not-encrypted")).toHaveCount(0);
+  await expect(page.locator(".app")).toBeVisible();
+  expect(await page.evaluate(() => document.body.classList.contains("has-not-encrypted"))).toBe(false);
+});

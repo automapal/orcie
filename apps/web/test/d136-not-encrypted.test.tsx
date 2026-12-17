@@ -1,12 +1,11 @@
 // D136 (owner): on a plain-http network address the page says, on every screen, that it isn't encrypted, and Export and
 // import (a passphrase, a bundle download) isn't offered there. Author: automapal-frontend-dev.
 import { render, screen } from "@testing-library/react";
-import { ApiError, normalizeLan } from "../src/api";
+import { Api, ApiError, normalizeLan } from "../src/api";
 import { LanSection, LAN_TEXT } from "../src/LanSection";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, forbiddenText, lanRefusalText, mountNotEncryptedBanner, notEncrypted } from "../src/notEncrypted";
+import { LAN_REFUSAL_TEXT, NEEDS_ENCRYPTED_TEXT, NOT_ENCRYPTED_TEXT, forbiddenText, lanRefusalText, mountNotEncryptedBanner, notEncrypted, unmountNotEncryptedBanner } from "../src/notEncrypted";
 import { ExportImportSection } from "../src/ExportImportSection";
-import type { Api } from "../src/api";
 
 const at = (protocol: string, hostname: string) => ({ protocol, hostname });
 afterEach(() => { document.getElementById("not-encrypted")?.remove(); document.body.classList.remove("has-not-encrypted"); });
@@ -92,3 +91,40 @@ describe("D136 home-network line in Settings", () => {
     expect(await screen.findByTestId("lan-error")).toHaveTextContent(LAN_REFUSAL_TEXT.lan_owner_only);
   });
 });
+
+describe("D136 via first (QA: a plain-http Tailscale address is encrypted by the tunnel)", () => {
+  const sessionWith = async (via: unknown) => {
+    const api = new Api({ fetch: (async () => new Response(JSON.stringify({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t", via }), { status: 200, headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch });
+    await api.session();
+    return api;
+  };
+  it("reads via: only local, public or lan; anything else is unknown", async () => {
+    expect((await sessionWith("lan")).listener).toBe("lan");
+    expect((await sessionWith("lan")).lanListener).toBe(true);
+    expect((await sessionWith("public")).listener).toBe("public");
+    expect((await sessionWith("local")).listener).toBe("local");
+    expect((await sessionWith("LAN")).listener).toBeUndefined();
+    expect((await sessionWith(undefined)).listener).toBeUndefined();
+  });
+  it("the URL check's banner goes away when the server says the listener isn't the LAN one", () => {
+    mountNotEncryptedBanner(document, at("http:", "100.101.102.103"));
+    expect(document.getElementById("not-encrypted")).not.toBeNull();
+    unmountNotEncryptedBanner();
+    expect(document.getElementById("not-encrypted")).toBeNull();
+    expect(document.body.classList.contains("has-not-encrypted")).toBe(false);
+    expect(document.body.style.getPropertyValue("--ne-h")).toBe("");
+  });
+  it("Export and import follows via first: public offers it even on a plain-http URL, lan hides it even on loopback", () => {
+    const cards = (listener: string | undefined) => {
+      const api = { listener, listExports: vi.fn(async () => []), agents: vi.fn(async () => []) } as unknown as Api;
+      const r = render(<ExportImportSection api={api} onSignedOut={() => undefined} twoFactor onSetUpTwoFactor={() => undefined} />);
+      const hidden = screen.queryByTestId("export-needs-encrypted") !== null;
+      r.unmount();
+      return hidden;
+    };
+    expect(cards("lan")).toBe(true);
+    expect(cards("public")).toBe(false);
+    expect(cards("local")).toBe(false);
+  });
+});
+

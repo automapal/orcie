@@ -30,7 +30,7 @@ function useIdleClear(value: string, clear: () => void) {
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const dmHref = (dmId: string) => formatLocation({ kind: "conversation", id: dmId, seq: undefined });
 
-export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, plain = notEncrypted() || api.lanListener }: {
+export function ExportImportSection({ api, onSignedOut, twoFactor, onSetUpTwoFactor, plain = api.listener !== undefined ? api.listener === "lan" : notEncrypted() }: {
   api: Api; onSignedOut: () => void;
   /** false: this session has no two-step, so only the line shows. undefined: not known; the server's refusal decides. */
   twoFactor?: boolean | undefined;

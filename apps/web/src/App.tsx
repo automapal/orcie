@@ -61,7 +61,7 @@ import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
 import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
-import { mountNotEncryptedBanner } from "./notEncrypted";
+import { mountNotEncryptedBanner, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
   api: Api;
@@ -361,7 +361,10 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     (async () => {
       try {
         const session0 = await api.session();
-        if (api.lanListener) mountNotEncryptedBanner(document, window.location, true); // D136: the server's word too
+        // D136: the server's word comes first: "lan" shows the banner; "local" or "public" (a plain-http Tailscale address,
+        // D107, is encrypted by the tunnel) takes the URL check's banner away. Without `via`, the URL check stands.
+        if (api.listener === "lan") mountNotEncryptedBanner(document, window.location, true);
+        else if (api.listener !== undefined) unmountNotEncryptedBanner();
         followAccount(session0);
         const features = Api.features(session0);
         const list = await api.conversations();

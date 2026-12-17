@@ -785,8 +785,10 @@ export class Api {
   firstOwner = false;
   /** The last GET /api/session came in on the public address: the live browser view asks for a lighter stream. */
   publicAddress = false;
+  /** D136: the listener the last GET /api/session came in on (`via`); undefined when the server doesn't say (older servers). */
+  listener: "local" | "public" | "lan" | undefined = undefined;
   /** D136: the last GET /api/session said `via: "lan"` (the unencrypted home-network listener). */
-  lanListener = false;
+  get lanListener(): boolean { return this.listener === "lan"; }
   /** D136: the home-network listener as the owner sees it (GET /api/lan, read-only here). Untrusted: see normalizeLan. */
   async lan(): Promise<LanStatus> {
     return normalizeLan(await this.call<unknown>("GET", "/api/lan"));
@@ -796,7 +798,8 @@ export class Api {
     this.csrf = s.csrfToken;
     this.publicAddress = (s as { publicAddress?: unknown }).publicAddress === true;
     // D136: the listener this page came in on. Only a literal "lan" counts; the page's own URL check stays as the fallback.
-    this.lanListener = (s as { via?: unknown }).via === "lan";
+    const via = (s as { via?: unknown }).via;
+    this.listener = via === "local" || via === "public" || via === "lan" ? via : undefined;
     this.firstOwner = s.role === "owner" && (s as { firstOwner?: unknown }).firstOwner === true;
     return s;
   }
