@@ -105,6 +105,27 @@ export async function recreate(d: Deps, o: { agent?: string; all?: boolean; now?
   return 0;
 }
 
+/**
+ * `orcie disconnect`: Disconnect (C1) from the terminal, as Settings does: outside access ends now, and the cloud is told (retried
+ * in the background when it can't be reached). The way back from a link to the wrong account (owner, 2026-12-18).
+ */
+export async function disconnect(d: Deps): Promise<number> {
+  const s = readSettings(d);
+  if (!s) { d.log("Not set up yet. Nothing to disconnect."); return 1; }
+  if (!(await status(d)).running) { d.log(`Orcie is not running on port ${s.port}. Run \`orcie up\` first.`); return 1; }
+  const token = serviceToken(d);
+  const r = token ? await d.post(`${url(s.port)}/api/cloud/device/disconnect`, { authorization: `Bearer ${token}` }) : undefined;
+  if (!r) { d.log("The server did not answer."); return 1; }
+  const b = (r.body ?? {}) as { code?: unknown; cloud?: unknown };
+  if (r.status === 409 && b.code === "not_registered") { d.log("This Orcie isn't linked to an Automapal account. Nothing changed."); return 0; }
+  if (r.status === 409 && b.code === "public_fixed") { d.log("This Orcie has a fixed public address, set where it was installed, so it can't be disconnected here."); return 1; }
+  if (r.status !== 200) { d.log(`The server refused (${r.status}).`); return 1; }
+  d.log(b.cloud === "pending"
+    ? "Disconnected: the cloud address and its sign-ins stopped working now. Orcie keeps telling the cloud in the background. Run `sudo orcie connect` to link the right account."
+    : "Disconnected: the cloud address and its sign-ins stopped working, and the cloud released the name. Run `sudo orcie connect` to link the right account.");
+  return 0;
+}
+
 export interface DoctorCheck { readonly name: string; readonly level: "ok" | "warn" | "fail"; readonly detail: string; readonly fix?: string }
 
 /** `orcie doctor`: checks the install and the running stack, and says how to fix each problem. Exit 1 when anything failed. */
