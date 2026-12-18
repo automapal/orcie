@@ -32,7 +32,7 @@ printf 'protocol=https\\nhost=github.com\\nusername=x-access-token\\npassword=%s
   echo "GH_ENTERPRISE_TOKEN=\${GH_ENTERPRISE_TOKEN-unset}"
   echo "GITHUB_ENTERPRISE_TOKEN=\${GITHUB_ENTERPRISE_TOKEN-unset}"
   echo "GH_CONFIG_DIR=\${GH_CONFIG_DIR-unset}"
-  echo "config_entries=$(ls -A "$GH_CONFIG_DIR" | wc -l)"
+  echo "config_entries=$(ls -A "$GH_CONFIG_DIR" | wc -l | tr -d ' ')"
 } > "${dir}/gh.seen"
 echo "fake gh ran"
 echo "fake gh warning" >&2
