@@ -275,5 +275,13 @@ describe("Orcie's engine on Linux and elsewhere", () => {
     noSudo(m);
     expect(linuxFix('ID=fedora\n')).toContain("sudo dnf install -y moby-engine");
     expect(linuxFix("")).toContain("docs.docker.com/engine/install");
+    const groupFix = linuxFix("ID=ubuntu\n", true);
+    expect(groupFix).toContain("sudo usermod -aG docker $USER");
+    expect(groupFix).toContain("then log in again");
+    expect(groupFix).not.toContain("apt-get install");
+    const installed = await ensureEngine(machine({ platform: "linux", osRelease: "ID=ubuntu", files: ["/usr/bin/docker"] }).io, "setup");
+    expect(installed.ok).toBe(false);
+    expect(!installed.ok && installed.fix).toContain("sudo usermod -aG docker $USER");
+    expect(!installed.ok && installed.fix).not.toContain("apt-get install");
   });
 });

@@ -71,7 +71,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # Questions need a terminal; piped into sh, read from /dev/tty. With no terminal and no --yes, the answer is no.
 ask() {
   [ -n "$YES" ] && return 0
-  if [ -r /dev/tty ] && [ -w /dev/tty ]; then printf '%s [y/N] ' "$1" > /dev/tty; read -r a < /dev/tty || a=""; else a=""; fi
+  if (: </dev/tty) 2>/dev/null; then printf '%s [y/N] ' "$1" > /dev/tty; read -r a < /dev/tty || a=""; else a=""; fi
   case "$a" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
 }
 fetch() { # fetch URL-or-path OUT
@@ -197,7 +197,7 @@ else
   if ! "$NODE_DIR/node" -v >/dev/null 2>&1; then
     if "$NODE_DIR/node" -v 2>&1 | grep -q libatomic && have apt-get; then
       sudo=""; [ "$(id -u)" -eq 0 ] || { have sudo && sudo="sudo"; }
-      if ask "Node.js needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1"; then $sudo apt-get install -y libatomic1 || die "installing libatomic1 failed"; fi
+      if ask "Node.js needs libatomic1. Install it now? This runs: $sudo apt-get install -y libatomic1"; then $sudo apt-get install -y libatomic1 || die "installing libatomic1 failed"; else die "Node.js needs libatomic1. Re-run with | sudo sh -s -- --yes, or run apt-get install -y libatomic1."; fi
     fi
     "$NODE_DIR/node" -v >/dev/null 2>&1 || die "Node.js doesn't run here: $("$NODE_DIR/node" -v 2>&1 | head -1)"
   fi
