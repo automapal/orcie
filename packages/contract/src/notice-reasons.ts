@@ -10,7 +10,7 @@
  */
 export const NOTICE_REASONS = [
   // Turns that could not run or failed
-  "turn.provider_unavailable", "turn.provider_signed_out", "turn.model_not_supported", "turn.codex_model_not_supported",
+  "turn.provider_unavailable", "turn.provider_signed_out", "turn.no_provider_signed_in", "turn.model_not_supported", "turn.codex_model_not_supported",
   "turn.container_down", "turn.provider_limit", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   // Limits and wakes
