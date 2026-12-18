@@ -1,4 +1,5 @@
 import { MessageBox } from "./MessageBox";
+import { t, useT } from "./i18n";
 import { PendingItem } from "./MessagePane";
 import { MessageText } from "./MessageText";
 import { shortTime } from "./timeline";
@@ -7,19 +8,21 @@ import type { Pending } from "./outbox";
 
 // Reply thread in a side panel (spec 08 section 1). A failed refresh keeps the panel open with an
 // error notice; the composer stays usable, and the outbox keeps anything the user sent.
+// #189 (D140): words in en and zh-CN through t(); the English is unchanged. [automapal-orcie-fe-4]
 export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onReply, onUpload, onClose, mentionables = [], onRetry, onDiscard }: {
   parent: MessageView; replies: readonly MessageView[]; isOwner: boolean; pending?: readonly Pending[];
   error?: string | undefined; onReply: (text: string, attachmentIds?: readonly string[]) => void; onUpload?: ((file: File) => Promise<UploadedFile>) | undefined; onClose: () => void; mentionables?: readonly { id: string; name: string }[];
   onRetry?: ((clientId: string) => void) | undefined; onDiscard?: ((clientId: string) => void) | undefined;
 }) {
+  useT(); // re-render in the new language
   const sorted = [...replies].sort((a, b) => a.seq - b.seq);
   return (
-    <aside className="thread" data-testid="thread-panel" aria-label="Thread">
+    <aside className="thread" data-testid="thread-panel" aria-label={t("thread.label")}>
       <header className="thread-header">
-        <h2>Thread</h2>
-        <button type="button" data-testid="thread-close" onClick={onClose} aria-label="Close thread">Close</button>
+        <h2>{t("thread.heading")}</h2>
+        <button type="button" data-testid="thread-close" onClick={onClose} aria-label={t("thread.closeLabel")}>{t("thread.close")}</button>
       </header>
-      {error ? <p data-testid="thread-error" role="alert" className="error">Could not refresh this thread. What you send is still kept.</p> : null}
+      {error ? <p data-testid="thread-error" role="alert" className="error">{t("thread.error")}</p> : null}
       <div className="thread-parent" data-testid="thread-parent">
         <span className="author">{parent.senderName}</span>
         <div className="text"><MessageText text={parent.text} /></div>
@@ -27,13 +30,13 @@ export function ThreadPanel({ parent, replies, isOwner, pending = [], error, onR
       <ol className="thread-replies">
         {sorted.map((r) => (
           <li key={r.seq} data-testid="thread-reply" data-seq={r.seq} className={`message role-${r.senderRole}`}>
-            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.tainted ? <span className="tainted">tainted</span> : null}</header>
+            <header><span className="author">{r.senderName}</span><time dateTime={r.createdAt}>{shortTime(r.createdAt)}</time>{isOwner && r.tainted ? <span className="tainted">{t("thread.tainted")}</span> : null}</header>
             <div className="text"><MessageText text={r.text} /></div>
           </li>
         ))}
         {pending.map((p) => <PendingItem key={p.clientId} p={p} onRetry={onRetry} onDiscard={onDiscard} />)}
       </ol>
-      {isOwner ? <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} /> : <p className="read-only-note" data-testid="thread-read-only">Members read threads here. Posting in a thread is for the owner.</p>}
+      {isOwner ? <MessageBox onSend={onReply} onUpload={onUpload} testIdPrefix="thread-composer" mentionables={mentionables} draftKey={`${parent.conversationId}/${parent.seq}`} /> : <p className="read-only-note" data-testid="thread-read-only">{t("thread.readOnly")}</p>}
     </aside>
   );
 }

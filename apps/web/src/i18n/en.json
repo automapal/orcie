@@ -225,6 +225,13 @@
  "notice.action.dm": "Open DM with {name}",
  "msg.tainted.title": "Written after it read outside content (a web page, a file or someone else's message). Check it before you act on it.",
  "msg.tainted": "read outside content",
+ "thread.label": "Thread",
+ "thread.heading": "Thread",
+ "thread.close": "Close",
+ "thread.closeLabel": "Close thread",
+ "thread.error": "Could not refresh this thread. What you send is still kept.",
+ "thread.tainted": "tainted",
+ "thread.readOnly": "Members read threads here. Posting in a thread is for the owner.",
  "msg.role.member": "Contributor",
  "msg.replies": {
   "one": "{count} reply",
