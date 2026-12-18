@@ -5,7 +5,7 @@ import { duration, failedWords } from "./ActivityFeed";
 import { clock, span, turnSpan, useNow } from "./elapsed";
 import { CallDetail } from "./CallDetail";
 import type { ActivityCall } from "./stream-state";
-import { useT } from "./i18n";
+import { t, useT } from "./i18n";
 
 export interface WorkingAgent { readonly agentId: string; readonly name: string; readonly calls: readonly ActivityCall[] }
 
@@ -14,8 +14,8 @@ function since(c: ActivityCall): number { return c.seenAt ?? Date.parse(c.starte
 
 /** "running for 1m 05s"; a start a little ahead of the page's clock reads as 0s, not nothing. */
 function runningFor(c: ActivityCall, now: number): string {
-  const t = since(c);
-  return Number.isFinite(t) ? `running for ${clock(Math.max(0, now - t))}` : "running";
+  const s = since(c);
+  return Number.isFinite(s) ? t("activityRow.runningFor", { time: clock(Math.max(0, now - s)) }) : t("activityRow.running");
 }
 
 /** The turn so far: while a call runs, from when the first call was seen until now (one clock); once all have ended, from
@@ -65,12 +65,12 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
               <StatusDot status="working" />
               <span className="who">{w.name}</span>{" "}
               <span className="what">
-                {running ? <>is running <code>{running.tool}</code>{callDetail(running.tool, running.summary) ? <> {callDetail(running.tool, running.summary)}</> : null}</> : <span className="shimmer">is thinking…</span>}
+                {running ? <>{tr("activityRow.isRunning")} <code>{running.tool}</code>{callDetail(running.tool, running.summary) ? <> {callDetail(running.tool, running.summary)}</> : null}</> : <span className="shimmer">{tr("activityRow.thinking")}</span>}
               </span>
               {running ? <span className="elapsed shimmer" data-testid="activity-elapsed">{runningFor(running, now)}</span> : null}
               {n > 0 ? (
-                <span className="count" data-testid="activity-turn" title="Show each tool call">
-                  {n} {n === 1 ? "tool call" : "tool calls"}{failed ? ` · ${failed} failed` : ""}{total ? ` · ${total}` : ""}
+                <span className="count" data-testid="activity-turn" title={tr("activityRow.showCalls")}>
+                  {tr("activityRow.calls", { count: n })}{failed ? ` · ${tr("activityRow.failed", { count: failed })}` : ""}{total ? ` · ${total}` : ""}
                 </span>
               ) : null}
               {onStop ? (
@@ -88,7 +88,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
                   return (
                     <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
                       <code>{c.tool}</code>{callDetail(c.tool, c.summary) ? <span className="call-detail"> {callDetail(c.tool, c.summary)}</span> : null}
-                      {c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : " · done") : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
+                      {c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
                       {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}
                     </li>
                   );

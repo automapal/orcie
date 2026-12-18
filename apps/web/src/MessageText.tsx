@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useContext } from "react";
 import { MentionNames, remarkMentions } from "./MentionChips";
+import { useT } from "./i18n";
 
 // Raw HTML in message text is never rendered: react-markdown ignores it, so markup shows as text.
 // Live links are limited to http(s), mailto, in-page anchors and same-origin paths. A path that
@@ -30,6 +31,7 @@ function textOf(n: ReactNode): string {
 }
 
 function CodeBlock({ children }: { children?: ReactNode }) {
+  const tr = useT();
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   async function copy() {
     try { await copyText(textOf(children).replace(/\n$/, "")); setState("copied"); }
@@ -38,8 +40,8 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   }
   return (
     <div className="code-block">
-      <button type="button" className="code-copy" data-testid="code-copy" onClick={() => void copy()} aria-label="Copy code">
-        {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : "Copy"}
+      <button type="button" className="code-copy" data-testid="code-copy" onClick={() => void copy()} aria-label={tr("msgText.copyCode")}>
+        {tr(state === "copied" ? "common.copied" : state === "failed" ? "msgText.copyFailed" : "common.copy")}
       </button>
       <pre>{children}</pre>
     </div>
