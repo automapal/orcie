@@ -78,3 +78,12 @@ test("the releases list is asked with its ETag, a 304 reuses it, and an error fa
   assert.equal((await releaseList(undefined, f))[0].tag_name, "v1");
   assert.deepEqual(calls, [undefined, '"e1"', '"e1"']);
 });
+
+test("GitHub token: env first, else gh auth token, else none", async () => {
+  const { githubToken } = await import("./release-status.mjs?fresh=1");
+  assert.equal(githubToken({ GH_TOKEN: "a" }, () => "b"), "a");
+  assert.equal(githubToken({}, () => "b\n"), "b");
+  assert.equal(githubToken({}, () => "c"), "b", "gh is asked once");
+  const { githubToken: none } = await import("./release-status.mjs?fresh=2");
+  assert.equal(none({}, () => { throw new Error("gh not signed in"); }), undefined);
+});
