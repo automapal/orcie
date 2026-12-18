@@ -60,4 +60,6 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/ExternalAgent.tsx": ["TokenPanel", "AddExternalDialog", "DenyDialog"],
   "src/MirrorBar.tsx": ["MirrorBar"],
   "src/HostAgent.tsx": ["HostAgentBar"],
+  "src/LimitsDialog.tsx": ["LimitsDialog"],
+  "src/CallDetail.tsx": ["Block", "CallDetail"],
 };

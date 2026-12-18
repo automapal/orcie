@@ -5,14 +5,15 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "bad_limits") return "Limits must be whole numbers inside the range shown, or blank for the default.";
-    if (e.status === 404) return "That agent was not found. It may have been laid off.";
+    if (e.code === "bad_limits") return t("limits.err.bad");
+    if (e.status === 404) return t("limits.err.notFound");
     if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
-  return "Could not save. Try again.";
+  return t("limits.err.save");
 }
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -31,6 +32,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
   onPause: (on: boolean) => Promise<AgentLimitsView>;
   onClose: () => void;
 }) {
+  const tr = useT();
   const [v, setV] = useState<AgentLimitsView | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
   const [tokens, setTokens] = useState("");
@@ -55,11 +57,11 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
   }, [busy, onClose]);
 
   const b = AGENT_LIMIT_BOUNDS;
-  const t = parse(tokens), a = parse(actions);
-  const tOk = t !== "bad" && (t === null || (t >= b.tokensMin && t <= b.tokensMax));
+  const tk = parse(tokens), a = parse(actions);
+  const tOk = tk !== "bad" && (tk === null || (tk >= b.tokensMin && tk <= b.tokensMax));
   const aOk = a !== "bad" && (a === null || (a >= b.actionsMin && a <= b.actionsMax));
   const change: { dailyTokens?: number | null; dailyActions?: number | null } = v ? {
-    ...(tOk && t !== v.dailyTokens ? { dailyTokens: t as number | null } : {}),
+    ...(tOk && tk !== v.dailyTokens ? { dailyTokens: tk as number | null } : {}),
     ...(aOk && a !== v.dailyActions ? { dailyActions: a as number | null } : {}),
   } : {};
   const changed = Object.keys(change).length > 0;
@@ -71,41 +73,41 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!tOk || !aOk || !changed || busy) return;
-    void run(() => onSave(change), "Limits saved.");
+    void run(() => onSave(change), tr("limits.saved"));
   }
   const reset = v ? new Date(v.resetsAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
 
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">
       <form className="modal res-modal" role="dialog" aria-modal="true" aria-labelledby="lim-title" onSubmit={submit}>
-        <h2 id="lim-title">Pause and daily limits: {name}</h2>
-        {loadError ? <p className="error" role="alert" data-testid="limits-load-error">The limits could not be read. Close this and try again.</p> : null}
-        {!v && !loadError ? <p className="admin-note">Reading…</p> : null}
+        <h2 id="lim-title">{tr("limits.title", { name })}</h2>
+        {loadError ? <p className="error" role="alert" data-testid="limits-load-error">{tr("limits.loadError")}</p> : null}
+        {!v && !loadError ? <p className="admin-note">{tr("limits.reading")}</p> : null}
         {v ? (
           <>
             <p className="admin-note" data-testid="limits-state">
-              {v.paused ? `${name} is paused. Nothing wakes it until you resume it; its messages wait, unread.`
-                : v.overLimit ? `${name} reached its daily ${v.overLimit === "tokens" ? "token" : "action"} limit and is stopped until ${reset}, or until you raise the limit.`
-                : `${name} is working normally. Limits reset at ${reset} (00:00 UTC).`}
+              {v.paused ? tr("limits.state.paused", { name })
+                : v.overLimit ? tr(v.overLimit === "tokens" ? "limits.state.overTokens" : "limits.state.overActions", { name, reset })
+                : tr("limits.state.normal", { name, reset })}
             </p>
             <div className="lim-usage">
-              <span>Tokens today: {num(v.usedTokens)} of {num(v.effectiveDailyTokens)}</span>
-              <progress data-testid="limits-tokens-bar" max={v.effectiveDailyTokens} value={Math.min(v.usedTokens, v.effectiveDailyTokens)} aria-label="Tokens used today" />
-              <span>Actions today: {num(v.usedActions)} of {num(v.effectiveDailyActions)}</span>
-              <progress data-testid="limits-actions-bar" max={v.effectiveDailyActions} value={Math.min(v.usedActions, v.effectiveDailyActions)} aria-label="Actions used today" />
+              <span>{tr("limits.tokensToday", { used: num(v.usedTokens), max: num(v.effectiveDailyTokens) })}</span>
+              <progress data-testid="limits-tokens-bar" max={v.effectiveDailyTokens} value={Math.min(v.usedTokens, v.effectiveDailyTokens)} aria-label={tr("limits.tokensBar")} />
+              <span>{tr("limits.actionsToday", { used: num(v.usedActions), max: num(v.effectiveDailyActions) })}</span>
+              <progress data-testid="limits-actions-bar" max={v.effectiveDailyActions} value={Math.min(v.usedActions, v.effectiveDailyActions)} aria-label={tr("limits.actionsBar")} />
             </div>
             <label className="res-row">
-              <span className="res-label">Daily token limit <span className="res-range">blank for the default, {num(b.tokensMin)} to {num(b.tokensMax)}</span></span>
-              <input className="res-num lim-num" inputMode="numeric" data-testid="limits-tokens" value={tokens} placeholder={`Default ${num(AGENT_LIMIT_DEFAULTS.dailyTokens)}`}
+              <span className="res-label">{tr("limits.tokens")} <span className="res-range">{tr("limits.range", { min: num(b.tokensMin), max: num(b.tokensMax) })}</span></span>
+              <input className="res-num lim-num" inputMode="numeric" data-testid="limits-tokens" value={tokens} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyTokens) })}
                 onChange={(e) => setTokens(e.target.value)} disabled={busy} aria-invalid={!tOk} />
             </label>
             <label className="res-row">
-              <span className="res-label">Daily action limit (tool calls) <span className="res-range">blank for the default, {num(b.actionsMin)} to {num(b.actionsMax)}</span></span>
-              <input className="res-num lim-num" inputMode="numeric" data-testid="limits-actions" value={actions} placeholder={`Default ${num(AGENT_LIMIT_DEFAULTS.dailyActions)}`}
+              <span className="res-label">{tr("limits.actions")} <span className="res-range">{tr("limits.range", { min: num(b.actionsMin), max: num(b.actionsMax) })}</span></span>
+              <input className="res-num lim-num" inputMode="numeric" data-testid="limits-actions" value={actions} placeholder={tr("limits.default", { n: num(AGENT_LIMIT_DEFAULTS.dailyActions) })}
                 onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} />
             </label>
-            <p className="res-note">The token check happens when a turn starts, so one turn can go over; the action limit is checked at every tool call and is the reliable one.</p>
-            {!tOk || !aOk ? <p className="error" data-testid="limits-invalid">Use whole numbers inside the ranges shown, or leave a box blank.</p> : null}
+            <p className="res-note">{tr("limits.note")}</p>
+            {!tOk || !aOk ? <p className="error" data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
           </>
         ) : null}
         {error ? <p className="error" role="alert" data-testid="limits-error">{error}</p> : null}
@@ -113,11 +115,11 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
         <div className="modal-actions lim-actions">
           {v ? (
             <button ref={first} type="button" className={v.paused ? "" : "danger"} data-testid="limits-pause" disabled={busy}
-              onClick={() => void run(() => onPause(!v.paused), v.paused ? `${name} resumed.` : `${name} paused.`)}>{v.paused ? "Resume this agent" : "Pause this agent"}</button>
+              onClick={() => void run(() => onPause(!v.paused), tr(v.paused ? "limits.resumed" : "limits.paused", { name }))}>{tr(v.paused ? "limits.resume" : "limits.pause")}</button>
           ) : null}
           <span className="lim-spacer" />
-          <button type="button" data-testid="limits-close" onClick={onClose} disabled={busy}>Close</button>
-          <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{busy ? "Saving…" : "Save limits"}</button>
+          <button type="button" data-testid="limits-close" onClick={onClose} disabled={busy}>{tr("limits.close")}</button>
+          <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{tr(busy ? "limits.saving" : "limits.save")}</button>
         </div>
       </form>
     </div>
