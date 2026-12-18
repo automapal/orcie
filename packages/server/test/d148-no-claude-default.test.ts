@@ -12,17 +12,18 @@ import { ownerSession } from "./browser-auth.js";
 import { openSqliteStore } from "../src/adapters/sqlite-store.js";
 import { createHiring } from "../src/domain/hiring.js";
 import type { ToolContext } from "../src/ports.js";
+import type { AgentContainers } from "../src/domain/agent-containers.js";
 
 let dir = ""; let srv: RunningServer | undefined;
 afterEach(async () => { await srv?.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true }); });
 
-async function boot(o: { claude?: boolean; openai?: boolean } = {}) {
+async function boot(o: { claude?: boolean; openai?: boolean; containers?: AgentContainers } = {}) {
   dir = mkdtempSync(join(tmpdir(), "orcie-d148-"));
   const providers = createProviderRegistry();
   const claude = new FakeProvider("claude"), openai = new FakeProvider("openai");
   claude.login = o.claude === true ? "ok" : "missing"; openai.login = o.openai === true ? "ok" : "missing";
   providers.register(claude); providers.register(openai);
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hrModel: "sonnet" });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hrModel: "sonnet", ...(o.containers ? { containers: o.containers } : {}) });
   const { cookie, csrf } = await ownerSession(srv.url, dir, false);
   const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const hr = () => srv!.store.agent("hr")!;
@@ -49,6 +50,31 @@ describe("D148 HR follows the first signed-in provider", () => {
     await srv!.idle();
     expect(b.hr().providerId).toBe("claude");
   });
+});
+
+describe("D148 a failed follow isn't retried on every provider check", () => {
+  it("HR's recreate on OpenAI throws: one attempt and one notice over several polls; a new sign-in tries once more", async () => {
+    let onOpenai = 0;
+    // Every container call is a no-op, except that HR's recreate throws while HR is stored on OpenAI (as Codex's does today).
+    const containers = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : k === "recreate"
+      ? async (id: string) => { if (srv?.store.agent(id)?.providerId === "openai") { onOpenai++; throw new Error("codex image broken"); } return { state: "running" }; }
+      : async () => ({ state: "running" }) }) as unknown as AgentContainers;
+    const b = await boot({ containers });
+    b.openai.login = "ok";
+    await until(() => onOpenai === 1);
+    await new Promise((r) => setTimeout(r, 7000)); // two more provider polls
+    await srv!.idle();
+    expect(onOpenai).toBe(1);
+    expect(b.hr().providerId).toBe("claude");
+    const failed = async () => (await b.dm()).filter((m) => m.noticeReason === "agent.switch_failed").length;
+    expect(await failed()).toBe(1);
+    // The sign-in state changes (OpenAI out, then in again): one more try, still one notice per try.
+    b.openai.login = "missing"; await new Promise((r) => setTimeout(r, 3500));
+    b.openai.login = "ok";
+    await until(() => onOpenai === 2);
+    await srv!.idle();
+    expect(await failed()).toBe(2);
+  }, 30_000);
 });
 
 describe("D148 nothing signed in: no provider is named", () => {

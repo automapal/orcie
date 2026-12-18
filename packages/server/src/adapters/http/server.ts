@@ -763,7 +763,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const codeSignIns = new Map<string, NonNullable<ReturnType<NonNullable<ProviderKeys["codeSignIns"]>>>>();
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) { const c = keys.codeSignIns?.(); if (c) codeSignIns.set(pid, c); }
   for (const [pid, keys] of Object.entries(opts.providerKeys ?? {})) {
-    const d = keys.deviceSignIns?.((kind) => audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()));
+    const d = keys.deviceSignIns?.((kind) => { audit.record({ kind, detail: `${pid} chatgpt` }, clock.now()); if (kind === "provider.signed_in") noteSignIn(); });
     if (d) deviceSignIns.set(pid, d);
   }
   const reminders = openSqliteReminders(opts.dataDir, workspaceId);
@@ -1646,6 +1646,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * "HR now runs on …"). Only a shipped provider, never an external, host or test one; an HR the owner put on a signed-in
    * provider stays. Asked on each provider check, so it follows a sign-in from the page or from the terminal.
    */
+  // A follow is tried once per sign-in state: a failed move (the recreate failed, so HR went back) isn't tried again on every
+  // 3-second check, only after a provider is signed in or out (commander on e189850f: no notice and recreate every few seconds).
+  let hrFollowTried: string | undefined;
+  let signInCount = 0;
+  const noteSignIn = () => { signInCount++; };
   const hrFollow = async () => {
     const hr = store.agents().find((a) => a.role === "hr");
     if (!hr || !PROVIDERS[hr.providerId] || !signedOut.has(hr.providerId) || providerSwitches.has(hr.id)) return;
@@ -1653,10 +1658,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const signed = new Set<string>();
     for (const pid of PROVIDER_ORDER) if (pid !== hr.providerId && ids.includes(pid) && await providerSignedIn(pid)) signed.add(pid);
     const to = hrFollowTarget(hr.providerId, (id) => signed.has(id));
-    if (!to) return;
+    if (!to) { hrFollowTried = undefined; return; } // nothing to follow now: a later sign-in is a new state
     const offered = await providers.models(to).catch(() => undefined);
     const model = offered?.find((m) => modelSupported(to, m)) ?? defaultModel(to);
     if (!model || checkModelFor(to, model, (offered ? listsWith(to, offered) : undefined))) return;
+    const state = `${hr.id} ${hr.providerId}>${to} ${model} in:${[...signed].sort().join(",")} out:${[...signedOut].sort().join(",")} #${signInCount}`;
+    if (state === hrFollowTried) return;
+    hrFollowTried = state;
     if (runProviderSwitch(hr, to, model)) audit.record({ kind: "hr.followed_provider", agentId: hr.id, detail: `${hr.providerId} is not signed in -> ${to} ${model}` }, clock.now());
   };
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
@@ -4147,6 +4155,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const r = await byCode.complete(sk, (v as { code: string }).code);
               if (!r.ok) { audit.record({ kind: "provider.signin_failed", detail: pid }, clock.now()); return send(res, 400, { error: "the code was not accepted; start the sign-in again", code: r.code }); }
               audit.record({ kind: "provider.signed_in", detail: `${pid} google` }, clock.now());
+              noteSignIn();
               try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
               res.writeHead(204).end(); return;
             }
@@ -4191,6 +4200,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
             keys.paste!(token);
             audit.record({ kind: "provider.signed_in", detail: pid }, clock.now());
+            noteSignIn();
             // Agents waiting as provider_signed_out clear now, with their status event; a failed check never fails a sign-in
             // that worked (the 3-second check catches up).
             try { await checkProviders(); } catch { console.error(`provider check after sign-in failed: ${pid}`); }
