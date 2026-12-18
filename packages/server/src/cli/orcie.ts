@@ -114,7 +114,7 @@ const deps: Deps = {
     child.on("close", (code) => { clearTimeout(timer); res({ code: code ?? 1, stdout, stderr }); });
   }),
   portFree: (port) => new Promise((res) => { const s = createServer(); s.once("error", () => res(false)); s.listen(port, "127.0.0.1", () => s.close(() => res(true))); }),
-  get: (url, headers) => http("GET", url, headers),
+  get: (url, headers, o) => http("GET", url, headers, o?.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
   post: (url, headers, o) => http("POST", url, headers, o),
   mayNotStart: () => serverStartRefusal(process.env),
   spawnServer: (env) => {

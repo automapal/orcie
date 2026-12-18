@@ -177,6 +177,55 @@ describe("orcie watch (the watchdog)", () => {
     expect(w.spawned).toBe(1);
     expect(existsSync(stoppedMark(w.deps))).toBe(false); // its own down does not leave the owner's mark
   });
+  // #233: a live but slow server (pid running, port held) is not restarted after 60 s; only after 10 minutes of it.
+  const slowWorld = (health: boolean[]) => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const w = world({ health });
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77 || pid > 100;
+    // the server holds its port until the watchdog stops it (its restart line), as a killed server frees it
+    (w.deps as { portFree: Deps["portFree"] }).portFree = async () => w.out.some((l) => l.endsWith("restarting it"));
+    return w;
+  };
+  it("#233: a live but slow server is logged as slow and not restarted within 10 minutes (29 failed checks, 20 s apart)", async () => {
+    const w = slowWorld([true, ...Array<boolean>(29).fill(false)]);
+    expect(await watch(w.deps, { maxChecks: 29 })).toBe(0);
+    expect(w.spawned).toBe(0);
+    expect(w.signals).toEqual([]);
+    expect(w.out.filter((l) => /Orcie is slow: .*running and holds port 8090; waiting/.test(l))).toHaveLength(1); // once, not every check
+    expect(w.out.join("\n")).not.toMatch(/restarting it/);
+  });
+  it("#233: a slow server that answers again is left alone, and the count starts over", async () => {
+    const w = slowWorld([true, ...Array<boolean>(20).fill(false), true, ...Array<boolean>(20).fill(false)]);
+    expect(await watch(w.deps, { maxChecks: 41 })).toBe(0);
+    expect(w.spawned).toBe(0);
+    expect(w.out.join("\n")).toMatch(/Orcie answers again after 20 slow checks/);
+  });
+  it("#233: a live server that stays unanswering for 10 minutes is restarted once", async () => {
+    const w = slowWorld([true, ...Array<boolean>(40).fill(false)]);
+    expect(await watch(w.deps, { maxChecks: 30 })).toBe(0);
+    expect(w.out.filter((l) => /running but not answering for 10 minutes: restarting it/.test(l))).toHaveLength(1);
+    expect(w.signals).toContain("SIGTERM 77");
+    expect(w.spawned).toBe(1);
+  });
+  it("#233: a gone server is still restarted after 3 checks: its pid not running, or its port not listening", async () => {
+    for (const gone of ["pid", "port"] as const) {
+      const w = slowWorld([true, false, false, false, true]);
+      if (gone === "pid") (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid > 100;
+      else (w.deps as { portFree: Deps["portFree"] }).portFree = async () => true;
+      expect(await watch(w.deps, { maxChecks: 4 })).toBe(0);
+      expect(w.out.filter((l) => /did not answer 3 times in a row and is not running: restarting it/.test(l)), gone).toHaveLength(1);
+      expect(w.spawned, gone).toBe(1);
+    }
+  });
+  it("#233: the health check gets a 10 s limit, not the 2 s default", async () => {
+    const w = slowWorld([true]);
+    const limits: Array<number | undefined> = [];
+    const get = w.deps.get;
+    (w.deps as { get: Deps["get"] }).get = async (u, h, o) => { if (u.endsWith("/api/health")) limits.push(o?.timeoutMs); return get(u, h, o); };
+    expect(await watch(w.deps, { maxChecks: 2 })).toBe(0);
+    expect(limits.slice(-2)).toEqual([10_000, 10_000]);
+  });
   it("never starts a server the owner stopped with `orcie down`, and `up` clears that", async () => {
     settings();
     writeFileSync(join(dataDir, "server.pid"), "77\n");

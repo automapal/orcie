@@ -3,7 +3,7 @@
 // it ever exits (launchd KeepAlive). Side effects go through `Deps` and `AutostartDeps`, so the flows are tested with fakes.
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { down, namespaceFor, readSettings, stoppedMark, up, type Deps } from "./ops.js";
+import { down, namespaceFor, readPid, readSettings, stoppedMark, up, type Deps } from "./ops.js";
 
 export interface AutostartDeps {
   /** "darwin", "linux", ... */
@@ -245,8 +245,10 @@ export async function autostart(d: Deps, a: AutostartDeps, args: readonly string
 
 export interface WatchOptions {
   readonly intervalMs?: number;
-  /** Failed health checks in a row before a restart. */
+  /** Failed health checks in a row before a restart, when the server is gone (its pid not running, or its port not listening). */
   readonly failLimit?: number;
+  /** #233: how long a live but slow server (pid running, port listening, health not answering) is waited for before a restart. */
+  readonly slowLimitMs?: number;
   /** Tests: stop after this many checks. */
   readonly maxChecks?: number;
   /** Stops the loop (SIGTERM from launchd). */
@@ -255,16 +257,27 @@ export interface WatchOptions {
   readonly ownFile?: string;
 }
 
+/** #233: the health check's own time limit; a loaded server (a release build, a busy turn) can take seconds to answer. */
+export const WATCH_HEALTH_TIMEOUT_MS = 10_000;
+/** #233: a live but slow server is restarted only after this long without an answer. */
+export const WATCH_SLOW_LIMIT_MS = 10 * 60_000;
+
 /**
- * `orcie watch`: starts the server if it is not running, then checks /api/health every 20 s. After 3 failures in a row it
- * stops and starts it again (as the old watchdog). It never touches another install: it acts only through `up` and `down`.
+ * `orcie watch`: starts the server if it is not running, then checks /api/health every 20 s (10 s limit each). After 3 failures
+ * in a row it stops and starts it again, but only when the server is gone: its pid isn't running or its port isn't listening.
+ * A server that is alive and holds its port but is slow is logged and waited for, and restarted only after 10 minutes of it
+ * (#233: restarting a loaded server stopped every agent's container and dropped their turns). It never touches another install:
+ * it acts only through `up` and `down`.
  */
 export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
   const s = readSettings(d);
   if (!s) { d.log("Not set up yet. Run `orcie setup` first."); return 1; }
   const interval = o.intervalMs ?? 20_000, limit = o.failLimit ?? 3;
+  const slowChecks = Math.max(limit, Math.ceil((o.slowLimitMs ?? WATCH_SLOW_LIMIT_MS) / interval));
   const stamp = (l: string) => d.log(`${new Date().toISOString()} ${l}`);
-  const healthy = async () => (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200;
+  const healthy = async () => (await d.get(`http://127.0.0.1:${s.port}/api/health`, {}, { timeoutMs: WATCH_HEALTH_TIMEOUT_MS }))?.status === 200;
+  /** Alive: this install's server process runs and its port is held. Anything else is gone, and a restart can't drop live work. */
+  const alive = async () => { const pid = readPid(d); return pid !== undefined && d.alive(pid) && !(await d.portFree(s.port)); };
   stamp(`watchdog started for ${d.dataDir} (port ${s.port})`);
   const ownerStopped = () => existsSync(stoppedMark(d));
   // At every start, `up` (unless the owner stopped Orcie): it starts a stopped server, and after `brew upgrade` it restarts the
@@ -282,11 +295,14 @@ export async function watch(d: Deps, o: WatchOptions = {}): Promise<number> {
     if (o.stopped?.()) break;
     if (o.ownFile && !existsSync(o.ownFile)) { stamp("this Orcie was upgraded or removed: the watchdog exits (launchd starts the new one)"); return 0; }
     checks++;
-    if (await healthy()) { fails = 0; continue; }
+    if (await healthy()) { if (fails >= limit) stamp(`Orcie answers again after ${fails} slow checks`); fails = 0; continue; }
     if (ownerStopped()) { fails = 0; continue; } // the owner stopped it: leave it stopped
     fails++;
     if (fails < limit) continue;
-    stamp(`Orcie did not answer ${limit} times in a row: restarting it`);
+    if (await alive()) {
+      if (fails < slowChecks) { if (fails === limit) stamp(`Orcie is slow: it did not answer ${limit} times in a row, but it is running and holds port ${s.port}; waiting (a restart after ${Math.round(slowChecks * interval / 60_000)} minutes of this)`); continue; }
+      stamp(`Orcie has been running but not answering for ${Math.round(fails * interval / 60_000)} minutes: restarting it`);
+    } else stamp(`Orcie did not answer ${limit} times in a row and is not running: restarting it`);
     await down(d).catch(() => 1);
     rmSync(stoppedMark(d), { force: true }); // our own down, not the owner's
     const r = await up(d).catch(() => 1);
