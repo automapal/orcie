@@ -1123,13 +1123,15 @@ export async function ownerPasswordCommand(d: Deps, args: readonly string[]): Pr
  * Asks the running Orcie to open or close a listener now (POST /api/listeners, service token), so `on`/`off` need no restart.
  * Says what happened: applied, nothing running (the next start reads the settings), or the restart still needed and why.
  */
-async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", want: { port: number; name?: string } | null): Promise<void> {
+/** Returns "no_lan" when the running server has the home network on but every interface is point-to-point (#187), having said nothing. */
+async function applyListener(d: Deps, s: Settings, what: "lan" | "tailscale", want: { port: number; name?: string } | null): Promise<"no_lan" | void> {
   const readToken = () => { try { return readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { return ""; /* not set up to run: the next start reads the settings */ } };
   const post = async (token: string) => token ? await d.post(`${url(s.port)}/api/listeners`, { authorization: `Bearer ${token}` }, { json: { [what]: want } }) : undefined;
   let r = await post(readToken());
   // D142: on a server install the unit may still be starting (`sudo orcie up` returns before the server answers): wait for it and apply live.
   if (!r && d.serverMode === true && !existsSync(stoppedMark(d)) && await awaitServer(d)) r = await post(readToken());
   if (!r) { d.log("Orcie isn't running: it applies this at the next start (`orcie up`)."); return; }
+  if (r.status === 200 && what === "lan" && want && (r.body as { lan?: { noLanInterface?: boolean } } | undefined)?.lan?.noLanInterface === true) return "no_lan";
   if (r.status === 200) { d.log(want ? "Applied now: the running Orcie opened it (no restart needed)." : "Applied now: the running Orcie closed it and signed out its sessions there (no restart needed)."); return; }
   if (r.status === 409) {
     const why = String(((r.body as { failed?: Record<string, unknown> } | undefined)?.failed ?? {})[what] ?? "unknown error");
@@ -1186,8 +1188,16 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       if (!pf && !port) { for (let p = LAN_DEFAULT_PORT; p < LAN_DEFAULT_PORT + 20; p++) if (await d.portFree(p)) { port = p; break; } }
       if (!Number.isInteger(port) || port < 1024 || port > 65535 || port === s.port || port === s.publicPort) { d.log(pf ? "--port must be 1024 to 65535 and not one of Orcie's own ports." : `No free port from ${LAN_DEFAULT_PORT} to ${LAN_DEFAULT_PORT + 19}: pass --port=N.`); return 1; }
       writeSettings(d, { ...s, lanPort: port });
+      // #187 walk on 0.1.150: on a cloud VM (point-to-point only) nothing opens, so none of the plain-http or HTTPS lines apply.
+      // Setup prints the reason and the way in next; by hand, `lan link` does.
+      const said: string[] = [];
+      if (await applyListener({ ...d, log: (l) => said.push(l) }, s, "lan", { port }) === "no_lan") {
+        d.log(`Home-network access is saved on port ${port}, but nothing is open on it: this machine has no home-network interface.`);
+        if (!args.includes("--wait")) d.log("`orcie lan link` says how to open Orcie instead.");
+        return 0;
+      }
       d.log(`Home-network access set on port ${port}.`);
-      await applyListener(d, s, "lan", { port });
+      for (const l of said) d.log(l);
       let tok = "";
       try { tok = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* unknown below */ }
       const st = tok ? await d.post(`${url(s.port)}/api/2fa/local-status`, { authorization: `Bearer ${tok}` }) : undefined;

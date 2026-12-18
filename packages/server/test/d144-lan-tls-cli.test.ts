@@ -116,4 +116,19 @@ describe("D144 orcie lan on --wait", () => {
     expect(await lanCommand(plain.deps, ["on"])).toBe(0); // by hand, without --wait: the link is next, two-step isn't forced (#187)
     expect(plain.out.join("\n")).toContain("Next, `orcie lan link` for a sign-in link."); expect(plain.out.join("\n")).not.toContain("Two-step sign-in is needed");
   });
+  it("#187 walk on 0.1.150: on a point-to-point box nothing opens, so `lan on` says none of the http or HTTPS lines and doesn't wait", async () => {
+    const w = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
+    const post = w.deps.post;
+    w.deps = { ...w.deps, post: async (u, h, b) => u.endsWith("/api/listeners") ? { status: 200, body: { lan: { on: true, port: 7787, noLanInterface: true } } } : post(u, h, b) };
+    expect(await lanCommand(w.deps, ["on", "--wait"])).toBe(0);
+    expect(w.out).toEqual(["Home-network access is saved on port 7787, but nothing is open on it: this machine has no home-network interface."]);
+    expect(w.polls()).toBe(0);
+    const h = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
+    h.deps = { ...h.deps, post: async (u: string) => u.endsWith("/api/listeners") ? { status: 200, body: { lan: { on: true, port: 7787, noLanInterface: true } } } : { status: 200, body: {} } };
+    expect(await lanCommand(h.deps, ["on"])).toBe(0);
+    expect(h.out.join("\n")).not.toMatch(/set on port|Applied now|plain http|works meanwhile/); expect(h.out.at(-1)).toContain("`orcie lan link` says how");
+    // A normal box still says it opened it.
+    const n = mk(() => ({ on: true, https: false, tls: { state: "queued" } }));
+    await lanCommand(n.deps, ["on"]); expect(n.out[0]).toBe("Home-network access set on port 7787.");
+  });
 });
