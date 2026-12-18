@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inside the runner (tools/local-ci-docker.sh): the five jobs ci.yml ran on real Docker, step for step, with the same
+# Inside the runner (tools/local-ci-docker.sh): the five jobs the old GitHub CI workflow ran on real Docker, step for step, with the same
 # "must run, never skip" checks. DOCKER_HOST is a throwaway engine of its own (docker-in-docker), never the owner's.
 set -euo pipefail
 cd /work/src
