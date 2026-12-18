@@ -7,14 +7,15 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { AccessRequest } from "./contract";
 import { GrantsPicker, useGrants } from "./GrantsPicker";
 import { ago, until } from "./relativeTime";
+import { t, useT } from "./i18n";
 
 export function accessErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 409) return "That request was already answered.";
-    if (e.status === 404) return "That request no longer exists.";
-    if (e.code === "bad_grants" || e.status === 400) return "Those choices weren't accepted. Check them and try again.";
+    if (e.status === 409) return t("access.err.answered");
+    if (e.status === 404) return t("access.err.gone");
+    if (e.code === "bad_grants" || e.status === 400) return t("access.err.badGrants");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {
@@ -26,6 +27,7 @@ export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {
   onCount: (waiting: number) => void;
   onSignedOut: () => void;
 }) {
+  const tr = useT();
   const [requests, setRequests] = useState<readonly AccessRequest[]>([]);
   const [full, setFull] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -38,7 +40,7 @@ export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
       // Never a silent hide: a refused or missing route is shown, so the owner knows requests can't be listed here.
-      if (e instanceof ApiError && (e.status === 403 || e.status === 404 || e.status === 501)) { setRequests([]); onCount(0); setError("People asking to use this Orcie can't be listed here. This Orcie's server may need an update."); }
+      if (e instanceof ApiError && (e.status === 403 || e.status === 404 || e.status === 501)) { setRequests([]); onCount(0); setError(t("access.err.unlisted")); }
       else setError(accessErrorText(e));
     } finally { setLoaded(true); }
   }, [api, onCount, onSignedOut]);
@@ -46,9 +48,9 @@ export function AccessRequests({ api, rooms, changes, onCount, onSignedOut }: {
 
   if (loaded && requests.length === 0 && !error && !full) return null;
   return (
-    <section className="access-requests" data-testid="access-requests" aria-label="People asking to use this Orcie">
-      <h2 className="plans-h">People asking to use this Orcie</h2>
-      {full ? <p className="admin-note" data-testid="access-full">20 people are waiting, so no one new can ask. Answer some to make room.</p> : null}
+    <section className="access-requests" data-testid="access-requests" aria-label={tr("access.title")}>
+      <h2 className="plans-h">{tr("access.title")}</h2>
+      {full ? <p className="admin-note" data-testid="access-full">{tr("access.full", { count: 20 })}</p> : null}
       {error ? <p className="error" role="alert" data-testid="access-error">{error}</p> : null}
       <ol className="needs-list">
         {requests.map((r) => <AccessCard key={r.id} r={r} api={api} rooms={rooms} reload={load} onSignedOut={onSignedOut} />)}
@@ -61,6 +63,7 @@ function AccessCard({ r, api, rooms, reload, onSignedOut }: {
   r: AccessRequest; api: Api; rooms: readonly { id: string; title: string }[];
   reload: () => Promise<void>; onSignedOut: () => void;
 }) {
+  const tr = useT();
   const [mode, setMode] = useState<"idle" | "approve" | "deny">("idle");
   const grants = useGrants();
   const [busy, setBusy] = useState(false);
@@ -79,27 +82,27 @@ function AccessCard({ r, api, rooms, reload, onSignedOut }: {
     <li className="req-card" data-testid="access-card" data-id={r.id}>
       <div className="req-head">
         <b data-testid="access-name">{r.displayName}</b>
-        <span className="req-meta"><span data-testid="access-email">{r.email}</span> · asked {ago(r.requestedAt)} · expires {until(r.expiresAt)}</span>
+        <span className="req-meta"><span data-testid="access-email">{r.email}</span> · {tr("access.asked", { when: ago(r.requestedAt) })} · {tr("access.expires", { when: until(r.expiresAt) })}</span>
       </div>
-      <p className="req-body">Signed in with Google and is waiting. They see nothing until you approve.</p>
+      <p className="req-body">{tr("access.body")}</p>
       {mode === "approve" ? (
         <div className="access-picker" data-testid="access-picker">
           <GrantsPicker name={r.id} rooms={rooms} state={grants.state} onChange={grants.set} />
           <div className="req-options">
-            <button type="button" className="primary" data-testid="access-approve-confirm" disabled={busy} onClick={approve}>Approve</button>
-            <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
+            <button type="button" className="primary" data-testid="access-approve-confirm" disabled={busy} onClick={approve}>{tr("access.approve")}</button>
+            <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>{tr("common.cancel")}</button>
           </div>
         </div>
       ) : mode === "deny" ? (
         <div className="req-options" data-testid="access-deny-box">
-          <span>Turn {r.displayName} down? They can't ask again for 7 days.</span>
-          <button type="button" className="danger" data-testid="access-deny-confirm" disabled={busy} onClick={() => void run(() => api.denyAccess(r.id))}>Deny</button>
-          <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
+          <span>{tr("access.denyAsk", { name: r.displayName, days: 7 })}</span>
+          <button type="button" className="danger" data-testid="access-deny-confirm" disabled={busy} onClick={() => void run(() => api.denyAccess(r.id))}>{tr("access.deny")}</button>
+          <button type="button" data-testid="access-cancel" disabled={busy} onClick={() => setMode("idle")}>{tr("common.cancel")}</button>
         </div>
       ) : (
         <div className="req-options">
-          <button type="button" className="primary" data-testid="access-approve" disabled={busy} onClick={() => setMode("approve")}>Approve…</button>
-          <button type="button" className="danger" data-testid="access-deny" disabled={busy} onClick={() => setMode("deny")}>Deny…</button>
+          <button type="button" className="primary" data-testid="access-approve" disabled={busy} onClick={() => setMode("approve")}>{tr("access.approveAsk")}</button>
+          <button type="button" className="danger" data-testid="access-deny" disabled={busy} onClick={() => setMode("deny")}>{tr("access.denyAskButton")}</button>
         </div>
       )}
       {error ? <p className="error" role="alert" data-testid="access-card-error">{error}</p> : null}

@@ -4,25 +4,25 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ApiError, SignedOutError, type Api, type InviteView } from "./api";
 import { checkName, NAME_MAX } from "./contract";
+import { t, useT, type TKey } from "./i18n";
 
-export const INVITE_TEXT = {
-  label: "Link with another Orcie",
-  placeholder: "Its name, like ann",
-  button: "Invite",
-  linked: "linked with this Orcie. It's in the list of Other Orcies below.",
-  waiting: (name: string) => `Invite sent to ${name}. When they open it, a code will show here for you both to compare.`,
-  readIt: "Read this code to them, or send it, so they can check it.",
-  wants: (name: string) => `${name} wants to connect with your Orcie.`,
-  checkIt: "Check this code matches the one on their screen before you accept.",
-  compareOutside: "Compare it by phone, in person or in another app, not in an Orcie room.",
-  publicAddress: "On your public address the cloud could change this code. It's a real check only when both of you read it at 127.0.0.1.",
-  confirming: (name: string) => `Waiting for ${name} to finish pairing.`,
-  notAccepted: "Not accepted",
-  failedSender: "this pairing didn't work. Invite them again if you still want to connect.",
-  failedReceiver: "this pairing didn't work. Ask them to invite you again.",
-  ended: "This invite is no longer open.",
-  blocked: "You can't invite this name right now.",
-} as const;
+/** D98's words (English word for word), in the chosen language: read when used, so a language switch applies at once. */
+const word = (key: TKey) => ({ get: () => t(key), enumerable: true });
+export const INVITE_TEXT = Object.defineProperties({
+  waiting: (name: string) => t("invite.waiting", { name }),
+  wants: (name: string) => t("invite.wants", { name }),
+  confirming: (name: string) => t("invite.confirming", { name }),
+}, {
+  label: word("invite.label"), placeholder: word("invite.placeholder"), button: word("invite.button"), linked: word("invite.linked"),
+  readIt: word("invite.readIt"), checkIt: word("invite.checkIt"), compareOutside: word("invite.compareOutside"),
+  publicAddress: word("invite.publicAddress"), notAccepted: word("invite.notAccepted"), failedSender: word("invite.failedSender"),
+  failedReceiver: word("invite.failedReceiver"), ended: word("invite.ended"), blocked: word("invite.blocked"),
+}) as {
+  readonly label: string; readonly placeholder: string; readonly button: string; readonly linked: string;
+  readonly waiting: (name: string) => string; readonly readIt: string; readonly wants: (name: string) => string; readonly checkIt: string;
+  readonly compareOutside: string; readonly publicAddress: string; readonly confirming: (name: string) => string; readonly notAccepted: string;
+  readonly failedSender: string; readonly failedReceiver: string; readonly ended: string; readonly blocked: string;
+};
 
 /** 403 `2fa_required` means "verify your two-step code": the app's two-step screen takes over, so no refusal line is left behind. */
 const twoStep = (e: unknown) => e instanceof ApiError && e.code === "2fa_required";
@@ -31,23 +31,24 @@ export function inviteErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === "invite_ended") return INVITE_TEXT.ended;
     if (e.code === "invite_blocked") return INVITE_TEXT.blocked;
-    if (e.code === "already_open") return "You already have an open invite with this Orcie.";
-    if (e.code === "name_invalid") return "Use the other Orcie's name: 3 to 32 characters, a-z, 0-9 and -, not starting or ending with -.";
-    if (e.code === "name_unknown" || e.code === "not_found") return "No Orcie uses that name.";
-    if (e.code === "self_invite") return "That's this Orcie's own name.";
-    if (e.code === "rate_limited" || e.status === 429) return "Too many invites today. Try again tomorrow.";
-    if (e.code === "cloud_unreachable") return "The Automapal cloud can't be reached right now. Try again in a minute.";
-    if (e.code === "not_registered") return "Connect this Orcie to the Automapal cloud first.";
-    if (e.code === "no_name") return "Link this Orcie and claim a name in Settings before you invite another Orcie.";
+    if (e.code === "already_open") return t("invite.err.alreadyOpen");
+    if (e.code === "name_invalid") return t("invite.err.nameInvalid");
+    if (e.code === "name_unknown" || e.code === "not_found") return t("invite.err.unknown");
+    if (e.code === "self_invite") return t("invite.err.self");
+    if (e.code === "rate_limited" || e.status === 429) return t("invite.err.rate");
+    if (e.code === "cloud_unreachable") return t("invite.err.cloud");
+    if (e.code === "not_registered") return t("invite.err.notRegistered");
+    if (e.code === "no_name") return t("invite.err.noName");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
 /** The code, large, with D98's lines under it. */
 function CodeBlock({ code, lead, publicAddress, testId }: { code: string; lead: string; publicAddress: boolean; testId: string }) {
+  const tr = useT();
   return (
     <div className="invite-code-block">
-      <p className="invite-code" data-testid={testId} aria-label={`Code ${code.split("").join(" ")}`}>{code}</p>
+      <p className="invite-code" data-testid={testId} aria-label={tr("invite.codeLabel", { digits: code.split("").join(" ") })}>{code}</p>
       <p>{lead}</p>
       {publicAddress ? <p className="admin-sub" data-testid="invite-public-note">{INVITE_TEXT.publicAddress}</p> : null}
       <p className="admin-sub">{INVITE_TEXT.compareOutside}</p>
@@ -73,6 +74,7 @@ function useInvites(api: Api, onSignedOut: () => void, pollMs: number, changes =
 
 /** The receiver's card: "{name} wants to connect…", the code, Accept and Decline; then the confirming and failed states. */
 export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { invite: Extract<InviteView, { direction: "in" }>; api: Api; publicAddress: boolean; onDone: () => void; onSignedOut: () => void }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   async function act(f: () => Promise<void>) {
@@ -87,8 +89,8 @@ export function IncomingInvite({ invite, api, publicAddress, onDone, onSignedOut
         <p><b>{INVITE_TEXT.wants(invite.name)}</b></p>
         <CodeBlock code={invite.code} lead={INVITE_TEXT.checkIt} publicAddress={publicAddress} testId="invite-in-code" />
         <div className="row">
-          <button type="button" className="primary" data-testid="invite-accept" disabled={busy} onClick={() => void act(() => api.acceptInvite(invite.id))}>Accept</button>
-          <button type="button" data-testid="invite-decline" disabled={busy} onClick={() => void act(() => api.declineInvite(invite.id))}>Decline</button>
+          <button type="button" className="primary" data-testid="invite-accept" disabled={busy} onClick={() => void act(() => api.acceptInvite(invite.id))}>{tr("invite.accept")}</button>
+          <button type="button" data-testid="invite-decline" disabled={busy} onClick={() => void act(() => api.declineInvite(invite.id))}>{tr("invite.decline")}</button>
         </div>
       </> : invite.state === "confirming" ? <>
         {/* D98 (lead, 4fea7d9e): after Accept only the sender can cancel; the row ends as paired or failed, or at expiry. */}
@@ -108,11 +110,12 @@ const actionable = (i: Extract<InviteView, { direction: "in" }>) => i.state !== 
 export function IncomingInvites({ api, publicAddress, changes = 0, pollMs = 5000, onCount, onSignedOut }: { api: Api; publicAddress: boolean; changes?: number; pollMs?: number; onCount?: (n: number) => void; onSignedOut: () => void }) {
   const { invites, load } = useInvites(api, onSignedOut, pollMs, changes);
   const rows = (invites ?? []).filter(showIncoming).filter(actionable);
+  const tr = useT();
   const waiting = rows.filter((i) => i.state === "code").length;
   useEffect(() => { onCount?.(waiting); }, [waiting, onCount]);
   if (rows.length === 0) return null;
   return (
-    <section className="invite-section" data-testid="invites-incoming" aria-label="Invites from other Orcies">
+    <section className="invite-section" data-testid="invites-incoming" aria-label={tr("invite.incomingLabel")}>
       <ul className="invite-list">{rows.map((i) => <IncomingInvite key={i.id} invite={i} api={api} publicAddress={publicAddress} onDone={() => void load()} onSignedOut={onSignedOut} />)}</ul>
     </section>
   );
@@ -120,6 +123,7 @@ export function IncomingInvites({ api, publicAddress, changes = 0, pollMs = 5000
 
 /** One sent invite: waiting, then the code with Cancel, then gone once paired; "Not accepted" and failed say so. */
 function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { invite: Extract<InviteView, { direction: "out" }>; api: Api; publicAddress: boolean; onDone: () => void; onSignedOut: () => void }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   async function cancel() {
@@ -138,7 +142,7 @@ function OutgoingInvite({ invite, api, publicAddress, onDone, onSignedOut }: { i
         </>
         : invite.state === "not_accepted" ? <p data-testid="invite-not-accepted"><b>{invite.name}</b>: {INVITE_TEXT.notAccepted}</p>
         : invite.state === "failed" ? <p className="error" data-testid="invite-out-failed"><b>{invite.name}</b>: {INVITE_TEXT.failedSender}</p> : null}
-      {open ? <div className="row"><button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => void cancel()}>Cancel</button></div> : null}
+      {open ? <div className="row"><button type="button" data-testid="invite-cancel" disabled={busy} onClick={() => void cancel()}>{tr("common.cancel")}</button></div> : null}
       {error ? <p className="error" role="alert" data-testid="invite-error">{error}</p> : null}
     </li>
   );
@@ -150,6 +154,7 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
   /** The names of the peers at `relay:<name>` (api.peers() already drops cut ones): a paired invite is "linked" only while its peer is (QA on 0b58d6ec). */
   liveRelayNames?: readonly string[];
 }) {
+  const tr = useT();
   const { invites, load } = useInvites(api, onSignedOut, pollMs, changes);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -183,7 +188,7 @@ export function InviteSection({ api, publicAddress, changes = 0, pollMs = 5000, 
         <div className="row">
           <input id="invite-name" data-testid="invite-name" value={name} maxLength={NAME_MAX} placeholder={INVITE_TEXT.placeholder} autoComplete="off" autoCapitalize="none" spellCheck={false}
             onChange={(e) => { setName(e.target.value.toLowerCase()); setError(undefined); }} />
-          <button type="submit" className="primary" data-testid="invite-send" disabled={busy || name.trim() === ""}>{busy ? "Inviting…" : INVITE_TEXT.button}</button>
+          <button type="submit" className="primary" data-testid="invite-send" disabled={busy || name.trim() === ""}>{busy ? tr("invite.inviting") : INVITE_TEXT.button}</button>
         </div>
         {error ? <p className="error" role="alert" data-testid="invite-form-error">{error}</p> : null}
       </form>
