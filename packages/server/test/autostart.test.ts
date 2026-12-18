@@ -167,15 +167,67 @@ describe("orcie watch (the watchdog)", () => {
     expect(w.spawned).toBe(1);
     expect(w.out.join("\n")).toMatch(/making sure Orcie is running on this build/);
   });
-  it("restarts after 3 failed checks in a row, not after 2", async () => {
+  // #233: a restart stops every agent container and loses every running turn, so only a server that is really gone gets one.
+  const restarts = (w: ReturnType<typeof world>) => w.signals.length;
+  it("#233: a dead server (its pid not running) is started again at the first failed check", async () => {
     settings();
     writeFileSync(join(dataDir, "server.pid"), "77\n");
-    const w = world({ health: [true, false, false, true, false, false, false, true] });
-    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77 || pid > 100;
-    expect(await watch(w.deps, { maxChecks: 7 })).toBe(0);
-    expect(w.out.filter((l) => l.includes("did not answer 3 times"))).toHaveLength(1);
+    const w = world({ health: [true, false, true] }); // up's own check answers; then the server is gone
+    let crashed = false; const get = w.deps.get;
+    (w.deps as { get: Deps["get"] }).get = async (u, h, o) => { const r = await get(u, h, o); if (u.endsWith("/api/health") && !r) crashed = true; return r; };
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => (pid === 77 && !crashed) || pid > 100; // 77 dies after up's check
+    (w.deps as { portFree: Deps["portFree"] }).portFree = async () => crashed; // its port is free once it died
+    expect(await watch(w.deps, { maxChecks: 1 })).toBe(0);
+    expect(w.out.some((l) => l.includes("Orcie is not running: starting it again"))).toBe(true);
     expect(w.spawned).toBe(1);
     expect(existsSync(stoppedMark(w.deps))).toBe(false); // its own down does not leave the owner's mark
+  });
+  it("#233: a live server that nothing listens for (port free) is gone too, and restarted at once", async () => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const w = world({ health: [true, false, true] });
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77 || pid > 100;
+    expect(await watch(w.deps, { maxChecks: 1 })).toBe(0);
+    expect(w.spawned).toBe(1);
+  });
+  it("#233: a live, listening server that doesn't answer is never restarted within 10 minutes, and is after", async () => {
+    for (const [checks, restarted] of [[29, false], [30, true]] as const) { // 20 s apart: 30 checks are 10 minutes
+      settings();
+      writeFileSync(join(dataDir, "server.pid"), "77\n");
+      const w = world({ health: [true, false] }); // up's own check answers; then it never does
+      (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77 || pid > 100;
+      (w.deps as { portFree: Deps["portFree"] }).portFree = async () => false; // it still listens
+      expect(await watch(w.deps, { maxChecks: checks })).toBe(0);
+      expect(w.out.filter((l) => l.includes("running but did not answer"))).toHaveLength(1); // said once, not every check
+      expect(w.out.some((l) => l.includes("has not answered for 10 minutes: restarting it")), String(checks)).toBe(restarted);
+      expect(restarts(w) > 0, String(checks)).toBe(restarted);
+    }
+  });
+  it("#233: a slow spell that ends resets the wait; the health check is given 10 s", async () => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const health = [true, ...Array(20).fill(false), true, ...Array(20).fill(false)]; // two 20-check spells, 40 in all
+    const w = world({ health });
+    const timeouts: Array<number | undefined> = [];
+    const get = w.deps.get;
+    (w.deps as { get: Deps["get"] }).get = async (u, h, o) => { if (u.endsWith("/api/health")) timeouts.push(o?.timeoutMs); return get(u, h, o); };
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77;
+    (w.deps as { portFree: Deps["portFree"] }).portFree = async () => false;
+    expect(await watch(w.deps, { maxChecks: 41 })).toBe(0);
+    expect(restarts(w)).toBe(0);
+    expect(w.out.some((l) => l.includes("Orcie answers again"))).toBe(true);
+    expect(timeouts.slice(1).every((t) => t === 10_000)).toBe(true); // every watchdog check (the first is up's own)
+  });
+  it("#233: while `up` builds the images (the server not listening yet) it is never restarted", async () => {
+    settings();
+    writeFileSync(join(dataDir, "server.pid"), "77\n");
+    const w = world({ health: [true, false] });
+    (w.deps as { alive: Deps["alive"] }).alive = (pid) => pid === 77;
+    writeFileSync(join(dataDir, "images-building"), `${new Date().toISOString()}\n`);
+    expect(await watch(w.deps, { maxChecks: 40 })).toBe(0);
+    rmSync(join(dataDir, "images-building"), { force: true });
+    expect(restarts(w)).toBe(0);
+    expect(w.spawned).toBe(0);
   });
   it("never starts a server the owner stopped with `orcie down`, and `up` clears that", async () => {
     settings();

@@ -62,7 +62,8 @@ export interface Deps {
   readonly home?: string;
   readonly run: (cmd: string, args: readonly string[], opts?: { cwd?: string; inherit?: boolean; timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }>;
   readonly portFree: (port: number) => Promise<boolean>;
-  readonly get: (url: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown } | undefined>;
+  /** `timeoutMs`: longer than the default 2 s (#233: the watchdog's health check gives a loaded machine more time). */
+  readonly get: (url: string, headers?: Record<string, string>, o?: { timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;
   /** `json`: a JSON body; `timeoutMs`: longer than the default 2 s, for a call that starts containers. */
   readonly post: (url: string, headers?: Record<string, string>, o?: { json?: unknown; timeoutMs?: number }) => Promise<{ status: number; body: unknown } | undefined>;
   readonly spawnServer: (env: Record<string, string>) => number;
@@ -254,7 +255,7 @@ function writeSettings(d: Deps, s: Settings) {
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   writeFileSync(settingsFile(d), JSON.stringify(s, null, 2) + "\n", { mode: 0o600 });
 }
-const readPid = (d: Deps): number | undefined => {
+export const readPid = (d: Deps): number | undefined => {
   try { const n = Number(readFileSync(pidFile(d), "utf8").trim()); return Number.isInteger(n) && n > 0 ? n : undefined; } catch { return undefined; }
 };
 
