@@ -60,6 +60,24 @@ describe("#211 end to end", () => {
     await srv.idle();
   });
 
+  it("a member's post is never checked against the vault: a refusal would confirm a guessed password (no oracle)", async () => {
+    const s = await login();
+    await save(s);
+    const agent = await j(await post(s, "/api/agents", { name: "Ada", providerId: "fake", model: "m" }));
+    const room = (await j(await post(s, "/api/rooms", { title: "R", agentIds: [agent.id] }))).id as string;
+    const token = readFileSync(join(dir, "service-token"), "utf8").trim();
+    const l = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "person", email: "mia@example.com" }) });
+    const cookie = (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const mia = (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).personId as string;
+    expect((await post(s, `/api/people/${mia}/approve`, { role: "member", canSend: true, rooms: [room] })).status).toBe(200);
+    const csrf = (await j(await fetch(`${srv.url}/api/session`, { headers: { cookie } }))).csrfToken as string;
+    const say = (text: string, id: string) => fetch(`${srv.url}/api/conversations/${room}/messages`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ text, clientMessageId: id }) });
+    const guess = await say(`is it ${SAVED}?`, "g1");
+    const wrong = await say("is it Wrong-Horse-43?", "g2");
+    expect([guess.status, wrong.status]).toEqual([201, 201]); // a right guess and a wrong one are answered alike
+    await srv.idle();
+  });
+
   it("a request answer holding a saved password is refused and audited without it; the request stays open", async () => {
     const s = await login();
     await save(s);

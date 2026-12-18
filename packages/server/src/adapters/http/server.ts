@@ -4012,7 +4012,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          const parsed = parsePostBody(body.value, holdsVaultSecret);
+          // #211: the vault check is the owner's only. For anyone else a "saved password" refusal would confirm a guess they chose.
+          const parsed = parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined);
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
           // A member's post is text only: no thread parent, no attachments.
           if (!isOwner && (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds)) return send(res, 400, { error: "members post text only" });
