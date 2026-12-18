@@ -158,6 +158,38 @@ describe("D144 the TLS listener", () => {
     await waitFor(async () => (await seen()) !== before);
     expect((await send(true, "GET", "/api/health", [hostName()])).status).not.toBe(421);
   });
+  // #184: Google through the cloud from the home network's https address comes back to that address, built from the server's own
+  // certificate name and listener port. Author: automapal-orcie-be-3.
+  it("#184: a cloud sign-in started on the TLS listener returns to https://<cert name>:<lan port>, whatever Host the browser sent", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const reg = await (await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { available: boolean };
+    expect(reg.available).toBe(true);
+    const want = `https://${NAME}:${port}/api/auth/cloud/callback`;
+    const startOn = async (secure: boolean, host: [string, string]) => {
+      const r = await send(secure, "GET", "/api/auth/google/start", [host]);
+      expect(r.status).toBe(302);
+      const loc = new URL(String(r.headers["location"]));
+      return { loc, pre: String([r.headers["set-cookie"]].flat().find((x) => String(x).startsWith("orcie_pre=")) ?? "").split(";")[0]! };
+    };
+    for (const h of [hostName(), hostIp()]) {
+      const s = await startOn(true, h);
+      expect(s.loc.origin + s.loc.pathname).toBe("https://cloud.test.invalid/signin");
+      expect(s.loc.searchParams.get("redirect_uri"), h[1]).toBe(want);
+    }
+    // A forged X-Forwarded-Host changes nothing either.
+    const fwd = await send(true, "GET", "/api/auth/google/start", [hostIp(), ["X-Forwarded-Host", "evil.example"]]);
+    expect(new URL(String(fwd.headers["location"])).searchParams.get("redirect_uri")).toBe(want);
+    // The round trip: the cloud's callback on that listener signs the browser in (pending, as a new person).
+    const s = await startOn(true, hostName());
+    const q = new URLSearchParams({ state: s.loc.searchParams.get("state")!, sub: "pairwise-ada", email: "ada@example.com" });
+    const cb = ((await (await fetch(`${srv!.url}/api/test/cloud/authorize?${q}`, { headers: { authorization: `Bearer ${token()}` } })).json()) as { callback: string }).callback;
+    const back = await send(true, "GET", cb, [hostName(), ["Cookie", s.pre]]);
+    expect(back.status).toBe(302);
+    expect(String(back.headers["location"])).not.toContain("signin=failed");
+    // This machine's own page and the plain listener keep the loopback callback.
+    const local = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    expect(new URL(local.headers.get("location")!).searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${new URL(srv!.url).port}/api/auth/cloud/callback`);
+  });
 });
 
 describe("D144 the local reads setup and `orcie lan` use", () => {
