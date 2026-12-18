@@ -168,6 +168,7 @@ export function ChangePassword({ api }: { api: Pick<Api, "changePassword"> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  const tr = useT();
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     if (busy) return;
@@ -180,15 +181,15 @@ export function ChangePassword({ api }: { api: Pick<Api, "changePassword"> }) {
   };
   return (
     <form className="password-form" data-testid="change-password" onSubmit={submit} noValidate>
-      <label>Current password
+      <label>{tr("password.change.current")}
         <input type="password" data-testid="change-password-current" autoComplete="current-password" maxLength={1024} value={current} onChange={(e) => setCurrent(e.target.value)} />
       </label>
-      <label>New password
+      <label>{tr("password.change.next")}
         <input type="password" data-testid="change-password-next" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={next} onChange={(e) => setNext(e.target.value)} />
       </label>
       {error ? <p className="error" role="alert" data-testid="change-password-error">{error}</p> : null}
-      {done ? <p role="status" data-testid="change-password-done">Password changed. Your other sign-ins have ended.</p> : null}
-      <button type="submit" className="primary" data-testid="change-password-submit" disabled={busy}>{busy ? "Saving…" : "Change password"}</button>
+      {done ? <p role="status" data-testid="change-password-done">{tr("password.change.done")}</p> : null}
+      <button type="submit" className="primary" data-testid="change-password-submit" disabled={busy}>{tr(busy ? "password.change.busy" : "password.change.submit")}</button>
     </form>
   );
 }
