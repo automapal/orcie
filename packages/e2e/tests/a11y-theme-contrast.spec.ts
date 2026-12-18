@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CSRF, signInAsOwner } from "./helpers";
+import { CSRF, ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
 
 // #463: every sidebar theme, in light and dark, keeps its text at 4.5:1 or more (3:1 for large text). The loop runs over the
 // theme picker's own list, so a new theme is checked the day it ships. Measured on what is drawn: each visible piece of text
@@ -57,6 +57,14 @@ test.beforeAll(async ({ request }) => {
   const agents = ((await (await request.get("/api/agents")).json()) as { agents: { name: string }[] }).agents;
   if (!agents.some((a) => a.name === "Theme check")) await request.post("/api/agents/external", { data: { name: "Theme check" }, headers: H });
   await request.post("/api/rooms", { data: { title: "theme-check", agentIds: ["echo"] }, headers: H });
+  // An open request, so the Needs you count badge is in the sidebar (it was 3.89:1 in dark mode, seen only when one was open).
+  const open = async () => ((await (await request.get("/api/requests")).json()) as { requests?: unknown[] }).requests?.length ?? 0;
+  if (!(await open())) {
+    const control = (route: string, body: unknown) => raw("POST", route, { authorization: `Bearer ${serviceToken()}` }, JSON.stringify(body));
+    expect((await control("/api/test/script", { agentId: "echo", replies: [{ text: "asked", tools: [{ name: "ask_owner", args: { kind: "approval", title: "Theme check", action: "Look at the sidebar colours" } }] }] })).status).toBe(200);
+    await request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: "theme check", clientMessageId: `theme-${Date.now()}` }, headers: H });
+    await expect.poll(open, { timeout: 15_000, message: "the seeded request is open" }).toBeGreaterThan(0);
+  }
 });
 
 for (const scheme of ["light", "dark"] as const) {
@@ -65,6 +73,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/");
     await expect(page.getByTestId("hire-top")).toBeVisible();
+    await expect(page.getByTestId("needs-count")).toBeVisible();
     // The picker's own buttons, so a theme added later is checked too.
     await page.getByTestId("tools-more").click();
     const options = page.getByTestId("more-theme-option");
