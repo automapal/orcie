@@ -1579,6 +1579,8 @@
  "res.saving": "Saving…",
  "res.save": "Save",
  "res.gb": "{gb} GB",
+ "settings.providers.claude.server": "On the server, run {cmd}. Nothing to install: it uses the Claude tool in Orcie's agent image.",
+ "settings.providers.claude.elsewhere": "Or sign in from any other computer:",
  "settings.providers.claude.install": "No Claude Code yet? Install it on any computer, for example your laptop (it needs Node.js 18 or later): {cmd}",
  "settings.providers.claude.run": "On that computer, run {cmd} and sign in with your Claude account.",
  "settings.providers.claude.paste": "Copy the token it prints (it starts with {prefix}) and paste it here.",

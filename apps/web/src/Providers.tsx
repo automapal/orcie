@@ -162,6 +162,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
 }
 
 /** #178: what the Claude card asks the owner to run, each with its own Copy button. */
+export const CLAUDE_SERVER_COMMAND = "sudo orcie provider signin claude";
 export const CLAUDE_INSTALL_COMMAND = "npm install -g @anthropic-ai/claude-code";
 export const CLAUDE_TOKEN_COMMAND = "claude setup-token";
 function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
@@ -214,6 +215,9 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   }
   return (
     <div className="provider-signin claude-signin" data-testid="claude-signin-card">
+      {/* #213: a server install has no npm; lead with the CLI, which uses the Claude tool in Orcie's agent image. */}
+      <p data-testid="claude-step-server">{rich(tr("settings.providers.claude.server"), { cmd: <CopyCommand cmd={CLAUDE_SERVER_COMMAND} testId="claude-server" /> })}</p>
+      <p data-testid="claude-step-elsewhere">{tr("settings.providers.claude.elsewhere")}</p>
       <ol>
         <li data-testid="claude-step-install">{rich(tr("settings.providers.claude.install"), { cmd: <CopyCommand cmd={CLAUDE_INSTALL_COMMAND} testId="claude-install" /> })}</li>
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>

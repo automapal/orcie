@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "../src/api";
 import { setLocale } from "../src/i18n";
-import { CLAUDE_INSTALL_COMMAND, CLAUDE_TOKEN_COMMAND, ClaudeTokenSignIn } from "../src/Providers";
+import { CLAUDE_INSTALL_COMMAND, CLAUDE_SERVER_COMMAND, CLAUDE_TOKEN_COMMAND, ClaudeTokenSignIn } from "../src/Providers";
 
 afterEach(() => { act(() => setLocale("en")); vi.restoreAllMocks(); });
 const card = () => render(<ClaudeTokenSignIn api={{} as Api} onSignedIn={() => undefined} onSignedOut={() => undefined} startOpen />);
@@ -21,6 +21,22 @@ describe("Claude card: install Claude Code first (#178)", () => {
     expect(await screen.findByText("Copied")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("claude-setup-token-copy"));
     await waitFor(() => expect(write).toHaveBeenLastCalledWith(CLAUDE_TOKEN_COMMAND));
+  });
+
+  it("#213: leads with the server command, before the npm steps, and it copies exactly", async () => {
+    const write = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: write } });
+    card();
+    const server = screen.getByTestId("claude-step-server");
+    expect(server).toHaveTextContent(/^On the server, run sudo orcie provider signin claude.*\. Nothing to install: it uses the Claude tool in Orcie's agent image\.$/);
+    expect(screen.getByTestId("claude-server-cmd")).toHaveTextContent(CLAUDE_SERVER_COMMAND);
+    expect(server.compareDocumentPosition(screen.getByTestId("claude-step-install")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByTestId("claude-step-elsewhere")).toHaveTextContent("Or sign in from any other computer:");
+    fireEvent.click(screen.getByTestId("claude-server-copy"));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(CLAUDE_SERVER_COMMAND));
+    act(() => setLocale("zh-CN"));
+    expect(screen.getByTestId("claude-step-server")).toHaveTextContent(/^在服务器上运行 sudo orcie provider signin claude.*。无需安装：它使用 Orcie 智能体镜像里的 Claude 工具。$/);
+    expect(screen.getByTestId("claude-step-elsewhere")).toHaveTextContent("或者在任意其他电脑上登录");
   });
 
   it("in zh-CN, with the commands untranslated", () => {
