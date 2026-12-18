@@ -3072,7 +3072,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // D94 (d84-connect.md): the owner is bound by Google's own sub, so the owner is recognised only through Google's token,
             // checked here with this browser's flow nonce (spent with the flow). A token that fails any check, or names another
             // account, leaves the person as the assertion says: never the owner by email or by the cloud's word.
-            if (idToken) {
+            if (idToken && isIdpToken(idToken)) {
+              // D149 ("local access can be based on automapal sign in"): an owner bound by an Automapal email account (D143, `idp:<uid>`)
+              // is recognised from Identity Platform's own token, checked here once (its signature, project, a password sign-in within
+              // 5 minutes, a verified email), for the same email the cloud asserts, and only when `idp:<uid>` is the owner's bound sub.
+              // Never by email alone, and never a first bind: anyone else stays the person the assertion says.
+              const i = emailIdp ? await emailIdp.check(idToken) : undefined;
+              const ownerSub = people.get(OWNER_ID)?.googleSub;
+              if (i && i.email === assertion.email.toLowerCase() && ownerSub === `idp:${i.uid}`) claims = { ...assertion, sub: ownerSub };
+              else if (!i) audit.record({ kind: "google.token_refused", detail: emailIdp ? "idp" : "idp: email accounts not set up" }, clock.now());
+            } else if (idToken) {
               const t = await googleKeys.check(idToken, { clientId: googleClientId, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
               const ownerSub = people.get(OWNER_ID)?.googleSub;
               if (t.ok) cloudToken = { sub: t.value.sub, email: t.value.email.toLowerCase() };
@@ -3639,7 +3648,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const gsub = url.searchParams.get("google_sub");
           const gover: Record<string, unknown> = {};
           for (const [k, v] of url.searchParams) if (k.startsWith("gover.")) gover[k.slice(6)] = /^-?[0-9]+$/.test(v) ? Number(v) : v === "true" ? true : v === "false" ? false : v;
-          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over }, gsub && /^[0-9]{1,64}$/.test(gsub) ? { sub: gsub, over: gover } : undefined);
+          const iuid = url.searchParams.get("idp_uid");
+          const code = testCloud.authorize({ instanceId: cloud.instanceId()!, purpose: flow.kind, nonce: flow.nonce, sub, email, ...(url.searchParams.get("name") ? { name: url.searchParams.get("name")! } : {}), over },
+            iuid && /^[A-Za-z0-9_-]{1,128}$/.test(iuid) ? { idp: iuid, over: gover } : gsub && /^[0-9]{1,64}$/.test(gsub) ? { sub: gsub, over: gover } : undefined);
           return send(res, 200, { callback: `/api/auth/cloud/callback?${new URLSearchParams({ code, state })}` });
         }
         case "GET /api/system/vm": {
