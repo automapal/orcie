@@ -133,10 +133,13 @@ describe("D100 provider switch over HTTP", () => {
 
   it("a container that won't start on the new image leaves the agent on its provider, says so, and audits nothing", async () => {
     const { runtime, call, ada, sw, messages, agentNow } = await boot();
+    const vaultSecret = "provider-switch-vault-secret";
+    const entry = (await (await call("POST", "/api/vault", { service: "switch-test", account: "agent", secret: vaultSecret, url: "https://login.example/signin" })).json()) as { id: string };
+    expect((await call("PUT", `/api/vault/${entry.id}/grants`, { agentIds: [ada.id] })).status).toBe(200);
     let codexStarts = 0;
     const tokenCanary = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678";
     const ensure = runtime.ensure.bind(runtime);
-    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error(`no such image ${tokenCanary}`); } return ensure(spec); };
+    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error(`no such image ${tokenCanary} ${vaultSecret}`); } return ensure(spec); };
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
     expect(codexStarts).toBe(2); // one retry before switching back
@@ -144,8 +147,9 @@ describe("D100 provider switch over HTTP", () => {
     expect(await agentNow()).not.toHaveProperty("providerSwitch");
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
     const failureText = (await messages()).map((m) => m.text).join("\n");
-    expect(failureText).toContain("Container error: no such image [token:github]; retry: no such image [token:github]");
+    expect(failureText).toContain("Container error: no such image [token:github] [redacted]; retry: no such image [token:github] [redacted]");
     expect(failureText).not.toContain(tokenCanary);
+    expect(failureText).not.toContain(vaultSecret);
     const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: unknown[] }).entries;
     expect(audit).toEqual([]);
   });
