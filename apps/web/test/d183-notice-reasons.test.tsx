@@ -12,7 +12,7 @@ afterEach(() => { act(() => setLocale("en")); });
 const A = { agent: "Ada" };
 /** The params each reason is posted with (packages/server/src), one example each. */
 const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = {
-  "turn.provider_unavailable": { ...A, provider: "claude" }, "turn.provider_signed_out": { ...A, provider: "claude" },
+  "turn.provider_unavailable": { ...A, provider: "claude" }, "turn.provider_signed_out": { ...A, provider: "claude" }, "turn.no_provider_signed_in": {},
   "turn.model_not_supported": { ...A, provider: "openai", model: "gpt-x" }, "turn.codex_model_not_supported": { ...A, model: "gpt-x" },
   "turn.container_down": A, "turn.provider_limit": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
   "turn.stopped_vault": A, "turn.restart_gave_up": { ...A, count: 3 }, "turn.model_reset": { ...A, model: "m2" },

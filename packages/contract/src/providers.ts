@@ -69,6 +69,16 @@ export const PROVIDERS: Readonly<Record<string, ProviderInfo>> = {
 };
 
 export const defaultModel = (providerId: string): string | undefined => PROVIDERS[providerId]?.models[0];
+/**
+ * D148 (owner, 2026-12-18: "no need to default to claude"): the order a default provider is picked in, HR's and a new hire's on
+ * the server and the Hire form's on the web. Only a signed-in provider is ever picked; with none, nothing is.
+ */
+export const PROVIDER_ORDER: readonly string[] = Object.keys(PROVIDERS);
+/** The first signed-in provider in PROVIDER_ORDER, or undefined when none is. */
+export const firstSignedIn = (signedIn: readonly string[] | ((providerId: string) => boolean)): string | undefined => {
+  const has = typeof signedIn === "function" ? signedIn : (id: string) => signedIn.includes(id);
+  return PROVIDER_ORDER.find((id) => has(id));
+};
 /** D123: whether a model of this provider can be used now (its request shape is checked); true for a provider with no such list. */
 export const modelSupported = (providerId: string, model: string): boolean => { const s = PROVIDERS[providerId]?.supported; return !s || s.includes(model); };
 /** D123: the plain reason a listed model can't be used yet. */
