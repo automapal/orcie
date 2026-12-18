@@ -13,6 +13,7 @@ import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
 import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -156,12 +157,27 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   );
 }
 
+/** #178: what the Claude card asks the owner to run, each with its own Copy button. */
+export const CLAUDE_INSTALL_COMMAND = "npm install -g @anthropic-ai/claude-code";
+export const CLAUDE_TOKEN_COMMAND = "claude setup-token";
+function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
+  const tr = useT();
+  const [copied, setCopied] = useState<"" | "yes" | "no">("");
+  return (
+    <span className="so-cmd"><code data-testid={`${testId}-cmd`}>{cmd}</code>
+      <button type="button" className="so-copy" data-testid={`${testId}-copy`}
+        onClick={() => { copyText(cmd).then(() => setCopied("yes"), () => setCopied("no")).finally(() => setTimeout(() => setCopied(""), 2000)); }}>
+        {tr(copied === "yes" ? "common.copied" : "common.copy")}</button></span>
+  );
+}
+
 /** Claude's pasted-token sign-in (D59 step 1). D94: no second-factor step after sign-in. */
 export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = false, onOpened }: {
   api: Api; onSignedIn: () => void; onSignedOut: () => void;
   /** Open the card at once (the banner's or the Home step's Sign in); `onOpened` lets the caller drop that wish. */
   startOpen?: boolean; onOpened?: (() => void) | undefined;
 }) {
+  const tr = useT();
   const [open, setOpen] = useState(startOpen);
   useEffect(() => { if (startOpen) { setOpen(true); onOpened?.(); } }, [startOpen, onOpened]);
   const field = useRef<HTMLInputElement>(null);
@@ -195,8 +211,9 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   return (
     <div className="provider-signin claude-signin" data-testid="claude-signin-card">
       <ol>
-        <li>On any computer with Claude Code, run <code>claude setup-token</code> and sign in with your Claude account.</li>
-        <li>Copy the token it prints (it starts with <code>sk-ant-oat</code>) and paste it here.</li>
+        <li data-testid="claude-step-install">{rich(tr("settings.providers.claude.install"), { cmd: <CopyCommand cmd={CLAUDE_INSTALL_COMMAND} testId="claude-install" /> })}</li>
+        <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
+        <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>sk-ant-oat</code> })}</li>
       </ol>
       <SecretInput testId="claude-token" label="Claude sign-in token" inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
       <div className="row">

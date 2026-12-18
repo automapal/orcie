@@ -1476,5 +1476,8 @@
  "hire.backToChat": "返回聊天",
  "signin.lan.title": "用服务器上的链接登录",
  "signin.lan.lead": "在这个地址上，Orcie 通过一次性链接让你登录，不使用密码或 Google。请在运行 Orcie 的电脑上执行下面的命令，然后在此浏览器中打开它输出的链接。链接只能使用一次，10 分钟内有效。",
- "signin.lan.cmd": "在服务器上运行："
+ "signin.lan.cmd": "在服务器上运行：",
+ "settings.providers.claude.install": "还没有 Claude Code？在任意一台电脑上安装，比如你的笔记本电脑（需要 Node.js 18 或更高版本）：{cmd}",
+ "settings.providers.claude.run": "在那台电脑上运行 {cmd}，并用你的 Claude 账号登录。",
+ "settings.providers.claude.paste": "复制它显示的令牌（以 {prefix} 开头），粘贴到这里。"
 }
