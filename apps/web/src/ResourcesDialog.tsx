@@ -7,6 +7,7 @@ import { ApiError } from "./api";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
+import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
 
 export interface AgentSize {
@@ -45,7 +46,7 @@ export const modelLabel = (m: string): string => (Object.prototype.hasOwnPropert
 
 /** The agent's own provider first, then the signed-in ones, then the rest (owner: "no need to default to claude"). */
 export const ownThenSignedIn = <T extends { readonly id: string; readonly signedIn: boolean }>(all: readonly T[], own: string | undefined): T[] =>
-  [...all.filter((p) => p.id === own), ...all.filter((p) => p.id !== own && p.signedIn), ...all.filter((p) => p.id !== own && !p.signedIn)];
+  [...all.filter((p) => p.id === own), ...signedInFirst(all.filter((p) => p.id !== own))];
 export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders }: {
   name: string;
   /** Opens Settings → AI providers, for a provider that isn't signed in yet. */

@@ -5,6 +5,7 @@ import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
+import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 import { ApiError, SignedOutError } from "./api";
@@ -64,10 +65,10 @@ export function hirePrompt(d: HireDraft): string {
 }
 
 /** The providers a hire may use: signed in, with at least one model (P0). */
-export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => all.filter((p) => p.signedIn && p.models.length > 0);
-/** Owner: "no need to default to claude". Signed-in providers first (in the server's order), then the rest; nothing is
- *  preferred by name, so the first signed-in one is the one preselected. */
-export const signedInFirst = <T extends { readonly signedIn: boolean }>(all: readonly T[]): T[] => [...all.filter((p) => p.signedIn), ...all.filter((p) => !p.signedIn)];
+/** In the contract's order (providerOrder.ts), so the first one is the one HR's server pick would make too. */
+export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => inProviderOrder(all.filter((p) => p.signedIn && p.models.length > 0));
+// Owner: "no need to default to claude". Signed-in providers first, in the contract's order, then the rest; the first signed-in one is preselected.
+export { signedInFirst };
 
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

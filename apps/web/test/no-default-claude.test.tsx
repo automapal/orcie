@@ -24,14 +24,16 @@ const hire = (providers = PROVIDERS, onOpenSettings = vi.fn()) => {
 const cards = () => [...document.querySelectorAll<HTMLElement>("[data-testid^=hire-ai-]")].filter((e) => e.tagName === "LABEL").map((e) => e.dataset.testid!.slice("hire-ai-".length));
 
 describe("Hire: no default to Claude", () => {
-  it("preselects the first signed-in provider, not Claude, and lists the signed-in ones first", async () => {
+  // The order is the contract's PROVIDERS key order (claude, openai, openrouter, deepseek, gemini), signed-in first, the same
+  // as HR's server pick; the server's list order (here Claude, DeepSeek, OpenAI) doesn't decide it.
+  it("preselects the first signed-in provider in the contract's order, not Claude, and lists the signed-in ones first", async () => {
     hire();
     await screen.findByTestId("hire-model");
     expect(screen.getByTestId("hire-ai-claude").querySelector("input")).not.toBeChecked();
-    expect(screen.getByTestId("hire-ai-deepseek").querySelector("input")).toBeChecked();
-    expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("DeepSeek");
-    expect((screen.getByTestId("hire-model") as HTMLSelectElement).value).toBe("deepseek-chat");
-    expect(cards()).toEqual(["deepseek", "openai", "claude"]);
+    expect(screen.getByTestId("hire-ai-openai").querySelector("input")).toBeChecked();
+    expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("OpenAI");
+    expect((screen.getByTestId("hire-model") as HTMLSelectElement).value).toBe("gpt-5.5");
+    expect(cards()).toEqual(["openai", "deepseek", "claude"]);
   });
   it("a provider that isn't signed in says Sign in first, and that leads to Settings → AI providers", async () => {
     const { onOpenSettings } = hire();
@@ -77,6 +79,7 @@ describe("Resources: the agent's own provider, then the signed-in ones", () => {
     render(<ResourcesDialog name="Ada" current={cur} load={load} onSave={vi.fn(async () => undefined)} onClose={onClose} onOpenProviders={onOpenProviders} />);
     const pick = await screen.findByTestId("resources-provider-pick") as HTMLSelectElement;
     expect(pick.value).toBe("deepseek");
+    // Its own provider first, then the signed-in ones and the rest, each in the contract's order.
     expect([...pick.options].map((o) => [o.value, o.disabled, o.textContent])).toEqual([["deepseek", false, "DeepSeek (now)"], ["openai", false, "OpenAI"], ["claude", true, "Claude (sign in first)"]]);
     expect(screen.getByTestId("resources-provider-signin")).toHaveTextContent("To move to Claude, sign in under Settings → AI providers first.");
     fireEvent.click(screen.getByTestId("resources-provider-settings"));
