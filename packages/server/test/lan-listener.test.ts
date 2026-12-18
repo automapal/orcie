@@ -233,3 +233,16 @@ describe("#181 `orcie doctor` home-network HTTPS row through GET /api/fleet", ()
     expect(fleet.lanHttps).toEqual(doctor.checks.find((c) => c.id === "lan-https"));
   });
 });
+
+describe("#187 a point-to-point box (a cloud VM's /32)", () => {
+  it("binds no LAN address and the LAN link request says why (no_lan_interface), not a link that can't work", async () => {
+    const P2P: Ifaces = { ens4: [{ address: "10.128.0.5", netmask: "255.255.255.255", family: "IPv4", internal: false, cidr: "10.128.0.5/32" }] };
+    srv = await startServer({
+      port: 0, dataDir: dir, serverKeyPath: join(keyDir, "automapal-orcie", "server.key"), testLogin: true,
+      lan: { on: true, port, test: { ifaces: () => P2P as never, listenOn: () => "127.0.0.1", sourceCheck: undefined as never } },
+    });
+    const r = await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { code: string }).code).toBe("no_lan_interface");
+  });
+});

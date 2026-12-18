@@ -12,9 +12,10 @@ import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { serverStartRefusal } from "../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
+import { NO_LAN_INTERFACE } from "../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
-function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string } = {}) {
+function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
   const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", ...(o.files ?? {}) }));
   const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
   const io: ServerIo = {
@@ -30,7 +31,7 @@ function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: 
       if (cmd === "getent") return { code: 0, stdout: "docker:x:1", stderr: "" };
       if (cmd === "runuser" && args.at(-1) === "down") files.set(`${SERVER_DATA}/stopped`, ""); // orcie down leaves its owner-stopped mark
       // #187: `lan link --url` as orcie prints the one link (the running service's; a plain-http LAN address unless it was linked)
-      if (cmd === "runuser" && args.slice(-3).join(" ") === "lan link --url") return { code: 0, stdout: `${o.lanLink ?? "http://192.168.1.20:7787/api/local-signin?token=abc"}\n`, stderr: "" };
+      if (cmd === "runuser" && args.slice(-3).join(" ") === "lan link --url") return o.lanLinkRun ? { ...o.lanLinkRun, stderr: "" } : { code: 0, stdout: `${o.lanLink ?? "http://192.168.1.20:7787/api/local-signin?token=abc"}\n`, stderr: "" };
       if (cmd === "useradd") users.add(args.at(-1)!);
       if (cmd === "usermod") groups.add("docker");
       return { code: 0, stdout: "", stderr: "" };
@@ -340,6 +341,25 @@ describe("#187 setup --server ends with the service answering and one home-netwo
     expect(w.ran.some((c) => c.endsWith(" lan link --url"))).toBe(false);
     expect(asOrcie(w, " signin")).toBeGreaterThan(asOrcie(w, " wait --timeout=60"));
     expect(w.out.join("\n")).toMatch(/ssh -L 8088:127\.0\.0\.1:8088/);
+  });
+  // #187 re-walk: a cloud VM's interface is a /32, so no LAN address is bound and no LAN link is printed that can't work.
+  it("a /32-only box, not linked: no LAN link, the clear message, and the local link with the SSH-tunnel line", async () => {
+    const w = world({ lanLinkRun: { code: 1, stdout: `${NO_LAN_INTERFACE} On this machine, \`sudo orcie signin\` gives a sign-in link.\n` } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    const out = w.out.join("\n");
+    expect(out).not.toMatch(/Open this on any device on your network/);
+    expect(out).toContain(NO_LAN_INTERFACE);
+    expect(out).toMatch(/ssh -L 8088:127\.0\.0\.1:8088/);
+    expect(asOrcie(w, " signin")).toBeGreaterThan(asOrcie(w, " lan link --url"));
+  });
+  it("a /32-only box, linked: the cloud address instead of a LAN link", async () => {
+    const w = world({ lanLinkRun: { code: 2, stdout: `${NO_LAN_INTERFACE} Open Orcie at https://alice.orcie.automapal.com instead.\nhttps://alice.orcie.automapal.com\n` } });
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    const out = w.out.join("\n");
+    expect(out).not.toMatch(/Open this on any device on your network/);
+    expect(out).toContain(NO_LAN_INTERFACE);
+    expect(out).toMatch(/Open Orcie from anywhere: https:\/\/alice\.orcie\.automapal\.com /);
+    expect(w.ran.some((c) => c.startsWith("runuser") && c.endsWith(" signin"))).toBe(false);
   });
 });
 

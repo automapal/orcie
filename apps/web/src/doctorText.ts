@@ -88,6 +88,7 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
     case "lan-https.ok": { const d = num(p, "days"); return { detail: d === undefined ? t("doctor.detail.lan.okNoDays") : t("doctor.detail.lan.ok", { days: d }) }; }
     case "lan-https.queued": return { detail: t("doctor.detail.lan.queued"), fix: t("doctor.fix.lan.queued") };
     case "lan-https.waiting": return { detail: t("doctor.detail.lan.waiting"), fix: t("doctor.fix.lan.waiting") };
+    case "lan-https.no_lan_interface": return { detail: t("doctor.detail.lan.noLanInterface"), fix: t("doctor.fix.lan.noLanInterface") };
     case "lan-https.not_linked": return { detail: t("doctor.detail.lan.notLinked"), fix: t("doctor.fix.lan.notLinked") };
     case "lan-https.problem": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.lan.problem", { error: e }), fix: t("doctor.fix.lan.problem") } : undefined; }
     case "vm.ok": { const size = vmSize(p); return size ? { detail: size } : undefined; }

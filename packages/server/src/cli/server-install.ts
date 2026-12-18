@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { BROWSER_PROFILE_FILE, BROWSER_PROFILE_SHA256 } from "./vm-harden.js";
 import { dirname } from "node:path";
+import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
 
 export const SERVER_USER = "orcie";
 /** The service user's home and state root (0700). The data folder and the config folder (the server key) are siblings in it:
@@ -213,8 +214,18 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
   const on = (await asUser(["lan", "on", "--wait"])).code === 0;
   const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
+  const urls = (got?.stdout ?? "").trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l));
+  // #187 re-walk: a cloud VM (point-to-point interfaces only) has no home-network link; `lan link --url` exits 2 with the cloud address
+  // when the box is linked, 1 with the reason when it isn't.
+  const noLan = got !== undefined && got.code !== 0 && got.stdout.includes(NO_LAN_INTERFACE);
   const link = got?.code === 0 ? got.stdout.trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l)).at(-1) : undefined;
-  if (link) {
+  if (noLan && got?.code === 2 && urls.length) {
+    say(`\n${NO_LAN_INTERFACE}`);
+    say(`Open Orcie from anywhere: ${urls.at(-1)} (you sign in with your Automapal account).`);
+  } else if (noLan) {
+    say(`\n${NO_LAN_INTERFACE} Orcie runs on http://127.0.0.1:${port}; from another computer use an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`), then open this link there:`);
+    await asUser(["signin"]);
+  } else if (link) {
     say(`\nOpen this on any device on your network: ${link}`);
     say("It works once, within 10 minutes. `sudo orcie lan link` gives a new one." + (linked || link.startsWith("https://") ? "" : " Optional later: `sudo orcie connect` for an https address."));
   } else {

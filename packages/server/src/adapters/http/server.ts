@@ -1313,7 +1313,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const lanTlsFacts = (): LanTlsFacts | undefined => {
     if (!lanManager) return undefined;
     const t = lanTlsOrderer?.state();
-    return { linked: !!cloud?.instanceId(), https: !!lanManager.status().tls, state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) };
+    const ls = lanManager.status();
+    const noLan = ls.on && ls.addresses.length === 0 && ls.skipped.some((x) => x.why === "point_to_point");
+    return { linked: !!cloud?.instanceId(), https: !!ls.tls, ...(noLan ? { noLanInterface: true } : {}), state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) };
   };
   let diskCache: { at: number; diskFreeBytes: number | undefined; logBytes: number | undefined } | undefined;
   const doctorFacts = async (): Promise<DoctorFacts> => {
@@ -2641,7 +2643,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           if (url.searchParams.get("lan") === "1") {
             const link = mintLanSignInLink();
-            if (!link) return send(res, 409, { error: "home network access is off", code: "lan_off" });
+            if (!link) {
+              // #187 re-walk: on but bound nowhere, because every private interface is point-to-point (a cloud VM): say so, and give the
+              // cloud address when this box is linked, so setup and `lan link` never print a link that can't open.
+              const st = lanManager?.status();
+              if (st?.on && st.addresses.length === 0 && st.skipped.some((x) => x.why === "point_to_point")) {
+                return send(res, 409, { error: "home-network access needs a LAN interface", code: "no_lan_interface", ...(cloud?.instanceId() && publicHost ? { cloud: `https://${publicHost}` } : {}) });
+              }
+              return send(res, 409, { error: "home network access is off", code: "lan_off" });
+            }
             audit.record({ kind: "lan.signin_link", detail: "a one-time link for the home network was made" }, clock.now());
             return send(res, 200, { link, twofa: twofa.enrolled(), https: link.startsWith("https://") }); // `orcie lan link` words its note by whether a code will be asked
           }

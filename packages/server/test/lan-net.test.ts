@@ -37,6 +37,12 @@ describe("D136 which addresses are bound", () => {
     for (const a of ["10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.0.1", "169.254.3.4"]) expect(selectBinds({ en0: [v4(a)] }).binds.map((b) => b.address)).toEqual([a]);
     expect(selectBinds({ en0: [v6("2001:db8::1")] }).binds).toEqual([]);
   });
+  it("#187: a point-to-point address (v4 /32, v6 /128, a cloud VM) gets no bind and says why; a /24 is unchanged", () => {
+    const p2p = selectBinds({ ens4: [v4("10.128.0.5", "255.255.255.255"), v6("fd20::5", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")] });
+    expect(p2p.binds).toEqual([]);
+    expect(p2p.skipped.map((x) => x.why)).toEqual(["point_to_point", "point_to_point"]);
+    expect(selectBinds({ ens4: [v4("10.128.0.5")] }).binds).toEqual([{ address: "10.128.0.5", family: 4, iface: "ens4", prefix: 24 }]);
+  });
   it("the prefix comes from the netmask", () => {
     expect(selectBinds({ en0: [v4("10.1.2.3", "255.255.240.0")] }).binds[0]!.prefix).toBe(20);
     expect(selectBinds({ en0: [v6("fd00::5", "ffff:ffff:ffff:ffff::")] }).binds[0]!.prefix).toBe(64);

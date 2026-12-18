@@ -32,6 +32,7 @@ function mentions(text: string): Mention[] {
 const ONE_FORM: Readonly<Record<string, string>> = {
   "doctor.fix.vm.unreadable": "Colima's VM: a Mac only, never a server install",
   "doctor.fix.localhost": "Docker Desktop: a Mac or Windows only",
+  "doctor.fix.lan.noLanInterface": "a point-to-point (/32) interface is a cloud VM, so a server install only: `sudo orcie signin`",
   "notice.reason.browser.wrong_profile": "`orcie up` loads the Colima profile on a Mac; the sentence gives the server its own `sudo orcie doctor`",
 };
 

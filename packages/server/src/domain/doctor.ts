@@ -1,5 +1,6 @@
 // GET /api/doctor: the install checks the running server can see, in the shape `orcie doctor` prints (contract doctor.ts).
 // Pure: the server gathers the facts, this turns them into checks. No path, host name, address or port goes into the words.
+import { NO_LAN_INTERFACE } from "./lan-net.js";
 import { VM_LOW_DISK_GIB, type DoctorCheck, type VmSize, type VmState, type VmWarning } from "@orcie/contract";
 
 export interface DoctorFacts {
@@ -25,7 +26,7 @@ export interface DoctorFacts {
   /** The server log's size in bytes; undefined when there is none. */
   readonly logBytes: number | undefined;
   /** D144 (#181): only when the home network is on. `notAfter` is the certificate's end; `readyBy` a queued order's date (epoch s). */
-  readonly lanTls?: { readonly linked: boolean; readonly https: boolean; readonly state: string; readonly error?: string; readonly notAfter?: string; readonly readyBy?: number };
+  readonly lanTls?: { readonly linked: boolean; readonly https: boolean; /** #187 re-walk: on, but every private interface is point-to-point (a cloud VM). */ readonly noLanInterface?: boolean; readonly state: string; readonly error?: string; readonly notAfter?: string; readonly readyBy?: number };
   /** D75/D79 (#193): only when Docker runs in Orcie's own Colima profile. `reading` is undefined when the VM didn't answer. */
   readonly vm?: VmFacts;
 }
@@ -96,6 +97,8 @@ export type LanTlsFacts = NonNullable<DoctorFacts["lanTls"]>;
 export function lanHttpsCheck(t: LanTlsFacts, now = Date.now()): DoctorCheck {
   const days = t.notAfter !== undefined ? Math.max(0, Math.floor((Date.parse(t.notAfter) - now) / 86_400_000)) : undefined;
   const name = "Home network HTTPS";
+  // #187 re-walk: no home network to serve on (a cloud VM's /32): say so rather than talk about a certificate for a link that can't open.
+  if (t.noLanInterface === true) return { id: "lan-https", code: "lan-https.no_lan_interface", name: "Home network", level: "warn", detail: NO_LAN_INTERFACE, fix: t.linked ? "Open Orcie at its cloud address (you sign in with your Automapal account)." : "On this machine, `sudo orcie signin` gives a sign-in link; from another computer, use an SSH tunnel." };
   if (t.https) return { id: "lan-https", code: "lan-https.ok", ...(days !== undefined ? { params: { days } } : {}), name, level: "ok", detail: days !== undefined ? `serving, certificate good for ${days} more days` : "serving" };
   if (!t.linked) return { id: "lan-https", code: "lan-https.not_linked", name, level: "warn", detail: "needs this server linked to the Automapal cloud; the plain http link works meanwhile", fix: "Run `sudo orcie connect` on the server." };
   if (t.state === "queued") return { id: "lan-https", code: "lan-https.queued", ...(t.readyBy !== undefined ? { params: { readyBy: t.readyBy } } : {}), name, level: "warn", detail: "the certificate is queued (a weekly limit); the plain http link works meanwhile", fix: "Nothing to do: it goes on by itself." };

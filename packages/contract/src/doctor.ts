@@ -26,7 +26,7 @@ export const DOCTOR_CODES = [
   "agents.start_failed", "agents.ok",
   "agents-localhost.ok", "agents-localhost.problem",
   "browser-sandbox.off", "disk.free", "server-log.big",
-  "lan-https.ok", "lan-https.queued", "lan-https.waiting", "lan-https.problem", "lan-https.not_linked",
+  "lan-https.ok", "lan-https.queued", "lan-https.waiting", "lan-https.problem", "lan-https.not_linked", "lan-https.no_lan_interface",
   "vm.ok", "vm.warnings", "vm.restarting", "vm.resize_failed", "vm.unreadable",
 ] as const;
 export type DoctorCode = (typeof DOCTOR_CODES)[number];
