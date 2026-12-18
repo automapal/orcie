@@ -2393,6 +2393,7 @@
  "app.laidOff.archive": "{name} was laid off. A copy of its files is in Orcie's data folder, under {path}.",
  "app.laidOff.plain": "{name} was laid off.",
  "app.dismiss": "Dismiss",
+ "app.skipToComposer": "Skip to message box",
  "app.recovery.none": "You have no recovery codes left.",
  "app.recovery.one": "Only {count} recovery code left.",
  "app.recovery.few": "Only {count} recovery codes left.",
