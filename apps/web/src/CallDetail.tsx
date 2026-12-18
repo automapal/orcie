@@ -3,6 +3,7 @@
 import { createContext, useContext, useState } from "react";
 import { copyText } from "./copyText";
 import { SignedOutError, type ActivityDetail } from "./api";
+import { t, useT } from "./i18n";
 
 /** How the page fetches a call's detail; App provides it for the owner. Without it no "Input and output" button shows. */
 export const DetailLoader = createContext<((id: number | string) => Promise<ActivityDetail | undefined>) | undefined>(undefined);
@@ -14,16 +15,18 @@ export const RelaxedHere = createContext<boolean>(false);
 const INPUT_LINES = 6, OUTPUT_LINES = 10;
 
 function bytes(n: number): string {
-  if (n < 1024) return `${n} bytes`;
+  if (n < 1024) return t("call.bytes", { n });
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function Block({ label, text, size, cut, lines, testId }: { label: string; text: string | null; size: number; cut: boolean; lines: number; testId: string }) {
+function Block({ which, text, size, cut, lines, testId }: { which: "input" | "output"; text: string | null; size: number; cut: boolean; lines: number; testId: string }) {
+  const tr = useT();
+  const label = tr(which === "input" ? "call.input" : "call.output");
   const [all, setAll] = useState(false);
   const [copied, setCopied] = useState<"" | "yes" | "no">("");
   if (text === null) {
-    return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? `(${bytes(size)}, not shown)` : "nothing recorded"}</span></div>;
+    return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? tr("call.notShown", { size: bytes(size) }) : tr("call.nothing")}</span></div>;
   }
   const rows = text.split("\n");
   const long = rows.length > lines;
@@ -36,17 +39,18 @@ function Block({ label, text, size, cut, lines, testId }: { label: string; text:
     <div className="call-block" data-testid={testId}>
       <div className="call-block-head">
         <b>{label}</b>
-        <button type="button" className="call-copy" data-testid={`${testId}-copy`} onClick={() => void copy()}>{copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}</button>
+        <button type="button" className="call-copy" data-testid={`${testId}-copy`} onClick={() => void copy()}>{tr(copied === "yes" ? "common.copied" : copied === "no" ? "call.copyFailed" : "common.copy")}</button>
       </div>
       <pre className="call-pre">{shown}</pre>
-      {long ? <button type="button" className="gs-link call-more" data-testid={`${testId}-more`} onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${rows.length} lines`}</button> : null}
-      {cut ? <p className="muted call-cut" data-testid={`${testId}-cut`}>Cut at 16 KB; the full {label.toLowerCase()} was {bytes(size)}.</p> : null}
+      {long ? <button type="button" className="gs-link call-more" data-testid={`${testId}-more`} onClick={() => setAll(!all)}>{all ? tr("call.less") : tr("call.all", { count: rows.length })}</button> : null}
+      {cut ? <p className="muted call-cut" data-testid={`${testId}-cut`}>{tr(which === "input" ? "call.cut.input" : "call.cut.output", { size: bytes(size) })}</p> : null}
     </div>
   );
 }
 
 /** The "Input and output" button under one call, and what it opens. Renders nothing when there is no detail to fetch. */
 export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: number | string; tool: string; hasDetail: boolean | undefined; tainted: boolean | undefined; onSignedOut?: () => void }) {
+  const tr = useT();
   const warn = tainted === true && !useContext(RelaxedHere);
   const load = useContext(DetailLoader);
   const [open, setOpen] = useState(false);
@@ -70,24 +74,24 @@ export function CallDetail({ id, tool, hasDetail, tainted, onSignedOut }: { id: 
   return (
     <div className="call-detail-wrap">
       <button type="button" className="gs-link call-toggle" data-testid="call-detail-toggle" aria-expanded={open} onClick={toggle}>
-        {open ? "Hide input and output" : "Input and output"}
+        {tr(open ? "call.hide" : "call.show")}
       </button>
       {open ? (
         <div className="call-detail-body" data-testid="call-detail">
-          {state.kind === "loading" ? <p className="muted">Loading…</p> : null}
-          {state.kind === "none" ? <p className="muted" data-testid="call-detail-none">Nothing was kept for this call (it may be over 30 days old).</p> : null}
-          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">Couldn't load it. <button type="button" className="gs-link" onClick={() => void fetchIt()}>Try again</button></p> : null}
+          {state.kind === "loading" ? <p className="muted">{tr("common.loading")}</p> : null}
+          {state.kind === "none" ? <p className="muted" data-testid="call-detail-none">{tr("call.none")}</p> : null}
+          {state.kind === "error" ? <p className="error" role="alert" data-testid="call-detail-error">{tr("call.loadError")} <button type="button" className="gs-link" onClick={() => void fetchIt()}>{tr("call.retry")}</button></p> : null}
           {state.kind === "ok" ? (
             <>
               <p className={warn ? "call-trust warn" : "call-trust muted"} data-testid="call-detail-trust">
-                {warn ? "From untrusted web content: this turn read pages from the web, so treat the text below as possibly written to mislead." : "What the tool said, shown as plain text. Orcie hasn't checked it."}
+                {tr(warn ? "call.untrusted" : "call.plain")}
               </p>
               <p className="call-tool"><b>{tool}</b></p>
-              <Block label="Input" text={state.d.input} size={state.d.inputBytes} cut={state.d.inputTruncated} lines={INPUT_LINES} testId="call-input" />
+              <Block which="input" text={state.d.input} size={state.d.inputBytes} cut={state.d.inputTruncated} lines={INPUT_LINES} testId="call-input" />
               <hr className="call-divider" />
               {state.d.withheld
-                ? <div className="call-block" data-testid="call-output"><b>Output</b> <span className="muted">Withheld: vault output is never kept{state.d.outputBytes ? ` (${bytes(state.d.outputBytes)})` : ""}.</span></div>
-                : <Block label="Output" text={state.d.output} size={state.d.outputBytes} cut={state.d.outputTruncated} lines={OUTPUT_LINES} testId="call-output" />}
+                ? <div className="call-block" data-testid="call-output"><b>{tr("call.output")}</b> <span className="muted">{state.d.outputBytes ? tr("call.withheldSize", { size: bytes(state.d.outputBytes) }) : tr("call.withheld")}</span></div>
+                : <Block which="output" text={state.d.output} size={state.d.outputBytes} cut={state.d.outputTruncated} lines={OUTPUT_LINES} testId="call-output" />}
             </>
           ) : null}
         </div>
