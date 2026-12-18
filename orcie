@@ -15,7 +15,7 @@ cd "$(dirname "$self")"
 usage() {
   cat <<'USAGE'
 Usage: ./orcie <command>
-  setup [--fake|--docker] [--yes] [--port=N]   install, sign in to an AI provider, build, start, print the URL
+  setup [--fake|--docker] [--yes] [--port=N]   install, build, start, print the URL (AI providers: on the page)
   up                                            start the platform (prints the URL and a sign-in link)
   wait [--timeout=SECONDS]                      wait until the server answers and print its address (up to 60 s; a server install runs it after up/restart)
   down                                          stop the platform and the agent containers
@@ -115,7 +115,10 @@ if [ -f RELEASE ]; then
 fi
 
 # Only setup and up install and build; a stale build after `git pull` is fixed by running either again.
-if [ ! -f RELEASE ] && { [ "$cmd" = "setup" ] || [ "$cmd" = "up" ]; }; then
+# #187: `setup --help` only prints the usage, so it installs and builds nothing.
+setup_help=0
+if [ "$cmd" = setup ]; then for a in "$@"; do case "$a" in --help|-h|help) setup_help=1 ;; esac; done; fi
+if [ ! -f RELEASE ] && [ "$setup_help" = 0 ] && { [ "$cmd" = "setup" ] || [ "$cmd" = "up" ]; }; then
   if [ ! -d node_modules ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
     echo "orcie: installing dependencies ..."
     npm install --no-audit --no-fund --loglevel=error || { echo "orcie: 'npm install' failed" >&2; exit 1; }
