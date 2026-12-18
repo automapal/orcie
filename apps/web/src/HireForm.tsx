@@ -5,6 +5,7 @@ import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
+import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 import { ApiError, SignedOutError } from "./api";
@@ -64,7 +65,10 @@ export function hirePrompt(d: HireDraft): string {
 }
 
 /** The providers a hire may use: signed in, with at least one model (P0). */
-export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => all.filter((p) => p.signedIn && p.models.length > 0);
+/** In the contract's order (providerOrder.ts), so the first one is the one HR's server pick would make too. */
+export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] => inProviderOrder(all.filter((p) => p.signedIn && p.models.length > 0));
+// Owner: "no need to default to claude". Signed-in providers first, in the contract's order, then the rest; the first signed-in one is preselected.
+export { signedInFirst };
 
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -99,7 +103,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   useEffect(() => {
     if (!loadProviders) return;
     let live = true;
-    loadProviders().then((all) => { if (!live) return; const ok = hireProviders(all); setKnown(all); setProviders(ok); pick(ok[0]); }, () => undefined);
+    loadProviders().then((all) => { if (!live) return; const ok = hireProviders(all); setKnown(signedInFirst(all)); setProviders(ok); pick(ok[0]); }, () => undefined);
     return () => { live = false; };
     // Read once when the form opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -229,7 +233,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
                 <label key={p.id} className={`ai-card${chosen.id === p.id ? " on" : ""}${ok ? "" : " off"}`} data-testid={`hire-ai-${p.id}`}>
                   <input type="radio" name="hire-ai" value={p.id} checked={chosen.id === p.id} disabled={!ok} onChange={() => pick(providers!.find((x) => x.id === p.id))} />
                   <span className="ai-card-name" {...(chosen.id === p.id ? { "data-testid": "hire-provider-name" } : {})}>{p.name}</span>
-                  <span className="ai-card-sub">{ok ? (p.models.length === 1 ? tr("hire.models.one") : tr("hire.models.many", { n: p.models.length })) : tr("hire.notSignedIn")}</span>
+                  <span className="ai-card-sub">{ok ? (p.models.length === 1 ? tr("hire.models.one") : tr("hire.models.many", { n: p.models.length }))
+                    : onOpenSettings ? <button type="button" className="link" data-testid={`hire-ai-signin-${p.id}`} onClick={onOpenSettings}>{tr("hire.signInFirst")}</button> : tr("hire.signInFirst")}</span>
                 </label>
               );
             })}

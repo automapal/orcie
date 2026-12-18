@@ -81,7 +81,7 @@ describe("Resources: move to another provider (D100)", () => {
     render(<ResourcesDialog name="Ada" current={cur} load={loadAll} onSave={onSave} onClose={() => undefined} />);
     const pick = await screen.findByTestId("resources-provider-pick") as HTMLSelectElement;
     expect(screen.queryByTestId("resources-provider")).toBeNull();
-    expect([...pick.options].map((o) => [o.value, o.disabled, o.textContent])).toEqual([["claude", false, "Claude (now)"], ["openai", false, "OpenAI"], ["gemini", true, "Gemini (not signed in)"]]);
+    expect([...pick.options].map((o) => [o.value, o.disabled, o.textContent])).toEqual([["claude", false, "Claude (now)"], ["openai", false, "OpenAI"], ["gemini", true, "Gemini (sign in first)"]]);
     expect(screen.queryByTestId("resources-provider-move")).toBeNull();
     fireEvent.change(pick, { target: { value: "openai" } });
     const model = screen.getByTestId("resources-model") as HTMLSelectElement;

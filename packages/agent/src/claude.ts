@@ -254,11 +254,13 @@ export const RESTRICTED_DENIED: readonly string[] = ["Bash", "Read", "Write", "E
  * so the `tools` list in its init line is empty and a turn that shows anything else is refused (see `restricted-gate.ts`).
  * No browser, never a resumed session, no settings from the container. Built from nothing else, so a restricted turn can't
  * pick up a tool a normal turn gets. `--strict-mcp-config` with an empty server list makes the CLI ignore every other MCP config.
+ * `--no-session-persistence` (#199): the transcript is never written under ~/.claude, so a later or concurrent ordinary turn of the
+ * agent, whose shell shares the container's home, can't read the peer's or guest's text from disk.
  */
 export function restrictedClaudeArgs(input: RunInput): string[] {
   if (!validModel(input.model)) throw new Error("invalid model");
   if (input.sessionId !== undefined) throw new Error("a restricted turn is never resumed");
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config",
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
     "--disallowedTools", RESTRICTED_DENIED.join(","), "--model", input.model,
     ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
     "--mcp-config", JSON.stringify({ mcpServers: {} })];

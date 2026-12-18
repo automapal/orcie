@@ -127,23 +127,34 @@ describe("D141 orcie lan on / link say what the home network asks", () => {
     };
     return { deps, out, done: () => rmSync(d, { recursive: true, force: true }) };
   };
-  it("link: without two-step it prints the needed line and no link (exit 1); with two-step it gives the link and says the code is asked", async () => {
+  it("link: without two-step it still gives the link (#187 walk: two-step isn't forced on the home network, D144); with two-step it says the code is asked", async () => {
     const off = mk(false);
+<<<<<<< HEAD
     expect(await lanCommand(off.deps, ["link"])).toBe(1);
     expect(off.out.join("\n")).toContain("Two-step sign-in must be set up in Settings before a home-network sign-in link can be made");
     expect(off.out.join("\n")).not.toContain("http://192.168");
+=======
+    expect(await lanCommand(off.deps, ["link"])).toBe(0);
+    expect(off.out.join("\n")).not.toMatch(/2fa enroll|two-step code is asked/);
+    expect(off.out.join("\n")).toContain("http://192.168.1.20:7787/api/lan-signin?token=x");
+>>>>>>> origin/main
     const on = mk(true);
     expect(await lanCommand(on.deps, ["link"])).toBe(0);
     expect(on.out.join("\n")).toContain("your two-step code is asked next");
     expect(on.out.join("\n")).toContain("http://192.168.1.20:7787/api/lan-signin?token=x");
     off.done(); on.done();
   });
-  it("on: with no two-step (or the server not answering) it says to enrol first and does not offer the link; with two-step it offers the link", async () => {
+  it("on: with or without two-step (or the server not answering) it offers the link next, never 'enrol first' (#187 walk)", async () => {
     for (const status of [{ twofa: false }, undefined]) {
       const w = mk(undefined, status);
       expect(await lanCommand(w.deps, ["on", "--port=7787"])).toBe(0);
+<<<<<<< HEAD
       expect(w.out.join("\n")).toContain("Two-step sign-in must be set up in Settings before a home-network sign-in link can be made");
       expect(w.out.join("\n")).not.toContain("Next, `orcie lan link`");
+=======
+      expect(w.out.join("\n")).not.toContain("2fa enroll first");
+      expect(w.out.join("\n")).toContain("Next, `orcie lan link`");
+>>>>>>> origin/main
       w.done();
     }
     const ok = mk(undefined, { twofa: true });

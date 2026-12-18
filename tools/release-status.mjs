@@ -84,6 +84,27 @@ export function planFor(committedAt, { now, typicalMin, held, running }) {
   return { stage, startAt: new Date(startAt).toISOString(), etaAt: new Date(etaAt).toISOString() };
 }
 
+/**
+ * The public releases list, asked with its ETag: GitHub allows 60 unauthenticated calls an hour, and an unchanged list (304)
+ * doesn't count against that, so a page left open all day stays within it. On an error the last good list is used.
+ */
+let relCache;
+export async function releaseList(token, fetchImpl = fetch) {
+  const headers = { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(relCache?.etag ? { "if-none-match": relCache.etag } : {}) };
+  try {
+    const r = await fetchImpl(REL_API, { signal: AbortSignal.timeout(8000), headers });
+    if (r.status === 304 && relCache) return relCache.list;
+    if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status}); set GH_TOKEN to raise it` : `HTTP ${r.status}`);
+    const list = await r.json();
+    if (!Array.isArray(list)) throw new Error("unexpected answer from GitHub");
+    relCache = { etag: r.headers.get("etag") ?? undefined, list };
+    return list;
+  } catch (e) {
+    if (relCache) return relCache.list; // keep showing the last good list
+    throw e;
+  }
+}
+
 async function getText(url, ms, headers = {}) {
   const r = await fetch(url, { signal: AbortSignal.timeout(ms), headers });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -99,8 +120,7 @@ export async function collect({ fetchGit = true } = {}) {
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
   let releases = [];
   try {
-    const list = JSON.parse(await getText(REL_API, 8000, { accept: "application/vnd.github+json", ...(token ? { authorization: `Bearer ${token}` } : {}) }));
-    releases = list.map((r) => ({ version: r.tag_name.replace(/^v/, ""), at: r.published_at, from: builtFrom(r.body) }));
+    releases = (await releaseList(token)).map((r) => ({ version: r.tag_name.replace(/^v/, ""), at: r.published_at, from: builtFrom(r.body) }));
   } catch (e) { notes.push(`releases list unavailable (${e.message})`); }
   const latest = releases[0];
   // Which commits each release brought: from the previous release's source commit to its own (the oldest shown has no base).

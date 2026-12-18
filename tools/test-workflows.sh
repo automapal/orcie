@@ -20,6 +20,8 @@ for f in "$root"/.github/workflows/*.yml "$root"/ci/*.yml; do
   [ -z "$wr" ] || fail "$name: a permission other than contents: read: $wr"
 done
 [ "$n" -ge 1 ] || fail "no workflow found"
+# #221 (D54): the old Linux/macOS ci.yml is deleted; windows.yml is the only workflow kept.
+[ ! -e "$root"/.github/workflows/ci.yml ] || fail ".github/workflows/ci.yml must stay deleted (#221, D54)"
 grep -q 'runs-on: windows-latest' "$root"/.github/workflows/windows.yml || fail "windows.yml is not windows-latest"
 for t in "$root"/.github/ISSUE_TEMPLATE/bug_report.yml "$root"/.github/ISSUE_TEMPLATE/feature_request.yml "$root"/.github/PULL_REQUEST_TEMPLATE.md; do
   [ -f "$t" ] || fail "${t#"$root"/} is missing"

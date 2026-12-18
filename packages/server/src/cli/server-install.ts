@@ -1,4 +1,4 @@
-// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup --server` (#231: --server implies --headless) makes the system
+// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup` (root on Linux is server mode; `--server` still works; #231: it implies --headless) makes the system
 // user `orcie`, its data folder and env file, and a hardened systemd unit; `sudo orcie uninstall --server` takes them away again.
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
@@ -101,11 +101,12 @@ export function supportedOs(osRelease: string): boolean {
 }
 
 /**
- * #231: `orcie setup` (the desktop one) as root on Linux is almost always a server meant for `--server` (the owner's own try:
- * `sudo orcie setup` gave a desktop setup as root). It stops with the hint and changes nothing. Undefined: go ahead.
+ * `sudo orcie setup` on Linux is the server setup; `--server` is no longer needed (owner, 2026-12-18: "why not just default to
+ * `sudo orcie setup --server`?? why do we have `orcie setup`?"). Was #231: root on Linux without `--server` stopped with a hint.
+ * The desktop setup (Mac, or a Linux user without sudo) is unchanged; `--server` still works.
  */
-export function rootDesktopSetupRefusal(platform: string, uid: number | undefined): string | undefined {
-  return platform === "linux" && uid === 0 ? "On a server, run `sudo orcie setup --server`. Nothing changed." : undefined;
+export function rootMeansServer(platform: string, uid: number | undefined): boolean {
+  return platform === "linux" && uid === 0;
 }
 
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
@@ -113,7 +114,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform === "win32") { say("--server is for a Linux box (Ubuntu, Debian). On Windows, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform !== "linux") { say("--server works on Ubuntu 22.04/24.04 and Debian 12. Nothing changed."); return 1; }
-  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup --server`. Nothing changed."); return 1; }
+  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup`. Nothing changed."); return 1; }
   if (!supportedOs(io.read("/etc/os-release") ?? "") || !["x64", "arm64"].includes(io.arch)) { say("--server supports Ubuntu 22.04/24.04 and Debian 12 on x86_64 or arm64. Nothing changed."); return 1; }
   if (!io.interactive && flags.yes !== true) { say("There is no terminal to ask on: run it again with --yes to go ahead. Nothing changed."); return 1; }
   if (!io.exists("/run/systemd/system")) { say("This box does not run systemd, which the service needs. Nothing changed."); return 1; }
@@ -193,6 +194,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   io.remove(`${SERVER_DATA}/stopped`); // `down` leaves the owner-stopped mark, and the watchdog would then never start the server
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
+<<<<<<< HEAD
   // D136 setup question, then D143: who should reach Orcie. Asked only with a terminal and no --yes (nothing but a person's typed
   // answer widens access). Without one: this machine only, and the later commands are named.
   // A refusal or a skip never fails setup.
@@ -228,6 +230,37 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   else say("The service didn't answer yet: `sudo orcie status` shows it, and `sudo orcie signin` gives a sign-in link once it does.");
   say("Next: `sudo orcie status`, `sudo orcie signin` for a new sign-in link, then sign in to an AI provider on the page (Settings → AI providers).");
   say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
+=======
+  // #187 walk, the owner's acceptance rule (2026-12-18): one `sudo orcie setup --server` ends with the service answering and one link
+  // that opens Orcie from any device on the home network. Everything below waits for the service first: setup stopped its own
+  // first-run server, so a link or a cloud link made before the unit answers is dead ("Could not reach the server", a 401 link).
+  say("\nWaiting for the Orcie service to answer (up to 60 s)...");
+  if ((await asUser(["wait", "--timeout=60"])).code !== 0) {
+    say("The Orcie service didn't answer within 60 s. See why with `sudo journalctl -u orcie.service -n 50 --no-pager`, then run `sudo orcie restart` and `sudo orcie lan link`.");
+    return 1;
+  }
+  // The cloud link (https on the home network, and the account) is optional and needs a person's typed answer: never under --yes or
+  // without a terminal. A failed or skipped link never stops setup: the link below is then plain http.
+  let linked = false;
+  if (flags.yes !== true && io.interactive) {
+    say("\nOptional: link this server to your Automapal account (Google or email) for an encrypted https address on your home network.");
+    linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
+    if (!linked) say("Not linked: the link below is plain http. `sudo orcie connect` adds https later.");
+  }
+  // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
+  const on = (await asUser(["lan", "on", "--wait"])).code === 0;
+  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
+  const link = got?.code === 0 ? got.stdout.trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l)).at(-1) : undefined;
+  if (link) {
+    say(`\nOpen this on any device on your network: ${link}`);
+    say("It works once, within 10 minutes. `sudo orcie lan link` gives a new one." + (linked || link.startsWith("https://") ? "" : " Optional later: `sudo orcie connect` for an https address."));
+  } else {
+    // No home-network link (no private address, or `lan on` failed): the one link left is this machine's own.
+    say(`\nHome network access is not on (see above). Orcie runs on http://127.0.0.1:${port}; from another computer use an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`), then open this link there:`);
+    await asUser(["signin"]);
+  }
+  say("Next: sign in to an AI provider on the page (Settings → AI providers). `sudo orcie status` shows the service; run later commands with `sudo orcie <command>`.");
+>>>>>>> origin/main
   return 0;
 }
 

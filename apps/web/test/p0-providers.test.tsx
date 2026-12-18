@@ -23,7 +23,7 @@ describe("Hire: provider, then model (P0)", () => {
     expect(screen.getByTestId("hire-provider")).toHaveTextContent("Which AI it runs on");
     expect(screen.getByTestId("hire-provider-name")).toHaveTextContent("Claude");
     expect(screen.getByTestId("hire-ai-claude").querySelector("input")).toBeChecked();
-    expect(screen.getByTestId("hire-ai-openai")).toHaveTextContent("Not signed in");
+    expect(screen.getByTestId("hire-ai-openai")).toHaveTextContent("Sign in first");
     expect(screen.getByTestId("hire-ai-openai").querySelector("input")).toBeDisabled();
     expect(screen.getByTestId("hire-ai-signin")).toHaveTextContent("To hire on OpenAI, sign in under Settings first");
     fireEvent.click(screen.getByTestId("hire-settings-link"));

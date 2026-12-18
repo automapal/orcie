@@ -5155,6 +5155,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());
           return send(res, 200, withC4(room));
         }
+        // #85 (b): deleting a room is final, so only an archived one (archiving is the reversible step, and an archived room has
+        // no members, so no turn runs there) and never one shared with or from another Orcie. The room, its messages and its files'
+        // rows go in one transaction, then the bytes (unless another workspace of this data folder still has a row for the id).
+        case "DELETE /api/rooms/:id": {
+          req.resume();
+          const c = store.conversation(id!);
+          if (!c || c.kind !== "room" || !store.deleteRoom) return notFound(res);
+          if (roomIsShared(id!)) return send(res, 409, { error: "leave or stop sharing this room first", code: "room_shared" });
+          const r = store.deleteRoom(id!);
+          if (!r) return notFound(res);
+          if (r === "not-archived") return send(res, 409, { error: "archive the room first", code: "not_archived" });
+          for (const fid of r.fileIds) if (store.fileRowExists?.(fid) !== true) fileDisk.remove(fid);
+          audit.record({ kind: "room.deleted", detail: `${id}: ${r.messages} messages, ${r.fileIds.length} files` }, clock.now());
+          store.publishEvent({ type: "resync" }); // every client refetches: the room leaves their lists
+          res.writeHead(204).end(); return;
+        }
         // C4 release 1 (room-views.ts): share a room with a paired Orcie, take it or one of its agents out (host); add one of your
         // agents to a room shared with you, take it out, or leave (guest). Owner only, 2FA, CSRF; anything not yours is the same 404.
         case "POST /api/conversations/:id/peers":

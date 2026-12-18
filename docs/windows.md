@@ -8,6 +8,6 @@ Author: automapal-backend-dev-2. Windows 10/11 with Docker Desktop (WSL 2 backen
   folder short (`C:\orcie`), or turn on long paths: `LongPathsEnabled=1` under
   `HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`, then restart.
 - **Host agents need macOS or Linux (audit m2).** On Windows every agent runs in a container; Settings says so.
-- **Server mode is Linux only (audit m4).** `orcie setup --server` refuses on Windows and changes nothing.
+- **Server mode is Linux only (audit m4).** `orcie setup --server` (on Linux, `sudo orcie setup`) refuses on Windows and changes nothing.
 - **Developing Orcie on Windows (audit m6).** `.gitattributes` keeps shell scripts and `bin/orcie.cjs` on LF; do not override it
   with `core.autocrlf=true` for scripts. The repository's own `tools/*.sh` need Git Bash.
