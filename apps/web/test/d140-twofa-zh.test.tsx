@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api } from "../src/api";
 import { setLocale } from "../src/i18n";
+import { createRef } from "react";
+import { SecretInput } from "../src/SecretInput";
 import { EnrollScreen, tooManySetupCodes, twoFactorErrorText, VerifyScreen } from "../src/TwoFactor";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
@@ -81,5 +83,17 @@ describe("setting up two-factor", () => {
     expect(screen.getByTestId("recovery-download")).toHaveTextContent("下载");
     expect(screen.getByTestId("twofa-done-why")).toHaveTextContent("保存好恢复码后勾选此框，即可继续。");
     expect(screen.getByLabelText("我已把这些恢复码保存在安全的地方")).toBeInTheDocument();
+  });
+});
+
+describe("the masked secret field's screen-reader hint", () => {
+  it("describes the field in English and Chinese", () => {
+    const field = () => <SecretInput inputRef={createRef<HTMLInputElement>()} onFilled={noop} label="Token" testId="tok" />;
+    const { unmount } = render(field());
+    expect(screen.getByTestId("tok")).toHaveAccessibleDescription("Hidden while you type. A screen reader may still read it out.");
+    unmount();
+    act(() => setLocale("zh-CN"));
+    render(field());
+    expect(screen.getByTestId("tok")).toHaveAccessibleDescription("输入时会隐藏。屏幕阅读器可能仍会读出来。");
   });
 });
