@@ -7,6 +7,7 @@ export { roomPurpose } from "./roomPurpose";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { Icon } from "./Icons";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
@@ -130,7 +131,7 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
       </div>
       {!archived && sharing ? sharing : null}
       <div className="hdr-pop" ref={menu.box}>
-        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label={tr("room.menu.button")} title={tr("room.menu.title")} aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label={tr("room.menu.button")} title={tr("room.menu.title")} aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}><Icon name="more" /></button>
         {menu.open ? (
           <div className="pop" role="dialog" aria-label={tr("room.menu.button")} data-testid="room-menu-panel">
             <form className="pop-form" onSubmit={rename}>

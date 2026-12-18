@@ -858,7 +858,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .agent-menu-button .manage-dots { display: none; }
 @media (max-width: 640px) {
   .agent-menu-button .manage-word { display: none; }
-  .agent-menu-button .manage-dots { display: inline; font-size: 18px; line-height: 1; }
+  .agent-menu-button .manage-dots { display: flex; align-items: center; justify-content: center; }
   .chat-header { gap: 8px; }
   .edit-profile .edit-profile-word { display: none; }
   .edit-profile .ic { display: inline-block; }

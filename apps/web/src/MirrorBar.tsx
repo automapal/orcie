@@ -4,6 +4,7 @@ import type { MirrorEnd, MirrorInfo } from "./contract";
 import { ApiError } from "./api";
 import { notShareableText } from "./NoSharedRooms";
 import { useT, type TKey } from "./i18n";
+import { Icon } from "./Icons";
 
 export type MirrorView = MirrorInfo;
 
@@ -43,7 +44,7 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer
       {folded ? (
         <div className="mirror-fold">
           <p className="mirror-line grow" data-testid="mirror-line" role="status">{tr("mirror.yours", { names: mirror.agents.map((a) => a.name).join(tr("mirror.listSep")) })}</p>
-          <button type="button" className="mirror-more" data-testid="mirror-more" aria-expanded={false} aria-label={tr("mirror.controls")} title={tr("mirror.controls")} onClick={() => setMore(true)}>⋯</button>
+          <button type="button" className="mirror-more" data-testid="mirror-more" aria-expanded={false} aria-label={tr("mirror.controls")} title={tr("mirror.controls")} onClick={() => setMore(true)}><Icon name="more" /></button>
         </div>
       ) : <>
       <p className="mirror-line" data-testid="mirror-line" role="status">
