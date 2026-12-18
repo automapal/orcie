@@ -22,7 +22,7 @@ async function failedTurnNotice(mark: string | undefined): Promise<string> {
   await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { method: "POST", headers: { cookie, "x-csrf-token": csrf, "content-type": "application/json" }, body: JSON.stringify({ text: "hi", clientMessageId: "b1" }) });
   await srv.idle();
   const msgs = (await j(await fetch(`${srv.url}/api/conversations/dm-echo/messages`, { headers: { cookie } }))).messages as any[];
-  return msgs.map((m) => m.text).filter((t) => /could not answer/.test(t)).join("\n");
+  return msgs.map((m) => m.text).filter((t) => /could not answer|will answer in a few minutes/.test(t)).join("\n");
 }
 
 it("a failed turn during the image rebuild says Orcie is building, not just 'could not answer'", async () => {
