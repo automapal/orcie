@@ -50,7 +50,11 @@ describe("the agent menu's note in a header", () => {
     const note = await screen.findByTestId("agent-menu-note");
     expect(note).toHaveTextContent("HR was restarted.");
     expect(note.closest("header")).toBeNull();
-    expect(container.querySelector("header")!.nextElementSibling).toBe(note);
+    expect(container.querySelector("header")!.nextElementSibling).toBe(screen.getByTestId("header-banner"));
+    // #463: the live region is the message alone, not the close button ("× Dismiss") beside it.
+    expect(note).toHaveAttribute("role", "status");
+    expect(note.textContent).toBe("HR was restarted.");
+    expect(screen.getByTestId("header-banner").getAttribute("role")).toBeNull();
     fireEvent.click(screen.getByTestId("header-banner-close"));
     expect(screen.queryByTestId("agent-menu-note")).toBeNull();
   });

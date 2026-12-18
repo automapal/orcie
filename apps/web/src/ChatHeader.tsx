@@ -187,8 +187,9 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
     {banner ? (
-      <div className={banner.error ? "header-banner error" : "header-banner"} role="status" data-testid="agent-menu-note">
-        <span className="header-banner-text">{banner.text}</span>
+      <div className={banner.error ? "header-banner error" : "header-banner"} data-testid="header-banner">
+        {/* #463: only the message is the live region; around the close button it was read as "… Dismiss" */}
+        <span className="header-banner-text" role="status" data-testid="agent-menu-note">{banner.text}</span>
         <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")} onClick={() => setBanner(undefined)}>×</button>
       </div>
     ) : null}
