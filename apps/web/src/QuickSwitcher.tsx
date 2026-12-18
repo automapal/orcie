@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
 import { Avatar } from "./Avatar";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 /** One thing the switcher can jump to. `run` does the jump; the switcher closes afterwards. */
 export interface SwitchItem {
@@ -13,8 +15,11 @@ export interface SwitchItem {
   readonly marks?: ReadonlyArray<readonly [number, number]>;
 }
 
-const KIND_WORD: Readonly<Record<SwitchItem["kind"], string>> = { room: "Room", agent: "Agent", chat: "Agent chat", person: "Person", page: "Page", message: "Message" };
+// #189 (D140): the switcher's words in en and zh-CN through t(); the English is unchanged. [automapal-orcie-fe-4]
+const KIND_KEY = { room: "qs.kind.room", agent: "qs.kind.agent", chat: "qs.kind.chat", person: "qs.kind.person", page: "qs.kind.page", message: "qs.kind.message" } as const satisfies Readonly<Record<SwitchItem["kind"], string>>;
 const SEARCH_DELAY_MS = 250;
+/** Key caps: the key's own name, the same in every language. */
+const KEY_ENTER = "Enter", KEY_ESC = "Esc";
 
 /** The snippet as text, with the marked ranges wrapped in <mark>. Never markup from the server. */
 function Highlighted({ text, marks }: { text: string; marks: ReadonlyArray<readonly [number, number]> }) {
@@ -51,6 +56,7 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   /** U9: message search; answers items of kind "message". Absent: no message results. */
   searchMessages?: ((q: string) => Promise<readonly SwitchItem[]>) | undefined;
 }) {
+  useT(); // re-render in the new language
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<readonly SwitchItem[]>([]);
   const [searching, setSearching] = useState(false);
@@ -83,8 +89,8 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   const listId = "quick-switch-list";
   return (
     <div className="qs-backdrop" data-testid="quick-switch" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="qs" role="dialog" aria-modal="true" aria-label="Jump to">
-        <input ref={input} className="qs-input" data-testid="quick-switch-input" type="search" placeholder="Jump to a room, agent, person or page"
+      <div className="qs" role="dialog" aria-modal="true" aria-label={t("qs.label")}>
+        <input ref={input} className="qs-input" data-testid="quick-switch-input" type="search" placeholder={t("qs.placeholder")}
           role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={shown[active] ? `qs-${shown[active].key}` : undefined}
           value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} autoComplete="off" spellCheck={false} />
         <ul className="qs-list" id={listId} role="listbox" ref={list}>
@@ -94,15 +100,15 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
               {i.kind === "room" ? <span className="qs-ico" aria-hidden="true">#</span> : i.kind === "page" ? <span className="qs-ico" aria-hidden="true">›</span> : <Avatar name={i.label} size="sm" />}
               <span className="qs-label">{i.label}</span>
               {i.kind === "message" && i.snippet !== undefined
-                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where">in {i.sub}</span> : null}<span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
+                ? <span className="qs-hit">{i.sub ? <span className="qs-where" data-testid="quick-switch-where">{t("qs.in", { where: i.sub })}</span> : null}<span className="qs-sub qs-snippet"><Highlighted text={i.snippet} marks={i.marks ?? []} /></span></span>
                 : i.sub ? <span className="qs-sub">{i.sub}</span> : null}
-              <span className="qs-kind">{KIND_WORD[i.kind]}</span>
+              <span className="qs-kind">{t(KIND_KEY[i.kind])}</span>
             </li>
           ))}
-          {searching ? <li className="qs-empty" data-testid="quick-switch-searching">Searching messages…</li> : null}
-          {shown.length === 0 && !searching ? <li className="qs-empty">Nothing matches “{query.trim()}”.</li> : null}
+          {searching ? <li className="qs-empty" data-testid="quick-switch-searching">{t("qs.searching")}</li> : null}
+          {shown.length === 0 && !searching ? <li className="qs-empty">{t("qs.nothing", { query: query.trim() })}</li> : null}
         </ul>
-        <p className="qs-help"><kbd>↑</kbd><kbd>↓</kbd> to move · <kbd>Enter</kbd> to open · <kbd>Esc</kbd> to close</p>
+        <p className="qs-help">{rich(t("qs.help"), { up: <kbd>↑</kbd>, down: <kbd>↓</kbd>, enter: <kbd>{KEY_ENTER}</kbd>, esc: <kbd>{KEY_ESC}</kbd> })}</p>
       </div>
     </div>
   );

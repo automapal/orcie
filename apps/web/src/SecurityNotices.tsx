@@ -7,16 +7,18 @@ import { unusualDeviceText } from "./account";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { NoticeView } from "./notices-d94";
 import { ago } from "./relativeTime";
+import { t, useT } from "./i18n";
 
+// #189 (D140): read in the current language each time (getters); the English is unchanged. [automapal-orcie-fe-4]
 export const NOTICE_TEXT = {
-  heading: "New devices",
-  signOut: "Sign out that device",
-  signedOut: "That device is signed out.",
-  thisDevice: "That's the device you're using now.",
-  openRoom: "Open room",
-  dismiss: "Dismiss",
-  failed: "That didn't work. Try again.",
-} as const;
+  get heading() { return t("secNotice.heading"); },
+  get signOut() { return t("secNotice.signOut"); },
+  get signedOut() { return t("secNotice.signedOut"); },
+  get thisDevice() { return t("secNotice.thisDevice"); },
+  get openRoom() { return t("secNotice.openRoom"); },
+  get dismiss() { return t("secNotice.dismiss"); },
+  get failed() { return t("secNotice.failed"); },
+};
 
 export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversation, onSignedOut }: {
   api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession">;
@@ -28,6 +30,7 @@ export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversati
   onOpenConversation: (id: string) => void;
   onSignedOut: () => void;
 }) {
+  useT(); // re-render in the new language
   const [list, setList] = useState<NoticeView[]>([]);
   // The id of the session in use: undefined until GET /api/sessions answers, null when it failed. While it isn't known,
   // no notice offers Sign out, so a failed read can't lead the owner to sign out the device they're using.
@@ -63,6 +66,7 @@ function NoticeCard({ n, api, current, canOpenRoom, onOpenConversation, onSigned
   n: NoticeView; api: Pick<Api, "dismissNotice" | "revokeSession">; current: string | null | undefined; canOpenRoom: boolean;
   onOpenConversation: (id: string) => void; onSignedOut: () => void; reload: () => Promise<void>; onDone: (text: string | undefined) => void;
 }) {
+  useT();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const gone = (e: unknown) => e instanceof ApiError && e.status === 404;
