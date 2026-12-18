@@ -53,6 +53,7 @@ import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
 import { PeerBudgetField } from "./PeerShares";
+import { PeerConversations } from "./RemoteAgents";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
 import { Outbox } from "./outbox";
@@ -1209,6 +1210,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title, purpose: c.purpose })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
           peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
+          peerConversations={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerConversations api={api} agentId={profileAgent.id} name={profileAgent.name} onSignedOut={goSignedOut}
+            onOpen={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }} /> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
@@ -1248,7 +1251,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
-          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} remoteDms={state.remoteDms} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (

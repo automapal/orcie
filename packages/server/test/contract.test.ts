@@ -61,6 +61,7 @@ describe("stream events", () => {
         case "access": return `waiting ${ev.waiting}`;
         case "notices": return `notices ${ev.open}`;
         case "invites": return `invites ${ev.waiting}`;
+        case "remotedm.updated": return `remotedm ${ev.dmId}`;
         default: return assertNever(ev);
       }
     };

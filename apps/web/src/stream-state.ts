@@ -37,6 +37,8 @@ export interface StreamState {
   readonly notices?: { readonly open: number; readonly changes: number } | undefined;
   /** D98: incoming Orcie invites showing their code, and a counter that bumps on every `invites` event (the cards refetch). */
   readonly invites?: { readonly waiting: number; readonly changes: number } | undefined;
+  /** C3 (D82): a counter per remote DM (`peerId ref`) that bumps on every `remotedm.updated` event; the open DM view refetches. */
+  readonly remoteDms?: Readonly<Record<string, number>> | undefined;
   /** Each agent's browser (B3), from the owner-only `browser` event, sent whenever it changes. */
   readonly browsers?: Readonly<Record<string, BrowserState>> | undefined;
   /** HR's latest proposed plan per HR DM (owner only), for the onboarding window. */
@@ -111,6 +113,9 @@ function applyThread(list: readonly MessageView[], t: ThreadSummary): readonly M
   });
 }
 
+/** The key of one remote DM (a peer's shared agent) in `remoteDms`. */
+export const remoteDmKey = (peerId: string, ref: string): string => `${peerId} ${ref}`;
+
 export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
   if (state.revoked) return state; // nothing after a revoke is trusted
   // Control events act whatever their id: after a server restart the ids can restart lower, and
@@ -181,6 +186,12 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
     case "invites":
       // D98: an invite was added or changed state; the bell takes `waiting`, the invite cards refetch GET /api/peers/invites.
       return { ...base, invites: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.invites?.waiting ?? 0), changes: (state.invites?.changes ?? 0) + 1 } };
+    case "remotedm.updated": {
+      // C3: a reply or refusal for one of the owner's remote DMs; only well-formed ids count.
+      if (!isValidId(ev.peerId) || typeof ev.ref !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(ev.ref)) return base;
+      const key = remoteDmKey(ev.peerId, ev.ref);
+      return { ...base, remoteDms: { ...state.remoteDms, [key]: (state.remoteDms?.[key] ?? 0) + 1 } };
+    }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.
       return assertNever(ev);

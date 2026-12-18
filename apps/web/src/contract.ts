@@ -28,8 +28,8 @@ export { EXTERNAL_BASE } from "@orcie/contract";
 export type { PeerView, PeerState, PeersView, PendingCodeView, CodeStateView, PairingCodeCreated, PeerRefusal, PairingCodeBody } from "@orcie/contract";
 export { PEER_LIMITS, decodePairingCode, parseRelayAddress } from "@orcie/contract";
 // C3 (D82): the owner's share screen for a peer and an agent's total peer budget.
-export type { OwnSharedAgent, OwnSharedAgentsView, PeerBudgetView } from "@orcie/contract";
-export { SHARED_AGENT_LIMITS } from "@orcie/contract";
+export type { OwnSharedAgent, OwnSharedAgentsView, PeerBudgetView, SharedAgentRef, SharedAgentsView, RemoteDmMessage, RemoteDmView, SharedAgentRefusal, PeerConversation, PeerConversationsView } from "@orcie/contract";
+export { SHARED_AGENT_LIMITS, isDmId } from "@orcie/contract";
 export { PROVIDERS } from "@orcie/contract";
 export type { ProviderRefusal, ProviderCredentialRefusal, ProviderModelsView } from "@orcie/contract";
 export type { BrowserState, BrowserView, BrowserHolder, BrowserRefusal } from "@orcie/contract";
