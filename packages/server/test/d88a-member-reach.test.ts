@@ -31,7 +31,9 @@ const json = async (r: Response) => r.json() as Promise<any>;
  */
 async function world() {
   dir = mkdtempSync(join(tmpdir(), "orcie-d88a-")); dirs.push(dir);
-  const providers = createProviderRegistry(); providers.register(new FakeProvider("fake"));
+  const providers = createProviderRegistry(); const fake = new FakeProvider("fake"); providers.register(fake);
+  // D146: no loop guard, so the default "echo: <text>" reply would repeat "everyone" and wake both agents forever.
+  fake.script(Array.from({ length: 60 }, () => "Here is my part."));
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "fake" });
   const owner = await login({ as: "owner" });
   const quiet = (await json(await call(owner, "POST", "/api/agents", { name: "Quiet", providerId: "fake" }))).id as string;
@@ -93,7 +95,8 @@ describe("D88 (owner 2026-12-08): no member room limit", () => {
       await srv!.idle();
     }
     const replies = await agentReplies(w, w.two);
-    expect(new Set(replies.filter((m) => m.text.includes("round 15")).map((m) => m.senderId))).toEqual(new Set(["echo", w.quiet]));
+    expect(replies).toHaveLength(32);
+    expect(new Set(replies.slice(-2).map((m) => m.senderId))).toEqual(new Set(["echo", w.quiet])); // both answered round 15
     const audit = ((await json(await call(w.owner, "GET", "/api/audit"))).entries as any[]).filter((e) => e.kind === "member.room_limit");
     expect(audit).toEqual([]);
   }, 90_000); // 16 messages, each waiting for both agents' turns to settle: fixed work, slow under release-run load, not a race

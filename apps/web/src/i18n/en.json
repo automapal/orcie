@@ -235,7 +235,6 @@
  "notice.reason.wake.cap_in_a_row": "{agent} was woken {count} times without a reply from you, so automatic wake-ups have stopped. Write to it to continue.",
  "notice.reason.wake.cap_today": "{agent} was woken the most it can today without a reply from you, so automatic wake-ups have stopped. Write to it to continue.",
  "notice.reason.wake.missed_while_away": "{agent} asked to be woken to check on its work, but the server was away for more than a day, so it was not woken. Write to it to continue.",
- "notice.reason.room.replies_paused": "Automatic replies are paused after {limit} agent messages in a row. To continue, post a message here (for example \"@name carry on\"); agents reply again once a person posts.",
  "notice.reason.guest.tools_refused": "{agent} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.",
  "notice.reason.vault.granted_secret_hidden": "{agent} tried to show the password for {service} in its output; it was hidden.",
  "notice.reason.vault.ungranted_secret_hidden": "Orcie hid a vault password that is not granted to {agent} in its output. If you did not expect that, check what it is doing.",

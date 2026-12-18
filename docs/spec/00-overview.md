@@ -49,7 +49,7 @@ The owner can also bring third-party (commercial) agents into the team; they tak
 
 | Area | Doc |
 |---|---|
-| Conversations, routing, addressing, threads, loop guard | 01 |
+| Conversations, routing, addressing, threads | 01 |
 | Agents: hiring, profiles, lifecycle, resources, kinds | 02 |
 | Memory: sessions, journal, notes, promises, reminders, search | 03 |
 | People, sign-in, 2FA, roles, grants, taint, audit | 04 |
