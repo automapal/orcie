@@ -193,41 +193,35 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   io.remove(`${SERVER_DATA}/stopped`); // `down` leaves the owner-stopped mark, and the watchdog would then never start the server
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
-  // D136 setup question, then D143: who should reach Orcie. Asked only with a terminal and no --yes (nothing but a person's typed
-  // answer widens access). Without one: this machine only, and the later commands are named.
-  // A refusal or a skip never fails setup.
-  if (flags.yes === true || !io.interactive) say("\nOrcie answers on this machine only for now. To reach it from your home network run `sudo orcie lan on`; to link it to your Automapal account run `sudo orcie connect`.");
-  else {
-    say("\nWho should reach Orcie?\n  1  This machine only\n  2  My home network\n  3  Anywhere (link your Automapal account, Google or email)");
-    let pick = "";
-    for (let tries = 0; tries < 3 && !/^[123]$/.test(pick); tries++) {
-      pick = (await io.ask("Choose 1, 2 or 3 [1]")).trim() || "1";
-      if (!/^[123]$/.test(pick)) say("Please type 1, 2 or 3.");
-    }
-    if (!/^[123]$/.test(pick)) pick = "1";
-    if (pick === "1") say("Orcie answers on this machine only (127.0.0.1). Later: `sudo orcie lan on` for your home network, or `sudo orcie connect` to link your account.");
-    else {
-      await asUser(["wait"]);
-      // Both 2 and 3 link the account first (connect asks the two-step y/N and the name, shows the code, and links once it is approved on the page). The home
-      // network (2) then goes on: `lan on --wait` waits up to 90 s for the HTTPS name, and `lan link` prints the one https link (no two-step
-      // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
-      const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
-      // #180: option 2 still turns the home network on unlinked, so it doesn't say "this machine only"; it closes with the connect line.
-      if (!linked && pick === "3") say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
-      if (pick === "2") {
-        if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. Run `sudo orcie lan on` when you are ready.");
-        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (the two-step line, once)
-        if (!linked) say("Not linked: run `sudo orcie connect` to get the https link.");
-      }
-    }
+  // #187 walk, the owner's acceptance rule (2026-12-18): one `sudo orcie setup --server` ends with the service answering and one link
+  // that opens Orcie from any device on the home network. Everything below waits for the service first: setup stopped its own
+  // first-run server, so a link or a cloud link made before the unit answers is dead ("Could not reach the server", a 401 link).
+  say("\nWaiting for the Orcie service to answer (up to 60 s)...");
+  if ((await asUser(["wait", "--timeout=60"])).code !== 0) {
+    say("The Orcie service didn't answer within 60 s. See why with `sudo journalctl -u orcie.service -n 50 --no-pager`, then run `sudo orcie restart` and `sudo orcie lan link`.");
+    return 1;
   }
-  // #187 walk: the sign-in link comes from the service that now runs (the first-run server's link died with it), once it answers.
-  say(`\nOrcie runs as a system service on http://127.0.0.1:${port} only.`);
-  say(`On a box with no screen, open it from your own computer: \`sudo orcie lan on\` for your home network, or an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`, then http://127.0.0.1:${port}).`);
-  if ((await asUser(["wait"])).code === 0) await asUser(["signin"]); // prints a fresh one-time link from the service
-  else say("The service didn't answer yet: `sudo orcie status` shows it, and `sudo orcie signin` gives a sign-in link once it does.");
-  say("Next: `sudo orcie status`, `sudo orcie signin` for a new sign-in link, then sign in to an AI provider on the page (Settings → AI providers).");
-  say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
+  // The cloud link (https on the home network, and the account) is optional and needs a person's typed answer: never under --yes or
+  // without a terminal. A failed or skipped link never stops setup: the link below is then plain http.
+  let linked = false;
+  if (flags.yes !== true && io.interactive) {
+    say("\nOptional: link this server to your Automapal account (Google or email) for an encrypted https address on your home network.");
+    linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
+    if (!linked) say("Not linked: the link below is plain http. `sudo orcie connect` adds https later.");
+  }
+  // The home network is on after setup (owner, #187): that link is how Orcie is opened on a box with no screen.
+  const on = (await asUser(["lan", "on", "--wait"])).code === 0;
+  const got = on ? await io.run("runuser", ["-u", SERVER_USER, "--", "env", `HOME=${SERVER_HOME}`, `XDG_CONFIG_HOME=${SERVER_CONFIG}`, `ORCIE_DATA_DIR=${SERVER_DATA}`, "ORCIE_WORKSPACE=default", `ORCIE_PORT=${port}`, "ORCIE_SERVER_MODE=1", "ORCIE_FIRST_RUN=1", `PATH=${io.path}`, io.launcher, "lan", "link", "--url"]) : undefined;
+  const link = got?.code === 0 ? got.stdout.trim().split("\n").map((l) => l.trim()).filter((l) => /^https?:\/\/\S+$/.test(l)).at(-1) : undefined;
+  if (link) {
+    say(`\nOpen this on any device on your network: ${link}`);
+    say("It works once, within 10 minutes. `sudo orcie lan link` gives a new one." + (linked || link.startsWith("https://") ? "" : " Optional later: `sudo orcie connect` for an https address."));
+  } else {
+    // No home-network link (no private address, or `lan on` failed): the one link left is this machine's own.
+    say(`\nHome network access is not on (see above). Orcie runs on http://127.0.0.1:${port}; from another computer use an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`), then open this link there:`);
+    await asUser(["signin"]);
+  }
+  say("Next: sign in to an AI provider on the page (Settings → AI providers). `sudo orcie status` shows the service; run later commands with `sudo orcie <command>`.");
   return 0;
 }
 

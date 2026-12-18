@@ -14,7 +14,7 @@ import { serverStartRefusal } from "../src/cli/server-install.js";
 import { APPARMOR_FILE, HARDENING, SERVER_CONFIG, SERVER_DATA, SERVER_HOME, SERVER_ENV_FILE, SERVER_UNIT_FILE, serverEnvFile, serverSetup, serverUnit, serverUninstall, supportedOs, type ServerIo } from "../src/cli/server-install.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
-function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string } = {}) {
+function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string } = {}) {
   const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", ...(o.files ?? {}) }));
   const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
   const io: ServerIo = {
@@ -29,6 +29,8 @@ function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: 
       if (cmd === "id" && args[0] === "-nG") return { code: 0, stdout: groups.has("docker") ? "orcie docker" : "orcie", stderr: "" };
       if (cmd === "getent") return { code: 0, stdout: "docker:x:1", stderr: "" };
       if (cmd === "runuser" && args.at(-1) === "down") files.set(`${SERVER_DATA}/stopped`, ""); // orcie down leaves its owner-stopped mark
+      // #187: `lan link --url` as orcie prints the one link (the running service's; a plain-http LAN address unless it was linked)
+      if (cmd === "runuser" && args.slice(-3).join(" ") === "lan link --url") return { code: 0, stdout: `${o.lanLink ?? "http://192.168.1.20:7787/api/local-signin?token=abc"}\n`, stderr: "" };
       if (cmd === "useradd") users.add(args.at(-1)!);
       if (cmd === "usermod") groups.add("docker");
       return { code: 0, stdout: "", stderr: "" };
@@ -78,7 +80,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
-    expect(w.out.join("\n")).toMatch(/127\.0\.0\.1:8088 only/);
+    expect(w.out.join("\n")).toMatch(/Open this on any device on your network: http/); // #187
   });
   it("ends with no owner-stopped mark, so the watchdog the unit starts brings the server up", async () => {
     const w = world();
@@ -279,108 +281,58 @@ describe("D117 the launcher re-runs commands as orcie", () => {
   });
 });
 
-describe("D143 setup ends by linking the account", () => {
-  it("interactive: after the service starts it waits for the server, then runs `connect` as orcie; the name flag is passed on", async () => {
-    const w = world({ typed: "3" });
+describe("#187 setup --server ends with the service answering and one home-network link (owner's acceptance rule)", () => {
+  const LINE = "Open this on any device on your network: ";
+  const asOrcie = (w: ReturnType<typeof world>, end: string) => w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(end));
+  it("e2e-style: the unit starts, setup waits for it, the cloud link fails, and it still ends with a working plain-http LAN link", async () => {
+    const w = world({ fail: (c, a) => c === "runuser" && a.includes("connect") });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
     const enable = w.ran.indexOf("systemctl enable --now orcie.service");
-    const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
-    const connect = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" connect --name=alice"));
-    expect(enable).toBeGreaterThan(-1); expect(wait).toBeGreaterThan(enable); expect(connect).toBeGreaterThan(wait);
+    const wait = asOrcie(w, " wait --timeout=60"), connect = asOrcie(w, " connect --name=alice"), on = asOrcie(w, " lan on --wait"), link = asOrcie(w, " lan link --url");
+    expect(enable).toBeGreaterThan(-1);
+    expect(wait).toBeGreaterThan(enable); // nothing is made before the service answers: no dead link, no "Could not reach the server"
+    expect(connect).toBeGreaterThan(wait);
+    expect(on).toBeGreaterThan(connect);
+    expect(link).toBeGreaterThan(on);
+    const out = w.out.join("\n");
+    expect(w.out.filter((l) => l.includes(LINE))).toEqual([`\n${LINE}http://192.168.1.20:7787/api/local-signin?token=abc`]);
+    expect(out).toMatch(/Not linked: the link below is plain http\. `sudo orcie connect` adds https later\./);
+    expect(out).not.toMatch(/2fa enroll|no link until|\.\/orcie |this machine only/);
   });
-  it("--yes or no terminal: connect is not run (only a person's typed y binds), and the later command is named", async () => {
-    const w = world();
-    expect(await serverSetup(w.io, { yes: true })).toBe(0);
-    expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
-    expect(w.out.join("\n")).toContain("sudo orcie connect");
-    const n = world({ interactive: false });
-    expect(await serverSetup(n.io, { yes: true })).toBe(0);
-    expect(n.ran.some((c) => c.includes(" connect"))).toBe(false);
-  });
-  it("a refused or skipped link never fails setup: it says the server answers on this machine only and names the command", async () => {
-    const w = world({ typed: "3", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
-    expect(await serverSetup(w.io, {})).toBe(0);
-    expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
-    expect(w.ran.at(-3)).toContain(" connect"); // then the #187 ending: wait, signin
-  });
-  it("the question: 1 or Enter keeps this machine only (no wait, lan or connect); a bad answer three times is 1", async () => {
-    for (const typed of ["1", "", "9"]) {
-      const w = world({ typed });
-      expect(await serverSetup(w.io, {})).toBe(0);
-      expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect)\b/.test(c))).toBe(false);
-      expect(w.ran.filter((c) => c.startsWith("runuser") && / wait$/.test(c))).toHaveLength(1); // only the #187 ending's
-      expect(w.out.join("\n")).toContain("Who should reach Orcie?");
-      expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
-    }
-  });
-  const seq = (...a: string[]) => { const q = [...a]; return async () => q.shift() ?? ""; };
-  it("2: the account link first (connect), then `lan on --wait`, then `lan link`; setup itself asks only the one question", async () => {
-    const asked: string[] = [];
-    const w = world({ ask: async (q) => { asked.push(q); return asked.length === 1 ? "2" : "y"; } });
+  it("linked: the https <name>.lan link, and no 'connect' upgrade offered", async () => {
+    const w = world({ lanLink: "https://alice.lan.orcie.automapal.com:7787/api/local-signin?token=abc" });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
-    const at = (end: string) => w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(end));
-    expect(at(" connect --name=alice")).toBeGreaterThan(-1);
-    expect(at(" lan on --wait")).toBeGreaterThan(at(" connect --name=alice"));
-    expect(at(" lan link")).toBeGreaterThan(at(" lan on --wait"));
-    expect(asked.length).toBe(1);
-    expect(w.ran.some((c) => c.endsWith(" 2fa enroll"))).toBe(false); // connect asks the two-step question itself
+    expect(w.out.filter((l) => l.includes(LINE))).toEqual([`\n${LINE}https://alice.lan.orcie.automapal.com:7787/api/local-signin?token=abc`]);
+    expect(w.out.join("\n")).not.toMatch(/sudo orcie connect/);
   });
-  it("2 with a refused link: says not linked, still tries the home network (which names what is missing), setup exits 0", async () => {
-    const w = world({ ask: async () => "2", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
-    expect(await serverSetup(w.io, {})).toBe(0);
-    expect(w.ran.some((c) => c.endsWith(" lan on --wait"))).toBe(true);
-    expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(true);
-    // #180: no "this machine only" (the home network is on), and it ends with the one line naming connect for the https link
-    const out = w.out.join("\n");
-    expect(out).not.toMatch(/this machine only \(127\.0\.0\.1\); run `sudo orcie connect`/);
-    const close = w.out.findIndex((l) => l === "Not linked: run `sudo orcie connect` to get the https link.");
-    expect(close).toBeGreaterThan(-1);
-    expect(w.out.slice(close + 1).filter((l) => !/^\n?(Orcie runs as a system service|On a box with no screen|Next: `sudo orcie status`|Run later commands)/.test(l))).toEqual([]);
-  });
-  it("#187: the sign-in link comes from the running service, after the unit starts (the first-run server's link is dead)", async () => {
-    for (const yes of [true, false]) {
-      const w = world({ ask: async () => "1" });
-      expect(await serverSetup(w.io, { yes })).toBe(0);
-      const enable = w.ran.indexOf("systemctl enable --now orcie.service");
-      const signin = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" signin"));
-      const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
-      expect(enable, String(yes)).toBeGreaterThan(-1);
-      expect(wait, String(yes)).toBeGreaterThan(enable);
-      expect(signin, String(yes)).toBeGreaterThan(wait);
-      expect(w.ran.filter((c) => c.endsWith(" signin")), String(yes)).toHaveLength(1);
+  it("--yes or no terminal: no cloud link (only a person's typed y binds), and still the LAN link", async () => {
+    for (const o of [{ flags: { yes: true }, io: {} }, { flags: { yes: true }, io: { interactive: false } }]) {
+      const w = world(o.io);
+      expect(await serverSetup(w.io, o.flags)).toBe(0);
+      expect(w.ran.some((c) => c.includes(" connect"))).toBe(false);
+      expect(w.out.some((l) => l.includes(LINE))).toBe(true);
+      expect(w.out.join("\n")).toMatch(/Optional later: `sudo orcie connect` for an https address/);
     }
-    const down = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "wait" });
-    expect(await serverSetup(down.io, { yes: true })).toBe(0);
-    expect(down.ran.some((c) => c.endsWith(" signin"))).toBe(false);
-    expect(down.out.join("\n")).toMatch(/didn't answer yet: `sudo orcie status`.*`sudo orcie signin`/);
   });
-  it("#187: the ending names only `sudo orcie` commands, and how to open it on a box with no screen", async () => {
-    const w = world();
-    expect(await serverSetup(w.io, { yes: true })).toBe(0);
-    const out = w.out.join("\n");
-    expect(out).not.toMatch(/\.\/orcie /);
-    expect(out).toMatch(/On a box with no screen, open it from your own computer: `sudo orcie lan on` .*ssh -L 8088:127\.0\.0\.1:8088/);
-  });
-  it("3 links the account and never turns the home network on", async () => {
-    const w = world({ ask: async () => "3" });
-    expect(await serverSetup(w.io, {})).toBe(0);
-    expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(true);
-    expect(w.ran.some((c) => c.includes(" lan "))).toBe(false);
-  });
-  it("--yes on a terminal asks no question at all and widens nothing", async () => {
+  it("setup asks no reach question of its own", async () => {
     const asked: string[] = [];
-    const w = world({ ask: async (q) => { asked.push(q); return "3"; } });
+    const w = world({ ask: async (q) => { asked.push(q); return "y"; } });
+    expect(await serverSetup(w.io, {})).toBe(0);
+    expect(asked).toEqual([]); // connect asks its own questions as orcie
+  });
+  it("a service that doesn't answer in 60 s: setup says why and how, makes no link, and fails", async () => {
+    const w = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "--timeout=60" });
+    expect(await serverSetup(w.io, { yes: true })).toBe(1);
+    expect(w.ran.some((c) => / (connect|lan|signin)( |$)/.test(c) && c.startsWith("runuser"))).toBe(false);
+    expect(w.out.join("\n")).toMatch(/didn't answer within 60 s.*journalctl -u orcie\.service.*sudo orcie restart/);
+  });
+  it("no home network (lan on fails): the local link through the running service, with the SSH-tunnel line", async () => {
+    const w = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
-    expect(asked).toEqual([]);
-    expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
+    expect(w.ran.some((c) => c.endsWith(" lan link --url"))).toBe(false);
+    expect(asOrcie(w, " signin")).toBeGreaterThan(asOrcie(w, " wait --timeout=60"));
+    expect(w.out.join("\n")).toMatch(/ssh -L 8088:127\.0\.0\.1:8088/);
   });
-  it("2: a failed `lan on` never fails setup and gives no link", async () => {
-    const f = world({ ask: async () => "2", fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
-    expect(await serverSetup(f.io, {})).toBe(0);
-    expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
-    expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
-  });
-
 });
 
 describe("the browser's AppArmor profile on a Linux server", () => {
