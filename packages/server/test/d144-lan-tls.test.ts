@@ -205,6 +205,31 @@ describe("D144 the TLS listener", () => {
     const local = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
     expect(new URL(local.headers.get("location")!).searchParams.get("redirect_uri")).toBe(`http://127.0.0.1:${new URL(srv!.url).port}/api/auth/cloud/callback`);
   });
+  // D149: the owner bound by an Automapal email account (D143, idp:<uid>) is the owner on the home network's https address too,
+  // and their stray request from before goes. Author: automapal-orcie-be-3.
+  it("D149: an email-only owner signing in through the cloud on the TLS listener is the owner, and their stray request is removed", async () => {
+    const { openSqlitePeople, OWNER_ID } = await import("../src/adapters/sqlite-people.js");
+    openSqlitePeople(dir, "default", new Date()).setSub(OWNER_ID, "idp:uid-own", "owner@example.com");
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    const signIn = async (q: Record<string, string>) => {
+      const st = await send(true, "GET", "/api/auth/google/start", [hostName()]);
+      const pre = String([st.headers["set-cookie"]].flat().find((x) => String(x).startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+      const state = new URL(String(st.headers["location"])).searchParams.get("state")!;
+      const cb = ((await (await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, ...q })}`, { headers: { authorization: `Bearer ${token()}` } })).json()) as { callback: string }).callback;
+      const back = await send(true, "GET", cb, [hostName(), ["Cookie", pre]]);
+      const sid = String([back.headers["set-cookie"]].flat().find((x) => String(x).startsWith("orcie_lan_tls_sid=")) ?? "").split(";")[0]!;
+      if (!sid) return {};
+      return JSON.parse((await send(true, "GET", "/api/session", [hostName(), ["Cookie", sid]])).body) as Record<string, unknown>;
+    };
+    expect((await signIn({ sub: "pairwise-o", email: "owner@example.com" }))["role"]).not.toBe("owner"); // no token: a request, as before
+    const pending = () => openSqlitePeople(dir, "default", new Date()).list().filter((x) => x.state === "pending").map((x) => x.googleSub);
+    expect(pending()).toEqual(["cloud:pairwise-o"]);
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+    expect(pending()).toEqual([]);
+    // Another account's token is never the owner here either.
+    expect((await signIn({ sub: "pairwise-e", email: "eve@example.com", idp_uid: "uid-eve" }))["personId"]).not.toBe(OWNER_ID);
+  });
 });
 
 describe("D144 the local reads setup and `orcie lan` use", () => {

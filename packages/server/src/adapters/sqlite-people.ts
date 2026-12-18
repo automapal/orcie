@@ -68,6 +68,11 @@ export interface PeopleStore {
    * or a failure rolls back the whole step: no request removed without the bind, no bind while anyone else holds `sub`.
    */
   bindOwner(sub: string, email: string): { ok: true; tookOver?: string } | { ok: false; code: "google_account_is_member" | "google_account_disabled" };
+  /**
+   * D149: deletes the pending (or denied) request held by `sub`, with its grants, denial and posts, in one transaction; never an
+   * approved person, a co-owner or the owner. Returns the removed id. For the owner's own stray request from before they were recognised.
+   */
+  removePending(sub: string): string | undefined;
   /** Pending people who are not denied: the ones holding one of the owner's request slots. */
   pendingOpen(now: Date): Person[];
   /**
@@ -210,6 +215,18 @@ export function openSqlitePeople(dataDir: string, workspaceId: string, now: Date
         q("UPDATE people SET google_sub=?, email=? WHERE workspace_id=? AND id=?").run(sub, email, workspaceId, OWNER_ID);
         db.exec("COMMIT");
         return tookOver ? { ok: true, tookOver } : { ok: true };
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    removePending(sub) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const p = q("SELECT id FROM people WHERE workspace_id=? AND google_sub=? AND state='pending' AND role<>'owner' AND id<>?").get(workspaceId, sub, OWNER_ID) as { id: string } | undefined;
+        if (p) {
+          for (const t of ["people_grants", "people_denials", "member_posts"]) q(`DELETE FROM ${t} WHERE workspace_id=? AND person_id=?`).run(workspaceId, p.id);
+          q("DELETE FROM people WHERE workspace_id=? AND id=? AND state='pending' AND role<>'owner'").run(workspaceId, p.id);
+        }
+        db.exec("COMMIT");
+        return p?.id;
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     },
     clearDenial(id) { q("DELETE FROM people_denials WHERE workspace_id=? AND person_id=?").run(workspaceId, id); },

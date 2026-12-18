@@ -468,6 +468,30 @@ describe("D149: an owner bound by an Automapal email account is recognised on th
     expect(openSqlitePeople(dir, "default", new Date()).get(OWNER_ID)!.googleSub).toBe("idp:uid-own");
   });
 
+  it("the owner's stray request from before (\"Waiting to be let in\") is removed once they are recognised, and only theirs", async () => {
+    await world();
+    // The owner's visit before the fix: no token the instance could match, so a pending request under the cloud's pairwise sub.
+    expect((await signIn({ sub: "pairwise-o", email: "owner@example.com" }))["role"]).not.toBe("owner");
+    await signIn({ sub: "pairwise-eve", email: "eve@example.com" }); // someone else's request
+    const pending = () => openSqlitePeople(dir, "default", new Date()).list().filter((x) => x.state === "pending").map((x) => x.googleSub).sort();
+    expect(pending()).toEqual(["cloud:pairwise-eve", "cloud:pairwise-o"]);
+    nowMs += 2000;
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+    expect(pending()).toEqual(["cloud:pairwise-eve"]);
+  });
+
+  it("removePending never touches an approved person, a co-owner or the owner", () => {
+    const p = openSqlitePeople(dir, "default", new Date());
+    const a = p.create({ displayName: "A", email: "a@example.com", googleSub: "cloud:a" }, new Date()); p.setState(a.id, "approved", new Date());
+    const c = p.create({ displayName: "C", email: "c@example.com", googleSub: "cloud:c" }, new Date()); p.makeOwner(c.id);
+    p.setSub(OWNER_ID, "cloud:o", "o@example.com");
+    const w = p.create({ displayName: "W", email: "w@example.com", googleSub: "cloud:w" }, new Date());
+    for (const sub of ["cloud:a", "cloud:c", "cloud:o", "cloud:none"]) expect(p.removePending(sub), sub).toBeUndefined();
+    expect(p.removePending("cloud:w")).toBe(w.id);
+    expect(p.get(w.id)).toBeUndefined();
+    expect([p.get(a.id)?.state, p.get(c.id)?.role, p.get(OWNER_ID)?.googleSub]).toEqual(["approved", "owner", "cloud:o"]);
+  });
+
   it("an email account's token never makes a first owner bind: with no owner bound yet, the same sign-in is a stranger", async () => {
     nowMs = Date.now();
     srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ownerEmail: "owner@example.com", clock: { now: () => new Date(nowMs) } });

@@ -1197,6 +1197,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const reportWidening = (s: Parameters<typeof recordSensitive>[0], person: { displayName: string }, before: { state: string; canSend: boolean; rooms: readonly string[] }, after: { state: string; canSend: boolean; rooms: readonly string[] }) => {
     for (const w of widensAccess(before, after)) recordSensitive(s, w.action, { person: person.displayName, ...(w.room ? { roomId: w.room } : {}) });
   };
+  /**
+   * D149: the owner, now recognised through the cloud, may have a stray request from a visit before that ("Waiting to be let in",
+   * under the cloud's pairwise sub). It goes, with its sessions; only a pending or denied request, never anyone approved.
+   */
+  const dropOwnRequest = (sub: string) => {
+    const id = people.removePending(sub);
+    if (!id) return;
+    cutStreams(sessions.deletePerson(id));
+    audit.record({ kind: "owner.took_over_request", detail: `${id}, by the cloud sign-in` }, clock.now());
+    publishAccess();
+  };
   /** Deletes requests nobody answered in 14 days and denials that ended; ends their sessions. */
   const sweepAccessRequests = () => {
     const gone = people.sweepRequests(clock.now(), REQUEST_TTL_MS);
@@ -3079,13 +3090,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               // Never by email alone, and never a first bind: anyone else stays the person the assertion says.
               const i = emailIdp ? await emailIdp.check(idToken) : undefined;
               const ownerSub = people.get(OWNER_ID)?.googleSub;
-              if (i && i.email === assertion.email.toLowerCase() && ownerSub === `idp:${i.uid}`) claims = { ...assertion, sub: ownerSub };
+              if (i && i.email === assertion.email.toLowerCase() && ownerSub === `idp:${i.uid}`) { claims = { ...assertion, sub: ownerSub }; dropOwnRequest(`cloud:${assertion.sub}`); }
               else if (!i) audit.record({ kind: "google.token_refused", detail: emailIdp ? "idp" : "idp: email accounts not set up" }, clock.now());
             } else if (idToken) {
               const t = await googleKeys.check(idToken, { clientId: googleClientId, nonce: flow.nonce, nowS: Math.floor(clock.now().getTime() / 1000) });
               const ownerSub = people.get(OWNER_ID)?.googleSub;
               if (t.ok) cloudToken = { sub: t.value.sub, email: t.value.email.toLowerCase() };
-              if (t.ok && ownerSub && t.value.sub === ownerSub) claims = { ...assertion, sub: t.value.sub };
+              if (t.ok && ownerSub && t.value.sub === ownerSub) { claims = { ...assertion, sub: t.value.sub }; dropOwnRequest(`cloud:${assertion.sub}`); }
               else if (!t.ok) audit.record({ kind: "google.token_refused", detail: t.reason }, clock.now());
             }
           } else {
