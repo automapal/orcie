@@ -23,6 +23,13 @@ export interface Mirrors {
   readonly protocBase?: string;
   /** ORCIE_FFMPEG_BASE: a mirror of ffmpeg-static's GitHub releases folder (#196). Its size and SHA-256 pins still decide. */
   readonly ffmpegBase?: string;
+  /** ORCIE_WHISPER_SRC_BASE: a mirror of whisper.cpp's GitHub tag archives (#196). Its size and SHA-256 pins still decide. */
+  readonly whisperSrcBase?: string;
+  /**
+   * ORCIE_WHISPER_BASE: a mirror of the speech model's folder (Hugging Face's ggerganov/whisper.cpp), written into the image for
+   * watch-video, which fetches the model on first use (#196). Its size and SHA-256 pins still decide, at every use.
+   */
+  readonly whisperBase?: string;
 }
 
 /** A plain http(s) address: a host, maybe a port and a path; no credentials, query, fragment, spaces or quotes. */
@@ -30,17 +37,17 @@ const URL_OK = /^https?:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[
 /** A registry path ending in the pinned Node image: host[:port]/path.../node:<tag>. */
 const IMAGE_OK = new RegExp(`^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._-]+)*/${NODE_IMAGE_TAG.replace(/[.]/g, "\\.")}$`);
 
-/** Reads and checks the five settings. A value that is set but malformed is an error naming the setting. */
+/** Reads and checks the seven settings. A value that is set but malformed is an error naming the setting. */
 export function mirrorsFromEnv(env: Readonly<Record<string, string | undefined>>): { ok: true; mirrors: Mirrors } | { ok: false; error: string } {
   const m: { -readonly [K in keyof Mirrors]: string } = {};
-  const url = (key: string, field: "npmRegistry" | "aptMirror" | "protocBase" | "ffmpegBase"): string | undefined => {
+  const url = (key: string, field: "npmRegistry" | "aptMirror" | "protocBase" | "ffmpegBase" | "whisperSrcBase" | "whisperBase"): string | undefined => {
     const v = env[key]?.trim();
     if (!v) return undefined;
     if (v.length > 300 || !URL_OK.test(v)) return `${key} must be a plain http(s) address, like https://mirror.example.org/path`;
     m[field] = v.replace(/\/+$/, "");
     return undefined;
   };
-  const errs = [url("ORCIE_NPM_REGISTRY", "npmRegistry"), url("ORCIE_APT_MIRROR", "aptMirror"), url("ORCIE_PROTOC_BASE", "protocBase"), url("ORCIE_FFMPEG_BASE", "ffmpegBase")];
+  const errs = [url("ORCIE_NPM_REGISTRY", "npmRegistry"), url("ORCIE_APT_MIRROR", "aptMirror"), url("ORCIE_PROTOC_BASE", "protocBase"), url("ORCIE_FFMPEG_BASE", "ffmpegBase"), url("ORCIE_WHISPER_SRC_BASE", "whisperSrcBase"), url("ORCIE_WHISPER_BASE", "whisperBase")];
   const img = env["ORCIE_NODE_IMAGE"]?.trim();
   if (img) {
     if (img.length > 300 || !IMAGE_OK.test(img)) errs.push(`ORCIE_NODE_IMAGE must be a registry path ending in /${NODE_IMAGE_TAG}, like registry.example.org/library/${NODE_IMAGE_TAG}`);
@@ -53,6 +60,6 @@ export function mirrorsFromEnv(env: Readonly<Record<string, string | undefined>>
 /** The --build-arg flags for these mirrors (none when nothing is set). */
 export function mirrorBuildArgs(m: Mirrors | undefined): string[] {
   if (!m) return [];
-  const pairs: [string, string | undefined][] = [["NODE_IMAGE", m.nodeImage ? `${m.nodeImage}@${NODE_IMAGE_DIGEST}` : undefined], ["NPM_REGISTRY", m.npmRegistry], ["APT_MIRROR", m.aptMirror], ["PROTOC_BASE", m.protocBase], ["FFMPEG_BASE", m.ffmpegBase]];
+  const pairs: [string, string | undefined][] = [["NODE_IMAGE", m.nodeImage ? `${m.nodeImage}@${NODE_IMAGE_DIGEST}` : undefined], ["NPM_REGISTRY", m.npmRegistry], ["APT_MIRROR", m.aptMirror], ["PROTOC_BASE", m.protocBase], ["FFMPEG_BASE", m.ffmpegBase], ["WHISPER_SRC_BASE", m.whisperSrcBase], ["WHISPER_BASE", m.whisperBase]];
   return pairs.flatMap(([k, v]) => (v ? ["--build-arg", `${k}=${v}`] : []));
 }

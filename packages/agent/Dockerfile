@@ -1,7 +1,7 @@
 # Agent image: non-root user, the agent service and the Claude CLI. Build from the repository root:
 #   docker build -f packages/agent/Dockerfile -t orcie-agent:1 .
 # Versions are pinned; bump them on purpose (the CLI version is also what the allowlist in src/claude.ts was written against).
-# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY, PROTOC_BASE and FFMPEG_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
+# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY, PROTOC_BASE, FFMPEG_BASE, WHISPER_SRC_BASE and WHISPER_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
 ARG NODE_IMAGE=node:24.22.3-slim
 
 FROM ${NODE_IMAGE} AS build
@@ -27,6 +27,23 @@ COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 RUN sh /tmp/docker-mirrors.sh && apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY packages/agent/reaper/reaper.c /src/reaper.c
 RUN gcc -O2 -Wall -Wextra -Werror -o /exec-reaper /src/reaper.c
+
+# whisper.cpp's whisper-cli for watch-video's transcript (#196, automapal-orcie-be-4): built here from the pinned source
+# (tools/fetch-whisper-src.sh checks size and SHA-256), static and portable (GGML_NATIVE off: AVX2 on x86_64, NEON on arm64),
+# stripped to about 2.4 MB, so the final image gets one binary and no compiler or cmake.
+FROM ${NODE_IMAGE} AS whisper
+ARG APT_MIRROR=
+ARG NPM_REGISTRY=
+ARG WHISPER_SRC_BASE=
+COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
+RUN sh /tmp/docker-mirrors.sh && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl cmake g++ make && rm -rf /var/lib/apt/lists/*
+COPY tools/fetch-whisper-src.sh tools/versions.env /tmp/whisper-tools/
+RUN tgz="$(ORCIE_WHISPER_SRC_BASE="$WHISPER_SRC_BASE" sh /tmp/whisper-tools/fetch-whisper-src.sh /tmp/whisper-src)" \
+ && mkdir /src && tar -xzf "$tgz" -C /src --strip-components=1 \
+ && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+      -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_SDL2=OFF \
+ && cmake --build /build -j"$(nproc)" --target whisper-cli \
+ && strip -o /whisper-cli /build/bin/whisper-cli && /whisper-cli --help >/dev/null 2>&1
 
 FROM ${NODE_IMAGE}
 ARG APT_MIRROR=
@@ -100,6 +117,14 @@ COPY tools/fetch-ffmpeg.sh tools/versions.env /tmp/ffmpeg-tools/
 RUN bin="$(ORCIE_FFMPEG_BASE="$FFMPEG_BASE" sh /tmp/ffmpeg-tools/fetch-ffmpeg.sh "" /tmp/ffmpeg-out)" \
  && install -m 0755 "$bin" /usr/local/bin/ffmpeg && rm -rf /tmp/ffmpeg-tools /tmp/ffmpeg-out \
  && ffmpeg -version | head -1
+# The transcript (#196): whisper-cli from the stage above, the pins (watch-video reads the speech model's file name, size and
+# SHA-256 from this copy), and the model's download address: ORCIE_WHISPER_BASE (D139(c)) when set, else Hugging Face.
+ARG WHISPER_BASE=
+COPY --from=whisper /whisper-cli /usr/local/bin/whisper-cli
+COPY tools/versions.env /usr/local/share/orcie/versions.env
+RUN printf 'WHISPER_BASE=%s\n' "$WHISPER_BASE" > /usr/local/share/orcie/whisper-base \
+ && chmod 0755 /usr/local/share/orcie /usr/local/bin/whisper-cli && chmod 0644 /usr/local/share/orcie/versions.env /usr/local/share/orcie/whisper-base \
+ && whisper-cli --help >/dev/null 2>&1
 WORKDIR /app
 COPY --from=build /src/packages/agent/package.json ./package.json
 COPY --from=build /src/packages/agent/dist ./dist
