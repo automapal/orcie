@@ -158,3 +158,42 @@ test("org chart keeps long names, roles and teams whole under a lead with four r
   }
 });
 
+
+// Lead's ask: the cards were ragged, each as wide as its own name and role. Every card in a list of siblings (one row of the
+// chart) is now the same width, in light and dark, on a desktop and at 390 px. It hires no one (hires are capped per hour):
+// HR's short card sits in the top row beside an agent given a long role for the test, which was wider before the fix.
+test("org chart cards in a row are all the same width, light and dark, at 1280 and 390", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const headers = { [CSRF]: session.csrfToken };
+  type Full = Agent & { role?: string; profile?: { role?: string }; org?: { manager?: string; managerPerson?: string } };
+  const agents = ((await (await page.request.get("/api/agents")).json()) as { agents: Full[] }).agents;
+  const other = agents.find((a) => a.role !== "hr" && !a.org?.manager && !a.org?.managerPerson);
+  expect(agents.some((a) => a.role === "hr"), "HR is on the chart").toBe(true);
+  expect(other, "an agent in the top row").toBeDefined();
+  const before = other!.profile?.role ?? "";
+  try {
+    expect((await page.request.patch(`/api/agents/${other!.id}`, { data: { profile: { role: "Reviews every pull request before it merges" } }, headers })).status()).toBe(200);
+    await page.goto("/org");
+    await expect(page.locator(`[data-testid="org-node"][data-id="${other!.id}"]`)).toContainText("Reviews every pull request");
+    for (const scheme of ["light", "dark"] as const) {
+      // Load the page in the scheme: switching it on a loaded page left the card buttons in the old colours in screenshots.
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.reload();
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(page.getByTestId("org-chart")).toBeVisible();
+        const ragged = await page.evaluate(() => [...document.querySelectorAll(".org ul")].flatMap((ul) => {
+          const w = [...ul.children].map((li) => li.querySelector(":scope > .onode-card, :scope > .onode-you")?.getBoundingClientRect().width)
+            .filter((x): x is number => x !== undefined).map((x) => Math.round(x));
+          return w.length > 1 && Math.max(...w) - Math.min(...w) > 1 ? [w] : [];
+        }));
+        await page.screenshot({ path: test.info().outputPath(`org-even-${scheme}-${width}.png`), fullPage: true });
+        expect.soft(ragged, `sibling card widths, ${scheme} at ${width} px`).toEqual([]);
+      }
+    }
+  } finally {
+    await page.emulateMedia({ colorScheme: null });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.request.patch(`/api/agents/${other!.id}`, { data: { profile: { role: before } }, headers }).catch(() => undefined);
+  }
+});
