@@ -2250,5 +2250,11 @@
  "msgText.copyCode": "复制代码",
  "msgText.copyFailed": "复制失败",
  "qs.key.enter": "Enter",
- "qs.key.esc": "Esc"
+ "qs.key.esc": "Esc",
+ "modelSelect.filter": "筛选 {count} 个模型",
+ "modelSelect.filterLabel": "筛选这 {count} 个模型",
+ "modelSelect.none": "没有其他匹配的模型。",
+ "modelSelect.matches": {
+  "other": "还有 {count} 个模型匹配。"
+ }
 }

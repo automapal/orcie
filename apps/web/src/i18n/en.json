@@ -2288,5 +2288,12 @@
  "msgText.copyCode": "Copy code",
  "msgText.copyFailed": "Copy failed",
  "qs.key.enter": "Enter",
- "qs.key.esc": "Esc"
+ "qs.key.esc": "Esc",
+ "modelSelect.filter": "Filter {count} models",
+ "modelSelect.filterLabel": "Filter the {count} models",
+ "modelSelect.none": "No other model matches.",
+ "modelSelect.matches": {
+  "one": "{count} other model matches.",
+  "other": "{count} other models match."
+ }
 }
