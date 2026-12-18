@@ -2,6 +2,7 @@
 // so an odd server value never breaks the page or makes an agent look like HR. Only the server's
 // role field decides that, never a name.
 import type { AgentResources, AgentView } from "./contract";
+import { t } from "./i18n";
 
 export type Resources = AgentResources;
 type AgentFields = Partial<Pick<AgentView, "role" | "resources">>;
@@ -27,12 +28,12 @@ export function resourcesOf(a: AgentFields): Resources | undefined {
 /** "3.2 of 20 GB disk used", or "20 GB disk" while the use isn't known; undefined without a disk limit. */
 export function formatDisk(r: Resources): string | undefined {
   if (r.diskGb === undefined) return undefined;
-  return r.diskUsedGb !== undefined ? `${Number(r.diskUsedGb.toFixed(1))} of ${r.diskGb} GB disk used` : `${r.diskGb} GB disk`;
+  return r.diskUsedGb !== undefined ? t("resLine.diskUsed", { used: Number(r.diskUsedGb.toFixed(1)), gb: r.diskGb }) : t("resLine.disk", { gb: r.diskGb });
 }
 
 export function formatResources(r: Resources): string {
-  const cpu = `${r.cpus} ${r.cpus === 1 ? "CPU" : "CPUs"}`;
-  const mem = r.memoryMb >= 1024 ? `${Number((r.memoryMb / 1024).toFixed(1))} GB` : `${r.memoryMb} MB`;
+  const cpu = t("resLine.cpus", { count: r.cpus });
+  const memory = t("resLine.memory", { size: r.memoryMb >= 1024 ? `${Number((r.memoryMb / 1024).toFixed(1))} GB` : `${r.memoryMb} MB` });
   const disk = formatDisk(r);
-  return `${cpu}, ${mem} memory${disk ? `, ${disk}` : ""}`;
+  return disk ? t("resLine.lineDisk", { cpu, memory, disk }) : t("resLine.line", { cpu, memory });
 }

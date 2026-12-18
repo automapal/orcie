@@ -9,7 +9,7 @@ import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
 import { AGENT_NAME_PATTERN, ORG_LIMITS, PROFILE_LIMITS, type HirePlanView } from "./contract";
 import { ApiError, SignedOutError } from "./api";
-import { t, useT, type TKey } from "./i18n";
+import { getLocale, t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 
 /** D114: a hire that runs Claude Code on the owner's Mac. The owner makes it directly (HR's hire tool never makes one). */
@@ -71,7 +71,7 @@ export const hireProviders = (all: readonly ProviderModels[]): ProviderModels[] 
 export { signedInFirst };
 
 /** The time of a plan, for "HR filled this in at 10:42". */
-const clock = (at: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const clock = (at: string) => new Date(at).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
 
 export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut }: {
   /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
