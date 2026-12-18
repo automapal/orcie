@@ -1505,5 +1505,8 @@
  "hire.err.name_taken": "An agent already has that name.",
  "hire.err.provider_not_signed_in": "Claude isn't signed in on this Orcie. Sign in under Settings → AI providers first.",
  "hire.err.default": "The hire didn't work. Try again.",
- "hire.backToChat": "Back to the chat"
+ "hire.backToChat": "Back to the chat",
+ "signin.lan.title": "Sign in with a link from the server",
+ "signin.lan.lead": "On this address Orcie signs you in with a one-time link, not a password or Google. On the computer Orcie runs on, run this command and open the link it prints in this browser. The link works once, within 10 minutes.",
+ "signin.lan.cmd": "Run on the server:"
 }
