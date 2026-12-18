@@ -28,7 +28,7 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
     case "agent.model_retired": case "agent.model_other_provider": case "agent.switched_provider":
       if (p["provider"] !== undefined) vars["provider"] = providerName(p["provider"])!;
       break;
-    case "agent.switch_failed":
+    case "agent.switch_failed": case "agent.switch_failed_kept":
       if (p["provider"] !== undefined) vars["provider"] = providerName(p["provider"])!;
       if (p["from"] !== undefined) vars["from"] = providerName(p["from"])!;
       break;
