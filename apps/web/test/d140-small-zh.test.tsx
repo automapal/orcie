@@ -33,8 +33,8 @@ describe("D140 small screens in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     render(<QuickSwitcher items={items} onClose={() => undefined} />);
     expect(screen.getByRole("dialog")).toHaveAttribute("aria-label", "跳转到");
-    expect(screen.getByTestId("quick-switch-input")).toHaveAttribute("placeholder", "跳转到群聊、智能体、成员或页面");
-    expect(screen.getAllByTestId("quick-switch-option").map((o) => o.textContent)).toEqual(["#launch群聊", "AAdaWriter智能体"]);
+    expect(screen.getByTestId("quick-switch-input")).toHaveAttribute("placeholder", "跳转到房间、智能体、成员或页面");
+    expect(screen.getAllByTestId("quick-switch-option").map((o) => o.textContent)).toEqual(["#launch房间", "AAdaWriter智能体"]);
     expect(screen.getByRole("dialog")).toHaveTextContent("↑↓ 移动 · Enter 打开 · Esc 关闭");
     fireEvent.change(screen.getByTestId("quick-switch-input"), { target: { value: "zzz" } });
     expect(screen.getByRole("dialog")).toHaveTextContent("没有与“zzz”匹配的结果。");
@@ -61,7 +61,7 @@ describe("D140 small screens in zh-CN", () => {
     expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("新设备");
     expect(screen.getByTestId("notices")).toHaveAttribute("aria-label", "新设备");
     expect(await screen.findByTestId("notice-sign-out")).toHaveTextContent("让那台设备退出登录");
-    expect(screen.getByTestId("notice-room")).toHaveTextContent("打开群聊");
+    expect(screen.getByTestId("notice-room")).toHaveTextContent("打开房间");
     fireEvent.click(screen.getByTestId("notice-dismiss"));
     expect(await screen.findByTestId("notice-error")).toHaveTextContent("请再试一次");
   });

@@ -175,8 +175,8 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     const problems = page.getByTestId("doctor-problems");
     await expect(problems).toBeVisible();
     await expect(problems.getByTestId("doctor-check")).toHaveCount(4);
-    await expect(problems.locator('[data-id="providers"]')).toContainText("没有登录任何 AI 服务，所以没有智能体能回复");
-    await expect(problems.locator('[data-id="providers"]')).toContainText("请在“设置 → AI 服务”中登录。");
+    await expect(problems.locator('[data-id="providers"]')).toContainText("没有登录任何 AI 服务商，所以没有智能体能回复");
+    await expect(problems.locator('[data-id="providers"]')).toContainText("请在“设置 → AI 服务商”中登录。");
     await expect(problems.locator('[data-id="agents"]')).toContainText("智能体echo 的智能体容器没有启动");
     await expect(problems.locator('[data-id="disk"]')).toContainText("数据文件夹还有 1.4 GB 可用空间");
     await expect(problems.locator('[data-id="server-build"]')).toContainText("older than this Orcie"); // no code: the server's English

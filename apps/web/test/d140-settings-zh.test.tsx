@@ -46,7 +46,7 @@ describe("D140 Settings in zh-CN", () => {
       signOutProvider: vi.fn(async () => undefined),
     } as unknown as Api;
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
-    expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("AI 服务");
+    expect(await screen.findByRole("heading", { level: 2 })).toHaveTextContent("AI 服务商");
     expect(screen.getByTestId("provider-state-claude")).toHaveTextContent("已登录");
     expect(screen.getByTestId("provider-state-deepseek")).toHaveTextContent("未登录");
     expect(screen.getByTestId("provider-state-gemini")).toHaveTextContent("尚未设置");

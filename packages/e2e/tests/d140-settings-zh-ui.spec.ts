@@ -21,7 +21,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
 
     await page.goto("/settings/providers");
     const sec = page.getByTestId("providers-section");
-    await expect(sec.getByRole("heading", { level: 2 })).toHaveText("AI 服务");
+    await expect(sec.getByRole("heading", { level: 2 })).toHaveText("AI 服务商");
     await expect(page.getByTestId("provider-state-claude")).toHaveText("已登录");
     await expect(page.getByTestId("provider-state-deepseek")).toHaveText("未登录");
     await expect(page.getByTestId("deepseek-key-open")).toHaveText("添加你的 DeepSeek 密钥");

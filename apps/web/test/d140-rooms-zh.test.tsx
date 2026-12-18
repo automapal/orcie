@@ -63,7 +63,7 @@ describe("#189 room menus in zh-CN", () => {
     fireEvent.click(screen.getByTestId("room-share"));
     expect(screen.getByTestId("room-share")).toHaveAccessibleName("共享，已与 1 个共享");
     expect(screen.getByTestId("share-org")).toHaveTextContent("已与 Beta 共享");
-    expect(screen.getByTestId("share-no-agents")).toHaveTextContent("还没有来自 Beta 的智能体，由它的主人添加。");
+    expect(screen.getByTestId("share-no-agents")).toHaveTextContent("还没有来自 Beta 的智能体，由它的所有者添加。");
     expect(await screen.findByTestId("share-with")).toHaveTextContent("与 <b>Acme</b> 共享（目前离线）");
     expect(document.querySelector("[data-testid=share-with] b b")).toBeNull();
   });
