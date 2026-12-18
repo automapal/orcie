@@ -117,7 +117,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 38 retried at most twice; agent told it is a retry | done | e2e `retry.spec.ts` S38; `turn-retry.test.ts` | - |
 | 39 agent-to-agent chats don't change owner unread total | done | contract `contract.test.ts`; web `components.test.tsx` | - |
 | 40 setup ends with the UI on the chosen port with or without a provider; none signed in shows provider_signed_out and the banner (D59) | done | `ops.test.ts` (setup and up finish signed out), `claude-signin.test.ts` (HR provider_signed_out), e2e `claude-signin-ui.spec.ts` (banner) | - |
-| 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46), `codex.test.ts`, `provider-models.test.ts` | QA: removed-provider case |
+| 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46; "GAPS 41" removed-provider case), `codex.test.ts`, `provider-models.test.ts` | connected agent gets none |
 | 42 one session per conversation; DM fact reaches a room only via memory | done | `routing.test.ts` (separate session per conversation), `providers.test.ts` | - |
 | 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | partial | e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | QA: consent-to-add check |
 
