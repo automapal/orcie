@@ -1245,8 +1245,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
+    if (!runProviderSwitch(a, to, model)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    return send(res, 202, { agent: agentView(a) });
+  };
+  /** D100's background part, for the owner's switch above and HR following a sign-in (D148): false when one is already running. */
+  const runProviderSwitch = (a: AgentRow, to: string, model: string): boolean => {
     const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
-    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    if (!drained) return false;
     const startedAt = clock.now().toISOString();
     providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "waiting" });
     const run = (async () => {
@@ -1287,7 +1292,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     })().finally(() => pending.delete(run));
     pending.add(run);
     publishAgent(a.id);
-    return send(res, 202, { agent: agentView(a) });
+    return true;
   };
   // GET /api/doctor (domain/doctor.ts): asked only when the owner opens the panel. Names and counts only: no path, host name,
   // address or port. Only the disk and log reads are kept DOCTOR_CACHE_MS; everything a sign-in, a sign-out or a Restart changes
