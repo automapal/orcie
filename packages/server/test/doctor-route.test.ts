@@ -26,6 +26,19 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(rows.length).toBeGreaterThan(10);
     for (const r of rows) expect(DOCTOR_CODES).toContain(r.code);
   });
+  it("#181 home-network HTTPS: no row when the home network is off; one code and level per situation; no address or port in the text", () => {
+    expect(code({}, "lan-https")).toBeUndefined();
+    const at = (t: NonNullable<DoctorFacts["lanTls"]>) => { const c = code({ lanTls: t }, "lan-https")!; return [c.code, c.level]; };
+    expect(at({ linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000).toISOString() })).toEqual(["lan-https.ok", "ok"]);
+    expect(code({ lanTls: { linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000 + 3_600_000).toISOString() } }, "lan-https")!.params).toEqual({ days: 40 });
+    expect(at({ linked: false, https: false, state: "none" })).toEqual(["lan-https.not_linked", "warn"]);
+    expect(at({ linked: true, https: false, state: "queued", readyBy: 1_800_000_000 })).toEqual(["lan-https.queued", "warn"]);
+    expect(at({ linked: true, https: false, state: "error", error: "http_404" })).toEqual(["lan-https.problem", "warn"]);
+    expect(at({ linked: true, https: false, state: "ordering" })).toEqual(["lan-https.waiting", "warn"]);
+    for (const t of [{ linked: true, https: false, state: "error", error: "http_404" }, { linked: false, https: false, state: "none" }]) {
+      const c = code({ lanTls: t }, "lan-https")!; expect(`${c.detail} ${c.fix}`).not.toMatch(/\d+\.\d+\.\d+|:\d{4}|lan\.orcie/);
+    }
+  });
   it("each situation has its own code, and the level agrees with it (a failing row never carries an ok code)", () => {
     const at = (o: Partial<DoctorFacts>, id: string) => { const c = code(o, id)!; return [c.code, c.level]; };
     expect(at({ signedIn: [] }, "providers")).toEqual(["providers.none_signed_in", "fail"]);

@@ -1308,6 +1308,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
       } } : {}),
       diskFreeBytes, logBytes,
+      ...(lanManager ? (() => { const t = lanTlsOrderer?.state(); return { lanTls: { linked: !!cloud?.instanceId(), https: !!lanManager.status().tls, state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) } }; })() : {}),
     };
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
