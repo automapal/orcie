@@ -67,12 +67,15 @@ describe("D144 setup waits for the HTTPS name", () => {
 });
 
 describe("D144 orcie lan link and status", () => {
-  it("link: an https link is given without two-step (not forced there), says it is encrypted and doesn't say a code is asked; an http link still needs two-step", async () => {
+  it("link: an https link is given without two-step (not forced there), says it is encrypted and doesn't say a code is asked; an http link is given too (#187 walk: two-step isn't forced on the home network, D144), and --url prints only the link", async () => {
     const s = mk(() => ({ on: true, https: true, tls: { state: "active" } }), { link: "https://h4k2xq.lan.orcie.automapal.com:7787/api/lan-signin?token=x", twofa: false, https: true });
     expect(await lanCommand(s.deps, ["link"])).toBe(0);
     expect(s.out.join("\n")).toContain("encrypted"); expect(s.out.join("\n")).not.toContain("two-step code is asked"); expect(s.out.join("\n")).toContain("https://h4k2xq.lan.orcie.automapal.com:7787/api/lan-signin?token=x");
     const p = mk(() => ({ on: true, https: false, tls: { state: "none" } }), { link: "http://192.168.1.20:7787/api/lan-signin?token=x", twofa: false, https: false });
-    expect(await lanCommand(p.deps, ["link"])).toBe(1); expect(p.out.join("\n")).not.toContain("http://192.168");
+    expect(await lanCommand(p.deps, ["link"])).toBe(0); expect(p.out.join("\n")).toContain("http://192.168.1.20:7787/api/lan-signin?token=x");
+    expect(p.out.join("\n")).toContain("plain http"); expect(p.out.join("\n")).not.toMatch(/2fa enroll|two-step code is asked/);
+    const u = mk(() => ({ on: true, https: false, tls: { state: "none" } }), { link: "http://192.168.1.20:7787/api/lan-signin?token=x", twofa: false, https: false });
+    expect(await lanCommand(u.deps, ["link", "--url"])).toBe(0); expect(u.out).toEqual(["http://192.168.1.20:7787/api/lan-signin?token=x"]);
   });
   it("status: shows the HTTPS address and certificate end, or why not", async () => {
     const a = mk(() => ({ on: true, https: true, port: 7787, tls: { state: "active", name: "h4k2xq.lan.orcie.automapal.com", notAfter: "2027-03-01T00:00:00.000Z" } }));
@@ -98,7 +101,7 @@ describe("D144 orcie lan on --wait", () => {
     expect(await lanCommand(q.deps, ["on", "--wait"])).toBe(0);
     expect(q.out.join("\n")).toContain("Your HTTPS name is queued; it's ready by 2026-12-25 08:30 UTC"); expect(q.out.join("\n")).not.toContain("Two-step sign-in is needed");
     const plain = mk(() => ({ on: true, https: false, tls: { state: "queued" } }));
-    expect(await lanCommand(plain.deps, ["on"])).toBe(0); // by hand, without --wait, `lan on` still says it
-    expect(plain.out.join("\n")).toContain("Two-step sign-in is needed over the home network");
+    expect(await lanCommand(plain.deps, ["on"])).toBe(0); // by hand, without --wait: the link is next, two-step isn't forced (#187)
+    expect(plain.out.join("\n")).toContain("Next, `orcie lan link` for a sign-in link."); expect(plain.out.join("\n")).not.toContain("Two-step sign-in is needed");
   });
 });

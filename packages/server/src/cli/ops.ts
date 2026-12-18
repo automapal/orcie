@@ -1189,9 +1189,10 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
       if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
-      // #180: setup (the only `--wait` caller) runs `lan link` next, which says the two-step line itself: said once there, not twice.
+      // #180: setup (the only `--wait` caller) prints the link itself next.
       if (args.includes("--wait")) return 0;
-      d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
+      void enrolled; // #187 walk: two-step isn't forced on the home network (D144), so the link is the next step either way
+      d.log("Next, `orcie lan link` for a sign-in link.");
       return 0;
     }
     case "off": {
@@ -1221,14 +1222,15 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
       const twofa = r?.status === 200 ? (r.body as { twofa?: boolean }).twofa : undefined;
       if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
-      // Over the home network the page asks for a two-step code the owner can't give yet, so no link is shown until it is set up.
+      // D136/D144 (owner, #187 walk): two-step isn't forced on the home network: while it isn't set up the link alone signs the owner in
+      // (the server's lanLinkOnly), so a link is always given; once it is, the page asks for the code.
       const https = r?.status === 200 && (r.body as { https?: boolean }).https === true;
-      if (twofa === false && !https) { d.log(`Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first; no link until then.`); return 1; }
-      d.log(https ? `One-time link for the home network (10 minutes, works once; encrypted, open it on your own device):\n${link}` : `One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
+      if (args.includes("--url")) { d.log(link); return 0; } // setup prints it in its own closing line
+      d.log(`One-time link for the home network (10 minutes, works once; ${https ? "encrypted" : "plain http"}${twofa === true ? "; your two-step code is asked next" : ""}; open it on your own device):\n${link}`);
       return 0;
     }
     default:
-      d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link");
+      d.log("Usage: orcie lan on [--port=N] [--wait] | off | status | link [--url]");
       return 1;
   }
 }
