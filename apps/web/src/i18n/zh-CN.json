@@ -1473,5 +1473,8 @@
  "hire.err.name_taken": "已有智能体使用这个名称。",
  "hire.err.provider_not_signed_in": "这个 Orcie 上还没有登录 Claude。请先在“设置 → AI 服务商”中登录。",
  "hire.err.default": "聘用没有成功。请再试一次。",
- "hire.backToChat": "返回聊天"
+ "hire.backToChat": "返回聊天",
+ "signin.lan.title": "用服务器上的链接登录",
+ "signin.lan.lead": "在这个地址上，Orcie 通过一次性链接让你登录，不使用密码或 Google。请在运行 Orcie 的电脑上执行下面的命令，然后在此浏览器中打开它输出的链接。链接只能使用一次，10 分钟内有效。",
+ "signin.lan.cmd": "在服务器上运行："
 }

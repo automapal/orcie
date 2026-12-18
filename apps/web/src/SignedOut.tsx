@@ -48,15 +48,29 @@ function signedOutKind(): "first" | "by-hand" | "ended" {
 /** Installed with Homebrew (the owner's Mac): `orcie` is on the PATH. From the Orcie folder otherwise. */
 const SIGNIN_COMMAND = "orcie signin";
 const SIGNIN_COMMAND_FOLDER = "./orcie signin";
+const LAN_LINK_COMMAND = "sudo orcie lan link";
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
 export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
   const [google, setGoogle] = useState(false);
-  const [copied, setCopied] = useState<"" | "brew" | "folder">("");
+  const [lan, setLan] = useState(false);
+  const [copied, setCopied] = useState<"" | "brew" | "folder" | "lan">("");
   const kind = signedOutKind();
   const tr = useT();
-  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => setGoogle(m.google)).catch(() => undefined); }, [api]);
-  const copy = (which: "brew" | "folder") => { void copyText(which === "brew" ? SIGNIN_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
+  useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); }).catch(() => undefined); }, [api]);
+  const copy = (which: "brew" | "folder" | "lan") => { void copyText(which === "brew" ? SIGNIN_COMMAND : which === "lan" ? LAN_LINK_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
+  // Owner, 2026-12-17: on the home-network address only a link from the server signs you in, so say that and nothing else.
+  if (lan) return (
+    <main className="signed-out" data-testid="signed-out">
+      <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
+      <div className="so-card" data-testid="signin-lan-card">
+        <h1>{tr("signin.lan.title")}</h1>
+        <p className="so-lead">{tr("signin.lan.lead")}</p>
+        <p className="so-cmd-label">{tr("signin.lan.cmd")}</p>
+        <span className="so-cmd"><code>{LAN_LINK_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-lan-copy" onClick={() => copy("lan")}>{tr(copied === "lan" ? "common.copied" : "common.copy")}</button></span>
+      </div>
+    </main>
+  );
   return (
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>

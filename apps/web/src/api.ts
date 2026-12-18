@@ -868,7 +868,7 @@ export class Api {
   /** Open, also when signed out: which sign-in methods this instance offers. */
   async authMethods(): Promise<AuthMethods> {
     const r = await this.call<AuthMethods>("GET", "/api/auth/methods");
-    return { google: r?.google === true };
+    return { google: r?.google === true, lan: r?.lan === true };
   }
   async people(): Promise<readonly PersonView[]> {
     return (await this.call<{ people: PersonView[] }>("GET", "/api/people")).people.filter((p) => isValidId(p.id));
