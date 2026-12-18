@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { builtFrom, holdMarker, hookPaths, html, nextSlot, parseVersion, planFor, tailLines, text, typicalMinutes } from "./release-status.mjs";
+import { builtFrom, releaseList, holdMarker, hookPaths, html, nextSlot, parseVersion, planFor, tailLines, text, typicalMinutes } from "./release-status.mjs";
 
 test("reads the hook-gate paths from the real release-brew.sh", () => {
   const paths = hookPaths(readFileSync(new URL("../scripts/release-brew.sh", import.meta.url), "utf8"));
@@ -66,4 +66,15 @@ test("a waiting commit's plan: waiting, then building, then overdue; held stops 
   const running = { since: "2026-12-18T07:01:00Z" };
   assert.equal(planFor("2026-12-18T07:00:00Z", { now: now("2026-12-18T07:05:00Z"), typicalMin: 15, running }).etaAt, "2026-12-18T07:16:00.000Z");
   assert.equal(planFor(c, { now: now("2026-12-18T07:05:00Z"), typicalMin: 15, running }).startAt, "2026-12-18T07:21:00.000Z"); // after 07:16
+});
+
+test("the releases list is asked with its ETag, a 304 reuses it, and an error falls back to the last good list", async () => {
+  const calls = [];
+  const res = (status, body, etag) => ({ status, ok: status === 200, headers: { get: (h) => (h === "etag" ? etag : null) }, json: async () => body });
+  const answers = [res(200, [{ tag_name: "v1" }], '"e1"'), res(304), res(403)];
+  const f = async (_u, o) => { calls.push(o.headers["if-none-match"]); return answers.shift(); };
+  assert.equal((await releaseList(undefined, f))[0].tag_name, "v1");
+  assert.equal((await releaseList(undefined, f))[0].tag_name, "v1");
+  assert.equal((await releaseList(undefined, f))[0].tag_name, "v1");
+  assert.deepEqual(calls, [undefined, '"e1"', '"e1"']);
 });
