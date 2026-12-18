@@ -164,6 +164,15 @@ describe("C3 peer budget on the agent's profile", () => {
     expect(calls.filter(([m]) => m === "PUT")).toEqual([["PUT", "/api/agents/agent_ada/peer-budget"]]);
     await expect(api.setPeerBudget("agent_ada", 100)).rejects.toThrow();
   });
+  it("the field is labelled, and the percent and its Save sit in one row (the 390 px layout fix)", async () => {
+    const { api } = await apiWith(budget(), { features: { sharedAgents: true } });
+    render(<PeerBudgetField api={api} agentId="agent_ada" />);
+    const box = await screen.findByLabelText("Budget for paired Orcies");
+    expect(box).toBe(screen.getByTestId("peer-budget-input"));
+    expect(box.parentElement).toBe(screen.getByTestId("peer-budget-save").parentElement);
+    expect(box.parentElement).toHaveClass("peer-budget-row");
+    expect(box.closest("label")).toBeNull(); // not inside the label: a create-form label stacks its children
+  });
   it("a 400 from the server says the range", async () => {
     const { api } = await apiWith(budget({ put: () => json({ error: "x", code: "bad_request" }, 400) }), { features: { sharedAgents: true } });
     render(<PeerBudgetField api={api} agentId="agent_ada" />);

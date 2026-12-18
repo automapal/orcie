@@ -901,11 +901,13 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .share-list { list-style: none; margin: 8px 0; padding: 0; }
 .share-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eaeef2; }
 .share-who { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
-.share-toggle, .share-budget, .peer-budget label { display: inline-flex; gap: 6px; align-items: center; }
-.share-budget input, .peer-budget input { width: 4em; }
+.share-toggle, .share-budget { display: inline-flex; gap: 6px; align-items: center; }
+.share-budget input, .peer-budget input { width: 4em; box-sizing: border-box; }
 .share-row .error { flex: 1 1 100%; margin: 0; }
-.peer-budget { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.peer-budget p { flex: 1 1 100%; margin: 0; }
+/* The profile's total peer budget: the label, then the percent and its own Save on one line, then the hint. */
+.peer-budget { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.peer-budget-row { display: flex; gap: 8px; align-items: center; }
+.peer-budget p { margin: 0; }
 .remote-dm-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
 .remote-dm-msg { padding: 6px 8px; border-radius: 6px; border: 1px solid #eaeef2; max-width: 90%; }
 .remote-dm-msg.me { align-self: flex-end; }
