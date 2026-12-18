@@ -9,9 +9,12 @@ import type { CertOrderAnswer, CertPollAnswer, LanReportAnswer } from "../src/ad
 import { createLanTlsOrderer, LAN_CHAIN_FILE, LAN_KEY_FILE } from "../src/adapters/lan-tls-order.js";
 
 const NAME = "h4k2xq", DOMAIN = "lan.orcie.automapal.com", FQDN = `${NAME}.${DOMAIN}`;
-let work = "", dir = "", clockMs = Date.parse("2026-12-18T12:00:00Z");
+// The fake clock starts an hour after the real one: openssl stamps each certificate with the real time as its start, so a fixed date
+// made every certificate "not yet begun" once the real clock passed it (main went red at 2026-12-18 12:00 UTC).
+const start = (): number => Date.now() + 3_600_000;
+let work = "", dir = "", clockMs = start();
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), "orcie-lanord-")); dir = join(work, "lan-tls"); clockMs = Date.parse("2026-12-18T12:00:00Z");
+  work = mkdtempSync(join(tmpdir(), "orcie-lanord-")); dir = join(work, "lan-tls"); clockMs = start();
   execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-keyout", join(work, "ca.key"), "-out", join(work, "ca.crt"), "-subj", "/CN=Test CA", "-days", "30"], { stdio: "ignore" });
 });
 afterEach(() => { rmSync(work, { recursive: true, force: true }); });
