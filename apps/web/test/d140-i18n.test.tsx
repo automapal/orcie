@@ -79,6 +79,10 @@ describe("D140 guard: no hard-coded words in converted components", () => {
   // The rules for a hard-coded word live in i18n-scan.ts, shared with the new-files guard (d189-guard-new-files).
   const words = wordsIn;
   for (const [file, fns] of Object.entries(CONVERTED)) it(`${file}: ${fns.join(", ")}`, () => { expect(words(file, fns)).toEqual([]); });
+  it("catches a hard-coded word (the guard itself)", () => {
+    expect(words("test/fixtures/i18n-new-file.tsx", ["NewPanel"])).toEqual([
+      'aria-label="New panel"', "Brand new words"]);
+  });
   it("ChangePassword has no hard-coded words after conversion", () => {
     expect(words("src/Password.tsx", ["ChangePassword"])).toEqual([]);
   });
