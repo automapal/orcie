@@ -1209,6 +1209,9 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .chat-title .browser-tag { margin-left: 6px; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--accent, #1164a3); color: var(--accent, #1164a3); vertical-align: middle; line-height: 1.4; }
 .chat-title .web-tag { line-height: 1.4; }
 .chat-title-name { min-width: 5ch; }
+/* Desktop sweep: a name of 5 characters or fewer ("HR") is narrower than 5ch, so the minimum padded it and left a gap before its
+   tags. Such a name never needs squeezing: it keeps its own width. */
+.chat-title-name.short { min-width: 0; flex-shrink: 0; }
 @media (max-width: 640px) { .chat-title .browser-tag { display: none; } }
 
 /* Passwords (vault, D57). */
