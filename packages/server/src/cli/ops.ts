@@ -540,9 +540,11 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   const blocked = checks.filter((c) => !c.ok && c.required);
   if (blocked.length) { d.log(""); for (const c of blocked) d.log(`${c.name}: ${c.fix}`); return 1; }
   // D79: Orcie's engine (Docker): used if running, else started (and on a clone, installed with a yes). No question on a brew install.
+  let vmSize: { cpus: number; memGiB: number; diskGiB: number } | undefined;
   if (mode === "docker") {
     const e = await ensureEngine(engineIo(d, flags.yes === true), "setup");
     if (!e.ok) { d.log(""); d.log(e.fix); return 1; }
+    vmSize = e.size;
     await hardenVm(engineIo(d, flags.yes === true), d.root, d.dataDir, { ask: true });
   }
 
@@ -603,6 +605,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   if (d.serverMode === true) { d.log("\nFirst-run steps done; the system service takes over next."); return 0; }
   const link = await signInLink(d);
   d.log(`\nOrcie is running: ${url(port)}`);
+  // #193: the size a new Docker VM got (D75, no question asked: D79), in the closing summary; none when Docker Desktop,
+  // OrbStack or Orcie's earlier VM is used.
+  if (vmSize) d.log(`Docker VM: ${vmSize.cpus} CPUs, ${vmSize.memGiB} GB memory, ${vmSize.diskGiB} GB disk (change it in Settings → Docker VM).`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
   // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
