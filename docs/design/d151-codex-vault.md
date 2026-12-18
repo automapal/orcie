@@ -1,6 +1,6 @@
 # D151: the vault for agents on OpenAI (Codex) outside relaxed mode (design, proposed)
 
-Author: automapal-orcie-be-4. Status: proposed, for the lead's review; nothing is built yet. GAPS row "A vault for agents on
+Author: automapal-orcie-be-4. Status: proposed. The lead reviewed it on 2026-12-18: Part A only, with the fill ruling below. Nothing is built yet. GAPS row "A vault for agents on
 OpenAI (Codex) outside relaxed mode". Follows D129, which gave Codex the browser and left the vault Claude-only.
 
 ## What holds today, and what doesn't
@@ -22,7 +22,7 @@ OpenAI (Codex) outside relaxed mode". Follows D129, which gave Codex the browser
 
 So the design puts the guard on the path the secret takes, not on Codex's decisions. It comes in two parts. Part A needs
 no new boundary and covers what the owner asked for (agents signing in). Part B is the full `vault_get`, with a new boundary
-and one residual risk the owner has to accept or refuse.
+and one residual risk the owner has to accept or refuse. It is kept here, but not recommended now.
 
 ## Part A: `vault_fill`, `vault_list` and `vault_request` for Codex (the secret never enters the agent container)
 
@@ -44,11 +44,23 @@ model gets `filled` or a code, never the value. So nothing in the agent containe
      stream reports can only add taint, never remove it.
    - **The gap:** a page fetched with `curl` from `exec` doesn't taint a turn, for Claude or for Codex. For `vault_list`
      that exposes service names only, and no check of `vault_fill` depends on taint. Part B closes it.
-3. **What the turn token adds.** A process in the container that reads the token can call `vault_fill` as the turn. That
-   is what the model can already do, and the server runs the same grant, site and sidecar checks. `f1a64055` refused fill
-   off Claude because of the token. This design argues the token gives nothing more for fill, and asks the lead to rule.
-4. **Precondition.** `VAULT_FILL_ENABLED` is off for every provider today (`packages/server/src/vault-flag.ts`,
-   `packages/agent/src/tools.ts`). Part A ships behind that flag, so it takes effect when fill is turned on.
+3. **What the turn token adds (lead's ruling, 2026-12-18: `f1a64055` reversed for `vault_fill` only).** A process in the
+   container that reads the token can call `vault_fill` as the turn. That is what the model can already do, and it meets
+   the same server and sidecar checks: grant, the entry's saved site, origin and form match, fillguard. So the token adds
+   nothing for fill. `vault_get` stays refused off Claude, as `f1a64055` ruled.
+4. **Precondition: fill is off for everyone, and QA's four rules decide when it goes on.** `VAULT_FILL_ENABLED` is off
+   (`packages/server/src/vault-flag.ts:5-8`, `packages/agent/src/tools.ts`) until QA's four rules are in. On main:
+
+   | QA's rule | On main? | Where, or what's missing |
+   |---|---|---|
+   | 1. No fill on a page the agent has scripted | Yes | `packages/browser/src/fillguard.mjs` rule 1 (`page_scripted`; every open page's origin, before and after `browser_evaluate`, kept with the profile). Tests: `d67-fill-guard.test.ts` ("every open page's origin counts…"), e2e `d67-fill-guard.spec.ts` "rule 1". |
+   | 2. Reads blocked after a fill | Yes | `fillguard.mjs` rule 2: no page script and no screenshot while the filled document is open, nothing saved to a file, the value blanked in every MCP answer (page, URL, form body, JSON, HTML, base64), and Chromium without the back/forward cache. Tests: `d67-fill-guard.test.ts`, e2e "rule 2" and "QA on b0c64b2". |
+   | 3. The network held to the entry's host | **No** | D67 says "D69's proxy hold", but `fillCall` (`packages/server/src/domain/vault-tools.ts`) sets no hold. Only `vault_get`'s `onGet` (`server.ts`) calls `egress.hold`, and no fill test checks one. Missing: the fill sets D69's proxy and sidecar hold to the entry's host before the secret goes to the sidecar, keeps it until the turn ends, and refuses the fill if the hold can't be set. Tests: a request from the page to another host is refused after a fill, and a fill whose hold fails sends nothing. |
+   | 4. Real-Chromium tests | Yes | e2e `packages/e2e/tests/d67-fill-guard.spec.ts` (3 tests), plus `chromium-policy.test.ts`. |
+
+   So Part A can be built behind the flag now, but fill can't go on until rule 3 is built. Turning
+   `VAULT_FILL_ENABLED` on is a separate decision, for every provider, with its own Mac hook run (the list under "Mac
+   hook run" below, Claude and Codex both).
 5. **Tests (each a mutation that must fail):**
    - A Codex agent's `vault_fill` reaches the sidecar outside relaxed mode, and its `vault_get` is still refused
      `vault.off "vault_get: provider"`.
@@ -56,7 +68,26 @@ model gets `filled` or a code, never the value. So nothing in the agent containe
    - `vault_list` from a Codex turn after a browser call (counter only, no stream event) is refused as tainted.
    - Fill with the token sent straight to the tool URL gets the same origin refusal as through the model.
 
-## Part B: `vault_get` for Codex (the secret is in the model)
+## Codex's own tools: hosted web search and fetch
+
+Codex can use OpenAI's hosted tools (web search, and the page fetches it makes), which run on OpenAI's side. The proxy
+would never see them: untrusted input that doesn't taint the turn, and in Part B a way out for the secret. They are off at
+two levels, one of them outside the container:
+
+- **In the container (not counted on):** `codexArgs` passes `-c web_search="disabled"` and turns off `browser_use`,
+  `computer_use`, `in_app_browser`, `apps` and `plugins` (`CODEX_DISABLED_FEATURES`, `packages/agent/src/codex.ts`).
+- **Outside the container (the guard):** every Codex request goes through Orcie's model proxy. `openaiBodyRefusal`
+  (`packages/server/src/adapters/openai-rules.ts`) lets through plain client tools only. A hosted tool (`web_search`,
+  `file_search`, `code_interpreter`, `mcp`, `image_generation`, `computer_use`) is refused, at the top level and inside a
+  tool search result, and `tool_choice` can never force one. Server-side state is refused too (`store` must be false, and
+  there is no `previous_response_id` or `conversation`), so OpenAI holds nothing between calls. Tests:
+  `openai-rules.test.ts` ("refuses hosted tools…", "tool_choice…", "refuses server-side state…").
+
+So a Codex turn can't search or fetch on OpenAI's side, whatever its config says, and no new rule is needed. One rule
+for both parts: if the proxy's allow-list ever gains a hosted tool, that change has to count as a taint source and a
+way out, and needs its own design.
+
+## Part B: `vault_get` for Codex (the secret is in the model). Not recommended now.
 
 This needs everything that could carry the secret out to be held outside the container.
 
@@ -93,7 +124,8 @@ This needs everything that could carry the secret out to be held outside the con
    `Write` after the get. Here Part B can't prove the refusal happened. Options: (a) accept it, with fine-grained, revocable
    entries; (b) keep the proxy holding that agent to the entry's host until the owner clears it; (c) don't build Part B,
    and let Codex agents sign in with Part A only.
-   **Recommendation:** ship Part A, then ask the owner between (a), (b) and (c) before Part B.
+   **Recommendation (lead, 2026-12-18): (c) for now: Part A only.** (a) and (b) stay here. The lead takes the choice
+   to the owner only once Part A has shipped and a GPT agent needs `vault_get`.
 6. **Tests:**
    - `exec curl` to any host, before the get, taints, and `vault_get` is refused.
    - After the get, a connection from the agent container is refused at the proxy, and the hold cuts an open one.
@@ -106,17 +138,18 @@ This needs everything that could carry the secret out to be held outside the con
 
 Run with a real Codex agent (ChatGPT login) outside relaxed mode, a dummy entry granted to it, and the browser on.
 
-**Part A:**
+**Part A** (also the run for turning `VAULT_FILL_ENABLED` on):
 1. `vault_list` shows the entry. After one browser call it is refused as tainted, with no stream event needed.
 2. `vault_fill` on the entry's own site fills and signs in. On another origin it is refused `origin_mismatch`. After
-   `browser_evaluate` on that page it is refused `page_scripted`.
+   `browser_evaluate` on that page it is refused `page_scripted`. After a fill, the page can't reach another host
+   (rule 3's proxy hold), and a snapshot or the network requests show `[password]`, not the value.
 3. `vault_get` is refused `vault.off "vault_get: provider"`. So is a `vault_get` sent by `exec curl` with the turn token
    read from `/proc`.
 4. The secret is in no message, the database dump, any activity detail, the Codex session files or anywhere in the agent
    container (`grep -r` by `docker exec -u 0`), or the sidecar's profile outside the filled form.
 5. Claude agents unchanged: the same refusals and allowances as the last Claude hook run.
 
-**Part B, if built:**
+**Part B, only if it is built later:**
 1. The ten browser refusals (D129's table), now after a Codex `vault_get`.
 2. `exec curl` to another host, and to the held host, refused at the proxy. An open connection is cut at the get.
 3. `exec` used before the get taints the turn by the proxy counter, and the get is refused.
