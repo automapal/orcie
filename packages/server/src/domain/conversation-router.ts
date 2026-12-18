@@ -1,10 +1,10 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
 import type { UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
-import { ProviderTurnError } from "../ports.js";
+import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
@@ -202,12 +202,14 @@ export interface Router {
  * A provider failure the owner can act on, in fixed words with only a checked model name taken from the error. Anything else
  * gives undefined and the generic notice: provider text can quote the agent's own text or a secret.
  */
-export function failureReason(e: unknown): string | undefined {
+export function failureReason(e: unknown): { reason: NoticeReason; params: NoticeParams; text: string } | undefined {
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   const m = /The '([A-Za-z0-9._:-]{1,60})' model is not supported when using Codex with a ChatGPT account/.exec(msg);
-  if (m) return `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.`;
+  if (m) return { reason: "turn.codex_model_not_supported", params: { model: m[1]! }, text: `the '${m[1]}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.` };
   return undefined;
 }
+
+
 
 /** The reply to post: the turn's last block that has anything in it, so a turn never posts empty because its last block was blank. */
 export function lastBlock(blocks: readonly string[]): string {
@@ -243,7 +245,8 @@ export function createRouter(d: RouterDeps): Router {
   const gate = createToolGate({ clock: d.clock, audit: d.audit, agentTainted, ...(d.toolLimits ? { limits: d.toolLimits } : {}) });
   /** `perTurn`: said again once anything but a notice was posted since (a failure answers each message); else once per condition. */
   /** `agentId`: the agent the notice is about, kept with a code only, for the owner's client (Restart it, open its DM). */
-  const notice = (conversationId: string, text: string, noticeCode?: NoticeCode, perTurn = false, agentId?: string) => {
+  /** #183: `reason` is which sentence `text` is, with its words, so the web can translate it; every notice has one. */
+  const notice = (conversationId: string, reason: NoticeReasonOf, text: string, noticeCode?: NoticeCode, perTurn = false, agentId?: string) => {
     const recent = perTurn ? (d.delivery.noticesSinceLastPost?.(conversationId) ?? d.delivery.recentNotices(conversationId, 10)) : d.delivery.recentNotices(conversationId, 10);
     // D115: an owner notice about an agent (container down, provider limits, caps) goes to every owner's DM with it, not only the first owner's.
     const first = d.store.agents().find((a) => a.dmId === conversationId);
@@ -252,7 +255,7 @@ export function createRouter(d: RouterDeps): Router {
     for (const c of targets) {
       const seen = c === conversationId ? recent : perTurn ? (d.delivery.noticesSinceLastPost?.(c) ?? d.delivery.recentNotices(c, 10)) : d.delivery.recentNotices(c, 10);
       if (seen.includes(text)) continue; // one notice per condition, not one per attempt
-      d.store.append({ conversationId: c, senderId: "system", senderName: "System", senderRole: "system", text, ...(noticeCode ? { noticeCode, ...(agentId ? { noticeAgentId: agentId } : {}) } : {}) });
+      d.store.append({ conversationId: c, senderId: "system", senderName: "System", senderRole: "system", text, ...reasonFields(reason), ...(noticeCode ? { noticeCode, ...(agentId ? { noticeAgentId: agentId } : {}) } : {}) });
     }
   };
 
@@ -286,7 +289,7 @@ export function createRouter(d: RouterDeps): Router {
     if (!d.delivery.members(dm!).some((m) => m.id === agentId) || running.has(agentId)) return false;
     if (stats.sinceOwner >= WAKE_LIMITS.inARow || stats.today >= WAKE_LIMITS.perDay) {
       // Said once, not on every later check; an owner message clears it.
-      if (!capNoticed.has(agentId)) { capNoticed.add(agentId); notice(dm!, `${agent.name} was woken ${stats.sinceOwner >= WAKE_LIMITS.inARow ? `${WAKE_LIMITS.inARow} times` : "the most it can today"} without a reply from you, so automatic wake-ups have stopped. Write to it to continue.`); }
+      if (!capNoticed.has(agentId)) { capNoticed.add(agentId); notice(dm!, stats.sinceOwner >= WAKE_LIMITS.inARow ? ["wake.cap_in_a_row", { agent: agent.name, count: WAKE_LIMITS.inARow }] : ["wake.cap_today", { agent: agent.name }], `${agent.name} was woken ${stats.sinceOwner >= WAKE_LIMITS.inARow ? `${WAKE_LIMITS.inARow} times` : "the most it can today"} without a reply from you, so automatic wake-ups have stopped. Write to it to continue.`); }
       return false;
     }
     if (d.delivery.trailingAgentRun(dm!) >= LOOP_LIMITS["owner-dm"] - 1) return false;
@@ -319,7 +322,7 @@ export function createRouter(d: RouterDeps): Router {
     overBudget.add(agentId);
     const { lim } = limitState(agentId);
     const what = which === "tokens" ? `daily token limit (${lim.tokens.toLocaleString("en-US")})` : `daily action limit (${lim.actions.toLocaleString("en-US")} tool calls)`;
-    notice(agent.dmId, `${agent.name} reached its ${what} for ${utcDay(d.clock.now())} and stopped. It continues at 00:00 UTC, or when you raise the limit.`, "budget-stop", false, agent.id);
+    notice(agent.dmId, ["limit.daily_reached", { agent: agent.name, kind: which, limit: which === "tokens" ? lim.tokens : lim.actions, day: utcDay(d.clock.now()) }], `${agent.name} reached its ${what} for ${utcDay(d.clock.now())} and stopped. It continues at 00:00 UTC, or when you raise the limit.`, "budget-stop", false, agent.id);
   }
 
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
@@ -419,13 +422,13 @@ export function createRouter(d: RouterDeps): Router {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
-      notice(conversationId, `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
+      notice(conversationId, [found.reason === "unknown-provider" ? "turn.provider_unavailable" : "turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
       return;
     }
     // D123: an agent on a model openai-rules.ts hasn't checked (set before D123, or by a restore) gets a clear reply before
     // any turn runs, never a mid-turn failure. Hire and switch already refuse such a model (checkModelFor).
     if (!modelSupported(agent.providerId, agent.model)) {
-      notice(conversationId, `${agent.name} cannot answer: ${modelNotSupportedText(agent.providerId, agent.model)} Change its model under Resources.`, undefined, true, agent.id);
+      notice(conversationId, ["turn.model_not_supported", { agent: agent.name, provider: agent.providerId, model: agent.model }], `${agent.name} cannot answer: ${modelNotSupportedText(agent.providerId, agent.model)} Change its model under Resources.`, undefined, true, agent.id);
       return;
     }
     // The UI's "working" line (web-ui design §8.1): on for every turn that runs, off however it ends.
@@ -523,10 +526,10 @@ export function createRouter(d: RouterDeps): Router {
       const redactor = createRedactor(d.redactionFor?.(agentId) ?? [], (s) => {
         if (s.granted && !warnedGranted) {
           warnedGranted = true;
-          notice(agent.dmId, `${agent.name} tried to show the password for ${s.service} in its output; it was hidden.`);
+          notice(agent.dmId, ["vault.granted_secret_hidden", { agent: agent.name, service: s.service }], `${agent.name} tried to show the password for ${s.service} in its output; it was hidden.`);
         } else if (!s.granted && !warnedUngranted) {
           warnedUngranted = true;
-          notice(agent.dmId, `Orcie hid a vault password that is not granted to ${agent.name} in its output. If you did not expect that, check what it is doing.`);
+          notice(agent.dmId, ["vault.ungranted_secret_hidden", { agent: agent.name }], `Orcie hid a vault password that is not granted to ${agent.name} in its output. If you did not expect that, check what it is doing.`);
         }
       });
       const turnGate = gate.begin(ctx);
@@ -770,11 +773,11 @@ export function createRouter(d: RouterDeps): Router {
       // An exact NO_REPLY is the agent's choice and stays silent; a turn that did tool work may have answered elsewhere.
       else if (asked && !usedTools && text.trim() === "") {
         d.audit.record({ kind: "agent.empty_turn", agentId, conversationId, detail: "the turn ended with no answer and no error" }, d.clock.now());
-        notice(conversationId, `${agent.name} gave no answer. Send the message again or try later.`);
+        notice(conversationId, ["turn.no_answer", { agent: agent.name }], `${agent.name} gave no answer. Send the message again or try later.`);
       }
       // Commander item 4: in another Orcie's shared room the agent may only chat. The guest owner's own view (this notice stays on
       // this Orcie: a mirror forwards only agent lines) says to ask it at home, with its id for the Open DM link.
-      if (rt !== undefined && refusedGuestTool) notice(conversationId, `${agent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`, "guest-tools-refused", true, agent.id);
+      if (rt !== undefined && refusedGuestTool) notice(conversationId, ["guest.tools_refused", { agent: agent.name }], `${agent.name} can't use its tools in another Orcie's shared room. Ask it in your own Orcie, in its DM.`, "guest-tools-refused", true, agent.id);
     } finally {
       browserRelease?.();
       if (rowKey) d.turns?.end(rowKey); // ended in this process: done, stopped, failed or cancelled; only a kill leaves the row
@@ -808,24 +811,24 @@ export function createRouter(d: RouterDeps): Router {
     if (to && to !== agent.model) {
       d.store.setResources(agent.id, { cpus: agent.cpus, memoryMb: agent.memoryMb, model: to });
       d.audit.record({ kind: "agent.model_reset", agentId: agent.id, conversationId, detail: `${agent.model} -> ${to}: the provider reports the model doesn't exist` }, d.clock.now());
-      d.store.append({ conversationId: agent.dmId, senderId: "system", senderName: "System", senderRole: "system", text: `${agent.name}'s model "${agent.model}" no longer exists at its provider, so it now uses the default model, ${to}. You can pick another in Resources.` });
-      notice(conversationId, `${agent.name} could not answer: its model no longer exists. It now uses ${to}; send the message again.`);
+      d.store.append({ conversationId: agent.dmId, senderId: "system", senderName: "System", senderRole: "system", noticeReason: "agent.model_reset", noticeParams: { agent: agent.name, from: agent.model, model: to }, text: `${agent.name}'s model "${agent.model}" no longer exists at its provider, so it now uses the default model, ${to}. You can pick another in Resources.` });
+      notice(conversationId, ["turn.model_reset", { agent: agent.name, model: to }], `${agent.name} could not answer: its model no longer exists. It now uses ${to}; send the message again.`);
       return;
     }
     // D69: another turn of this agent got a password, and the container was cleared for it, this turn's CLI with it.
     if (e instanceof ProviderTurnError && e.code === "stopped_vault") {
       d.audit.record({ kind: "vault.turn_stopped", agentId: agent.id, conversationId, detail: "another turn signed in with a password" }, d.clock.now());
-      notice(conversationId, `${agent.name} stopped: another turn signed in with a password. Send the message again when it is done.`, undefined, true);
+      notice(conversationId, ["turn.stopped_vault", { agent: agent.name }], `${agent.name} stopped: another turn signed in with a password. Send the message again when it is done.`, undefined, true);
       return;
     }
     // One notice per failed turn (owner's open1: seven "hi", one notice): a failure is said again after each new message.
     // The provider's own text is not shown (it can quote the agent's text); only a reason we recognise, in our words.
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
-    if (e instanceof ProviderTurnError && e.code === "container_down") return notice(conversationId, `${agent.name} could not answer: its container isn't running. Restart it, then send the message again.`, "agent-container-down", true, agent.id);
-    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
-    if (d.imagesBuilding?.()) return notice(conversationId, `${agent.name} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.`, "agent-failed", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "container_down") return notice(conversationId, ["turn.container_down", { agent: agent.name }], `${agent.name} could not answer: its container isn't running. Restart it, then send the message again.`, "agent-container-down", true, agent.id);
+    if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    if (d.imagesBuilding?.()) return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.`, "agent-failed", true, agent.id);
     const why = failureReason(e);
-    notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
+    notice(conversationId, why ? [why.reason, { agent: agent.name, ...why.params }] : ["turn.failed", { agent: agent.name }], why ? `${agent.name} could not answer: ${why.text}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
   });
 
   function post(agentId: string, conversationId: string, text: string, tainted: boolean, agent = d.store.agent(agentId), onSeq?: (seq: number) => void, direct = false, parentSeq?: number, attachmentIds?: readonly string[], turnOrgs: Iterable<string> = [], taintLocal = false): boolean {
@@ -859,7 +862,7 @@ export function createRouter(d: RouterDeps): Router {
     if (m.senderRole === "agent") {
       const limit = LOOP_LIMITS[kind];
       if (d.delivery.trailingAgentRun(conversationId) >= limit) {
-        notice(conversationId, `Automatic replies are paused after ${limit} agent messages in a row. To continue, post a message here (for example "@name carry on"); agents reply again once a person posts.`);
+        notice(conversationId, ["room.replies_paused", { limit }], `Automatic replies are paused after ${limit} agent messages in a row. To continue, post a message here (for example "@name carry on"); agents reply again once a person posts.`);
         return;
       }
     }
@@ -1000,7 +1003,7 @@ export function createRouter(d: RouterDeps): Router {
           d.delivery.advance(r.agentId, r.conversationId, r.upto);
           d.turns.end(r.turnKey);
           d.audit.record({ kind: "turn.abandoned", agentId: r.agentId, conversationId: r.conversationId, detail: `turn ${r.turnKey}: ${r.attempt} attempts` }, d.clock.now());
-          notice(r.conversationId, `${agent.name}'s turn was interrupted by a restart ${r.attempt} times and was not retried again. Send the request again if it is still needed.`);
+          notice(r.conversationId, ["turn.restart_gave_up", { agent: agent.name, count: r.attempt }], `${agent.name}'s turn was interrupted by a restart ${r.attempt} times and was not retried again. Send the request again if it is still needed.`);
           continue;
         }
         if (d.wakesFromPeerOnly?.(r.conversationId) === true) { d.turns.end(r.turnKey); continue; } // a mirror turn isn't retried: the host's wake died with the process
@@ -1039,7 +1042,7 @@ export function createRouter(d: RouterDeps): Router {
       // Stored wakes survive a restart. One that came due more than a day late is dropped, and the DM says so.
       for (const w of d.delivery.wakesDue?.(nowMs) ?? []) {
         d.delivery.clearWake?.(w.agentId);
-        if (nowMs - w.dueAtMs > 24 * 3600_000) { const ag = d.store.agent(w.agentId); if (ag) notice(ag.dmId, `${ag.name} asked to be woken to check on its work, but the server was away for more than a day, so it was not woken. Write to it to continue.`); continue; }
+        if (nowMs - w.dueAtMs > 24 * 3600_000) { const ag = d.store.agent(w.agentId); if (ag) notice(ag.dmId, ["wake.missed_while_away", { agent: ag.name }], `${ag.name} asked to be woken to check on its work, but the server was away for more than a day, so it was not woken. Write to it to continue.`); continue; }
         tryWake(w.agentId, "still_running", w.conversationId);
       }
       if (nowMs - lastWakeScan.at >= 60_000 && d.reminders) {

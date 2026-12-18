@@ -145,7 +145,7 @@ import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
 import type { VmEngine } from "../colima-vm.js";
-import type { AgentRow, AiProvider, Clock, CredentialStore, PairingStore, ProviderRegistry, Store } from "../../ports.js";
+import { reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
 import { cleanPeerName } from "../peer-link.js";
@@ -704,6 +704,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const names = d62.slice(0, 20).map((a) => a.name).join(", ") + (d62.length > 20 ? ` and ${d62.length - 20} more` : "");
     const where = store.agents().find((a) => a.role === "hr")?.dmId ?? d62[0]!.dmId;
     store.append({ conversationId: where, senderId: "system", senderName: "System", senderRole: "system",
+      ...reasonFields(["agent.web_browser_default_on", { names: d62.slice(0, 20).map((a) => a.name).join(", "), ...(d62.length > 20 ? { more: d62.length - 20 } : {}) }]),
       text: `Web access and the browser are now on by default for every agent, so they were switched on for: ${names}. To switch either off for an agent, open its Profile.` });
     store.d62Told(d62.map((a) => a.id));
   }
@@ -738,7 +739,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     onNoCapacity: (agentId) => {
       const a = store.agent(agentId);
       audit.record({ kind: "browser.no_capacity", agentId, detail: "no room for another browser; the turn went on without it" }, clock.now());
-      if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system",
+      if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["browser.no_capacity", { agent: a.name }]),
         text: `${a.name} is working without its browser for now: there's no room for another browser on this computer while the others are in use (no_capacity). It gets its browser again as soon as one is free.` });
     },
     onStatus: (agentId) => publishBrowserStatus(agentId),
@@ -793,7 +794,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // A mirror is a room with no agents of ours in it: nothing here answers the host's text unless the owner adds an agent through C4.
     createMirrorConversation: (title) => { const c = store.createRoom({ title, agentIds: [] }); if (c === "no-agent") throw new Error("mirror room"); return c.id; },
     notify: ({ conversationId, hostOrg }) => {
-      roomLine(conversationId, `Shared room from ${hostOrg}. You can read it here; agents you add are listed for ${hostOrg}.`);
+      roomLine(conversationId, `Shared room from ${hostOrg}. You can read it here; agents you add are listed for ${hostOrg}.`, ["room.shared_from", { org: hostOrg }]);
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `Shared room from ${hostOrg}`, urgency: "normal", conversationId }, true, clock.now());
       if ("request" in r && r.request) publishRequest(r.request);
     },
@@ -802,7 +803,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         senderOrg: cleanPeerName(sender.org).slice(0, 60), senderPeer: peerId, text, tainted: true });
     },
     // The notice names the host's org (and, for step 33, an org of the host's choosing): stored tainted, like any peer text.
-    notice: (conversationId, text) => roomLine(conversationId, text, true),
+    notice: (conversationId, text, reason) => roomLine(conversationId, text, reason, true),
     selfOrg: () => selfOrgLabel(),
     notifyOrgAdded: ({ conversationId, roomId, roomName, hostOrg, newOrg }) => {
       const r = requests.ask("platform", conversationId, { kind: "fyi", title: `${hostOrg} shared this room with ${newOrg}`, urgency: "normal", conversationId, detail: { kind: "room_org_added", roomId, roomName, hostOrg, newOrg, createdAt: clock.now().toISOString(), state: "open" } } as never, true, clock.now());
@@ -832,7 +833,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (r !== "ok") return r;
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
-    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`);
+    roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
     return "ok";
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
@@ -1255,6 +1256,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             store.setProvider(a.id, from.providerId, from.model);
             try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
             store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+              ...reasonFields(["agent.switch_failed", { agent: moved.name, provider: to, from: from.providerId, model: from.model }]),
               text: `${moved.name} could not start on ${providerName(to)}, so it stays on ${providerName(from.providerId)} (${from.model}).` });
             return;
           }
@@ -1264,6 +1266,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (opts.containers?.hasBrowser?.(a.id) === false) await sidecars.remove(a.id).catch(() => undefined);
         audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model}` }, clock.now());
         store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+          ...reasonFields(["agent.switched_provider", { agent: moved.name, provider: to, model }]),
           text: `${moved.name} now runs on ${providerName(to)} (${model}). Its memory, notes, promises, reminders and work carry over.` });
       } catch (e) {
         console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
@@ -1411,15 +1414,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       }
     }
   };
-  const agentNotice = (agentId: string, text: string) => {
+  const agentNotice = (agentId: string, text: string, reason: NoticeReasonOf) => {
     const a = store.agent(agentId);
-    if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text });
+    if (a) store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text });
   };
   const refreshRequests = () => {
     const { expired, woken } = requests.sweep(clock.now());
     for (const r of expired) {
       audit.record({ kind: "request.expired", agentId: r.agentId, detail: `#${r.id} ${r.kind}` }, clock.now());
-      agentNotice(r.agentId, `Request #${r.id} expired without an answer.`);
+      agentNotice(r.agentId, `Request #${r.id} expired without an answer.`, ["request.expired", { id: r.id }]);
       publishRequest(r);
     }
     for (const r of woken) publishRequest(r);
@@ -1518,7 +1521,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     agentPairResolver(store, EXTERNAL_PROVIDER), fileTools, (agentId, minutes, conversationId) => router.stillWorking(agentId, minutes, conversationId),
     createTaskTools({ tasks, clock, audit, autonomy: (a) => control.autonomy(a),
       blocked: (a) => { const b = router.blocked(a); return control.paused() ? "everything is paused" : b === "paused" ? "you are paused" : b === "tokens" ? "your daily token limit is reached" : b === "actions" ? "your daily action limit is reached" : undefined; },
-      noteOwner: (a, text) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", text }); } }),
+      noteOwner: (a, text, reason) => { const ag = store.agent(a); if (ag) store.append({ conversationId: ag.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text }); } }),
     // D124 report_status: one stored report per agent, replaced by the next, at most one a minute; an agent event tells open pages.
     (ctx, text) => {
       const now = clock.now(), last = control.report(ctx.agentId);
@@ -1599,7 +1602,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
-  const roomLine = (roomId: string, text: string, tainted = false) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", text, ...(tainted ? { tainted: true } : {}) }); };
+  const roomLine = (roomId: string, text: string, reason: NoticeReasonOf, tainted = false) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text, ...(tainted ? { tainted: true } : {}) }); };
   // P0 (lead's ruling): providers that aren't signed in on this server, kept current by checkProviders. Each change publishes
   // the status of every agent on that provider, so the owner sees provider_signed_out appear and clear without a reload.
   const signedOut = new Set<string>();
@@ -1633,8 +1636,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },
     agentName: (aid) => store.agent(aid)?.name,
-    say: (cid, text) => roomLine(cid, text),
-    tellOwner: (aid, text) => { const a = store.agent(aid); if (a) roomLine(a.dmId, text); },
+    say: (cid, text, reason) => roomLine(cid, text, reason),
+    tellOwner: (aid, text, reason) => { const a = store.agent(aid); if (a) roomLine(a.dmId, text, reason); },
   });
   // D91 clear rule: per-agent taint for the router; `clearable` and `peerPending` for the owner's marker (false / [] on a mirror).
   const review = createReview({
@@ -2104,11 +2107,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const agentJoinedRoom = (roomId: string, agentId: string) => {
     // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
     if (store.agent(agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(roomId, "external_agent_added");
-    roomLine(roomId, `${store.agent(agentId)?.name ?? agentId} joined the room.`);
+    roomLine(roomId, `${store.agent(agentId)?.name ?? agentId} joined the room.`, ["room.agent_joined", { agent: store.agent(agentId)?.name ?? agentId }]);
     // D111: another Orcie's agent of the same name is already here: the hint names that Orcie (its text, so tainted).
     const nm = store.agent(agentId)?.name;
     const twin = nm !== undefined ? netRooms.members(roomId).find((x) => nameKey(x.name) === nameKey(nm)) : undefined;
-    if (twin && nm !== undefined) roomLine(roomId, clashNotice(nm, cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60)), true);
+    if (twin && nm !== undefined) { const org = cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60); roomLine(roomId, clashNotice(nm, org), ["room.name_clash", { name: nm, org }], true); }
   };
   /**
    * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
@@ -4038,8 +4041,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!t.ok) {
               limitReached = true;
               if (t.notify) {
-                store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", text: "The limit for today is reached" });
-                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
+                store.append({ conversationId: id!, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit"]), text: "The limit for today is reached" });
+                for (const d of store.ownerDmsOf(md.agentId)) store.append({ conversationId: d.conversationId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(["member.dm_limit_owner", { name: memberLabel(me), limit: people.dmCap(me.id), agent: store.agent(md.agentId)?.name ?? "the agent" }]), text: `${memberLabel(me)} reached today's limit of ${people.dmCap(me.id)} turns with ${store.agent(md.agentId)?.name ?? "the agent"}; their later posts today are stored but start no turn.` });
                 audit.record({ kind: "member_dm.limit_reached", detail: `${me.id}: ${md.agentId}` }, clock.now());
               }
             }
@@ -4237,7 +4240,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (done === "answered") return send(res, 409, { error: "already_answered" });
           if (done.changed) {
             audit.record({ kind: "request.dismissed", agentId: r.agentId, detail: `#${rid} ${r.kind}` }, now);
-            if (r.kind !== "fyi") agentNotice(r.agentId, `The owner dismissed request #${rid}.`);
+            if (r.kind !== "fyi") agentNotice(r.agentId, `The owner dismissed request #${rid}.`, ["request.dismissed", { id: rid }]);
             publishRequest(done.request);
           }
           return send(res, 200, done.request);
@@ -5450,7 +5453,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!a) continue;
     store.setResources(a.id, { cpus: a.cpus, memoryMb: a.memoryMb, model: r.to });
     audit.record({ kind: "agent.model_reset", agentId: a.id, detail: `${r.from} -> ${r.to}: ${r.retired ? "retired" : `not a ${PROVIDERS[a.providerId]?.name ?? a.providerId} model`}` }, clock.now());
-    store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", text: r.retired ? `${a.name}'s model "${r.from}" is no longer accepted by ${PROVIDERS[a.providerId]?.name ?? a.providerId}, so it now uses ${r.to}. You can pick another of its models in Resources.` : `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
+    store.append({ conversationId: a.dmId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields([r.retired ? "agent.model_retired" : "agent.model_other_provider", { agent: a.name, from: r.from, model: r.to, provider: a.providerId }]), text: r.retired ? `${a.name}'s model "${r.from}" is no longer accepted by ${PROVIDERS[a.providerId]?.name ?? a.providerId}, so it now uses ${r.to}. You can pick another of its models in Resources.` : `${a.name}'s model "${r.from}" belongs to another provider, so it now uses ${PROVIDERS[a.providerId]?.name ?? a.providerId}'s default model, ${r.to}. You can pick another of its models in Resources.` });
   }
 
   // The owner's live view of an agent's browser (B3): a WebSocket relaying raw RFB to the sidecar's VNC socket over
@@ -5860,17 +5863,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     host: { joined: (j) => {
       audit.record({ kind: "room.agent_joined", detail: `pairing ${j.peerId}: an agent joined a shared room` }, clock.now());
       // A system line on the host (labels are already cleaned by the strict parse); it is a system message, so it is never forwarded back.
-      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, true); // the name is the guest's own text: stored tainted
+      roomLine(j.roomId, `${j.name} (${j.org}) joined the room.`, ["room.guest_joined", { name: j.name, org: j.org }], true); // the name is the guest's own text: stored tainted
       // D111: a same-named agent already here (ours, or another Orcie's) gets the one-line hint; nobody is renamed.
       const k = nameKey(j.name);
       const clash = localAgentsOf(j.roomId).some((x) => nameKey(x.name) === k)
         || netRooms.members(j.roomId).some((x) => !(x.peerId === j.peerId && x.agentRef === j.agentRef) && nameKey(x.name) === k);
-      if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), true);
+      if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), ["room.name_clash", { name: cleanPeerName(j.name).slice(0, 60), org: cleanPeerName(j.org).slice(0, 60) }], true);
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
-      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, true);
+      roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, ["room.guest_left", { name: l.name, org: l.org }], true);
     }, reply: (r) => {
       // A remote agent's answer shows in the room as a peer line: stored tainted with the org and pairing from the pairing record
       // (never from the frame), by `store.append` only. It never goes through the router, so it wakes nobody (no loop between Orcies).

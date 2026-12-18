@@ -1,3 +1,4 @@
+import type { NoticeParams, NoticeReason } from "./notice-reasons.js";
 import type { MessageDelivery, DeliveryFailure } from "./delivery.js";
 import type { ThreadSummary } from "./conversations.js";
 import type { RequestView } from "./requests.js";
@@ -54,6 +55,9 @@ export interface MessageView {
   readonly deliveryFailure?: DeliveryFailure;
   /** Set on system messages (`senderRole: "system"`) that are platform notices. */
   readonly noticeCode?: NoticeCode;
+  /** #183: on system messages, which sentence `text` is (notice-reasons.ts), with its words in `noticeParams`, for translation. */
+  readonly noticeReason?: NoticeReason;
+  readonly noticeParams?: NoticeParams;
   /**
    * The agent a notice is about (commander item 3b/4), so the owner's client can offer the one thing to do (Restart it, open its
    * DM). Owner views only: the server omits it for members and viewers, and it never leaves this Orcie.

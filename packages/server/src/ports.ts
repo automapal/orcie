@@ -1,5 +1,5 @@
 import type { Ask } from "./domain/requests.js";
-import type { AgentReport, NoticeCode, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
+import type { AgentReport, NoticeCode, NoticeParams, NoticeReason, ActivityEndReason, ActivityEntry, ActivityDetailBody, AuditEntry, AutonomyLevel, PauseState, PromiseView, ReminderView, RequestAnswer, RequestView, AgentOrg, AgentProfile, ProfileBy, ConversationView, ReplyMode, MessageView, ThreadSummary, StreamEvent, SearchHit, DeliveryState } from "@orcie/contract";
 
 export interface NewMessage {
   readonly conversationId: string;
@@ -15,6 +15,9 @@ export interface NewMessage {
   readonly noticeCode?: NoticeCode;
   /** With a notice only: the agent it is about (owner views only, see MessageView.noticeAgentId). */
   readonly noticeAgentId?: string;
+  /** #183: which sentence a notice's text is, and its words (see contract notice-reasons.ts). System messages only. */
+  readonly noticeReason?: NoticeReason;
+  readonly noticeParams?: NoticeParams;
   /** G5: uploads of this conversation not yet attached anywhere; checked and attached in the same transaction as the post. */
   readonly attachmentIds?: readonly string[];
   /**
@@ -775,3 +778,8 @@ export interface ReviewSource {
   /** Distinct peer keys of tainted peer lines after `seq`: a `senderPeer` or `taint_orgs` id, or `label:<senderOrg>` for a line stored before peer ids. */
   peerKeysAfter(conversationId: string, seq: number, among?: readonly number[]): string[];
 }
+
+/** #183: which sentence a platform notice is (contract NOTICE_REASONS), with the words it is built from. Every notice has one. */
+export type NoticeReasonOf = readonly [NoticeReason, NoticeParams?];
+/** The message fields for a notice's reason (spread into a system message). */
+export const reasonFields = (r: NoticeReasonOf): { noticeReason: NoticeReason; noticeParams?: NoticeParams } => ({ noticeReason: r[0], ...(r[1] ? { noticeParams: r[1] } : {}) });
