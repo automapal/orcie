@@ -374,6 +374,73 @@ describe("Disconnect (DELETE /api/cloud)", () => {
     expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).not.toBe(200);
     expect((await fetch(`${srv!.url}/api/session`, { headers: { cookie: o.cookie } })).status).toBe(200);
   });
+
+  // #301 (D99 "Unlink this Orcie"), the server half. Author: automapal-orcie-fe-2.
+  const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+  /** A second owner sign-in (as from another device), two-step not passed yet unless `pass` is given the owner's secret. */
+  const secondOwner = async (ua?: string, pass?: string) => {
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}`, ...(ua ? { "user-agent": ua } : {}) }, body: JSON.stringify({ as: "owner" }) });
+    let cookie = (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    let csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    if (pass) {
+      const v = await fetch(`${srv!.url}/api/2fa/verify`, { method: "POST", headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, body: JSON.stringify({ code: codeAt(base32Decode(pass), Math.floor(Date.now() / 30_000) + 1) }) });
+      expect(v.status).toBe(204);
+      cookie = (v.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0] || cookie;
+      csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
+    }
+    return { cookie, csrf };
+  };
+  const sensitive = () => { const a = openSqliteAudit(dir, "default"); try { return a.recent(300).filter((e) => e.kind === "access.sensitive").map((e) => e.detail); } finally { a.close(); } };
+  const notices = async (cookie: string) => ((await (await fetch(`${srv!.url}/api/notices`, { headers: { cookie } })).json()) as { notices: Array<Record<string, unknown>> }).notices;
+
+  it("D99 unlink is a sensitive action: recorded as cloud_unlinked; a refused one records nothing (mutation: drop the record)", async () => {
+    const o = await live();
+    expect((await disconnect(o, { csrf: false })).status).toBe(403);
+    expect(sensitive()).toEqual(["name_claimed name ann"]);
+    expect((await disconnect(o)).status).toBe(200);
+    expect(sensitive()).toEqual(["cloud_unlinked", "name_claimed name ann"]);
+    // Not connected any more: a second unlink is refused (409) and isn't recorded again.
+    expect((await disconnect(o)).status).toBe(409);
+    expect(sensitive().filter((d) => d.startsWith("cloud_unlinked"))).toHaveLength(1);
+  });
+
+  it("D99 unlink from a new device raises the Needs-you notice 'cloud_unlinked' (mutation: drop the record)", async () => {
+    const o = await live();
+    const phone = await secondOwner(ANDROID, o.secret);
+    expect((await fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie: phone.cookie, "x-csrf-token": phone.csrf } })).status).toBe(200);
+    expect(sensitive()).toContain("cloud_unlinked (new device)");
+    expect((await notices(o.cookie)).filter((n) => n["action"] === "cloud_unlinked")).toEqual([expect.objectContaining({ type: "access.unusual_device", action: "cloud_unlinked", device: "Chrome on Android" })]);
+  });
+
+  it("D99 unlink: second factor set up but not passed is refused with 2fa_required; nothing is unlinked (a lock: the owner-route gate)", async () => {
+    const o = await live();
+    const fresh = await secondOwner();
+    const r = await fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie: fresh.cookie, "x-csrf-token": fresh.csrf } });
+    expect([r.status, await r.json()]).toEqual([403, { error: "2fa_required" }]);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: true, tunnel: "ready" });
+    expect(sensitive().some((d) => d.startsWith("cloud_unlinked"))).toBe(false);
+  });
+
+  it("D99 unlink is owner only: a person signed in is refused and nothing is unlinked (a lock)", async () => {
+    const o = await live();
+    const l = await fetch(`${srv!.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token()}` }, body: JSON.stringify({ as: "person", email: "bob@example.com" }) });
+    const cookie = (l.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    const csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken?: string }).csrfToken ?? "";
+    const r = await fetch(`${srv!.url}/api/cloud`, { method: "DELETE", headers: { cookie, "x-csrf-token": csrf } });
+    expect(r.status).not.toBe(200);
+    expect(await cloudState(o.cookie)).toMatchObject({ registered: true, tunnel: "ready" });
+    expect(srv!.testCloudNames!.lookup("ann")).toBeDefined();
+  });
+
+  it("D99 unlink: the tunnel closes before the cloud is asked to delete (and hold) the name, even when the cloud never answers (a lock)", async () => {
+    const o = await live();
+    srv!.testCloudNames!.failDelete(true);
+    expect(((await (await disconnect(o)).json()) as { cloud: string }).cloud).toBe("pending");
+    await until(() => relay!.tunnels().length === 0);
+    // The cloud still has the name (no delete, so no hold yet), and the public address already answers nobody.
+    expect(srv!.testCloudNames!.lookup("ann")).toBeDefined();
+    expect(await cloudState(o.cookie)).toMatchObject({ tunnel: "off" });
+  });
 });
 
 describe("Connect with a name (the name is typed once)", () => {

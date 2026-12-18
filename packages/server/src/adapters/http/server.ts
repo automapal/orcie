@@ -3565,8 +3565,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           });
         }
         case "DELETE /api/cloud": {
+          // D99 Unlink. Owner only, CSRF and the second factor are the owner-route gates above; the unlink is a sensitive action.
           req.resume();
           const r = await cloudDisconnect();
+          if (r.status === 200) recordSensitive(session!, "cloud_unlinked");
           return send(res, r.status, r.body);
         }
         case "POST /api/cloud/name": {

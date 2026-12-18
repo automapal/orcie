@@ -297,7 +297,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const approveRegister = (res: ServerResponse, request: string, owner: string, idToken: string | undefined, clear: Record<string, string>, done: string): void => {
     // D84: the name is checked again now; taken or held by someone else ends the request (the instance hears name_taken).
     const want = o.registry.d84Name(request);
-    if (want && o.names && !o.names.freeFor(want.name, want.publicKey)) {
+    if (want && o.names && !o.names.freeFor(want.name, want.publicKey, owner)) {
       o.registry.nameTaken(request);
       page(res, 409, "Orcie", `<p>${esc(L(res, "Another Orcie has this address now. Start again on your Orcie with another name."))}</p>`, clear);
       return;
