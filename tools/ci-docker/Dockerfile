@@ -1,5 +1,5 @@
-# Runner for tools/local-ci-docker.sh (D50): the five Docker and Codex jobs of the old ci.yml, on Linux like the old runners.
-# Ubuntu 24.04 as ci.yml's runs-on; Node 22 and the Docker CLI copied from their official images (no curl | sh).
+# Runner for tools/local-ci-docker.sh (D50): the five Docker and Codex jobs of the old GitHub CI workflow (removed, #221), on Linux like the old runners.
+# Ubuntu 24.04 as that workflow's runs-on; Node 22 and the Docker CLI copied from their official images (no curl | sh).
 # Pinned by digest (QA on cf11c63). Built inside the run's own engine, so these never land on this machine's Docker.
 FROM node:22.23.4-bookworm-slim@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d AS node
 FROM docker:29.5.2-cli@sha256:9ba8e32bfc35a2c7ae2feb1e3241b2778ae21dee80f4dcd31d04e1cfdea86ea2 AS dockercli

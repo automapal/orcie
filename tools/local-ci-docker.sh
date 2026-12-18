@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local CI, Docker and Codex jobs (D50): browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as ci.yml ran
+# Local CI, Docker and Codex jobs (D50): browser-live (B3b), hook-test, codex-gate, codex-image and release-package, as the old GitHub CI workflow ran (removed, #221)
 # them, never skipped. Needs Docker; nothing else on this machine is used or changed.
 # Usage: npm run ci:docker [-- <commit>]   or   tools/local-ci-docker.sh [<commit>]     (default HEAD)
 #
