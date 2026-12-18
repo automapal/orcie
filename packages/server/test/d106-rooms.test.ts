@@ -41,7 +41,7 @@ describe("D106 rooms by name", () => {
     // Refused while handling untrusted input, like read_room.
     await expect(asAda(true)("list_rooms", {})).rejects.toThrow("untrusted input");
     store.updateRoom(design.id, { archived: true });
-    expect(await asAda()("list_rooms", {})).toBe("you are in no rooms");
+    expect(await asAda()("list_rooms", {})).toContain("you are in no rooms\nYour direct messages");
   });
 
   it("send_message and read_room take a room by name from a DM turn; a room it is not in gets one clear answer", async () => {
@@ -58,8 +58,8 @@ describe("D106 rooms by name", () => {
     // Exactly one way to name the target.
     await expect(asAda()("send_message", { room: "Design", conversationId: design.id, text: "x" })).rejects.toThrow("exactly one of conversationId, room or to");
     await expect(asAda()("send_message", { room: "Design", to: "owner", text: "x" })).rejects.toThrow("exactly one of conversationId, room or to");
-    await expect(asAda()("read_room", { room: "Design", conversationId: design.id })).rejects.toThrow("exactly one of conversationId or room");
-    await expect(asAda()("read_room", {})).rejects.toThrow("exactly one of conversationId or room");
+    await expect(asAda()("read_room", { room: "Design", conversationId: design.id })).rejects.toThrow("exactly one of conversationId, room or to");
+    await expect(asAda()("read_room", {})).rejects.toThrow("exactly one of conversationId, room or to");
   });
 
   it("two of the agent's rooms with one name: asks for the id instead of guessing", async () => {

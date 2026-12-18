@@ -111,6 +111,23 @@ function roomByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string
   return hits[0]!.id;
 }
 
+/** #gpt-issues: the agent's owner DM (when this turn may read it) and its chats with other agents, one line each, for list_rooms. */
+function dmLines(memory: MemoryStore, ctx: ToolContext): string[] {
+  const dm = memory.dmOf(ctx.agentId, ctx.conversationId);
+  const own = dm !== undefined && memory.conversationIds(ctx.agentId, ctx.conversationId).includes(dm) ? [`- owner (id ${dm})`] : [];
+  const chats = memory.chats(ctx.agentId, ctx.conversationId).slice(0, ROOM_LIST_MAX).map((c) => `- ${neutralize(flatten(c.with)).slice(0, 60)} (id ${c.id})`);
+  return [...own, ...chats];
+}
+
+/** #gpt-issues: read_room {to}: "owner" is the agent's owner DM, a name its existing chat with that agent. Never creates a chat. */
+function dmByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string | undefined {
+  const want = text(raw, "to", 80).trim().replace(/^@/, "").trim().toLowerCase();
+  if (want === "owner") return memory.dmOf(ctx.agentId, ctx.conversationId);
+  const hit = memory.chats(ctx.agentId, ctx.conversationId).find((c) => c.with.toLowerCase() === want);
+  if (!hit) throw new Error(`you have no direct message with an agent named "${want.slice(0, 60)}"; list_rooms shows yours, and send_message to that name starts one`);
+  return hit.id;
+}
+
 /**
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
@@ -143,15 +160,19 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "list_rooms": {
         obj(args ?? {}, []);
         const rooms = memory.rooms(ctx.agentId, ctx.conversationId);
-        if (!rooms.length) return "you are in no rooms";
+        const dms = dmLines(memory, ctx);
+        if (!rooms.length && !dms.length) return "you are in no rooms";
         const more = rooms.length > ROOM_LIST_MAX ? `\n(${rooms.length - ROOM_LIST_MAX} more not shown)` : "";
-        return `${QUOTED_DATA_HEADER}\n${roomLines(rooms).join("\n")}${more}`;
+        const roomPart = rooms.length ? `${roomLines(rooms).join("\n")}${more}` : "you are in no rooms";
+        // #gpt-issues: the agent's direct messages too, so it never has to guess their ids (a GPT agent did, three times).
+        const dmPart = dms.length ? `\nYour direct messages (read one with read_room to "owner" or to an agent's name):\n${dms.join("\n")}` : "";
+        return `${QUOTED_DATA_HEADER}\n${roomPart}${dmPart}`;
       }
       case "read_room": {
-        const a = obj(args, ["conversationId", "room", "limit", "before"]);
-        // D106: a room by name, from any conversation the agent is in; exactly one of the two.
-        if ((a["conversationId"] === undefined) === (a["room"] === undefined)) throw new Error("give exactly one of conversationId or room");
-        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["conversationId"];
+        const a = obj(args, ["conversationId", "room", "to", "limit", "before"]);
+        // D106: a room by name, from any conversation the agent is in; #gpt-issues: or a direct message by who it is with. Exactly one.
+        if ([a["conversationId"], a["room"], a["to"]].filter((v) => v !== undefined).length !== 1) throw new Error("give exactly one of conversationId, room or to");
+        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["to"] !== undefined ? dmByName(memory, ctx, a["to"]) : a["conversationId"];
         // Wake cap: `before` pages back from a message number, so what a capped wake left out stays readable.
         const before = a["before"];
         if (before !== undefined && !(typeof before === "number" && Number.isSafeInteger(before) && before >= 1)) throw new Error("before must be a message number");
