@@ -44,6 +44,8 @@ export interface ClaudeProviderOptions {
   fetch?: typeof fetch;
   /** Runs the CLI's interactive sign-in and returns what it printed. Injectable for tests. */
   runSignIn?(): Promise<string>;
+  /** What the default sign-in runs (see signInCommand). Default: the host's `claude setup-token`. */
+  signInCmd?: { cmd: string; args: string[] };
   /** Fallback when the sign-in tool's output holds no recognisable token (or the tool is missing): asks the owner to paste it. */
   askToken?(): Promise<string | undefined>;
   /** D46: every model call an agent makes through the server, and every refusal (no headers, ever). */
@@ -54,8 +56,19 @@ export interface ClaudeProviderOptions {
   modelUpstream?: string;
 }
 
-const runCliSignIn = () => new Promise<string>((resolve, reject) => {
-  const child = spawn("claude", ["setup-token"], { stdio: ["inherit", "pipe", "inherit"] });
+/**
+ * Where `claude setup-token` runs: the host's `claude` when there is one, else (a server install has no npm and no Claude Code on
+ * its PATH) the agent image, which has it: `docker run --rm -it --entrypoint claude <image> setup-token`. Nothing is mounted and no
+ * credential is passed in. Undefined: neither, so the owner is asked to paste a token.
+ */
+export function signInCommand(o: { claudeOnPath: boolean; image?: string }): { cmd: string; args: string[] } | undefined {
+  if (o.claudeOnPath) return { cmd: "claude", args: ["setup-token"] };
+  if (o.image) return { cmd: "docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", o.image, "setup-token"] };
+  return undefined;
+}
+
+const runCliSignIn = (c: { cmd: string; args: string[] } = { cmd: "claude", args: ["setup-token"] }) => new Promise<string>((resolve, reject) => {
+  const child = spawn(c.cmd, c.args, { stdio: ["inherit", "pipe", "inherit"] });
   let out = "";
   child.stdout.on("data", (d: Buffer) => { out += d.toString(); process.stdout.write(d); });
   child.on("error", reject);
@@ -69,7 +82,7 @@ export function createClaudeProvider(opts: ClaudeProviderOptions): AiProvider {
     id: CLAUDE_PROVIDER_ID,
     async signIn() {
       let found: string | undefined; let failure: unknown;
-      try { found = extractToken(await (opts.runSignIn ?? runCliSignIn)()); } catch (e) { failure = e; }
+      try { found = extractToken(await (opts.runSignIn ?? (() => runCliSignIn(opts.signInCmd)))()); } catch (e) { failure = e; }
       // The real tool's output format is not guaranteed: if no token was recognised, the owner can paste it (never echoed or logged).
       let token = found;
       if (!token && opts.askToken) {

@@ -4,17 +4,17 @@ import { createDeviceSignIns, startChatGPTLogin } from "../adapters/chatgpt-logi
 import { createGeminiSignIns } from "../adapters/gemini-login.js";
 import { cleanDeepSeekKey } from "../adapters/deepseek-provider.js";
 import { cleanOpenRouterKey } from "../adapters/openrouter-provider.js";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { Writable } from "node:stream";
-import { createClaudeProvider } from "../adapters/claude-provider.js";
+import { createClaudeProvider, signInCommand } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -198,11 +198,21 @@ const deps: Deps = {
     if (!key) throw new Error("that is not a DeepSeek key; nothing was saved");
     credentials.put("provider", "deepseek", key);
   },
-  signInClaude: (paste) => createClaudeProvider({
+  signInClaude: (paste) => {
+    // A machine without the Claude CLI (a server install: Orcie's Node is private, no npm): run it in the agent image instead.
+    const claudeOnPath = spawnSync("claude", ["--version"], { stdio: "ignore" }).error === undefined;
+    const st = readSettings(deps);
+    const image = st && st.mode === "docker" ? (st.image.startsWith("orcie-agent:") ? imagesFor(deps.buildId).agent : st.image) : undefined;
+    const plan = paste ? undefined : signInCommand({ claudeOnPath, ...(image ? { image } : {}) });
+    if (!paste && !claudeOnPath && plan) console.log("The Claude CLI is not on this computer: signing in with the one inside the agent image.");
+    return createClaudeProvider({
     runtime, credentials, agentToken: () => undefined,
     askToken: () => askHidden(),
+    ...(plan ? { signInCmd: plan } : {}),
     ...(paste ? { runSignIn: async () => "" } : {}), // --paste: do not run the tool, go straight to the prompt
-  }).signIn(),
+    ...(!paste && !plan ? { runSignIn: async () => "" } : {}), // no CLI and no image: straight to the paste prompt
+    }).signIn();
+  },
 };
 
 const [cmd, ...rest] = process.argv.slice(2);
