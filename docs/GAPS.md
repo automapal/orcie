@@ -37,7 +37,7 @@ and add the commit in the same push. Take the next open row in your own area wit
 | Chat | D93 Trust per room (request #87), web: Trust in the room menu (asks first), Stop trusting at once, the owner's "Trusted by you…" line under the title; `PUT`/`DELETE /api/rooms/:id/trust`, `trusted` from the owner's conversation list. Tests: `trust.test.tsx` | on `fe/d93-trust-web` (server on main as `d6648cae`) | automapal-frontend-dev |
 | Chat | Reply threads | done (ThreadPanel; `thread-panel.test.tsx`, `threads.spec.ts`) | - |
 | Chat | Room thread replies wake only the people involved (root author, earlier repliers, agents @named in the root or the reply; a broadcast root adds nobody; a parent outside the conversation is `400 bad_parent`) | done (`routing.test.ts` "thread replies in a room", `server.e2e.test.ts`) | - |
-| Chat | `@name` wakes, mention doesn't, reply wakes the asker, loop guard | done | - |
+| Chat | `@name` wakes, mention doesn't, reply wakes the asker, no loop guard (D146) | done | - |
 | Chat | Per-conversation URLs | done (`/c/:id`, `routes.test.ts`, used by `ui-live.spec.ts`) | - |
 | Chat | Cmd/Ctrl+K search | done (FTS5 index with an insert trigger, filled from existing messages; `GET /api/search`; `search.test.ts`, `search-ui.spec.ts` at 1280 and 390) | orcie-frontend-dev |
 | Chat | Typing indicators, live tool-activity bar | done; the running call shows a ticking "running for 1m 05s", finished calls their time, and the bar and each reply's calls a turn total ("3 tool calls · 1 failed · 12m"; `elapsed.ts`, `tool-timers.test.tsx`, `ui-live.spec.ts` at 390). Tool input and output open on demand under each finished call (D77: plain text, a not-checked label or the untrusted web content mark, folds after 6 and 10 lines, Copy, cut and withheld notes; `CallDetail.tsx`, `call-detail.test.tsx`, `activity-ui.spec.ts` at 390) | - |
@@ -78,7 +78,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | Scenario | Status | Test | Owner |
 |---|---|---|---|
 | 1 owner names one agent; others see it next turn | done | server `routing.test.ts` (rooms) | - |
-| 2 loop guard 12 / 10 / 25 with notice; owner resumes | done | `routing.test.ts` (room fan-out, wake rules, agent-pair limit, owner DM 25) | - |
+| 2 no loop guard (D146): streaks never pause | done | `routing.test.ts` ("no loop guard": room, agent pair, owner DM) | - |
 | 3 thread reply leaves unread and last message alone | done | `server.e2e.test.ts` threads; e2e `threads.spec.ts`; web `stream-state.test.ts` | - |
 | 4 message during a running turn: next turn, in order, none lost | done | `routing.test.ts` (scenario 4), scheduler | - |
 | 5 restart mid-turn: nothing lost, turn retried | done | e2e `retry.spec.ts` S5; `turn-retry.test.ts` | - |

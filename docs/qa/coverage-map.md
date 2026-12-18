@@ -19,7 +19,7 @@ Facts on main that decide many rows:
 | Item | What the design says (≤12 words) | e2e test(s) | Status | Gap |
 |---|---|---|---|---|
 | S1 | Owner names one agent in room; only it replies | l1.spec: "separate sessions, memory only through the block, addressing, and no secret shown to the agent" | partly | Asserts only the named agent gets a turn; "other sees the exchange next turn" only in unit routing.test |
-| S2 | Loop guard: 12 room / 10 pair / 25 DM, notice, resume | none | partly | Unit only (routing.test "pauses fan-out after 12 agent messages…", "uses 25 in an owner DM"); 10 for agent pairs untested |
+| S2 | No loop guard (D146): no pause at any streak length | none | partly | Unit only (routing.test "no loop guard": room 40, pair past 10, DM 30) |
 | S3 | Thread reply leaves unread and last message unchanged | threads.spec: "scenario 3 over the API: a thread reply leaves lastSeq and lastMessageAt unchanged"; "thread panel: reply shows in the panel only, markup stays text, and the parent count goes up" | covered | Unread count itself not asserted (lastSeq/lastMessageAt are) |
 | S4 | Message during a running turn handled next turn, in order | live.spec: "Stop ends a running turn, posts nothing from it, and the message is answered on the next turn" | partly | Only the stop path; a message arriving mid-turn (no stop) is unit only ("folds wakes during a turn into one follow-up") |
 | S5 | Server restart mid-turn: nothing lost, turn retried | none | not covered | NOT BUILT (no retry logic); mid-turn block hook exists but no kill-during-turn test |
@@ -272,4 +272,4 @@ Notes on specific suites:
 9. **Tasks (06.3, S25, S26):** no task routes. Held tasks for member-influenced work and the autonomy-off refusal don't exist.
 10. **Public mode (L2.5/C1, 09.3, S18):** not built. Only the local status route's handling of proxy headers is tested; Host/Origin rules, `__Host-` cookies and HSTS on a public name are untested.
 
-Also worth noting: room management (U2: create, members, rename/archive) and the loop guard and ack-drop rules (S2, S37) are built but only unit-tested. U2's sequential reply mode conflicts with spec 01.4 ("Rooms are always parallel").
+Also worth noting: room management (U2: create, members, rename/archive) and the ack-drop rules (S37) are built but only unit-tested. U2's sequential reply mode conflicts with spec 01.4 ("Rooms are always parallel").

@@ -4,7 +4,7 @@ Format: Given / When / Then. Implementers write these as automated tests first.
 
 ## Conversations
 1. Given two agents in a room, when the owner asks one by name, then only that agent replies and the other sees the exchange on its next turn.
-2. Given agents chatting in a room, when 12 agent messages occur with no human message, then fan-out pauses with a visible notice; the owner's next message resumes it. (10 in an agent pair, 25 in an owner DM.)
+2. Given agents chatting in a room, an agent pair or an owner DM, when they post many messages in a row with no human message, then fan-out never pauses and no paused notice is posted (D146); the daily limits bound the cost.
 3. Given a reply posted in a thread, then the room's unread count and last message do not change, and the thread view shows the reply.
 4. Given an agent is sent a message while its turn is running, then it is processed in the next turn, in order, none lost.
 5. Given the server restarts mid-turn, then no stored message is lost and the turn is retried.

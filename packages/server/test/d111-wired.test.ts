@@ -13,7 +13,9 @@ const j = (r: Response) => r.json() as Promise<any>;
 async function instance(name?: string, cloudName?: string) {
   const dir = mkdtempSync(join(tmpdir(), "orcie-d111-")); dirs.push(dir);
   if (cloudName) { const c = openSqliteCloud(dir); c.setNameState({ ...c.nameState(), active: cloudName }); c.close(); }
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, ...(name !== undefined ? { instanceName: name } : {}), peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock, ...(name !== undefined ? { instanceName: name } : {}), peerTimers: false, peer: { host: "127.0.0.1", port: 0 },
+    // D146: no loop guard, so the default "echo: <text>" replies would echo @mentions back and forth forever.
+    fakeScript: Array.from({ length: 100 }, () => "Here is my part.") });
   servers.push(srv);
   const r = await fetch(`${srv.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify({ as: "owner" }) });
   const cookie = (r.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
@@ -60,7 +62,7 @@ describe("D111 duplicate names in a shared room", () => {
     await a.call("POST", `/api/conversations/${shared}/messages`, { text: `@${ours.name} plain`, clientMessageId: "o1" });
     await until(() => got.some((g) => g.text === `@${ours.name} plain`));
     expect(got.find((g) => g.text === `@${ours.name} plain`).wake).toEqual([]);
-    await until(async () => (await msgs()).some((m) => m.senderId === ours.id && /plain/.test(m.text)));
+    await until(async () => (await msgs()).some((m) => m.senderId === ours.id)); // our agent answered
     // @name@Beta: the twin is woken; ours is not asked and not woken as the room's front agent either (D106 names someone).
     await a.srv.idle();
     const ourCount = async () => (await msgs()).filter((m) => m.senderId === ours.id).length;
@@ -98,8 +100,7 @@ describe("D111 duplicate names in a shared room", () => {
     expect(view.sharedWith).toHaveLength(1);
     expect("selfOrg" in view).toBe(false);
     // A same-named guest agent makes our Kim qualified-only for the guest's posts; the label the guest holds for us reaches it.
-    // (Kim is not the room's front agent, so a post that asks nobody would not wake it either. The fake agents echo each other's
-    // @mentions, so counts only grow.)
+    // (Kim is not the room's front agent, so a post that asks nobody would not wake it either.)
     const kim = (await j(await a.call("POST", "/api/agents", { name: "Kim", providerId: "fake" }))).id as string;
     expect((await a.call("POST", `/api/rooms/${rid}/members`, { agentId: kim })).status).toBe(200);
     const link = b.srv.roomsForTest!.link();

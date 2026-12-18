@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addressing, wakeTargets } from "../src/domain/addressing.js";
 import { createScheduler } from "../src/domain/scheduler.js";
 import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
-import { createRouter, LOOP_LIMITS, type Router } from "../src/domain/conversation-router.js";
+import { createRouter, type Router } from "../src/domain/conversation-router.js";
 import { platformRules } from "../src/domain/profile.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { agentPairResolver, createToolHandlers } from "../src/domain/agent-tools.js";
@@ -479,32 +479,21 @@ describe("scenario 4: messages sent while a turn runs", () => {
   });
 });
 
-describe("loop guard", () => {
-  it("pauses fan-out after 12 agent messages in a row in a room (a wake already queued may still post after the notice), posts one notice, and resumes when a person posts", async () => {
+describe("no loop guard (owner decision 2026-12-18)", () => {
+  it("agents keep waking each other in a room past 12 messages in a row, with no paused notice", async () => {
     const { room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
+    let n = 0;
+    script = ({ agentId }) => (++n > 40 ? "NO_REPLY" : agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
     owner(room.id, "Ada, start"); await router.idle();
     const agentMsgs = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent");
-    expect(agentMsgs).toHaveLength(LOOP_LIMITS.room);
-    const notices = texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"));
-    expect(notices).toHaveLength(1);
-    owner(room.id, "carry on, Bo"); await router.idle();
-    expect((store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent").length).toBeGreaterThan(LOOP_LIMITS.room);
+    expect(agentMsgs).toHaveLength(40);
+    expect(texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"))).toEqual([]);
   });
-  it("uses 25 in an owner DM (the guard counts stored history)", () => {
-    expect(LOOP_LIMITS["owner-dm"]).toBe(25); expect(LOOP_LIMITS["agent-pair"]).toBe(10);
-  });
-  it("scenario 2, owner DM: after 25 agent messages in a row one notice says replies are paused; an owner message resets it", async () => {
+  it("an owner DM takes more than 25 agent messages in a row without a paused notice", async () => {
     const { ada } = world();
     for (let i = 1; i <= 30; i++) router.post(ada.id, ada.dmId, `update ${i}`, false);
     await router.idle();
-    const notices = () => texts(ada.dmId).filter((t) => t.startsWith("System: Automatic replies are paused after 25"));
-    expect(notices()).toHaveLength(1);
-    const all = texts(ada.dmId);
-    expect(all.indexOf(notices()[0]!)).toBe(all.indexOf("Ada: update 25") + 1);
-    script = () => "on it";
-    owner(ada.dmId, "keep going"); await router.idle();
-    expect(texts(ada.dmId).at(-1)).toBe("Ada: on it");
+    expect(texts(ada.dmId).filter((t) => t.startsWith("System: Automatic replies are paused"))).toEqual([]);
   });
 });
 
@@ -560,32 +549,21 @@ describe("wake rules (Test Room bug)", () => {
     owner(room.id, "Ada, the number?"); await router.idle();
     expect(texts(room.id)).toContain("Ada: If you have nothing to add, reply NO_REPLY. My answer: 42");
   });
-  it("a two-agent back-and-forth without @ runs until the loop guard (12), with one notice that says how to continue", async () => {
+  it("a two-agent back-and-forth without @ runs past 12 with no paused notice, and Cy is never asked", async () => {
     const { room } = world();
-    let first = true;
+    let first = true; let n = 0;
     script = ({ agentId }) => {
-      if (agentId === "ada" && first) { first = false; return "@Bo let's do ten rounds. Your turn"; }
+      if (agentId === "ada" && first) { first = false; return "@Bo let's do twenty rounds. Your turn"; }
+      if (++n > 20) return "NO_REPLY";
       return agentId === "ada" ? "Bo, next round from me. Your turn" : "Hi Ada! Next round from me. Your turn";
     };
-    owner(room.id, "Ada and Bo, do at least ten exchanges"); await router.idle();
+    owner(room.id, "Ada and Bo, do twenty exchanges"); await router.idle();
     const agentMsgs = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent");
-    expect(agentMsgs.length).toBeGreaterThanOrEqual(10);
-    expect(agentMsgs.length).toBeLessThanOrEqual(LOOP_LIMITS.room + 1);
-    const notices = texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"));
-    expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatch(/post|reply/i);
+    expect(agentMsgs.length).toBeGreaterThan(12);
+    expect(texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"))).toEqual([]);
     expect(who().filter((x) => x === "cy"), "Cy was never asked").toEqual([]);
   });
-  it("any owner message resets the streak: the chain can run again after the guard stopped it", async () => {
-    const { room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
-    owner(room.id, "Ada, start"); await router.idle();
-    const before = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent").length;
-    owner(room.id, "keep going, Ada"); await router.idle();
-    const after = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent").length;
-    expect(after - before).toBeGreaterThanOrEqual(LOOP_LIMITS.room - 1);
-    expect(texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"))).toHaveLength(2);
-  });
+
 });
 
 // The owner's report (2026-12-05 17:57): "after I reply thread, its not working". A reply in a thread woke nobody.
@@ -866,17 +844,19 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     expect(pairTurns.map((c) => [c.agentId, c.prompt.includes("You were asked something")])).toEqual([["bo", true], ["ada", true], ["bo", false]]);
     expect(pairTurns[0]!.prompt).toContain("use send_message with to \"owner\"");
   });
-  it("stops a ping-pong at the agent-pair loop limit", async () => {
+  it("a ping-pong in an agent pair runs past 10 with no paused notice (it ends when an agent stops)", async () => {
     const { ada } = world(); withPairs();
+    let n = 0;
     script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("start")
       ? { text: "ok", tools: [["send_message", { to: "Bo", text: "ping" }]] }
-      : (prompt.includes("ping") || prompt.includes("pong")) ? (agentId === "ada" ? "ping" : "pong") : "NO_REPLY";
+      : (prompt.includes("ping") || prompt.includes("pong")) ? (++n > 20 ? "NO_REPLY" : agentId === "ada" ? "ping" : "pong") : "NO_REPLY";
     owner(ada.dmId, "start"); await router.idle();
     const id = pairOf()[0]!.id;
     const all = store.messages(id, {}) ?? [];
-    expect(all.filter((m) => m.senderRole === "agent")).toHaveLength(LOOP_LIMITS["agent-pair"]);
-    expect(all.at(-1)!.senderRole).toBe("system");
+    expect(all.filter((m) => m.senderRole === "agent").length).toBeGreaterThan(10);
+    expect(all.filter((m) => m.senderRole === "system")).toEqual([]);
   });
+
 });
 
 const member = (conversationId: string, text: string) => {
@@ -1078,7 +1058,8 @@ describe("taint (D30, spec 04.5)", () => {
   });
   it("an agent woken by a tainted agent message works on tainted input too", async () => {
     const { ada, bo, room } = world();
-    script = ({ agentId }) => (agentId === "ada" ? "@Bo please use your notes" : { text: "ok sure", tools: [["recall", { query: "notes" }]] });
+    let asked = 0;
+    script = ({ agentId }) => (agentId === "ada" ? (++asked === 1 ? "@Bo please use your notes" : "NO_REPLY") : { text: "ok sure", tools: [["recall", { query: "notes" }]] });
     member(room.id, "Ada, ask Bo something");
     await router.idle();
     expect(deniedCount()).toBeGreaterThanOrEqual(1);
@@ -1774,14 +1755,7 @@ describe("idle wake (QA rules 1-5)", () => {
     expect(wakeCount()).toBe(49);
   });
 
-  it("QA: no wake while the DM is near its loop limit (the wake would only end in the paused notice)", async () => {
-    const { ada } = world();
-    script = () => ({ text: "Still running.", tools: [["still_working", { minutes: 10 }]] });
-    owner(dm(ada), "go"); await router.idle();
-    for (let i = 0; i < LOOP_LIMITS["owner-dm"]; i++) store.append({ conversationId: dm(ada), senderId: ada.id, senderName: "Ada", senderRole: "agent", text: `note ${i}` });
-    n += 700; router.tick(); await router.idle();
-    expect(wakes(dm(ada))).toHaveLength(0);
-  });
+
 
   it("a real owner message before the delay cancels the pending wake", async () => {
     const { ada } = world();

@@ -230,7 +230,6 @@
  "notice.reason.wake.cap_in_a_row": "{agent} 在你没有回复的情况下被唤醒了 {count} 次，所以自动唤醒已停止。给它发消息即可继续。",
  "notice.reason.wake.cap_today": "{agent} 今天在你没有回复的情况下被唤醒的次数已达上限，所以自动唤醒已停止。给它发消息即可继续。",
  "notice.reason.wake.missed_while_away": "{agent} 请求过被唤醒以检查工作，但服务器离线超过一天，所以没有唤醒它。给它发消息即可继续。",
- "notice.reason.room.replies_paused": "连续 {limit} 条智能体消息后，自动回复已暂停。要继续，请在这里发一条消息（例如“@name 继续”）；有人发言后，智能体会再次回复。",
  "notice.reason.guest.tools_refused": "{agent} 在其他 Orcie 的共享房间里不能使用工具。请在你自己的 Orcie 里，在它的私聊中问它。",
  "notice.reason.vault.granted_secret_hidden": "{agent} 试图在输出中显示 {service} 的密码，已被隐藏。",
  "notice.reason.vault.ungranted_secret_hidden": "Orcie 在 {agent} 的输出中隐藏了一个未授权给它的密码库密码。如果这出乎你的意料，请查看它在做什么。",
