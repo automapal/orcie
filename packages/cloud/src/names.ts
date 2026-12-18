@@ -80,6 +80,9 @@ export class Names {
       CREATE TABLE IF NOT EXISTS lan_gone (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS lan_reports (instance_id TEXT NOT NULL, t INTEGER NOT NULL);
     `);
+    // D99: a hold left by an unlink is the Google account's as well as the key's, so another account linked to the same key
+    // can't take the name while it is held.
+    if (!(this.db.prepare("PRAGMA table_info(name_holds)").all() as Array<{ name: string }>).some((c) => c.name === "owner")) this.db.exec("ALTER TABLE name_holds ADD COLUMN owner TEXT");
     // D99 (QA): every registration that has ever held an approved name. Seeded from today's names on first start; a name
     // released before this table existed is not known, and that registration would get one more automatic first name.
     this.db.exec("INSERT OR IGNORE INTO named_instances (instance_id) SELECT instance_id FROM names");
@@ -115,11 +118,13 @@ export class Names {
   private conflict(name: string, instanceId: string): "name_taken" | "name_held" | undefined {
     const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     if (have && have.instance_id !== instanceId) return "name_taken";
-    const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
+    const hold = this.db.prepare("SELECT instance_id, until, owner FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number; owner: string | null } | undefined;
     if (hold && hold.instance_id !== instanceId && hold.until > this.nowS()) {
-      // A hold left by Disconnect belongs to the key, not to the instance id the key had (it gets a new id when it registers again).
-      const key = this.o.registry.instanceAny(instanceId)?.publicKey;
-      if (key === undefined || hold.instance_id !== `key:${key}`) return "name_held";
+      // A hold left by Disconnect belongs to the key, not to the instance id the key had (it gets a new id when it registers again),
+      // and (D99) to the account that held the name: the same key linked to another account doesn't get it.
+      const inst = this.o.registry.instanceAny(instanceId);
+      if (inst === undefined || hold.instance_id !== `key:${inst.publicKey}`) return "name_held";
+      if (hold.owner !== null && hold.owner !== inst.owner) return "name_held";
     }
     return undefined;
   }
@@ -128,11 +133,13 @@ export class Names {
    * D84: whether `name` is free for the key `publicKey`, which may not be registered yet: not another instance's name, and not
    * held for another key or instance. Its own name (the same key registering again) is free.
    */
-  freeFor(name: string, publicKey: string): boolean {
+  freeFor(name: string, publicKey: string, owner?: string): boolean {
     const have = this.db.prepare("SELECT instance_id FROM names WHERE name = ?").get(name) as { instance_id: string } | undefined;
     if (have && this.o.registry.instanceAny(have.instance_id)?.publicKey !== publicKey) return false;
-    const hold = this.db.prepare("SELECT instance_id, until FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number } | undefined;
+    const hold = this.db.prepare("SELECT instance_id, until, owner FROM name_holds WHERE name = ?").get(name) as { instance_id: string; until: number; owner: string | null } | undefined;
     if (hold && hold.until > this.nowS() && hold.instance_id !== `key:${publicKey}` && this.o.registry.instanceAny(hold.instance_id)?.publicKey !== publicKey) return false;
+    // D99: an unlink's hold is the account's too; another account approving the same key's registration doesn't get the name.
+    if (hold && hold.until > this.nowS() && hold.owner !== null && owner !== undefined && hold.owner !== owner) return false;
     return true;
   }
 
@@ -303,10 +310,11 @@ export class Names {
     try {
       const have = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(s.instanceId) as { name: string } | undefined;
       this.deletedName = have?.name;
-      const key = this.o.registry.instanceAny(s.instanceId)?.publicKey;
+      const inst = this.o.registry.instanceAny(s.instanceId);
+      const key = inst?.publicKey;
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(s.instanceId);
       this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(s.instanceId);
-      if (have && key) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until) VALUES (?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S);
+      if (have && key) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S, inst?.owner ?? null);
       this.db.prepare("DELETE FROM name_claims WHERE instance_id = ?").run(s.instanceId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }

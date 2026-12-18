@@ -339,6 +339,51 @@ describe("Disconnect: the instance's own signed delete", () => {
     try { expect(claim(w2, m, "alice").status).toBe(200); } finally { clock.s = TEST_NOW; }
   });
 
+  // #301 (D99): the hold an unlink leaves is the Google account's as well as the key's. Author: automapal-orcie-fe-2.
+  const again = (w: ReturnType<typeof world>, i: Inst, owner: string): Inst => {
+    const s = w.registry.start(i.x, "c");
+    if (!s.ok) throw new Error("start");
+    const a = w.registry.approve(s.requestId, owner);
+    if (!a.ok) throw new Error("approve");
+    return { ...i, id: a.instanceId };
+  };
+
+  it("D99: the same key linked to another Google account doesn't get the held name; the account that held it does (mutation: drop the owner check)", () => {
+    const w = world(); const i = w.enroll("o1");
+    named(w, i, "alice");
+    expect(del(w, i).status).toBe(200);
+    const other = again(w, i, "o2");
+    expect(claim(w, other, "alice")).toMatchObject({ status: 409, body: { error: "name_held" } });
+    // The register page's check (D84) says the same, for the other account only.
+    expect(w.names.freeFor("alice", i.x, "o2")).toBe(false);
+    expect(w.names.freeFor("alice", i.x, "o1")).toBe(true);
+    // Once the 30 days are over, the other account may have it.
+    clock.s += DISCONNECT_HOLD_S + 24 * 3600;
+    try { expect(w.names.freeFor("alice", i.x, "o2")).toBe(true); } finally { clock.s = TEST_NOW; }
+  });
+
+  it("D99: the account that held the name links the same key again and claims it at once", () => {
+    const w = world(); const i = w.enroll("o1");
+    named(w, i, "alice");
+    expect(del(w, i).status).toBe(200);
+    expect(claim(w, again(w, i, "o1"), "alice").status).toBe(200);
+  });
+
+  it("D99: a cloud upgraded with holds from before this has the owner column, and those holds stay the key's alone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-names-old-"));
+    const db = join(dir, "n.db");
+    const old = new DatabaseSync(db);
+    old.exec("CREATE TABLE name_holds (name TEXT PRIMARY KEY, instance_id TEXT NOT NULL, until INTEGER NOT NULL)");
+    old.prepare("INSERT INTO name_holds (name, instance_id, until) VALUES (?, ?, ?)").run("alice", "key:K", TEST_NOW + DISCONNECT_HOLD_S);
+    old.close();
+    const registry = new Registry({ dbPath: db, nowMs: () => clock.s * 1000 });
+    const names = new Names({ dbPath: db, registry, relayPublic: relay.publicKey, nowMs: () => clock.s * 1000 });
+    expect(names.freeFor("alice", "K", "anyone")).toBe(true);
+    expect(names.freeFor("alice", "L", "anyone")).toBe(false);
+    const cols = (new DatabaseSync(db).prepare("PRAGMA table_info(name_holds)").all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toContain("owner");
+  });
+
   it("answers an instance it doesn't have with its own body (unknown_instance), unlike a bad signature for one it has", () => {
     const w = world(); const i = w.enroll("o1");
     expect(del(w, i).status).toBe(200);

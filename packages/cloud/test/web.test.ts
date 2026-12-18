@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyAssertion, verifyKeyList } from "./public.js";
 import { checkIdToken, createGoogleClient } from "../src/google.js";
-import { Names, SIGN_CLAIM } from "../src/names.js";
+import { Names, SIGN_CLAIM, SIGN_DELETE } from "../src/names.js";
 import { Registry, SIGN_D84_REGISTER, SIGN_REGISTER } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { FLOW_COOKIE, instanceSub, LINK_WRONG_GLOBAL, SIGN_EXCHANGE } from "../src/web.js";
@@ -423,8 +423,7 @@ describe("C0 /approve at the cloud", () => {
   });
 
   /** An instance's signed D84 register over HTTP; its key, nonce and the cloud's answer. */
-  async function d84(t: T, name = "alice") {
-    const k = generateKeyPairSync("ed25519");
+  async function d84(t: T, name = "alice", k = generateKeyPairSync("ed25519")) {
     const pk = rawX(k.publicKey), n = randomBytes(32).toString("base64url");
     const sig = sign(null, Buffer.from(`${SIGN_D84_REGISTER}${pk}\n${name}\n${n}\n${now}`), k.privateKey).toString("base64url");
     const r = await fetch(`${t.base}/api/v1/instances`, { method: "POST", body: JSON.stringify({ public_key: pk, name, nonce: n, iat: now, sig }) });
@@ -589,6 +588,28 @@ describe("C0 /approve at the cloud", () => {
     expect(c.status).toBe(409);
     expect(await c.json()).toEqual({ error: "name_taken" });
     expect(t.registry.instance(other.id)).toBeDefined();
+  });
+
+  // #301 (D99): an unlink's hold is the Google account's too. Author: automapal-orcie-fe-2.
+  it("D99: after an unlink, the same key registering with its name under another Google account is refused; the same account gets it (mutation: drop owner from freeFor)", async () => {
+    const t = await boot();
+    const k = generateKeyPairSync("ed25519");
+    const s = t.registry.start(rawX(k.publicKey), "test");
+    const a = s.ok ? t.registry.approve(s.requestId, "google:google-sub-1") : undefined;
+    if (!a?.ok) throw new Error("approve");
+    firstName(t, { id: a.instanceId, key: k.privateKey }, "alice");
+    const raw = Buffer.from(JSON.stringify({ instance_id: a.instanceId, nonce: randomBytes(16).toString("base64url"), iat: now }));
+    expect(t.names.deleteInstance(raw, sign(null, Buffer.concat([Buffer.from(SIGN_DELETE), raw]), k.privateKey).toString("base64url")).status).toBe(200);
+    // Another account: the name is held for the one that unlinked it.
+    const other = await d84(t, "alice", k);
+    const p = await approvePage(t, new URL(other.approve_url).pathname + new URL(other.approve_url).search, { sub: "google-sub-2", email: "eve@example.com" });
+    expect(p.page.status).toBe(409);
+    expect(await p.page.text()).toContain("Another Orcie has this address now");
+    expect(((await (await other.done()).json()) as { error: string }).error).toBe("name_taken");
+    // The account that unlinked it: not refused.
+    const same = await d84(t, "alice", k);
+    const q = await approvePage(t, new URL(same.approve_url).pathname + new URL(same.approve_url).search);
+    expect(q.page.status).not.toBe(409);
   });
 
   it("registration denied: the instance hears 403; an unknown or expired request gets no Google step", async () => {
