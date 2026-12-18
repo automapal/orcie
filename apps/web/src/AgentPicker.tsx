@@ -3,6 +3,7 @@ import { Avatar } from "./Avatar";
 import { uiStatus } from "./status";
 import { OrgTreeList, withPeople } from "./OrgTreeList";
 import type { AgentStatus } from "./contract";
+import { useT } from "./i18n";
 
 export interface PickableAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined; readonly org?: { readonly manager?: unknown; readonly managerPerson?: unknown } | undefined }
 
@@ -18,6 +19,7 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
   agents: readonly PickableAgent[]; checked: (id: string) => boolean; onToggle: (id: string) => void;
   disabled?: boolean; testId: string; idPrefix: string;
 }) {
+  const tr = useT();
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
   const shown = useMemo(() => {
@@ -28,7 +30,7 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
   return (
     <div className="agent-picker">
       {agents.length > FILTER_FROM ? (
-        <input className="picker-filter" data-testid={`${idPrefix}-filter`} type="search" placeholder="Filter agents" aria-label="Filter agents"
+        <input className="picker-filter" data-testid={`${idPrefix}-filter`} type="search" placeholder={tr("picker.filter")} aria-label={tr("picker.filter")}
           value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
       ) : null}
       <OrgTreeList items={withPeople(shown)} scope={idPrefix} filtering={needle !== ""} keepOpen={ticked} renderItem={(it) => { if (it.kind !== "agent") return <span>{it.name}</span>; const a = it.agent; return (
@@ -38,7 +40,7 @@ export function AgentPicker({ agents, checked, onToggle, disabled = false, testI
           <span className="grow">{a.name}{a.role ? <span className="pick-role"> {a.role}</span> : null}</span>
         </label>
       ); }} />
-      {needle && shown.length === 0 ? <p className="pop-hint">No agent matches “{q.trim()}”.</p> : null}
+      {needle && shown.length === 0 ? <p className="pop-hint">{tr("picker.noMatch", { q: q.trim() })}</p> : null}
     </div>
   );
 }

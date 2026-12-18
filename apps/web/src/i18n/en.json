@@ -537,6 +537,8 @@
  "settings.account.owner": "Owner: {email}",
  "settings.google.heading": "Your Google account",
  "common.loading": "Loading…",
+ "picker.filter": "Filter agents",
+ "picker.noMatch": "No agent matches “{q}”.",
  "room.err.notYet": "This server can't do that yet.",
  "room.err.gone": "That agent or room no longer exists.",
  "room.err.refused": "The server didn't accept that.",

@@ -526,6 +526,8 @@
  "settings.account.owner": "所有者：{email}",
  "settings.google.heading": "你的 Google 账户",
  "common.loading": "正在加载…",
+ "picker.filter": "筛选智能体",
+ "picker.noMatch": "没有与“{q}”匹配的智能体。",
  "room.err.notYet": "这个服务器还不支持这个操作。",
  "room.err.gone": "那个智能体或房间已不存在。",
  "room.err.refused": "服务器没有接受这个操作。",
