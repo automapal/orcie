@@ -16,7 +16,7 @@ import { MirrorBar, type MirrorView } from "./MirrorBar";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
-import { t } from "./i18n";
+import { t, useT } from "./i18n";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
@@ -119,16 +119,19 @@ function reducer(s: StreamState, a: Action): StreamState {
 
 /** D128: why a Retry or Delete of a stored post was refused, in words. */
 export function deliveryErrorText(e: unknown): string {
-  if (!(e instanceof ApiError)) return "That didn't work. Try again.";
-  if (e.code === "not_failed") return "It isn't failed any more, so there's nothing to delete.";
+  if (!(e instanceof ApiError)) return t("common.tryAgain");
+  if (e.code === "not_failed") return t("app.delivery.notFailed");
   if (e.code === "not_retriable" || e.code === "too_many_pending" || e.code === "mirror_ended") return unsentReason(e.code);
-  if (e.status === 429) return "Wait a few seconds, then retry.";
-  return "That didn't work. Try again.";
+  if (e.status === 429) return t("app.delivery.wait");
+  return t("common.tryAgain");
 }
 
+/** The command named in the low-recovery-codes line, the same in every language. */
+const RESET_2FA_CMD = "orcie 2fa-reset";
+
+// The request written for HR stays in English (HR reads it), like the Hire form's.
 const HIRE_PROMPT = "Please hire an agent named ";
 
-const MEMBER_GONE = "The owner no longer shares this room with you.";
 
 /** The message box's hint names the conversation; on a phone it is just "Message" (lead, after commander's check on 28e9f036),
  *  and a long name is cut elsewhere so it stays on one line. */
@@ -139,7 +142,7 @@ export function roomPickable(room: { memberIds?: readonly string[]; agents?: rea
   const known = new Set(agents.map((a) => a.id));
   const named = new Map((r.agents ?? []).map((a) => [a.id ?? a.agentId ?? "", a.name]));
   // Named by the laid-off agent's own name (commander, Dec 8); the id only if the name can't be found.
-  const orphans = (r.memberIds ?? []).filter((id) => !known.has(id)).map((id) => ({ id, name: retired[id] ?? named.get(id) ?? `Laid-off agent (${id})`, status: "stopped", role: "(laid off)" }));
+  const orphans = (r.memberIds ?? []).filter((id) => !known.has(id)).map((id) => ({ id, name: retired[id] ?? named.get(id) ?? t("app.laidOffAgent", { id }), status: "stopped", role: t("app.laidOffRole") }));
   return [...agents.map((a) => ({ id: a.id, name: a.name, status: a.status, role: a.profile?.role, ...(a.org ? { org: a.org } : {}) })), ...orphans];
 }
 
@@ -164,6 +167,7 @@ export function managerAddOffered(memberRoom: boolean, managed: readonly unknown
 }
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
+  const tr = useT();
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   // The first load's failure, so it never sits on "Loading…": a 403 is "No access" (with Sign out), anything else "Try again".
@@ -711,7 +715,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     <span className="browser-buttons">
       {browserAgents.filter((a) => selected?.kind === "owner-dm" || browsers?.[a.id]?.active || browsers?.[a.id]?.helpPending).map((a) => {
         const b = browsers?.[a.id];
-        const label = b?.helpPending ? `${a.name} needs help in its browser` : `${a.name}'s browser${b?.active ? " (browsing now)" : ""}`;
+        const label = b?.helpPending ? tr("app.browser.help", { name: a.name }) : tr(b?.active ? "app.browser.active" : "app.browser.open", { name: a.name });
         return (
           <button key={a.id} type="button" className={`browser-open${b?.active ? " active" : ""}${b?.helpPending ? " help" : ""}`} data-testid="browser-open"
             aria-pressed={browserFor === a.id} aria-label={label} title={label}
@@ -885,7 +889,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         const { browser, ...rest } = change;
         if (!(e instanceof ApiError && e.code === "browser_unavailable" && browser !== undefined && Object.keys(rest).length > 0)) throw e;
         updated = await api.updateAgent(agentId, rest);
-        note = "Saved without the browser: it isn't available in this version yet.";
+        note = t("app.savedNoBrowser");
       }
       setAllAgents((list) => list.map((a) => (a.id === updated.id ? updated : a)));
       setPanel("none");
@@ -978,7 +982,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   if (!ready && loadFail?.kind === "noAccess" && loadFail.code === "2fa_setup_required") return <SetupTwoStepFirstScreen lan={api.listener === "lan"} onRetry={() => window.location.reload()} onSignOut={signOutNow} />;
   if (!ready && loadFail?.kind === "noAccess") return <NoAccessScreen onSignOut={signOutNow} code={loadFail.code} />;
   if (!ready && loadFail?.kind === "failed") return <LoadFailedScreen onSignOut={signOutNow} onRetry={() => { setLoadFail(undefined); setLoadTry((n) => n + 1); }} />;
-  if (!ready) return <main className="loading"><p>Loading…</p></main>;
+  if (!ready) return <main className="loading"><p>{tr("common.loading")}</p></main>;
 
   const unknown = location.kind === "unknown" || (location.kind === "conversation" && !selected);
   // A member whose room was taken away: say so plainly, and offer the first room they still have (members have no Home).
@@ -1059,9 +1063,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   function laidOff(name: string, archive: string | undefined, kind?: string) {
     // The note is chosen by kind first (lead, QA): an external agent never has an archive; its token was revoked.
-    setFlash(kind === "external" ? `${name} was laid off. Its token was revoked; there is no archive, as it had no container here.`
-      : kind === "host" ? `${name} was laid off. Its session on this Mac has ended; its folder is left as it is.`
-      : archive ? `${name} was laid off. A copy of its files is in Orcie's data folder, under archives/${archive}.` : `${name} was laid off.`);
+    setFlash(kind === "external" ? t("app.laidOff.external", { name })
+      : kind === "host" ? t("app.laidOff.host", { name })
+      : archive ? t("app.laidOff.archive", { name, path: `archives/${archive}` }) : t("app.laidOff.plain", { name }));
     goHome();
     void loadAgents();
     void refreshConversations().catch(() => undefined);
@@ -1123,12 +1127,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     }),
     ...conversations.filter((c) => c.kind === "agent-pair").map((c) => ({ key: `c-${c.id}`, kind: "chat" as const, label: c.title, run: () => open(c) })),
     ...(isOwner && ownerPages ? switchPeople.filter((p) => p.role !== "owner").map((p) => ({ key: `p-${p.id}`, kind: "person" as const, label: p.displayName, sub: p.email || undefined, run: () => openPage("people") })) : []),
-    { key: "page-org", kind: "page", label: "Org chart", run: () => openOrg() },
+    { key: "page-org", kind: "page", label: tr("side.org"), run: () => openOrg() },
     ...(isOwner && ownerPages ? [
-      { key: "page-people", kind: "page" as const, label: "People", run: () => openPage("people") },
-      { key: "page-settings", kind: "page" as const, label: "Settings", run: () => openPage("settings") },
-      { key: "page-audit", kind: "page" as const, label: "Audit log", run: () => openAudit() },
-      { key: "page-reminders", kind: "page" as const, label: "Reminders and promises", run: () => openReminders() },
+      { key: "page-people", kind: "page" as const, label: tr("side.people"), run: () => openPage("people") },
+      { key: "page-settings", kind: "page" as const, label: tr("side.settings"), run: () => openPage("settings") },
+      { key: "page-audit", kind: "page" as const, label: tr("side.audit"), run: () => openAudit() },
+      { key: "page-reminders", kind: "page" as const, label: tr("agent.menu.reminders"), run: () => openReminders() },
     ] : []),
   ];
   function openPage(p: "people" | "settings", section?: SettingsSection) {
@@ -1179,18 +1183,18 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
         pauseControl={isOwner && ownerPages ? <PauseButton paused={pause.paused} onPause={pauseAll} /> : undefined}
         phoneNotice={showClaudeBanner ? claudeBanner("claude-banner-phone")
-          : memberGone ? <p className="notice" role="status" data-testid="member-notice">{MEMBER_GONE} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>Dismiss</button></p> : undefined}
+          : memberGone ? <p className="notice" role="status" data-testid="member-notice">{tr("app.memberGone")} <button type="button" className="link" data-testid="member-notice-dismiss" onClick={() => setGoneSeen(location.kind === "conversation" ? location.id : "")}>{tr("app.dismiss")}</button></p> : undefined}
         getStarted={isOwner ? { ...getStartedProgress(getStarted), onOpen: () => { goHome(); setHomeOnPhone(true); } } : undefined} />
       <RelaxedHere.Provider value={relaxedHere}>
       <main className="chat">
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
-            {twoFactor.recoveryCodesLeft === 0 ? "You have no recovery codes left." : `Only ${twoFactor.recoveryCodesLeft} recovery ${twoFactor.recoveryCodesLeft === 1 ? "code" : "codes"} left.`} If you lose your phone, run <code>orcie 2fa-reset</code> on the computer running Orcie and set up two-factor again for new codes.
+            {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}<code>{RESET_2FA_CMD}</code>{tr("app.recovery.lostAfter")}
           </p>
         ) : null}
         {(location.kind === "twofa" && panel === "none") || codesUp ? (
           twoFactor?.enrolled && !codesUp
-            ? <p className="notice">Two-factor is already on for your account.</p>
+            ? <p className="notice">{tr("app.twofaOn")}</p>
             : onTwoFactorDone
               ? <EnrollScreen api={api} required={false} embedded onDone={() => { window.history.replaceState({}, "", afterTwoFactor(new URLSearchParams(window.location.search).get("then"))); onTwoFactorDone(); }} onCodes={() => setCodesUp(true)} onCancel={goHome} onSignedOut={goSignedOut} />
               : null
@@ -1207,16 +1211,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         <BrowserHelpNotice asks={helpAsks.filter((h) => h.id !== browserFor)} onOpen={openHelp} />
         {stale ? (
           <p className="notice update-notice" role="status" data-testid="update-available">
-            <span>Orcie was updated{version && version.version !== "dev" ? ` to ${version.version}` : ""}. This page is still the older version: reload to use the new one.</span>
-            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>Reload</button>
+            <span>{version && version.version !== "dev" ? tr("app.updated.to", { version: version.version }) : tr("app.updated")}</span>
+            <button type="button" className="gs-action primary" data-testid="update-reload" onClick={() => window.location.reload()}>{tr("app.reload")}</button>
           </p>
         ) : null}
         {showClaudeBanner ? claudeBanner("claude-banner") : null}
-        {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>Dismiss</button></p> : null}
+        {flash ? <p className="notice flash" role="status" data-testid="flash">{flash} <button type="button" className="gs-link" onClick={() => setFlash(undefined)}>{tr("app.dismiss")}</button></p> : null}
         {panel === "none" && location.kind === "home" && isOwner && vmOk ? <VmHomeBanner api={api} onOpenSettings={ownerPages ? () => openPage("settings") : undefined} /> : null}
         {panel === "none" && location.kind === "home" && !isOwner && ready ? (
           <section className="member-landing" data-testid="member-landing">
-            <p>{conversations.length > 0 ? "Pick a room on the left." : "No rooms shared with you."}</p>
+            <p>{tr(conversations.length > 0 ? "app.member.pick" : "app.member.none")}</p>
           </section>
         ) : null}
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
@@ -1225,9 +1229,9 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}
-        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label="Needs you">
-          <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label="Back to conversations">‹</button>Needs you</h1>
-          <p className="admin-sub" data-testid="needs-off">Requests aren't on this Orcie yet.</p></section> : null}
+        {panel === "none" && needsOpen && isOwner && ready && !requestsOk ? <section className="admin needs-page" aria-label={tr("needs.title")}>
+          <h1 className="org-title"><button type="button" className="back" data-testid="back" onClick={goHome} aria-label={tr("gs.back")}>‹</button>{tr("needs.title")}</h1>
+          <p className="admin-sub" data-testid="needs-off">{tr("app.needsOff")}</p></section> : null}
         {panel === "none" && auditOpen && isOwner ? <AuditPage api={api} onSignedOut={goSignedOut} onOpenConversation={openById} onBack={goHome}
           agentName={(id) => allAgents.find((a) => a.id === id)?.name} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
           toolCalls={<ActivityFeed api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} conversationTitle={(id) => conversations.find((c) => c.id === id)?.title}
@@ -1244,15 +1248,15 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (
-          <section className="admin unknown-page" aria-label="Not found">
+          <section className="admin unknown-page" aria-label={tr("app.unknown.label")}>
             <div className="admin-note unknown-card">
               {isOwner ? (<>
-                <p data-testid="unknown-conversation">That conversation could not be found.</p>
-                <p className="admin-sub">It may have been archived or removed, or the link is wrong.</p>
-                <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>Go to Home</button>
+                <p data-testid="unknown-conversation">{tr("app.unknown.title")}</p>
+                <p className="admin-sub">{tr("app.unknown.why")}</p>
+                <button type="button" className="primary" data-testid="unknown-home" onClick={goHome}>{tr("app.unknown.home")}</button>
               </>) : (<>
-                <p data-testid="unknown-conversation">{MEMBER_GONE}</p>
-                {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>Open #{firstMemberRoom.title}</button> : null}
+                <p data-testid="unknown-conversation">{tr("app.memberGone")}</p>
+                {firstMemberRoom ? <button type="button" className="primary" data-testid="unknown-first-room" onClick={() => open(firstMemberRoom)}>{tr("app.openRoom", { title: firstMemberRoom.title })}</button> : null}
               </>)}
             </div>
           </section>
@@ -1297,7 +1301,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {isOwner && selected.kind !== "member-dm" && relaxedChatOf(selected) ? <RelaxedChatBar key={`relaxed-${selected.id}`} relaxed={relaxedChatOf(selected)!} canChange={isOwner}
               onSet={async (mode) => { await api.setConversationRelaxed(selected.id, mode); await refreshConversations(); }} onSignedOut={goSignedOut} /> : null}
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
-              ? `A member's chat with ${selected.title}${memberNameOf(selected) ? ` (${memberNameOf(selected)})` : ""}. Every owner can read it.`
+              ? (memberNameOf(selected) ? tr("app.memberDm.named", { title: selected.title, member: memberNameOf(selected)! }) : tr("app.memberDm", { title: selected.title }))
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
             <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
@@ -1307,16 +1311,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               callsByReply={calls?.id === selected.id ? calls.byReply : undefined} ownOrg={ownOrg}
               onNoticeAction={isOwner ? (a) => {
                 if (a.kind === "settings") { openPage("settings"); return; }
-                if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name ?? "The agent"; void restartAgent(a.agentId).then(() => setFlash(`${n} is restarting. Send the message again when it's back.`), () => setFlash(`${n} couldn't be restarted. Is Docker running?`)); return; }
-                const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? `${ag.name} has no DM here.` : "That agent isn't on this Orcie any more.");
+                if (a.kind === "restart") { const n = allAgents.find((x) => x.id === a.agentId)?.name; void restartAgent(a.agentId).then(() => setFlash(n ? t("app.restarting", { name: n }) : t("app.restarting.anon")), () => setFlash(n ? t("app.restartFailed", { name: n }) : t("app.restartFailed.anon"))); return; }
+                const ag = allAgents.find((x) => x.id === a.agentId); if (ag?.dmId) openDm(ag.dmId); else setFlash(ag ? t("app.noDm", { name: ag.name }) : t("app.agentGone"));
               } : undefined}
               agentName={(id) => allAgents.find((x) => x.id === id)?.name}
               emptyText={selected.kind === "room" ? ((memberRoster ? !memberRoster.agents.some((a) => a.answersYou) : headerMembers && headerMembers.length === 0)
-                ? (selected.mirror ? "Nothing has been posted in this shared room yet." : !isOwner ? `No agent in #${selected.title} for you yet.` : `No agents in #${selected.title} yet. Use + Add agents at the top to bring some in; then a message that names no agent goes to all of them, and @name asks just one.`)
-                : `This is the start of #${selected.title}. A message that names no agent goes to every agent here; start with @name to ask just one.`) : `This is the start of your direct message with ${openAgent?.name ?? selected.title}. Say hello to get started.`} />
+                ? (selected.mirror ? tr("app.empty.mirror") : !isOwner ? tr("app.empty.member", { title: selected.title }) : tr("app.empty.owner", { title: selected.title }))
+                : tr("app.empty.room", { title: selected.title })) : tr("app.empty.dm", { name: openAgent?.name ?? selected.title })} />
             {panel === "hire" && planHidden && selected.id === hrDmId ? (
-              <div className="plan-bar" data-testid="plan-bar"><span>{hirePlan ? "HR's agent plan is ready." : "Your agent plan is open."}</span>
-                <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
+              <div className="plan-bar" data-testid="plan-bar"><span>{tr(hirePlan ? "app.plan.ready" : "app.plan.open")}</span>
+                <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
@@ -1325,7 +1329,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}
                 placeholder={composerPlaceholder(selected.kind, selected.title)} />} />
               : !isOwner && (canSend === false || (canSend !== true && refusedToPost.current))
-              ? <p className="read-only-note" role="status" data-testid="read-only-note">You can read this room. Ask the owner to let you post.{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>Try again</button></> : null}</p>
+              ? <p className="read-only-note" role="status" data-testid="read-only-note">{tr("app.readOnly")}{canSend !== false ? <> <button type="button" className="link" data-testid="read-only-retry" onClick={() => { refusedToPost.current = false; bump((n) => n + 1); }}>{tr("app.readOnlyRetry")}</button></> : null}</p>
               : <MessageBox onSend={(t, ids) => void send(t, undefined, ids)}
               onUpload={filesOk && isOwner ? (f) => api.uploadFile(selected.id, f, f.name) : undefined} mentionables={mentionables} draftKey={selected.id} disabled={(selected as { archived?: boolean }).archived === true} prefill={prefill && prefill.id === selected.id ? prefill : undefined} placeholder={(selected as { archived?: boolean }).archived ? t("composer.archived") : composerPlaceholder(selected.kind, selected.title)} />}
           </>
