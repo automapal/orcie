@@ -12,9 +12,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 [ "$(id -u)" = 1000 ] || fail "runs as $(id -u), not 1000"
 codex --version | grep -q "^codex-cli " || fail "codex missing"
 [ -x /usr/local/bin/codex-code-mode-host ] || fail "codex-code-mode-host missing (D65 code mode)"
+git config --system --get credential.helper | grep -q git-credential-orcie || fail "git has no credential helper (D66)"
 [ "$(stat -c "%U:%G %a" /etc/codex/requirements.toml)" = "root:root 644" ] || fail "requirements.toml is not root:root 0644"
 grep -qF "command = \"/usr/bin/env -u NODE_OPTIONS -u NODE_PATH -u LD_PRELOAD -u LD_LIBRARY_PATH /usr/local/bin/node /app/dist/pretool-hook.js || exit 2\"" /etc/codex/requirements.toml || fail "hook command"
-for p in /etc/codex /etc/codex/requirements.toml /app /app/dist /app/dist/pretool-hook.js /app/dist/mcp.js /app/dist/main-codex.js /app/bin/exec-reaper /usr/local/bin/codex /usr/local/bin/codex-code-mode-host; do
+for p in /etc/codex /etc/codex/requirements.toml /app /app/dist /app/dist/pretool-hook.js /app/dist/mcp.js /app/dist/main-codex.js /app/bin/exec-reaper /usr/local/bin/codex /usr/local/bin/codex-code-mode-host /usr/local/bin/git-credential-orcie /etc/gitconfig; do
   [ "$(stat -c %U "$p")" = root ] || fail "$p is not root-owned"
   [ -w "$p" ] && fail "$p is writable by uid 1000"
 done
