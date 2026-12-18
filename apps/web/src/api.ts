@@ -1466,6 +1466,7 @@ export class Api {
   /** HR's latest proposed plan in its DM, or undefined when there is none (404). */
   async hirePlan(conversationId: string): Promise<HirePlanView | undefined> {
     if (!isValidId(conversationId)) throw new Error("invalid conversation id");
+    // 204 when the conversation has no plan (call answers undefined); a 404 (an older server, or an unknown conversation) means none too.
     try { return normalizeHirePlan(await this.call("GET", `/api/conversations/${conversationId}/hire-plan`)); }
     catch (e) { if (e instanceof ApiError && e.status === 404) return undefined; throw e; }
   }

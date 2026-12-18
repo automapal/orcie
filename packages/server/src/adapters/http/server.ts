@@ -4134,7 +4134,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "GET /api/conversations/:id/hire-plan": {
           const p = hirePlans.latest(id!);
-          return p ? send(res, 200, p) : notFound(res);
+          if (p) return send(res, 200, p);
+          // No plan yet is the usual answer, not an error: 204, so the browser logs nothing (lead #44). Owner-only route; an
+          // unknown conversation stays a 404.
+          return store.conversation(id!) ? send(res, 204) : notFound(res);
         }
         case "GET /api/conversations/:id/threads/:seq": {
           if (!canSee(session!.person, id!)) return notFound(res); // ungranted, a DM and unknown are the same 404
