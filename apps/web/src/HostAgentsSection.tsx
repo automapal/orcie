@@ -3,8 +3,9 @@
 // with the warning; turning it off ends every host session.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
 import { tryAgainText } from "./notEncrypted";
+import { formatDate } from "./i18n/dates";
 
 export const HOST_TEXT = {
   get label() { return t("settings.host.label"); },
@@ -65,7 +66,7 @@ export function HostAgentsSection({ api, onSignedOut, readOnly = false }: { api:
         <label className="sudo-label">
           <span className="sudo-text">
             <strong>{HOST_TEXT.label}</strong>
-            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? tr("settings.safety.state.since", { date: new Date(since).toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
+            <span className={on ? "provider-state warn" : "provider-state todo"} data-testid="host-agents-state">{on ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
           </span>
           <input type="checkbox" role="switch" className="switch" data-testid="host-agents-switch" checked={on} disabled={busy || readOnly}
             onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />

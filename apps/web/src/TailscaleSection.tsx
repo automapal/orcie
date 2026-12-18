@@ -6,11 +6,12 @@ import { useEffect, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { TailscaleStatus } from "./api";
 import { forbiddenText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
 import { bothText } from "./commands";
+import { formatDate } from "./i18n/dates";
 
 // English keeps its 24-hour en-GB clock; other languages use their own.
-const hhmm = (iso: string) => new Date(iso).toLocaleTimeString(getLocale() === "en" ? "en-GB" : getLocale(), { hour: "2-digit", minute: "2-digit" });
+const hhmm = (iso: string) => formatDate(iso, { hour: "2-digit", minute: "2-digit" }, { en: "en-GB" });
 /** The commands, the same in every language; they go into the sentences as {cmd}. */
 const TS_ON_CMD = "orcie public tailscale on", TS_LINK_CMD = "orcie public tailscale link";
 // D140: read in the current language each time (getters); the English is the same as before.

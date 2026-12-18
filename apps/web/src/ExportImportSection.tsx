@@ -15,8 +15,9 @@ import { OrgTreeList, orgOptions, withPeople } from "./OrgTreeList";
 import { sidebarTree } from "./sidebarTree";
 import { formatLocation } from "./routes";
 import { LAN_REFUSAL_TEXT, notEncrypted, forbiddenText, lanRefusalText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
+import { formatDate } from "./i18n/dates";
 
 /** The latest export of this page session, so reopening Settings shows it again (an id only, kept in memory, never storage). */
 let lastExport: { id: string; agentIds: readonly string[] } | undefined;
@@ -177,7 +178,7 @@ function ExportCard({ api, agents, fail }: { api: Api; agents: readonly AgentVie
               <p className="xi-sha">{rich(tr("settings.export.sha"), { sha: <code data-testid="export-sha">{view.sha256}</code> })}{" "}
                 <button type="button" className="link" onClick={() => void copySha(view.sha256!)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
             ) : null}
-            {view.expiresAt ? <p className="admin-sub">{tr("settings.export.keptUntil", { date: new Date(view.expiresAt).toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
+            {view.expiresAt ? <p className="admin-sub">{tr("settings.export.keptUntil", { date: formatDate(view.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p> : null}
             <div className="xi-actions">
               <button type="button" data-testid="export-delete" disabled={busy} onClick={() => void remove()}>{tr("settings.export.deleteNow")}</button>
               {sent.length > 0 ? <button type="button" data-testid="export-retire" aria-expanded={retire} onClick={() => setRetire((r) => !r)}>{tr("settings.export.retire")}</button> : null}

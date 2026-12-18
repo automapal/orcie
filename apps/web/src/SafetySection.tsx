@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { HostAgentsSection } from "./HostAgentsSection";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
 // D140: read in the current language each time (getters); the English is the same as before.
 export const SAFETY_TEXT = {
@@ -56,7 +57,7 @@ export function SafetySection({ api, onSignedOut, readOnly = false }: { api: Api
           <label className="sudo-label">
             <span className="sudo-text">
               <strong>{SAFETY_TEXT.label}</strong>
-              <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? tr("settings.safety.state.since", { date: new Date(since).toLocaleString(getLocale(), { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
+              <span className={relaxed ? "provider-state warn" : "provider-state todo"} data-testid="safety-state">{relaxed ? (since ? tr("settings.safety.state.since", { date: formatDate(since, { dateStyle: "medium", timeStyle: "short" }) }) : tr("settings.safety.state.on")) : tr("settings.safety.state.off")}</span>
             </span>
             <input type="checkbox" role="switch" className="switch" data-testid="safety-relaxed" checked={relaxed} disabled={busy || readOnly}
               onChange={(e) => { setNote(undefined); if (e.target.checked) setConfirming(true); else void set(false); }} />

@@ -6,6 +6,7 @@ import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
 import type { ReactNode } from "react";
 import { t, useT, type TKey } from "./i18n";
+import { formatDate, FULL } from "./i18n/dates";
 
 const PAGE = 100;
 
@@ -136,7 +137,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
           const conv = e.conversationId ? conversationTitle(e.conversationId) : undefined;
           return (
             <li key={e.id} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
-              <time dateTime={e.at} title={new Date(e.at).toLocaleString()}>{ago(e.at)}</time>
+              <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
               <span className="audit-what">
                 <b>{auditWords(e.kind)}</b>
                 {agent ? <span className="audit-agent"> · {agent}</span> : null}
