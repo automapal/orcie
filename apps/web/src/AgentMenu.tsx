@@ -13,6 +13,7 @@ import { NO_SHARED_TEXT, useNoSharedRooms } from "./NoSharedRooms";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
+import { Icon } from "./Icons";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -214,7 +215,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       <button type="button" className="hdr-btn agent-menu-button" data-testid="agent-menu" aria-haspopup="menu" aria-expanded={open}
         ref={button} aria-label={tr("agent.manage.aria", { name: agent.name })} title={tr("agent.manage.aria", { name: agent.name })} onClick={() => setOpen((o) => !o)} disabled={restarting}>
-        {compact ? "⋯" : <><span className="manage-word">{tr("agent.manage")}</span><span className="manage-dots" aria-hidden="true">⋯</span></>}
+        {compact ? "⋯" : <><span className="manage-word">{tr("agent.manage")}</span><span className="manage-dots" aria-hidden="true"><Icon name="more" /></span></>}
       </button>
       {open ? (
         <div className="agent-menu-list" role="menu" aria-label={tr("agent.manage.aria", { name: agent.name })} ref={list} data-placed={place ? "true" : "false"}
