@@ -52,6 +52,7 @@ import { RoomControls, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
 import { QuickSwitcher, type SwitchItem } from "./QuickSwitcher";
 import { EditProfileForm, type AgentChange } from "./EditProfileForm";
+import { PeerBudgetField } from "./PeerShares";
 import { CreateRoomForm } from "./CreateRoomForm";
 import { MessagePane } from "./MessagePane";
 import { Outbox } from "./outbox";
@@ -246,6 +247,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [invitesOk, setInvitesOk] = useState(false); // GET /api/session features.invites (D98: the pairing record is wired)
   const [tailscaleOk, setTailscaleOk] = useState(false); // features.tailscale (D107: GET /api/tailscale)
   const [lanOk, setLanOk] = useState(false); // GET /api/session features.lan (D136: GET /api/lan)
+  const [sharedAgentsOk, setSharedAgentsOk] = useState(false); // features.sharedAgents (C3: share screen and peer budget)
   const [exportsOk, setExportsOk] = useState(false); // GET /api/session features.exports (D131: /api/exports, /api/imports)
   const [vmOk, setVmOk] = useState(false); // GET /api/session features.vm (D75: GET/PUT /api/system/vm)
   const [browserOk, setBrowserOk] = useState(false); // GET /api/session features.browser (B3)
@@ -382,7 +384,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         // Agent details (HR pin, resources) are nice to have; the app works without them.
         void loadAgents();
         // Optional route groups: called only when the server says it serves them (no 501s, so no console errors).
-        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale);
+        setFilesOk(features.files); setRequestsOk(features.requests); setBrowserOk(features.browser); setVaultOn(features.vault); setVmOk(features.vm); setInvitesOk(features.invites); setExportsOk(features.exports); setLanOk(features.lan); setTailscaleOk(features.tailscale); setSharedAgentsOk(features.sharedAgents);
         if (isOwner) { Promise.resolve().then(() => api.people()).then(() => { if (live) setOwnerPages(true); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.providers()).then((ps) => { if (live) takeProviders(ps); }).catch(() => undefined); }
         if (isOwner) { Promise.resolve().then(() => api.pauseState()).then((p) => { if (live && !pauseEventSeen.current) setPause(p); }).catch(() => undefined); }
@@ -1206,6 +1208,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
           onClearReport={isOwner ? async () => { await api.clearAgentReport(profileAgent.id); setAllAgents((list) => list.map((a) => { if (a.id !== profileAgent.id) return a; const { report: _gone, ...rest } = a as typeof a & { report?: unknown }; return rest as typeof a; })); } : undefined}
           rooms={isOwner ? unarchived(conversations).filter((c) => c.kind === "room" && (c.memberIds ?? []).includes(profileAgent.id)).map((c) => ({ id: c.id, title: c.title, purpose: c.purpose })) : undefined}
           onOpenRoom={(id) => { const c = conversations.find((x) => x.id === id); if (c) open(c); }}
+          peerBudget={isOwner && sharedAgentsOk && profileAgent.kind !== "external" ? <PeerBudgetField api={api} agentId={profileAgent.id} onSignedOut={goSignedOut} /> : undefined}
           onSave={(c) => saveProfile(profileAgent.id, c)} onCancel={() => setPanel("none")} /> : null}
         {panel === "room" ? <CreateRoomForm agents={agents} onCreate={createRoom} onCancel={() => setPanel("none")} /> : null}
         {isOwner ? <PauseBanner state={pause} onResume={resumeAll} /> : null}
@@ -1245,7 +1248,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && page === "settings" && isOwner ? <SettingsPage account={account} api={api} coOwner={!api.firstOwner} invites={invitesOk} invitesChanges={state.invites?.changes ?? 0} vm={vmOk} version={version} onSignedOut={goSignedOut} onBack={goHome} linkPending={linkPending} linkFailed={linkFailed}
           onProvidersChanged={reloadClaude} claudeOpen={claudeOpen} onClaudeOpened={() => setClaudeOpen(false)} onOpenPasswords={openPasswords}
           section={location.kind === "settings" ? location.section : undefined} onSection={(sec) => openPage("settings", sec)}
-          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
+          exports={exportsOk} lan={lanOk} tailscale={tailscaleOk} sharedAgents={sharedAgentsOk} twoFactor={twoFactor?.enrolled} onSetUpTwoFactor={onSetUpTwoFactor} /> : null}
         {panel === "none" && passwordsOpen && isOwner ? <PasswordsPage api={api} agentsUse={vaultOn} onSignedOut={goSignedOut} onBack={goHome} ask={passwordAsk} onAskDone={() => setPasswordAsk(undefined)}
           agents={allAgents.map((a) => ({ id: a.id, name: a.name, external: (a as { kind?: string }).kind === "external", hr: (a as { role?: string }).role === "hr", ...(a.sudo ? { sudo: true } : {}), ...(a.org ? { org: { manager: a.org.manager } } : {}) }))} /> : null}
         {panel === "none" && unknown ? (

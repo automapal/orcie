@@ -896,6 +896,16 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .pair-scan { display: flex; flex-direction: column; gap: 6px; }
 .pair-video { width: 100%; max-width: 320px; border-radius: 6px; background: #000; }
 .pair-row-actions button.danger { border-color: var(--bad); color: var(--bad); }
+/* C3 (D82): the share panel opens under its peer row, full width; each agent is one wrapping line. */
+.pair-row > .share-panel { flex: 1 1 100%; max-width: none; }
+.share-list { list-style: none; margin: 8px 0; padding: 0; }
+.share-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eaeef2; }
+.share-who { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.share-toggle, .share-budget, .peer-budget label { display: inline-flex; gap: 6px; align-items: center; }
+.share-budget input, .peer-budget input { width: 4em; }
+.share-row .error { flex: 1 1 100%; margin: 0; }
+.peer-budget { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.peer-budget p { flex: 1 1 100%; margin: 0; }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
 .provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
