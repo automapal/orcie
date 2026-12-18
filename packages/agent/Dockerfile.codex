@@ -101,11 +101,14 @@ COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # D66: git's credential helper and the system git config naming it, root-owned like the Claude image's, so a Codex or Gemini
 # agent can push with the token the server gives the running turn (be-3 couldn't push: no helper). Never stored in the container.
 COPY packages/agent/bin/git-credential-orcie /usr/local/bin/git-credential-orcie
+# D66: `gh` gets the same token for one call only (bin/gh); /usr/local/bin comes before Debian's /usr/bin/gh on PATH.
+COPY packages/agent/bin/gh /usr/local/bin/gh
 COPY packages/agent/gitconfig /etc/gitconfig
 # Codex's enforced system layer: the PreToolUse hook, root-owned 0644 (the runner's --ignore-user-config skips user config,
 # not this; system hooks need no trust entry). The agent (uid 1000) can't change it, the hook script, or anything on PATH.
 COPY packages/agent/codex-requirements.toml /etc/codex/requirements.toml
-RUN chown root:root /etc/gitconfig /usr/local/bin/git-credential-orcie && chmod 0644 /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie \
+RUN chown root:root /etc/gitconfig /usr/local/bin/git-credential-orcie /usr/local/bin/gh && chmod 0644 /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie /usr/local/bin/gh \
+ && [ "$(command -v gh)" = /usr/local/bin/gh ] && gh --version >/dev/null \
  && chown -R root:root /app /etc/codex /usr/local/bin/codex /usr/local/bin/codex-code-mode-host \
  && chmod -R go-w /app /etc/codex \
  && chmod 0644 /etc/codex/requirements.toml && chmod 0755 /etc/codex /usr/local/bin/codex /usr/local/bin/codex-code-mode-host \

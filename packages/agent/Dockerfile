@@ -97,11 +97,14 @@ COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # D66: git's credential helper and the system git config naming it, root-owned so the agent cannot change either. The token
 # comes from the server for the running turn and is never stored in the container.
 COPY packages/agent/bin/git-credential-orcie /usr/local/bin/git-credential-orcie
+# D66: `gh` gets the same token for one call only (bin/gh); /usr/local/bin comes before Debian's /usr/bin/gh on PATH.
+COPY packages/agent/bin/gh /usr/local/bin/gh
 COPY packages/agent/gitconfig /etc/gitconfig
 # The tool hooks (D37, D39) as managed settings: root-owned, so the agent cannot change them, and they apply even though the
 # CLI runs with --setting-sources "" (no user or project settings, which the agent could write).
 COPY packages/agent/managed-settings.json /etc/claude-code/managed-settings.json
-RUN chmod 0644 /etc/claude-code/managed-settings.json /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie \
+RUN chmod 0644 /etc/claude-code/managed-settings.json /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie /usr/local/bin/gh \
+ && [ "$(command -v gh)" = /usr/local/bin/gh ] && gh --version >/dev/null \
  && mkdir -p /data && chown 1000:1000 /data
 USER 1000:1000
 # GIT_TERMINAL_PROMPT=0 (D66): with no credential git fails at once instead of waiting for a user name nobody will type.

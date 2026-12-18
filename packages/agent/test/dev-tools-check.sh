@@ -15,5 +15,15 @@ done
 protoc --version | grep -q "^libprotoc " || fail "protoc does not run"
 [ -f /usr/local/include/google/protobuf/timestamp.proto ] || fail "protoc well-known types are missing"
 echo "{\"a\":1}" | jq -e ".a == 1" >/dev/null || fail "jq does not run"
+# D66 gh wrapper (automapal-orcie-be-4): first on PATH, root-owned, and with no turn running (so no grant) it refuses to run gh.
+[ "$(command -v gh)" = /usr/local/bin/gh ] || fail "gh is not the wrapper: $(command -v gh)"
+[ "$(stat -c "%U %a" /usr/local/bin/gh)" = "root 755" ] || fail "the gh wrapper is not root-owned 0755"
+gh --version | grep -q "^gh version " || fail "gh --version does not run"
+set +e
+gh issue list -R automapal/orcie 2>/tmp/gh.err; rc=$?
+gh auth token 2>/dev/null; rc2=$?
+set -e
+[ "$rc" = 1 ] && grep -qx "gh: no code-host grant for github.com" /tmp/gh.err || fail "gh without a grant: rc $rc, $(cat /tmp/gh.err)"
+[ "$rc2" = 2 ] || fail "gh auth token was not refused (rc $rc2)"
 echo "dev tools ok"
 '

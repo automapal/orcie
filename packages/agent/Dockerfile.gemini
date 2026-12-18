@@ -96,10 +96,13 @@ COPY packages/agent/bin/watch-video /usr/local/bin/watch-video
 # D66: git's credential helper and the system git config naming it, root-owned like the Claude image's, so a Codex or Gemini
 # agent can push with the token the server gives the running turn (be-3 couldn't push: no helper). Never stored in the container.
 COPY packages/agent/bin/git-credential-orcie /usr/local/bin/git-credential-orcie
+# D66: `gh` gets the same token for one call only (bin/gh); /usr/local/bin comes before Debian's /usr/bin/gh on PATH.
+COPY packages/agent/bin/gh /usr/local/bin/gh
 COPY packages/agent/gitconfig /etc/gitconfig
 # Everything the agent must not change is root-owned: the service, the hook script, the CLI and what is on PATH. The CLI's settings
 # (tools allowlist, hook) are rewritten by the runner before every turn.
-RUN chown root:root /etc/gitconfig /usr/local/bin/git-credential-orcie && chmod 0644 /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie \
+RUN chown root:root /etc/gitconfig /usr/local/bin/git-credential-orcie /usr/local/bin/gh && chmod 0644 /etc/gitconfig && chmod 0755 /usr/local/bin/git-credential-orcie /usr/local/bin/gh \
+ && [ "$(command -v gh)" = /usr/local/bin/gh ] && gh --version >/dev/null \
  && chown -R root:root /app /opt/gemini-cli /usr/local/bin/gemini \
  && chmod -R go-w /app /opt/gemini-cli \
  && chmod 0755 /usr/local/bin/gemini \
