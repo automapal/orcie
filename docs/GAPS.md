@@ -106,7 +106,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 27 hire via wizard; answers a DM; survives restart with memory | done | e2e `profile-ui.spec.ts` (wizard), `restart.spec.ts`; `app.test.tsx` | - |
 | 28 lay-off keeps history readable | done | `server.e2e.test.ts` (lays off … keeps history) | - |
 | 29 agent excluded from a code-host credential can't authenticate from its container | done (D66), through the turn path with the fake provider standing in for git's helper; the helper and the agent service tested against a real service | `code-host.test.ts`, `git-credential.test.ts`; e2e `codehost-ui.spec.ts` | QA: a real-Docker run with git against the code host |
-| 30 server from another folder reports its own install's version; one status endpoint | partial | `server.e2e.test.ts` (status: version and build), `ops.test.ts` | QA: run from another folder |
+| 30 server from another folder reports its own install's version; one status endpoint | done (#203): the real built CLI's `up` from a decoy folder (its own git repo, a RELEASE and package.json of 9.9.9) starts a server whose `/api/status` is exactly this install's `{version, build}` | `d203-scenario30.test.ts`, `server.e2e.test.ts` (status: version and build), `ops.test.ts` | - |
 | 31 hire relayed by another agent refused | done | e2e `scenario31.spec.ts`; `hiring.test.ts` | - |
 | 32 deep link opens the right conversation after reload | done | e2e `ui-live.spec.ts`, `smoke.spec.ts`; web `routes.test.ts` | - |
 | 33 markup in message text renders as text | done | e2e `smoke.spec.ts`, `profile-ui.spec.ts` | - |
@@ -119,7 +119,7 @@ Filled by QA on 2026-12-05 from the test names on main, not by running each scen
 | 40 setup ends with the UI on the chosen port with or without a provider; none signed in shows provider_signed_out and the banner (D59) | done | `ops.test.ts` (setup and up finish signed out), `claude-signin.test.ts` (HR provider_signed_out), e2e `claude-signin-ui.spec.ts` (banner) | - |
 | 41 provider A's agent never gets B's token; connected agent gets none; removed provider stops turns | partial | `agent-containers-provider.test.ts` (D46; "GAPS 41" removed-provider case), `codex.test.ts`, `provider-models.test.ts` | connected agent gets none |
 | 42 one session per conversation; DM fact reaches a room only via memory | done | `routing.test.ts` (separate session per conversation), `providers.test.ts` | - |
-| 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | partial | e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | QA: consent-to-add check |
+| 43 connected agent: own room session, only its conversations, tainted replies, owner consent to add | done (#203): only the owner's own add (with CSRF) puts it in a room, audited; a member, the manager route and the agent's own listener can't; it is sent only messages posted after it joined (fixed: it got the room's earlier messages) | `d203-scenario43.test.ts`; e2e `external.spec.ts`; `external-agents.test.ts`, `external-client.test.ts` | - |
 
 ## 3. Collaboration between instances
 
