@@ -162,12 +162,16 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <UpdateNotice api={api} onSignedOut={onSignedOut} testId="settings-update" />
     </>,
   };
+  // #463: opening Settings moves focus to its title, so the next Tab is inside the page. It stayed on the sidebar's Settings
+  // row: by keyboard the language was 22 Tabs away at 1280. Once, on open; picking a section leaves focus in the list.
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { titleRef.current?.focus(); }, []);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
 
   return (
     <section className={listOnPhone ? "admin settings-page settings-list-only" : "admin settings-page"} data-testid="settings-page" aria-label={tr("side.settings")}>
-      <h1>{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? tr("settings.back") : tr("gs.back")}>‹</button> : null}
+      <h1 ref={titleRef} tabIndex={-1} data-testid="settings-title">{back ? <button type="button" className="back" data-testid="back" onClick={back} aria-label={section !== undefined && onSection ? tr("settings.back") : tr("gs.back")}>‹</button> : null}
         <span className="settings-title">{tr("side.settings")}</span>
         {section !== undefined && listed.includes(section) ? <span className="settings-title-section" data-testid="settings-title-section">{SECTION_TEXT[section].label}</span> : null}</h1>
       {note ? <p className={note.ok ? "admin-ok" : "error"} role={note.ok ? "status" : "alert"} data-testid="settings-note">{note.text}</p> : null}
