@@ -62,6 +62,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   relay: "cloudWiring resolves an install's relay to RELAY_URL",
   serverKeyPath: "defaults to the platform's config folder",
   roomPostResendMs: "tests only: D128, when the same room.post is sent again while pending",
+  sharedAgentAnswerWaitMs: "tests only: C3, how long GET /api/peers/:id/agents waits for agents.listed (default 3 s)",
   clientAddressHeader: "only read with a fixed ORCIE_PUBLIC_HOST; defaults to CF-Connecting-IP",
   googleIdp: "test injection; production uses Google",
   googleKeys: "test injection; production fetches Google's keys from its fixed JWKS address (openGoogleKeys)",

@@ -27,6 +27,10 @@ beforeEach(() => { dirs = []; servers = []; });
 afterEach(async () => { for (const s of servers) await s.stop(); for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const until = async (f: () => Promise<boolean> | boolean, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await f()) return; await new Promise((r) => setTimeout(r, 25)); } throw new Error("timed out"); };
 const peersOf = async (x: I) => (await x.get("/api/peers")).peers as any[];
+async function pairBoth(a: I, b: I) {
+  const pa = await pair(a, b);
+  return { aToB: pa, bToA: (await peersOf(b))[0].id as string };
+}
 async function pair(a: I, b: I, confirm = true) {
   const code = await j(await a.call("POST", "/api/peers/codes", {}));
   expect((await b.call("POST", "/api/peers/accept", { code: code.code })).status).toBe(200);
@@ -39,8 +43,8 @@ async function pair(a: I, b: I, confirm = true) {
   }
   return pa.id as string;
 }
-const agent = async (x: I, name: string) => {
-  const r = await x.call("POST", "/api/agents", { name, providerId: "fake" });
+const agent = async (x: I, name: string, role?: string) => {
+  const r = await x.call("POST", "/api/agents", { name, providerId: "fake", ...(role ? { profile: { role } } : {}) });
   expect(r.status).toBe(201);
   return (await j(r)).id as string;
 };
@@ -127,5 +131,37 @@ describe("C3 share store", () => {
     expect(s.dropPeer("p1")).toBe(1);
     expect([s.share("p1", "ada"), s.share("p2", "ada")?.ref]).toEqual([undefined, r2.ref]);
     s.close();
+  });
+});
+
+describe("C3 part 2: what a pairing shares with us (agents.list / agents.listed / agents.changed)", () => {
+  it("the peer sees exactly {ref, name, role} of what is shared with it, nothing else; a share or unshare reaches it", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pairBoth(a, b);
+    const ada = await agent(a, "Ada", "Researcher");
+    await agent(a, "Bo"); // not shared
+    expect(await b.get(`/api/peers/${bToA}/agents`)).toEqual({ agents: [], stale: false }); // a fresh pairing shares nothing
+    expect((await a.call("PUT", `/api/peers/${aToB}/shared-agents/${ada}`, {})).status).toBe(200);
+    // agents.changed made B's kept answer stale, so the next read asks again
+    const seen = async () => (await b.get(`/api/peers/${bToA}/agents`)) as { agents: any[]; stale: boolean };
+    await until(async () => (await seen()).agents.length === 1);
+    const got = await seen();
+    expect(got.stale).toBe(false);
+    expect(Object.keys(got.agents[0]).sort()).toEqual(["name", "ref", "role"]);
+    expect(got.agents[0]).toEqual({ ref: refOf(a, aToB, ada), name: "Ada", role: "Researcher" });
+    expect(JSON.stringify(got)).not.toContain(ada); // the agent id never crosses
+    // What A shares is A's list, not B's: A sees nothing shared WITH it
+    expect((await a.get(`/api/peers/${aToB}/agents`)).agents).toEqual([]);
+    expect((await a.call("DELETE", `/api/peers/${aToB}/shared-agents/${ada}`)).status).toBe(204);
+    await until(async () => (await seen()).agents.length === 0);
+  });
+
+  it("a cut pairing is 404, an unknown one too", async () => {
+    const a = await instance("Alpha"), b = await instance("Beta");
+    const { aToB, bToA } = await pairBoth(a, b);
+    expect((await b.call("GET", `/api/peers/00000000-0000-4000-8000-000000000000/agents`)).status).toBe(404);
+    expect((await a.call("DELETE", `/api/peers/${aToB}`)).status).toBe(204);
+    expect((await a.call("GET", `/api/peers/${aToB}/agents`)).status).toBe(404);
+    await until(async () => (await b.call("GET", `/api/peers/${bToA}/agents`)).status === 404);
   });
 });

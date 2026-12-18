@@ -1,6 +1,7 @@
 // Shared agents (C3, D82; docs/design/c3-shared-agents.md). An owner shares agents with a paired peer; the peer's owner can DM
 // them over the peer link. The shared agent runs on its own owner's side (compute, budget, limits, pause) and a peer turn is
 // tainted and read-blind (D81). All timing uses the injected clock.
+import { isRoomLabel } from "./room-frames.js";
 
 // ---------------------------------------------------------------------------------------------------------------------------
 // Owner routes (owner only, CSRF, a session that passed 2FA; writes audited as peer.share / peer.unshare, never with text).
@@ -94,4 +95,51 @@ export function capReply(text: string, max: number = SHARED_AGENT_LIMITS.replyMa
     out += ch; used += n;
   }
   return out + REPLY_CUT_MARKER;
+}
+
+/** A share's ref as it goes over the wire: opaque, URL-safe, 8 to 64 characters. */
+export const isSharedAgentRef = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
+const ROLE_MAX = 60; // PROFILE_LIMITS.role
+const REFUSALS: readonly SharedAgentRefusal[] = ["not_shared", "unavailable", "slow_down", "too_big", "bad_frame"];
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069]/;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const exactly = (o: Record<string, unknown>, keys: readonly string[]) => Object.keys(o).length === keys.length && keys.every((k) => k in o);
+const dmText = (v: unknown, maxBytes: number) => typeof v === "string" && v.length >= 1 && utf8Len(v) <= maxBytes && !CONTROL.test(v.replace(/[\n\t]/g, ""));
+const role = (v: unknown) => v === "" || (isRoomLabel(v) && (v as string).length <= ROLE_MAX);
+
+/**
+ * The strict check of one shared-agent frame as it came off the wire (already JSON-parsed, with the link's `seq` and `ts`): exactly
+ * the keys of §4, nothing more, at most SHARED_AGENT_LIMITS.frameMaxBytes. `undefined` for anything else; the caller refuses and audits
+ * it. A `dmId` is checked as a UUID here too, so a malformed one is a bad frame.
+ */
+export function parseSharedAgentFrame(raw: unknown): SharedAgentFrame | undefined {
+  if (!isObj(raw) || typeof raw["t"] !== "string" || !(SHARED_AGENT_FRAME_TYPES as readonly string[]).includes(raw["t"])) return undefined;
+  if (!(typeof raw["seq"] === "number" && Number.isSafeInteger(raw["seq"]) && raw["seq"] >= 1) || !(typeof raw["ts"] === "number" && Number.isSafeInteger(raw["ts"]) && raw["ts"] >= 0)) return undefined;
+  let size: number;
+  try { size = utf8Len(JSON.stringify(raw)); } catch { return undefined; }
+  if (size > SHARED_AGENT_LIMITS.frameMaxBytes) return undefined;
+  const o = raw, base = ["t", "seq", "ts"];
+  switch (o["t"]) {
+    case "agents.list":
+    case "agents.changed":
+      return exactly(o, base) ? o as unknown as SharedAgentFrame : undefined;
+    case "agents.listed": {
+      const a = o["agents"];
+      if (!exactly(o, [...base, "agents"]) || !Array.isArray(a) || a.length > SHARED_AGENT_LIMITS.sharesPerPeerMax) return undefined;
+      const refs = new Set<string>();
+      for (const x of a) {
+        if (!isObj(x) || !exactly(x, SHARED_AGENT_REF_KEYS) || !isSharedAgentRef(x["ref"]) || !isRoomLabel(x["name"]) || !role(x["role"]) || refs.has(x["ref"])) return undefined;
+        refs.add(x["ref"]);
+      }
+      return o as unknown as SharedAgentFrame;
+    }
+    case "agent.dm":
+      return exactly(o, [...base, "ref", "dmId", "text"]) && isSharedAgentRef(o["ref"]) && isDmId(o["dmId"]) && dmText(o["text"], SHARED_AGENT_LIMITS.textMaxBytes) ? o as unknown as SharedAgentFrame : undefined;
+    case "agent.reply":
+      return exactly(o, [...base, "dmId", "text"]) && isDmId(o["dmId"]) && dmText(o["text"], SHARED_AGENT_LIMITS.replyMaxBytes) ? o as unknown as SharedAgentFrame : undefined;
+    case "agent.refused":
+      return exactly(o, [...base, "dmId", "reason"]) && isDmId(o["dmId"]) && (REFUSALS as readonly unknown[]).includes(o["reason"]) ? o as unknown as SharedAgentFrame : undefined;
+    default:
+      return undefined;
+  }
 }
