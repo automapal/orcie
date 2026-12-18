@@ -222,3 +222,14 @@ describe("D136 LAN listener", () => {
     expect(r.status, r.body).toBeLessThan(300);
   });
 });
+
+describe("#181 `orcie doctor` home-network HTTPS row through GET /api/fleet", () => {
+  it("while the home network is on, GET /api/fleet carries the same lan-https row GET /api/doctor sends", async () => {
+    await start(true);
+    const fleet = await (await fetch(`${srv!.url}/api/fleet`, { headers: { authorization: `Bearer ${token()}` } })).json() as { lanHttps?: { id: string; code: string; level: string } };
+    expect(fleet.lanHttps).toMatchObject({ id: "lan-https", code: "lan-https.not_linked", level: "warn" });
+    const s = await ownerSession(srv!.url, dir, false);
+    const doctor = await (await fetch(`${srv!.url}/api/doctor`, { headers: { cookie: s.cookie } })).json() as { checks: Array<{ id: string }> };
+    expect(fleet.lanHttps).toEqual(doctor.checks.find((c) => c.id === "lan-https"));
+  });
+});

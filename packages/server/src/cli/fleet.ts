@@ -32,13 +32,22 @@ export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; 
   return (await fleetOf(d, port))?.agents;
 }
 /** D121 head 4: the same answer with the server's own word on whether its host block is on (false from an older server). */
-export async function fleetOf(d: Deps, port: number): Promise<{ hostBlock: boolean; agents: Array<{ id: string; name: string; status: string; hostBlock?: string }> } | undefined> {
+export async function fleetOf(d: Deps, port: number): Promise<{ hostBlock: boolean; agents: Array<{ id: string; name: string; status: string; hostBlock?: string }>; lanHttps?: DoctorCheck } | undefined> {
   const token = serviceToken(d);
   if (!token) return undefined;
   const r = await d.get(`${url(port)}/api/fleet`, { authorization: `Bearer ${token}` });
   if (r?.status !== 200) return undefined;
-  const b = r.body as { agents?: unknown; hostBlock?: unknown };
-  return Array.isArray(b.agents) ? { hostBlock: b.hostBlock === true, agents: b.agents as Array<{ id: string; name: string; status: string; hostBlock?: string }> } : undefined;
+  const b = r.body as { agents?: unknown; hostBlock?: unknown; lanHttps?: unknown };
+  const lanHttps = lanHttpsRow(b.lanHttps);
+  return Array.isArray(b.agents) ? { hostBlock: b.hostBlock === true, agents: b.agents as Array<{ id: string; name: string; status: string; hostBlock?: string }>, ...(lanHttps ? { lanHttps } : {}) } : undefined;
+}
+
+/** #181: the server's home-network HTTPS row (the one GET /api/doctor sends), or undefined when it's missing or not that shape. */
+function lanHttpsRow(v: unknown): DoctorCheck | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const c = v as Record<string, unknown>;
+  if (typeof c["name"] !== "string" || typeof c["detail"] !== "string" || !["ok", "warn", "fail"].includes(c["level"] as string)) return undefined;
+  return { name: c["name"], level: c["level"] as DoctorCheck["level"], detail: c["detail"], ...(typeof c["fix"] === "string" ? { fix: c["fix"] } : {}) };
 }
 
 /**
@@ -125,6 +134,7 @@ export async function doctor(d: Deps): Promise<number> {
       const f = await fleetOf(d, s.port);
       const agents = f?.agents;
       serverBlock = f?.hostBlock === true;
+      if (f?.lanHttps) add(f.lanHttps);
       if (agents) {
         const bad = agents.filter((a) => a.status === "unhealthy" || a.status === "provider_signed_out");
         add(bad.length

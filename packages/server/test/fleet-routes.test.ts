@@ -36,6 +36,10 @@ const recreate = (body: unknown, headers: Record<string, string> = bearer()) =>
   fetch(`${srv.url}/api/fleet/recreate`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 describe("fleet routes (service token)", () => {
+  it("#181 GET /api/fleet sends no home-network HTTPS row while the home network is off", async () => {
+    const body = await (await fetch(`${srv.url}/api/fleet`, { headers: bearer() })).json() as Record<string, unknown>;
+    expect(body).not.toHaveProperty("lanHttps");
+  });
   it("GET /api/fleet lists each agent's live status, and only with the service token", async () => {
     const id = await hire("Pia");
     expect((await fetch(`${srv.url}/api/fleet`)).status).toBe(401);

@@ -6,6 +6,7 @@ import { doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { lanHttpsCheck } from "../src/domain/doctor.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => {
@@ -18,7 +19,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
 
 /** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
-function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown } } = {}) {
+function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown }; lanHttps?: unknown } = {}) {
   const posts: Array<{ url: string; json: unknown; timeoutMs?: number; auth?: string }> = [];
   const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
   const alive = new Set<number>(o.running === false ? [] : [7]);
@@ -38,7 +39,7 @@ function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[
         if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
         const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
         // "idle/waiting": status idle, hostBlock waiting (D121 head 4)
-        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
+        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), ...(o.lanHttps !== undefined ? { lanHttps: o.lanHttps } : {}), agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
       }
       return undefined;
     },
@@ -144,6 +145,24 @@ describe("orcie logs", () => {
 });
 
 describe("orcie doctor", () => {
+  it("#181 prints the server's home-network HTTPS row as GET /api/doctor words it, and none when the server sends none", async () => {
+    settings();
+    const not = lanHttpsCheck({ linked: false, https: false, state: "none" });
+    const w = world({ statuses: [["idle"]], lanHttps: not });
+    expect(await doctor(w.deps)).toBe(0); // a warning, not a problem
+    const text = w.out.join("\n");
+    expect(text).toContain(`warn  Home network HTTPS: ${not.detail}`);
+    expect(text).toContain(`      → ${not.fix}`);
+    const okRow = lanHttpsCheck({ linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000 + 3_600_000).toISOString() });
+    const w2 = world({ statuses: [["idle"]], lanHttps: okRow });
+    await doctor(w2.deps);
+    expect(w2.out.join("\n")).toContain("ok    Home network HTTPS: serving, certificate good for 40 more days");
+    for (const bad of [undefined, { name: "Home network HTTPS" }, { name: "x", level: "boom", detail: "y" }]) {
+      const w3 = world({ statuses: [["idle"]], lanHttps: bad });
+      await doctor(w3.deps);
+      expect(w3.out.join("\n")).not.toMatch(/Home network HTTPS|boom/);
+    }
+  });
   it("docker mode: the AppArmor probe runs on the browser image, and is skipped when that image is missing", async () => {
     settings("docker");
     const probes: string[] = [];
