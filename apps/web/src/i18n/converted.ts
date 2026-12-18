@@ -8,7 +8,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/Password.tsx": ["PasswordSignIn"],
   "src/DeepSeekKey.tsx": ["DeepSeekKey"],
   "src/UsageSection.tsx": ["UsageSection", "UsageTable"],
-  "src/Providers.tsx": ["ProvidersSection"],
+  "src/Providers.tsx": ["ProvidersSection", "ChatGPTSignIn", "CopyCommand", "ClaudeTokenSignIn", "GeminiSignIn"],
   "src/GetStarted.tsx": ["GetStarted"],
   "src/MessageBox.tsx": ["MessageBox"],
   "src/TypingIndicator.tsx": ["TypingIndicator"],
