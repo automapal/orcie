@@ -41,3 +41,11 @@ describe("CreateRoomForm", () => {
     expect(await screen.findByTestId("form-error")).toHaveTextContent(/agent/i);
   });
 });
+
+// #463: the form opens only when the owner asks for it, so focus starts in the room's name.
+describe("CreateRoomForm focus", () => {
+  it("puts focus in the name field when it opens", () => {
+    render(<CreateRoomForm agents={[agent("a1", "Ann")]} onCreate={async () => undefined} onCancel={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByTestId("room-title"));
+  });
+});
