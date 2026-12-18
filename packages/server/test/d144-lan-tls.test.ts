@@ -85,6 +85,15 @@ describe("D144 key and certificate loading", () => {
 });
 
 describe("D144 the TLS listener", () => {
+  it("auth methods say lan: true on the plain home-network listener too", async () => {
+    await start(undefined);
+    expect(JSON.parse((await send(false, "GET", "/api/auth/methods", [hostIp()])).body)).toMatchObject({ lan: true });
+  });
+  it("auth methods say lan: true on the home-network listener (https and plain) and not on this machine's own page", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toMatchObject({ google: false, lan: true });
+    expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).not.toHaveProperty("lan");
+  });
   it("answers TLS on the LAN port, with the one-time link at the certificate's name, a Secure cookie of its own, HSTS, and via=public", async () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const link = await mint();

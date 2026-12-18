@@ -51,6 +51,8 @@ message SessionList {
 // client id and secret are both configured.
 message AuthMethods {
   bool google = 1 [(rules).required = true];
+  // True only on the home-network listener (plain or HTTPS): the page there shows "sign in with a link from the server" and no other way.
+  optional bool lan = 2;
 }
 
 // GET /api/settings/google (owner, 2FA): whether sign-in with Google is configured. The secret is
