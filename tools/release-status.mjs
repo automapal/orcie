@@ -2,7 +2,8 @@
 // Release status for local development (owner, 2026-12-18: "how do we see release status? ... build it for local development").
 // [automapal-orcie-lead]
 //
-//   npm run release:status                 a page on http://127.0.0.1:7795 that refreshes itself every 30 s
+//   npm run release:status                 a live page on http://127.0.0.1:7795: each waiting commit moves through
+//                                          the pipeline with a countdown, and each release lists the commits it brought
 //   npm run release:status -- --once       the same, once, as text in the terminal
 //   options: --port=N (default 7795; 7790 is Orcie's external-agent port), --no-fetch (don't `git fetch` first), --json (with --once)
 //   env: ORCIE_TEST_SSH (e.g. steven@10.0.0.46: the test server's version is read with `ssh … orcie version`; it listens on
@@ -54,6 +55,35 @@ export const tailLines = (body, n = 20) => String(body ?? "").split("\n").filter
 /** "Built from automapal/orcie f00bfe4." -> "f00bfe4" */
 export const builtFrom = (body) => /built from \S+ ([0-9a-f]{7,40})/i.exec(body ?? "")?.[1];
 
+/** The autorelease schedule on the release Mac: launchd runs it every 10 minutes, at :01, :11, :21 … (commander, 2026-12-18). */
+export const SCHEDULE = { everyMin: 10, offsetMin: 1 };
+/** The first scheduled autorelease run at or after time t (ms). */
+export function nextSlot(t, { everyMin, offsetMin } = SCHEDULE) {
+  const step = everyMin * 60_000; const off = offsetMin * 60_000;
+  return Math.ceil((t - off) / step) * step + off;
+}
+/** How long a release usually takes from the run that picks a commit up to its publication, in minutes: the median over recent
+ *  releases of (published − first run after its newest commit), kept within 5..60; 18 when there is no history. */
+export function typicalMinutes(releases) {
+  const xs = releases.filter((r) => r.at && r.commits?.length).map((r) => (Date.parse(r.at) - nextSlot(Date.parse(r.commits[0].committedAt))) / 60_000)
+    .filter((m) => m > 0 && m < 120).sort((a, b) => a - b);
+  if (!xs.length) return 18;
+  return Math.min(60, Math.max(5, Math.round(xs[Math.floor(xs.length / 2)])));
+}
+/** Where an unreleased commit is on its way out: waiting for the next run, in that run's CI, overdue, or held. */
+export function planFor(committedAt, { now, typicalMin, held, running }) {
+  if (held) return { stage: "held" };
+  const t = Date.parse(committedAt); const d = typicalMin * 60_000;
+  let startAt = nextSlot(t);
+  if (running?.since) {
+    const since = Date.parse(running.since);
+    startAt = t <= since ? since : nextSlot(Math.max(t, since + d)); // in the running release, or the run after it
+  }
+  const etaAt = startAt + d;
+  const stage = now < startAt ? "waiting" : now < etaAt ? "building" : "overdue";
+  return { stage, startAt: new Date(startAt).toISOString(), etaAt: new Date(etaAt).toISOString() };
+}
+
 async function getText(url, ms, headers = {}) {
   const r = await fetch(url, { signal: AbortSignal.timeout(ms), headers });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -73,14 +103,19 @@ export async function collect({ fetchGit = true } = {}) {
     releases = list.map((r) => ({ version: r.tag_name.replace(/^v/, ""), at: r.published_at, from: builtFrom(r.body) }));
   } catch (e) { notes.push(`releases list unavailable (${e.message})`); }
   const latest = releases[0];
+  // Which commits each release brought: from the previous release's source commit to its own (the oldest shown has no base).
+  for (let i = 0; i < releases.length; i++) {
+    const to = releases[i].from && tryGit("rev-parse", "-q", "--verify", `${releases[i].from}^{commit}`);
+    const from = releases[i + 1]?.from && tryGit("rev-parse", "-q", "--verify", `${releases[i + 1].from}^{commit}`);
+    releases[i].commits = to && from ? commitsIn(`${from}..${to}`) : [];
+  }
 
   // Commits on main after the newest release's source commit.
   let unreleased = []; let held; let gate = { state: "unknown" };
   const base = latest?.from ? tryGit("rev-parse", "-q", "--verify", `${latest.from}^{commit}`) : "";
   if (head && base) {
     const range = `${base}..${head}`;
-    unreleased = tryGit("log", "--format=%h%x09%an%x09%cr%x09%s", range).split("\n").filter(Boolean)
-      .map((l) => { const [sha, author, when, ...s] = l.split("\t"); return { sha, author, when, subject: s.join("\t") }; });
+    unreleased = commitsIn(range);
     held = holdMarker(tryGit("log", "--format=%B", range));
     const paths = existsSync(join(ROOT, "scripts/release-brew.sh")) ? hookPaths(readFileSync(join(ROOT, "scripts/release-brew.sh"), "utf8")) : [];
     const dep = paths.length ? tryGit("log", "-1", "--format=%H", head, "--", ...paths) : "";
@@ -138,7 +173,18 @@ export async function collect({ fetchGit = true } = {}) {
   else if (gate.state === "held") next = `held: ${gate.why}`;
   else next = `the next autorelease run (every 10 min) should release ${unreleased[0].sha} with ${unreleased.length} new commit${unreleased.length === 1 ? "" : "s"}, if its CI passes`;
 
-  return { at: new Date().toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes };
+  const typicalMin = typicalMinutes(releases);
+  const now = Date.now();
+  const gateHeld = Boolean(held) || gate.state === "held";
+  for (const c of unreleased) c.plan = planFor(c.committedAt, { now, typicalMin, held: gateHeld, running });
+
+  return { at: new Date(now).toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes, typicalMin, schedule: SCHEDULE };
+}
+
+/** Commits in a git range, newest first, with their commit time. */
+function commitsIn(range) {
+  return tryGit("log", "--format=%h%x09%an%x09%cr%x09%cI%x09%s", range).split("\n").filter(Boolean)
+    .map((l) => { const [sha, author, when, committedAt, ...s] = l.split("\t"); return { sha, author, when, committedAt, subject: s.join("\t") }; });
 }
 
 function isAncestor(a, b) {
@@ -154,7 +200,9 @@ export function text(s) {
     `Next: ${s.next}`,
     `Hook gate: ${s.gate.state}${s.gate.why ? ` (${s.gate.why})` : ""}`,
     `Unreleased on main (${s.unreleased.length}):`,
-    ...s.unreleased.map((c) => `  ${c.sha} ${c.when.padEnd(14)} ${c.subject}`),
+    ...s.unreleased.map((c) => `  ${c.sha} ${c.when.padEnd(14)} ${c.subject}${c.plan ? `  [${c.plan.stage}${c.plan.etaAt ? `, expected ${when(c.plan.etaAt)}` : ""}]` : ""}`),
+    `Recent releases:`,
+    ...(s.releases ?? []).map((r) => `  ${String(r.version).padEnd(9)} ${when(r.at)}  from ${r.from ?? "?"}  ${r.commits?.length ? `${r.commits.length} commit(s): ${r.commits.map((c) => c.sha).join(" ")}` : ""}`),
     ...(s.autorelease ? [`Autorelease log ${s.autorelease.path} (last written ${s.autorelease.at}):`, ...s.autorelease.lines.map((l) => `  ${l}`)] : []),
     ...s.notes.map((n) => `note: ${n}`),
   ];
@@ -163,40 +211,101 @@ export function text(s) {
 
 /** "2026-12-18T07:15:50Z" -> "2026-12-18 07:15 UTC" */
 const when = (iso) => (iso ? String(iso).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d).*$/, "$1 $2 UTC") : "");
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+/** The page: a shell with the first status embedded; the script below renders it, ticks every second (countdowns and bars)
+ *  and re-reads /api/status every 15 s. When a commit that was waiting shows up in a release, its row flies into that release. */
 export function html(s) {
-  const badge = s.running ? ["running", "Release running"] : s.held || s.gate.state === "held" ? ["held", "Held"] : s.unreleased.length ? ["pending", "Waiting to release"] : ["ok", "Up to date"];
-  const rows = (xs, f) => xs.map(f).join("") || `<tr><td colspan="4" class="muted">none</td></tr>`;
+  const data = JSON.stringify(s).replace(/</g, "\\u003c").replace(/\u2028|\u2029/g, "");
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>Orcie release status</title><style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--muted:#6b6b70;--line:#e3e3e8;--ok:#1a7f37;--held:#b42318;--pending:#9a6700;--running:#0b5cad}
-@media (prefers-color-scheme:dark){:root{--bg:#151517;--fg:#ececef;--muted:#9b9ba1;--line:#2c2c30;--ok:#4ac26b;--held:#ff7b72;--pending:#d4a72c;--running:#58a6ff}}
-body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px;max-width:1000px}
-h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px}.muted{color:var(--muted)}
-.badge{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:600;font-size:13px}
-.ok{background:var(--ok)}.held{background:var(--held)}.pending{background:var(--pending)}.running{background:var(--running)}
+<title>Orcie release status</title><style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--muted:#6b6b70;--line:#e3e3e8;--soft:#f4f4f7;--ok:#1a7f37;--held:#b42318;--pending:#9a6700;--running:#0b5cad}
+@media (prefers-color-scheme:dark){:root{--bg:#151517;--fg:#ececef;--muted:#9b9ba1;--line:#2c2c30;--soft:#1f1f23;--ok:#4ac26b;--held:#ff7b72;--pending:#d4a72c;--running:#58a6ff}}
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px;max-width:1040px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 10px}.muted{color:var(--muted)}code{font:13px ui-monospace,monospace}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-weight:600;font-size:13px;vertical-align:middle}
+.b-ok{background:var(--ok)}.b-held{background:var(--held)}.b-pending{background:var(--pending)}.b-running{background:var(--running)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
 .card{border:1px solid var(--line);border-radius:10px;padding:12px}.card b{display:block;font-size:18px}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-code{font:13px ui-monospace,monospace}pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px}</style></head><body>
-<h1>Orcie release status <span class="badge ${badge[0]}">${badge[1]}</span></h1>
-<div class="muted">Updated ${esc(when(s.at))}, refreshes every 30 s</div>
-<p><b>Next:</b> ${esc(s.next)}</p>
-<div class="grid">
-<div class="card"><span class="muted">Newest release</span><b>${esc(s.latest?.version ?? "unknown")}</b><span class="muted">from <code>${esc(s.latest?.from)}</code>, ${esc(when(s.latest?.at))}</span></div>
-<div class="card"><span class="muted">Release host (install.sh)</span><b>${esc(s.published ?? "unreachable")}</b></div>
-<div class="card"><span class="muted">Test server</span><b>${esc(s.testServer.unreachable ? "unreachable" : s.testServer.version)}</b><span class="muted">${esc(s.testServer.url)}</span></div>
-<div class="card"><span class="muted">Hook gate</span><b>${esc(s.gate.state)}</b><span class="muted">${esc(s.gate.why)}</span></div>
-</div>
-<h2>On main, not released yet (${s.unreleased.length})</h2>
-<table><tr><th>Commit</th><th>When</th><th>Author</th><th>Subject</th></tr>${rows(s.unreleased, (c) => `<tr><td><code>${esc(c.sha)}</code></td><td>${esc(c.when)}</td><td>${esc(c.author)}</td><td>${esc(c.subject)}</td></tr>`)}</table>
-<h2>Recent releases</h2>
-<table><tr><th>Version</th><th>Published</th><th>Built from</th></tr>${rows(s.releases, (r) => `<tr><td>${esc(r.version)}</td><td>${esc(when(r.at))}</td><td><code>${esc(r.from)}</code></td></tr>`)}</table>
-${s.held ? `<p><b>Hold:</b> ${esc(s.held)}</p>` : ""}${s.running ? `<p><b>Running:</b> pid ${esc(s.running.pid)} since ${esc(s.running.since)}</p>` : ""}
-${s.autorelease ? `<h2>Autorelease log</h2><div class="muted"><code>${esc(s.autorelease.path)}</code>, last written ${esc(when(s.autorelease.at))}</div><pre><code>${esc(s.autorelease.lines.join("\n"))}</code></pre>` : ""}
-${s.notes.map((n) => `<p class="muted">Note: ${esc(n)}</p>`).join("")}
-</body></html>`;
+.pipe{display:flex;align-items:center;gap:0;margin:18px 0 6px;overflow-x:auto}
+.step{flex:1;min-width:120px;text-align:center;position:relative;padding-top:30px;font-size:13px}
+.step::before{content:"";position:absolute;top:10px;left:50%;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--line)}
+.step::after{content:"";position:absolute;top:17px;left:calc(50% + 10px);right:calc(-50% + 10px);height:2px;background:var(--line)}
+.step:last-child::after{display:none}.step.on::before{background:var(--running);animation:pulse 1.4s infinite}
+.step.done::before{background:var(--ok)}.step.stop::before{background:var(--held)}
+@keyframes pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--running) 60%,transparent)}100%{box-shadow:0 0 0 10px transparent}}
+.commit{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;transition:transform .8s ease,opacity .8s ease}
+.commit .top{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.commit .subj{flex:1;min-width:200px}
+.bar{height:8px;border-radius:99px;background:var(--soft);margin-top:8px;overflow:hidden;position:relative}
+.fill{height:100%;border-radius:99px;background:var(--pending);transition:width 1s linear}
+.fill.building{background:repeating-linear-gradient(45deg,var(--running) 0 10px,color-mix(in srgb,var(--running) 70%,#fff) 10px 20px);background-size:28px 28px;animation:stripes 1s linear infinite}
+.fill.overdue{background:var(--pending);animation:blink 1.2s ease-in-out infinite}.fill.held{background:var(--held);width:100%!important}
+@keyframes stripes{to{background-position:28px 0}}@keyframes blink{50%{opacity:.45}}
+.when{font-size:13px}.fly{transform:translateY(40px) scale(.96);opacity:0}
+details.rel{border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:8px 12px}details.rel summary{cursor:pointer}
+details.rel ul{margin:8px 0 0;padding-left:18px}details.rel li{margin:2px 0}
+.new{animation:flash 2.4s ease}@keyframes flash{0%{background:color-mix(in srgb,var(--ok) 35%,transparent)}100%{background:transparent}}
+#toast{position:fixed;right:20px;bottom:20px;background:var(--ok);color:#fff;padding:10px 16px;border-radius:10px;font-weight:600;opacity:0;transform:translateY(20px);transition:all .4s}
+#toast.show{opacity:1;transform:none}pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><div id="app"></div><div id="toast" role="status"></div>
+<script id="data" type="application/json">${data}</script>
+<script>
+const $ = (t, a = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(a)) k === "class" ? e.className = v : e.setAttribute(k, v); for (const c of kids) e.append(c instanceof Node ? c : document.createTextNode(String(c ?? ""))); return e; };
+const utc = (iso) => iso ? String(iso).replace(/^(\\d{4}-\\d\\d-\\d\\d)T(\\d\\d:\\d\\d).*$/, "$1 $2 UTC") : "";
+const dur = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); const m = Math.floor(s / 60); return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m ? m + " min " + String(s % 60).padStart(2, "0") + " s" : s + " s"; };
+let S = JSON.parse(document.getElementById("data").textContent); let skew = Date.now() - Date.parse(S.at); let seen = new Set(S.unreleased.map((c) => c.sha));
+function badge() { return S.running ? ["b-running", "Release running"] : (S.held || S.gate.state === "held") ? ["b-held", "Held"] : S.unreleased.length ? ["b-pending", "Waiting to release"] : ["b-ok", "Up to date"]; }
+function pipeline() {
+  // Each step lights up while some waiting commit is in it; held shows red at the waiting step; nothing waiting: all done.
+  const names = ["Merged to main", "Waiting for the next run", "Building and CI", "Released"];
+  const at = new Set(S.unreleased.map((c) => c.plan?.stage === "held" ? -1 : c.plan?.stage === "waiting" ? 1 : 2));
+  const cls = (i) => !S.unreleased.length ? "done" : at.has(-1) ? (i === 0 ? "done" : i === 1 ? "stop" : "") : i === 0 ? "done" : at.has(i) ? "on" : "";
+  return $("div", { class: "pipe", "aria-label": "release pipeline" }, ...names.map((n, i) => $("div", { class: "step " + cls(i) }, at.has(-1) && i === 1 ? "Held" : n)));
+}
+function commitRow(c) {
+  const p = c.plan || {}; const fill = $("div", { class: "fill " + (p.stage || "") }); const label = $("span", { class: "when muted" });
+  const row = $("div", { class: "commit", "data-sha": c.sha }, $("div", { class: "top" }, $("code", {}, c.sha), $("span", { class: "subj" }, c.subject), $("span", { class: "muted" }, c.author + ", " + c.when)), $("div", { class: "bar" }, fill), label);
+  row.tick = (now) => {
+    if (p.stage === "held") { label.textContent = "Held: " + (S.held ? "a commit says “" + S.held + "”" : S.gate.why); return; }
+    const t0 = Date.parse(c.committedAt), ts = Date.parse(p.startAt), te = Date.parse(p.etaAt);
+    fill.style.width = Math.min(100, Math.max(3, (now - t0) / (te - t0) * 100)) + "%";
+    fill.className = "fill " + (now < ts ? "waiting" : now < te ? "building" : "overdue");
+    label.textContent = now < ts ? "Next autorelease run in " + dur(ts - now) + " (" + utc(p.startAt) + "), then about " + S.typicalMin + " min of CI"
+      : now < te ? "Building and CI: released in about " + dur(te - now) + " (≈ " + utc(p.etaAt) + ")"
+      : "Taking longer than usual (expected " + utc(p.etaAt) + "): CI may have failed or the run was held; see the log";
+  };
+  return row;
+}
+function render() {
+  const app = document.getElementById("app"); app.replaceChildren(); const [bc, bt] = badge();
+  app.append($("h1", {}, "Orcie release status ", $("span", { class: "badge " + bc }, bt)), $("div", { class: "muted" }, "Updated " + utc(S.at) + " · live: re-reads every 15 s"), $("p", {}, $("b", {}, "Next: "), S.next), pipeline());
+  const card = (k, v, sub) => $("div", { class: "card" }, $("span", { class: "muted" }, k), $("b", {}, v), $("span", { class: "muted" }, sub || ""));
+  app.append($("div", { class: "grid" }, card("Newest release", S.latest?.version ?? "unknown", S.latest ? "from " + S.latest.from + ", " + utc(S.latest.at) : ""), card("Release host (install.sh)", S.published ?? "unreachable"), card("Test server", S.testServer.unreachable ? "unreachable" : S.testServer.version, S.testServer.url), card("Hook gate", S.gate.state, S.gate.why)));
+  app.append($("h2", {}, "On its way: on main, not released yet (" + S.unreleased.length + ")"));
+  const rows = S.unreleased.map(commitRow); if (!rows.length) app.append($("p", { class: "muted" }, "Nothing waiting. Everything on main is in " + (S.latest?.version ?? "the newest release") + ".")); app.append(...rows);
+  app.append($("h2", {}, "Releases and the commits they brought"));
+  S.releases.forEach((r, i) => { const d = $("details", { class: "rel", "data-v": r.version }, $("summary", {}, $("b", {}, r.version), "  " + utc(r.at) + " · from ", $("code", {}, r.from || "?"), " · " + (r.commits?.length ? r.commits.length + " commit" + (r.commits.length === 1 ? "" : "s") : "commits not shown")), $("ul", {}, ...(r.commits || []).map((c) => $("li", { "data-sha": c.sha }, $("code", {}, c.sha), " " + c.subject, $("span", { class: "muted" }, " · " + c.author))))); if (i === 0) d.open = true; app.append(d); });
+  if (S.running) app.append($("p", {}, $("b", {}, "Running on this Mac: "), "pid " + S.running.pid + " since " + utc(S.running.since)));
+  if (S.autorelease) app.append($("h2", {}, "Autorelease log"), $("div", { class: "muted" }, S.autorelease.path + ", last written " + utc(S.autorelease.at)), $("pre", {}, $("code", {}, S.autorelease.lines.join("\\n"))));
+  for (const n of S.notes) app.append($("p", { class: "muted" }, "Note: " + n));
+  tick();
+}
+function tick() { const now = Date.now() - skew; for (const r of document.querySelectorAll(".commit")) r.tick?.(now); }
+function toast(msg) { const t = document.getElementById("toast"); t.textContent = msg; t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 5000); }
+async function poll() {
+  try {
+    const next = await (await fetch("/api/status", { cache: "no-store" })).json();
+    const shipped = next.releases.flatMap((r) => (r.commits || []).filter((c) => seen.has(c.sha)).map((c) => ({ sha: c.sha, v: r.version })));
+    for (const x of shipped) document.querySelector('.commit[data-sha="' + x.sha + '"]')?.classList.add("fly");
+    setTimeout(() => {
+      S = next; skew = Date.now() - Date.parse(S.at); seen = new Set(S.unreleased.map((c) => c.sha)); render();
+      for (const x of shipped) { document.querySelector('details.rel[data-v="' + x.v + '"]')?.setAttribute("open", ""); document.querySelector('li[data-sha="' + x.sha + '"]')?.classList.add("new"); }
+      if (shipped.length) toast("Released " + shipped[0].v + ": " + shipped.length + " commit" + (shipped.length === 1 ? "" : "s") + " shipped");
+    }, shipped.length ? 800 : 0);
+  } catch { /* keep the last view */ }
+}
+render(); setInterval(tick, 1000); setInterval(poll, 15000);
+</script></body></html>`;
 }
 
 async function main() {
