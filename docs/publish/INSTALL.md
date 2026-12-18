@@ -95,7 +95,7 @@ installer, so install with the installer, not with npm. Two commands, over SSH:
 
 ```sh
 curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
-sudo orcie setup --server --name=<name> --port=<port>
+sudo orcie setup --name=<name> --port=<port>
 ```
 
 Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. `--server` is
@@ -111,7 +111,7 @@ curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
 sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
 tar -xzf orcie-$v.tar.gz
 sudo sh orcie-$v/install.sh --version $v
-sudo orcie setup --server --name=<name> --port=<port>
+sudo orcie setup --name=<name> --port=<port>
 ```
 
 The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your

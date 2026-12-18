@@ -1,4 +1,4 @@
-// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup --server` (#231: --server implies --headless) makes the system
+// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup` (root on Linux is server mode; `--server` still works; #231: it implies --headless) makes the system
 // user `orcie`, its data folder and env file, and a hardened systemd unit; `sudo orcie uninstall --server` takes them away again.
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
@@ -101,11 +101,12 @@ export function supportedOs(osRelease: string): boolean {
 }
 
 /**
- * #231: `orcie setup` (the desktop one) as root on Linux is almost always a server meant for `--server` (the owner's own try:
- * `sudo orcie setup` gave a desktop setup as root). It stops with the hint and changes nothing. Undefined: go ahead.
+ * `sudo orcie setup` on Linux is the server setup; `--server` is no longer needed (owner, 2026-12-18: "why not just default to
+ * `sudo orcie setup --server`?? why do we have `orcie setup`?"). Was #231: root on Linux without `--server` stopped with a hint.
+ * The desktop setup (Mac, or a Linux user without sudo) is unchanged; `--server` still works.
  */
-export function rootDesktopSetupRefusal(platform: string, uid: number | undefined): string | undefined {
-  return platform === "linux" && uid === 0 ? "On a server, run `sudo orcie setup --server`. Nothing changed." : undefined;
+export function rootMeansServer(platform: string, uid: number | undefined): boolean {
+  return platform === "linux" && uid === 0;
 }
 
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
@@ -113,7 +114,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform === "win32") { say("--server is for a Linux box (Ubuntu, Debian). On Windows, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform !== "linux") { say("--server works on Ubuntu 22.04/24.04 and Debian 12. Nothing changed."); return 1; }
-  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup --server`. Nothing changed."); return 1; }
+  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup`. Nothing changed."); return 1; }
   if (!supportedOs(io.read("/etc/os-release") ?? "") || !["x64", "arm64"].includes(io.arch)) { say("--server supports Ubuntu 22.04/24.04 and Debian 12 on x86_64 or arm64. Nothing changed."); return 1; }
   if (!io.interactive && flags.yes !== true) { say("There is no terminal to ask on: run it again with --yes to go ahead. Nothing changed."); return 1; }
   if (!io.exists("/run/systemd/system")) { say("This box does not run systemd, which the service needs. Nothing changed."); return 1; }
