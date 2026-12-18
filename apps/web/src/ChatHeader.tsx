@@ -11,6 +11,8 @@ import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
 import { t, useT } from "./i18n";
 import type { AgentStatus, ConversationView } from "./contract";
+/** A title this short (in characters) is narrower than the name's 5ch minimum; it keeps its own width (styles.css .short). */
+const SHORT_TITLE = 5;
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
@@ -98,6 +100,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   const [banner, setBanner] = useState<HeaderNote | undefined>(undefined);
   const [bannerFor, setBannerFor] = useState(conversation.id);
   if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
+  const titleText = isRoom ? `#${conversation.title}` : conversation.title;
   const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
     <>
@@ -107,7 +110,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         ? <span className="pair-avatars" data-testid="pair-avatars" aria-hidden="true"><Avatar name={pair[0]!} /><Avatar name={pair[1]!} /></span>
         : <Avatar name={agent?.name ?? conversation.title} />}
       <div className="chat-heading">
-        <h1 className="chat-title" data-testid="chat-title"><span className="chat-title-name">{isRoom ? `#${conversation.title}` : conversation.title}</span>
+        <h1 className="chat-title" data-testid="chat-title"><span className={[...titleText].length <= SHORT_TITLE ? "chat-title-name short" : "chat-title-name"} data-testid="chat-title-name">{titleText}</span>
           {isRoom && (conversation as { archived?: boolean }).archived ? <span className="tag archived-tag" data-testid="room-archived">{tr("header.tag.archived")}</span> : null}
           {!isRoom && (agent as { kind?: string } | undefined)?.kind === "external" ? <span className="tag external-tag" data-testid="external-tag" title={tr("header.tag.external.title")}>{tr("header.tag.external")}</span> : null}
           {!isRoom && agent?.web ? <span className="tag web-tag" data-testid="web-tag" title={tr("header.tag.web.title")}>{tr("header.tag.web")}</span> : null}
