@@ -263,7 +263,7 @@ export const readPid = (d: Deps): number | undefined => {
 /** #187: `orcie setup --help`. */
 export const SETUP_HELP = [
   "Usage: orcie setup [--fake|--docker] [--yes] [--port=N]",
-  "       sudo orcie setup --server [--yes] [--port=N] [--name=NAME]   (Linux: a system service)",
+  "       sudo orcie setup [--yes] [--port=N] [--name=NAME]   (Linux: a system service; --server is optional)",
   "Checks this machine, builds the agent images and starts Orcie on 127.0.0.1. --yes asks nothing; --port picks the local web port.",
   "AI providers are signed in on the page (Settings → AI providers) or with `orcie provider signin <name>`.",
 ].join("\n");

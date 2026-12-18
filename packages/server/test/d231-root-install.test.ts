@@ -1,5 +1,5 @@
 // #231: install.sh run as root installs system-wide by default (/opt/orcie, /usr/local/bin), anyone else as before; and the
-// desktop `orcie setup` as root on Linux stops and points to `--server`. install.sh runs for real against a local release host,
+// `sudo orcie setup` on Linux is the server setup (was: stopped and pointed to `--server`). install.sh runs for real against a local release host,
 // with a fake `id` first on PATH to play root, so nothing here ever needs (or uses) root. Author: automapal-orcie-be-3.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { rootDesktopSetupRefusal } from "../src/cli/server-install.js";
+import { rootMeansServer } from "../src/cli/server-install.js";
 
 const repo = join(__dirname, "../../..");
 const V = "0.9.2";
@@ -44,7 +44,7 @@ function install(uid: number, o: { env?: Record<string, string>; args?: string[]
   return { status: r.status, out: `${r.stdout}${r.stderr}`, home };
 }
 const ROOT_LINE = "Running as root: installing system-wide to /opt/orcie, with the command in /usr/local/bin.";
-const nextLine = (uid: number) => (uid === 0 && process.platform === "linux" ? "Next:  orcie setup --server" : "Next:  orcie setup");
+const nextLine = (uid: number) => (uid === 0 && process.platform === "linux" ? "Next:  sudo orcie setup" : "Next:  orcie setup");
 
 describe("#231 install.sh as root", { timeout: 60_000 }, () => {
   it("defaults to /opt/orcie and /usr/local/bin, says so in one line, before anything is downloaded or written", () => {
@@ -85,19 +85,20 @@ describe("#231 install.sh as root", { timeout: 60_000 }, () => {
   });
 });
 
-describe("#231 orcie setup as root on Linux", () => {
-  it("stops with the --server hint, and only as root on Linux", () => {
-    expect(rootDesktopSetupRefusal("linux", 0)).toBe("On a server, run `sudo orcie setup --server`. Nothing changed.");
-    expect(rootDesktopSetupRefusal("linux", 1000)).toBeUndefined();
-    expect(rootDesktopSetupRefusal("darwin", 0)).toBeUndefined();
-    expect(rootDesktopSetupRefusal("win32", undefined)).toBeUndefined();
+describe("sudo orcie setup on Linux is the server setup (owner, 2026-12-18)", () => {
+  it("root on Linux means server mode; anyone else, and every other OS, keeps the desktop setup", () => {
+    expect(rootMeansServer("linux", 0)).toBe(true);
+    expect(rootMeansServer("linux", 1000)).toBe(false);
+    expect(rootMeansServer("darwin", 0)).toBe(false);
+    expect(rootMeansServer("win32", undefined)).toBe(false);
   });
-  it("the CLI asks before the desktop setup runs, and never for --server", () => {
+  it("the CLI goes to serverSetup for --server or root on Linux, before the desktop setup, and no longer refuses", () => {
     const src = readFileSync(join(repo, "packages/server/src/cli/orcie.ts"), "utf8");
     const at = src.indexOf('case "setup": {');
     expect(at).toBeGreaterThan(0);
     const block = src.slice(at, src.indexOf("\n    }", at));
-    expect(block.indexOf('flag("--server")')).toBeLessThan(block.indexOf("rootDesktopSetupRefusal("));
-    expect(block.indexOf("rootDesktopSetupRefusal(")).toBeLessThan(block.indexOf("return setup("));
+    expect(block).toMatch(/const server = flag\("--server"\) \|\| rootMeansServer\(process\.platform, process\.getuid\?\.\(\)\)/);
+    expect(block.indexOf("if (server) return serverSetup(")).toBeLessThan(block.indexOf("return setup("));
+    expect(block).not.toContain("Nothing changed");
   });
 });
