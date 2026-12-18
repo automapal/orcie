@@ -204,10 +204,12 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       // network (2) then goes on: `lan on --wait` waits up to 90 s for the HTTPS name, and `lan link` prints the one https link (no two-step
       // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
       const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
-      if (!linked) say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+      // #180: option 2 still turns the home network on unlinked, so it doesn't say "this machine only"; it closes with the connect line.
+      if (!linked && pick === "3") say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
       if (pick === "2") {
         if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. Run `sudo orcie lan on` when you are ready.");
-        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first
+        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (the two-step line, once)
+        if (!linked) say("Not linked: run `sudo orcie connect` to get the https link.");
       }
     }
   }

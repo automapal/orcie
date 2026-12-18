@@ -1215,6 +1215,8 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
       if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
+      // #180: setup (the only `--wait` caller) runs `lan link` next, which says the two-step line itself: said once there, not twice.
+      if (args.includes("--wait")) return 0;
       d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
       return 0;
     }
