@@ -3,7 +3,8 @@
 // unencrypted. Everything from GET /api/lan is normalized (api.ts normalizeLan) and rendered as plain text, never as links.
 // Shown only when the server serves the route (`features.lan`). Author: automapal-frontend-dev.
 // #182: while the listener is on, the home-network HTTPS state, read from the same `lan-https` row as `orcie doctor`
-// (GET /api/doctor) and worded by doctorWords, so Connections, the CLI and the Doctor panel never disagree. [automapal-orcie-fe-4]
+// (GET /api/doctor) and worded by doctorWords, so Connections, the CLI and the Doctor panel never disagree. While HTTPS is
+// serving, its https://<name>:<port> link (GET /api/lan `tls.name`, as `orcie lan status` prints it) is listed first. [automapal-orcie-fe-4]
 import { useEffect, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
 import type { DoctorCheck, LanStatus } from "./api";
@@ -26,6 +27,8 @@ export const LAN_TEXT = {
   get how() { return t("settings.lan.how", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
   get failed() { return t("settings.lan.failed"); },
   https: (detail: string) => t("settings.lan.https", { detail }),
+  get httpsLink() { return t("settings.lan.httpsLink"); },
+  get otherAddresses() { return t("settings.lan.otherAddresses"); },
 };
 
 /** #182: the doctor's `lan-https` row (no row: the server doesn't report it, so nothing is shown). */
@@ -66,7 +69,14 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
     {error ? <p className="error" role="alert" data-testid="lan-error">{error}</p>
       : !lan ? null
       : <div data-testid={lan.on ? "lan-on" : "lan-off"}>
-        {!lan.on ? <p>{LAN_TEXT.off}</p> : lan.addresses.length === 0 ? <p>{LAN_TEXT.noAddress}</p> : <>
+        {lan.on && lan.httpsLink ? <div data-testid="lan-https-link">
+          <p>{LAN_TEXT.httpsLink}</p>
+          <ul className="lan-list"><li><code>{lan.httpsLink}</code></li></ul>
+        </div> : null}
+        {!lan.on ? <p>{LAN_TEXT.off}</p> : lan.addresses.length === 0 ? (lan.httpsLink ? null : <p>{LAN_TEXT.noAddress}</p>) : lan.httpsLink ? <>
+          <p className="admin-sub">{LAN_TEXT.otherAddresses}</p>
+          <ul className="lan-list" data-testid="lan-addresses">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
+        </> : <>
           <p>{LAN_TEXT.on(lan.port)}</p>
           <ul className="lan-list" data-testid="lan-addresses">{lan.addresses.map((a) => <li key={a}><code>{a}</code></li>)}</ul>
         </>}

@@ -57,4 +57,31 @@ describe("#182 home-network HTTPS on Connections", () => {
       unmount();
     }
   });
+  it("serving: the https://<name>:<port> link is listed first, before the by-address list", async () => {
+    const lan = { ...ON, addresses: ["https://192.168.1.20:7900"], tls: { name: "Ann.lan.orcie.automapal.com" } };
+    const api = mkApi(lan, async () => [row("lan-https.ok", "ok", "serving")]);
+    render(<LanSection api={api} onSignedOut={() => undefined} />);
+    const link = await screen.findByTestId("lan-https-link");
+    expect(link).toHaveTextContent("Use this link on your home network:");
+    expect(link.querySelector("code")).toHaveTextContent(/^https:\/\/ann\.lan\.orcie\.automapal\.com:7900$/);
+    const list = screen.getByTestId("lan-addresses");
+    expect(list).toHaveTextContent("https://192.168.1.20:7900");
+    expect(link.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.querySelector("a")).toBeNull(); // D136: plain text, never a link element
+  });
+  it("not serving, or a bad name or port: no https link", async () => {
+    for (const lan of [ON, { ...ON, on: false, tls: { name: "a.lan.orcie.automapal.com" } }, { ...ON, tls: { name: "evil.com/x" } }, { ...ON, tls: { name: "localhost" } }, { ...ON, port: 0, tls: { name: "a.lan.orcie.automapal.com" } }]) {
+      expect(normalizeLan(lan).httpsLink).toBeUndefined();
+    }
+    const api = mkApi(ON, async () => []);
+    render(<LanSection api={api} onSignedOut={() => undefined} />);
+    await screen.findByTestId("lan-addresses");
+    expect(screen.queryByTestId("lan-https-link")).toBeNull();
+  });
+  it("zh-CN: the https link line in Chinese", async () => {
+    setLocale("zh-CN");
+    const api = mkApi({ ...ON, tls: { name: "a.lan.orcie.automapal.com" } }, async () => []);
+    render(<LanSection api={api} onSignedOut={() => undefined} />);
+    expect(await screen.findByTestId("lan-https-link")).toHaveTextContent("在家庭网络中请使用这个链接");
+  });
 });

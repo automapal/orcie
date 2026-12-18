@@ -918,6 +918,8 @@
  },
  "settings.lan.how": "Not encrypted. To turn it on or off, run {on} or {off} on this computer.",
  "settings.lan.https": "HTTPS: {detail}",
+ "settings.lan.httpsLink": "Encrypted (HTTPS). Use this link on your home network:",
+ "settings.lan.otherAddresses": "The same Orcie by address (these don't match the certificate, so the browser warns):",
  "settings.lan.failed": "Couldn't read the home-network setting. Try again later.",
  "settings.lan.banner": "Not encrypted: anyone on this network can read what you see and type here.",
  "settings.lan.needsEncrypted": "This can't be done over the home-network address, because it isn't encrypted. Open Orcie on the computer itself or through an SSH tunnel.",
