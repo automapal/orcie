@@ -32,6 +32,9 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     expect(at({ linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000).toISOString() })).toEqual(["lan-https.ok", "ok"]);
     expect(code({ lanTls: { linked: true, https: true, state: "active", notAfter: new Date(Date.now() + 40 * 86_400_000 + 3_600_000).toISOString() } }, "lan-https")!.params).toEqual({ days: 40 });
     expect(at({ linked: false, https: false, state: "none" })).toEqual(["lan-https.not_linked", "warn"]);
+    expect(at({ linked: false, https: false, noLanInterface: true, state: "none" })).toEqual(["lan-https.no_lan_interface", "warn"]); // #187: a /32 cloud VM
+    expect(code({ lanTls: { linked: false, https: false, noLanInterface: true, state: "none" } }, "lan-https")!.fix).toMatch(/sudo orcie signin/);
+    expect(code({ lanTls: { linked: true, https: false, noLanInterface: true, state: "none" } }, "lan-https")!.fix).toMatch(/cloud address/);
     expect(at({ linked: true, https: false, state: "queued", readyBy: 1_800_000_000 })).toEqual(["lan-https.queued", "warn"]);
     expect(at({ linked: true, https: false, state: "error", error: "http_404" })).toEqual(["lan-https.problem", "warn"]);
     expect(at({ linked: true, https: false, state: "ordering" })).toEqual(["lan-https.waiting", "warn"]);

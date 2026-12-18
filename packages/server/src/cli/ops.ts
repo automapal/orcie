@@ -1,6 +1,7 @@
 // The operator commands (spec 09.1): setup, up, down, status, provider. All side effects go through `Deps`, so the flows are
 // tested with fakes and the real wiring in orcie.ts stays thin. Nothing here uses sudo. Only `uninstall` and `images prune`
 // delete anything, and only after the owner says yes to each step.
+import { NO_LAN_INTERFACE } from "../domain/lan-net.js";
 import { mirrorBuildArgs, type mirrorsFromEnv } from "./mirrors.js";
 import { createHash } from "node:crypto";
 import { uptime } from "node:os";
@@ -1226,6 +1227,12 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
       const twofa = r?.status === 200 ? (r.body as { twofa?: boolean }).twofa : undefined;
+      if (typeof link !== "string" && r?.status === 409 && (r.body as { code?: string } | undefined)?.code === "no_lan_interface") {
+        const cloudAt = (r.body as { cloud?: string }).cloud;
+        d.log(NO_LAN_INTERFACE + (cloudAt ? ` Open Orcie at ${cloudAt} instead (you sign in with your Automapal account).` : ` On this machine, \`sudo orcie signin\` gives a sign-in link.`));
+        if (cloudAt && args.includes("--url")) d.log(cloudAt);
+        return cloudAt && args.includes("--url") ? 2 : 1;
+      }
       if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
       // D136/D144 (owner, #187 walk): two-step isn't forced on the home network: while it isn't set up the link alone signs the owner in
       // (the server's lanLinkOnly), so a link is always given; once it is, the page asks for the code.

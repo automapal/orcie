@@ -29,6 +29,7 @@ const ROWS: Record<(typeof DOCTOR_CODES)[number], DoctorCheck> = {
   "lan-https.waiting": row({ id: "lan-https", code: "lan-https.waiting", level: "warn", params: { state: ["ordering"] } }),
   "lan-https.problem": row({ id: "lan-https", code: "lan-https.problem", level: "warn", params: { error: ["http_404"] } }),
   "lan-https.not_linked": row({ id: "lan-https", code: "lan-https.not_linked", level: "warn" }),
+  "lan-https.no_lan_interface": row({ id: "lan-https", code: "lan-https.no_lan_interface", level: "warn" }),
   "vm.ok": row({ id: "vm", code: "vm.ok", level: "ok", params: { cpus: 4, memGiB: 8, diskGiB: 60, diskFreeGiB: 40, memUsedGiB: 3.2 } }),
   "vm.warnings": row({ id: "vm", code: "vm.warnings", level: "warn", params: { cpus: 4, memGiB: 8, diskGiB: 60, diskFreeGiB: 9, warnings: ["low_disk", "overcommit"] } }),
   "vm.restarting": row({ id: "vm", code: "vm.restarting", level: "warn" }),

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ensureLanTls, lanCommand, type Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { NO_LAN_INTERFACE } from "../src/domain/lan-net.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -76,6 +77,17 @@ describe("D144 orcie lan link and status", () => {
     expect(p.out.join("\n")).toContain("plain http"); expect(p.out.join("\n")).not.toMatch(/2fa enroll|two-step code is asked/);
     const u = mk(() => ({ on: true, https: false, tls: { state: "none" } }), { link: "http://192.168.1.20:7787/api/lan-signin?token=x", twofa: false, https: false });
     expect(await lanCommand(u.deps, ["link", "--url"])).toBe(0); expect(u.out).toEqual(["http://192.168.1.20:7787/api/lan-signin?token=x"]);
+  });
+  it("#187: a /32-only box (no LAN interface) prints no LAN link, says why; linked, --url gives the cloud address and exit 2", async () => {
+    const no = (cloud?: string) => { const s = mk(() => ({ on: true, https: false, tls: { state: "none" } })); s.deps = { ...s.deps, post: async (u: string) => u.includes("lan=1") ? { status: 409, body: { error: "x", code: "no_lan_interface", ...(cloud ? { cloud } : {}) } } : { status: 200, body: {} } }; return s; };
+    const a = no();
+    expect(await lanCommand(a.deps, ["link", "--url"])).toBe(1);
+    expect(a.out.join("\n")).toContain(NO_LAN_INTERFACE); expect(a.out.join("\n")).toContain("sudo orcie signin"); expect(a.out.join("\n")).not.toMatch(/https?:\/\//);
+    const b = no("https://alice.orcie.automapal.com");
+    expect(await lanCommand(b.deps, ["link", "--url"])).toBe(2);
+    expect(b.out.at(-1)).toBe("https://alice.orcie.automapal.com");
+    const c = no("https://alice.orcie.automapal.com");
+    expect(await lanCommand(c.deps, ["link"])).toBe(1); expect(c.out.join("\n")).toContain("Open Orcie at https://alice.orcie.automapal.com instead");
   });
   it("status: shows the HTTPS address and certificate end, or why not", async () => {
     const a = mk(() => ({ on: true, https: true, port: 7787, tls: { state: "active", name: "h4k2xq.lan.orcie.automapal.com", notAfter: "2027-03-01T00:00:00.000Z" } }));

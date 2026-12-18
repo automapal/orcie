@@ -7,7 +7,9 @@ import { BlockList, isIPv4, isIPv6 } from "node:net";
 export interface IfaceAddr { readonly address: string; readonly netmask: string; readonly family: string | number; readonly internal: boolean; readonly cidr?: string | null; readonly scopeid?: number }
 export type Ifaces = Readonly<Record<string, ReadonlyArray<IfaceAddr> | undefined>>;
 export interface LanBind { readonly address: string; readonly family: 4 | 6; readonly iface: string; readonly prefix: number }
-export type SkipWhy = "internal" | "virtual_interface" | "not_private" | "link_local_v6" | "agent_network" | "bad_address";
+export type SkipWhy = "internal" | "virtual_interface" | "not_private" | "link_local_v6" | "agent_network" | "bad_address" | "point_to_point";
+/** #187 re-walk: why there is no home-network link on a cloud VM (every private interface is a /32 or /128). */
+export const NO_LAN_INTERFACE = "Home-network access needs a LAN interface: this machine's network is point-to-point (a cloud VM), so no device can reach it on a home network.";
 export interface LanSkip { readonly iface: string; readonly address: string; readonly why: SkipWhy }
 
 /** Private IPv4 (RFC 1918 and 169.254/16) and IPv6 ULA fc00::/7. IPv6 link-local needs a zone a browser can't send, so it is out. */
@@ -52,7 +54,11 @@ export function selectBinds(ifaces: Ifaces, extraDeny: readonly string[] = []): 
     if (f === 6 && /^fe[89ab]/i.test(addr)) { skip("link_local_v6"); continue; }
     if (!checkIn(PRIVATE, addr)) { skip("not_private"); continue; }
     if (checkIn(deny, addr)) { skip("agent_network"); continue; }
-    binds.push({ address: addr, family: f, iface: name, prefix: maskPrefix(x.netmask) });
+    // #187 re-walk: a /32 (or /128) is a point-to-point interface (GCP and most cloud VMs), not a home network: nothing is on its
+    // link, so `sourceAllowed` would refuse every visitor as not_on_link. Bind nothing there rather than print a link that can't open.
+    const prefix = maskPrefix(x.netmask);
+    if (prefix === (f === 4 ? 32 : 128)) { skip("point_to_point"); continue; }
+    binds.push({ address: addr, family: f, iface: name, prefix });
   }
   return { binds, skipped };
 }
