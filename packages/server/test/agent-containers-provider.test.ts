@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { createAgentContainers } from "../src/domain/agent-containers.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
+import { claudeProviderKeys, createClaudeProvider } from "../src/adapters/claude-provider.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
 
 const OAUTH = "sk-ant-oat01-0123456789abcdefghij", OPENAI = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
 function setup(providers: Record<string, string>, signedIn: string[]) {
@@ -17,7 +19,7 @@ function setup(providers: Record<string, string>, signedIn: string[]) {
   const c = createAgentContainers({ runtime, credentials, dataDir: dir, image: "orcie-agent:1", images: { openai: "orcie-agent-codex:1" },
     browser: { image: "orcie-browser:1", seccompProfile: "/x.json" } });
   c.useProvider((id) => providers[id]); c.useBrowser(() => true);
-  return { c, runtime };
+  return { c, runtime, credentials };
 }
 
 describe("AgentContainers per provider (P1)", () => {
@@ -99,5 +101,52 @@ describe("images from another build are refused (lead on 0.0.37)", () => {
     expect(browser.runtime.specs.get("ada")!.browser).toBeUndefined();
     (browser.runtime as unknown as { startBrowser: () => Promise<void> }).startBrowser = async () => {};
     await expect(browser.c.startBrowser("ada")).rejects.toThrow(/orcie-browser:1 is not from this Orcie; run `orcie setup`/);
+  });
+});
+
+
+describe("GAPS 41: a removed provider stops turns (QA: removed-provider case)", () => {
+  const drain = async (t: AsyncIterable<unknown>) => { for await (const _ of t) { /* to the end */ } };
+  it("signed out (DELETE /api/providers/claude): the registry refuses, no container starts, no token is made, and a model call from a running turn never reaches upstream", async () => {
+    const { c, runtime, credentials } = setup({ ada: "claude", bea: "claude" }, ["claude"]);
+    const id = "0123456789abcdef01234567", B = JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 10, messages: [{ role: "user", content: "q" }] });
+    const calls: Array<{ url: string; headers: string }> = [];
+    let status: string | undefined, answered!: () => void;
+    const answeredP = new Promise<void>((r) => { answered = r; });
+    const enc = new TextEncoder();
+    const provider = createClaudeProvider({ runtime, credentials, agentToken: c.token,
+      fetch: (async (url: string, init: RequestInit = {}) => {
+        calls.push({ url, headers: JSON.stringify(init.headers ?? {}) });
+        const u = new URL(url);
+        if (u.pathname === "/turn") return new Response(new ReadableStream({ async start(s) {
+          s.enqueue(enc.encode(JSON.stringify({ type: "model_request", id, provider: "anthropic", method: "POST", path: "/v1/messages", headers: { "content-type": "application/json" }, length: B.length }) + "\n"));
+          await answeredP; s.enqueue(enc.encode(JSON.stringify({ type: "error", message: "the CLI gave up" }) + "\n")); s.close();
+        } }));
+        if (u.pathname.startsWith("/modelbody/")) return new Response(B);
+        if (u.pathname.startsWith("/modelresponse/")) { status = new Headers(init.headers).get("x-orcie-status") ?? undefined; answered(); return new Response("{}"); }
+        return new Response("{}", { headers: { "content-type": "application/json" } }); // upstream: must not be reached
+      }) as unknown as typeof fetch });
+    const registry = createProviderRegistry(); registry.register(provider);
+
+    await c.ensure("ada"); // ada was running before the sign-out
+    expect((await registry.resolve("claude")).ok).toBe(true);
+    expect(claudeProviderKeys(credentials).remove()).toBe(true); // what DELETE /api/providers/claude runs
+
+    // The router asks the registry before every turn (conversation-router turnBody): refused, so no new turn starts.
+    expect(await registry.resolve("claude")).toEqual({ ok: false, reason: "login-required" });
+    // No container (re)starts, and an agent that never ran is given no agent token.
+    await expect(c.ensure("ada")).rejects.toThrow(/claude is not signed in/);
+    await expect(c.ensure("bea")).rejects.toThrow(/claude is not signed in/);
+    expect(runtime.specs.has("bea")).toBe(false);
+    expect(c.token("bea")).toBeUndefined();
+    // A turn still running in ada's container asks for a model call: refused 503, never sent upstream, no credential anywhere.
+    await expect(drain(provider.runTurn({ agentId: "ada", sessionRef: undefined, prompt: "hi", model: "sonnet" }))).rejects.toThrow(/the CLI gave up/);
+    expect(status).toBe("503");
+    expect(calls.every((x) => x.url.startsWith("http://127.0.0.1:"))).toBe(true);
+    expect(JSON.stringify(calls)).not.toContain("sk-ant");
+
+    // Removed from the registry outright: not available, never another provider.
+    registry.remove("claude");
+    expect(await registry.resolve("claude")).toEqual({ ok: false, reason: "unknown-provider" });
   });
 });
