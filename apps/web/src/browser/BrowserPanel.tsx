@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
+import { t, useT, type TKey } from "../i18n";
 import { startLive, defaultLiveDeps, type LiveDeps, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
@@ -67,12 +68,28 @@ function firstSpot(el: HTMLElement): PipSpot {
 
 function errorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
-    if (e.code === "browser_off") return `${name}'s browser is off. Turn it on in ${name}'s profile.`;
-    if (e.code === "browser_down") return `${name}'s browser isn't answering. Try again, or restart it.`;
-    if (e.code === "browser_busy") return `${name}'s browser is running but isn't answering. It's left alone; this panel tries again by itself.`;
-    if (e.code === "not_holding") return "Take control first.";
+    if (e.code === "browser_off") return t("browser.err.off", { name });
+    if (e.code === "browser_down") return t("browser.err.down", { name });
+    if (e.code === "browser_busy") return t("browser.err.busy", { name });
+    if (e.code === "not_holding") return t("browser.err.notHolding");
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
+}
+
+/** live.ts says why the live view fell back in English; the panel shows its own words for the known reasons, any other as sent. */
+const WHY_KEYS: Readonly<Record<string, TKey>> = {
+  "the live view couldn't load": "browser.why.load",
+  "the live view couldn't connect": "browser.why.connect",
+  "the live view couldn't start": "browser.why.start",
+  "no answer in 10 seconds": "browser.why.noAnswer",
+  "no picture 8 seconds after connecting": "browser.why.noPicture",
+  "the live view was refused": "browser.why.refused",
+  "the live view closed": "browser.why.closed",
+  "the live view dropped": "browser.why.dropped",
+};
+export function whyWords(why: string): string {
+  const key = Object.prototype.hasOwnProperty.call(WHY_KEYS, why) ? WHY_KEYS[why] : undefined;
+  return key ? t(key) : why;
 }
 
 /** Which down head a refusal shows, if any: from the view poll, Take or Restart. */
@@ -85,6 +102,7 @@ function downOf(e: unknown): "off" | "down" | "busy" | undefined {
 export const DOWN_RETRY_MS = 15_000;
 
 export function BrowserPanel({ api, agentId, agentName, streamState, onClose, onSignedOut, liveDeps = defaultLiveDeps, quietMs = 4_000, downRetryMs = DOWN_RETRY_MS, shotEveryMs = BROWSER_LIMITS.screenshotEveryMs }: BrowserPanelProps) {
+  const tr = useT();
   const [view, setView] = useState<BrowserView | undefined>();
   const [live, setLive] = useState<LiveStatus>({ kind: "connecting" });
   const [attempt, setAttempt] = useState(0); // bump to reconnect
@@ -258,68 +276,69 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
   const floatStyle = expanded || !spot ? undefined : { right: `${spot.right}px`, bottom: `${spot.bottom}px`, ...(wide && spot.width !== undefined ? { width: `${spot.width}px` } : {}) };
   const resizer = expanded || !wide ? null : (
     <button type="button" className="bp-resize" data-testid="browser-resize" onPointerDown={grabResize} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}
-      onKeyDown={resizeKey} aria-label="Resize the browser view: Left arrow makes it wider, Right arrow narrower, or drag this corner" title="Drag to resize" />
+      onKeyDown={resizeKey} aria-label={tr("browser.resize")} title={tr("browser.resizeTitle")} />
   );
   const grip = (
-    <button type="button" className="bp-icon bp-grip" data-testid="browser-move" onKeyDown={nudge} aria-label="Move the browser view: arrow keys, or drag its top bar" title="Drag to move">
+    <button type="button" className="bp-icon bp-grip" data-testid="browser-move" onKeyDown={nudge} aria-label={tr("browser.move")} title={tr("browser.moveTitle")}>
       <span aria-hidden="true">{"\u283F"}</span></button>
   );
 
   const page = [state?.title, state?.host].filter(Boolean).join(" · ");
   // Without two-step sign-in the view never connects: say what's wrong instead of "Connecting" (commander on #116).
-  const holderText = down === "off" ? "Browser is off" : down === "busy" ? "Browser isn't answering" : down ? "Browser not running" : !state ? "Connecting" : owner ? "You have control" : state.helpPending ? `${agentName} needs your help` : `${agentName} has control`;
-  const mode = down ? "Off" : live.kind === "live" ? "Live" : live.kind === "shots" ? "Screenshots" : live.kind === "replaced" ? "Paused" : "Connecting";
+  const holderText = tr(down === "off" ? "browser.holder.off" : down === "busy" ? "browser.holder.busy" : down ? "browser.holder.down" : !state ? "browser.holder.connecting"
+    : owner ? "browser.holder.you" : state.helpPending ? "browser.holder.help" : "browser.holder.agent", { name: agentName });
+  const mode = tr(down ? "browser.mode.off" : live.kind === "live" ? "browser.mode.live" : live.kind === "shots" ? "browser.mode.shots" : live.kind === "replaced" ? "browser.mode.paused" : "browser.mode.connecting");
 
   if (ended) {
     return (
-      <section ref={box} className="browser-panel pip ended" style={floatStyle} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+      <section ref={box} className="browser-panel pip ended" style={floatStyle} data-testid="browser-panel" aria-label={tr("browser.label", { name: agentName })}>
         <p className="bp-ended" data-testid="browser-ended" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
           {grip}
-          <Icon name="browser" /> <span>Browser session ended{state?.host ? `, ${state.host}` : ""}</span>
-          <button type="button" className="link" onClick={() => setEnded(false)}>Show again</button>
-          <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title="Close"><Icon name="close" /></button>
+          <Icon name="browser" /> <span>{state?.host ? tr("browser.endedAt", { host: state.host }) : tr("browser.ended")}</span>
+          <button type="button" className="link" onClick={() => setEnded(false)}>{tr("browser.showAgain")}</button>
+          <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeTitle")}><Icon name="close" /></button>
         </p>
       </section>
     );
   }
 
   return (
-    <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={`${agentName}'s browser`}>
+    <section ref={box} className={`browser-panel${expanded ? " max" : " pip"}${owner ? " owner" : ""}`} style={floatStyle} data-testid="browser-panel" aria-label={tr("browser.label", { name: agentName })}>
       {resizer}
       <header className="bp-head" data-testid="browser-head" onPointerDown={grab} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
         {expanded ? null : grip}
-        {expanded ? null : <button type="button" className="bp-icon" data-testid="browser-reset-spot" onClick={resetSpot} aria-label="Reset position: put the browser view back at the bottom right" title="Reset position"><Icon name="home" /></button>}
+        {expanded ? null : <button type="button" className="bp-icon" data-testid="browser-reset-spot" onClick={resetSpot} aria-label={tr("browser.resetSpot")} title={tr("browser.resetSpotTitle")}><Icon name="home" /></button>}
         <span className={`bp-holder${down ? " down" : owner ? " owner" : state?.helpPending ? " help" : ""}`} data-testid="browser-holder" role="status">{holderText}</span>
-        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : "Starting…")}</span>
+        <span className="bp-page" data-testid="browser-page" title={page}>{page || (running ? "" : tr("browser.starting"))}</span>
         <span className={`bp-mode mode-${!down ? live.kind : "off"}`} data-testid="browser-mode" title={mode}>{mode}</span>
-        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>Restart</button> : null}
-        <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={expanded ? "Shrink the browser view" : "Expand the browser view"} title={expanded ? "Shrink" : "Expand"}>
+        {down === "down" ? <button type="button" className="bp-head-restart" data-testid="browser-head-restart" onClick={() => void restart()} disabled={busy}>{tr("browser.restart")}</button> : null}
+        <button type="button" className="bp-icon" onClick={() => setExpanded((x) => !x)} aria-pressed={expanded} aria-label={tr(expanded ? "browser.shrink" : "browser.expand")} title={tr(expanded ? "browser.shrinkTitle" : "browser.expandTitle")}>
           <Icon name={expanded ? "shrink" : "expand"} /></button>
-        <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label="Close the browser view" title={`Close (${agentName} keeps its browser)`}><Icon name="close" /></button>
+        <button type="button" className="bp-icon" data-testid="browser-close" onClick={onClose} aria-label={tr("browser.close")} title={tr("browser.closeKeeps", { name: agentName })}><Icon name="close" /></button>
       </header>
       {(
         <>
           {state?.helpPending && !owner ? (
             <div className="bp-help" data-testid="browser-help" role="alert">
-              <strong>{agentName} asks for your help.</strong>
+              <strong>{tr("browser.helpAsk", { name: agentName })}</strong>
               {state.helpReason ? <span className="bp-reason" data-testid="browser-help-reason">{state.helpReason}</span>
-                : <span className="bp-reason admin-sub" data-testid="browser-help-hidden">It gave no reason: it had already read a web page, so the reason could have come from that page.</span>}
+                : <span className="bp-reason admin-sub" data-testid="browser-help-hidden">{tr("browser.noReason")}</span>}
             </div>
           ) : null}
           <div className="bp-screen">
             <div className="bp-live" data-testid="browser-live" ref={target} hidden={live.kind === "shots" || live.kind === "replaced"} />
-            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={`Screenshot of ${agentName}'s browser`} onError={() => setCheck((n) => n + 1)} onLoad={() => { if (down) setCheck((n) => n + 1); }} /> : null}
-            {!down && (live.kind === "connecting" || live.kind === "waiting") ? <p className="bp-overlay">{live.kind === "connecting" ? "Connecting…" : "Waiting for the first picture…"}</p> : null}
+            {shots ? <img className="bp-shot" data-testid="browser-shot" src={Api.browserScreenshotPath(agentId, shotN, Api.thumbWidth(box.current?.clientWidth ?? 480, window.devicePixelRatio))} alt={tr("browser.shotAlt", { name: agentName })} onError={() => setCheck((n) => n + 1)} onLoad={() => { if (down) setCheck((n) => n + 1); }} /> : null}
+            {!down && (live.kind === "connecting" || live.kind === "waiting") ? <p className="bp-overlay">{tr(live.kind === "connecting" ? "browser.connecting" : "browser.waiting")}</p> : null}
             {live.kind === "replaced" ? (
               <div className="bp-overlay" data-testid="browser-replaced">
-                <p>This browser view opened in another window or tab.</p>
-                <button type="button" onClick={() => setAttempt((n) => n + 1)}>Watch here</button>
+                <p>{tr("browser.replaced")}</p>
+                <button type="button" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.watchHere")}</button>
               </div>
             ) : null}
           </div>
           {live.kind === "shots" && live.why ? (
-            <p className="bp-note" data-testid="browser-live-off"><span>Live view unavailable ({live.why}). Showing a screenshot every {BROWSER_LIMITS.screenshotEveryMs / 1000} seconds.</span>
-              <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>Reconnect</button></p>
+            <p className="bp-note" data-testid="browser-live-off"><span>{tr("browser.liveOff", { why: whyWords(live.why), seconds: BROWSER_LIMITS.screenshotEveryMs / 1000 })}</span>
+              <button type="button" className="link" onClick={() => setAttempt((n) => n + 1)}>{tr("browser.reconnect")}</button></p>
           ) : null}
           {error ? <p className="bp-msg error" data-testid="browser-error" role="alert">{error}</p> : null}
           <div className="bp-controls">
@@ -327,28 +346,28 @@ export function BrowserPanel({ api, agentId, agentName, streamState, onClose, on
               <>
                 <form className="bp-row" data-testid="browser-type" onSubmit={type}>
                   <input type="text" data-testid="browser-type-text" value={text} onChange={(e) => setText(e.target.value)} maxLength={BROWSER_LIMITS.typeMax}
-                    placeholder="Type into the focused field" aria-label="Text to type into the focused field" autoComplete="off" spellCheck={false} />
-                  <label className="bp-check"><input type="checkbox" data-testid="browser-type-enter" checked={enter} onChange={(e) => setEnter(e.target.checked)} /> Press Enter</label>
-                  <button type="submit" data-testid="browser-type-send" disabled={busy || !text}>Type</button>
+                    placeholder={tr("browser.typePh")} aria-label={tr("browser.typeLabel")} autoComplete="off" spellCheck={false} />
+                  <label className="bp-check"><input type="checkbox" data-testid="browser-type-enter" checked={enter} onChange={(e) => setEnter(e.target.checked)} /> {tr("browser.pressEnter")}</label>
+                  <button type="submit" data-testid="browser-type-send" disabled={busy || !text}>{tr("browser.type")}</button>
                 </form>
                 <form className="bp-row" onSubmit={(e) => void release(e)}>
                   <label className="bp-field" data-testid="browser-release-note-label">
-                    <span>Note for {agentName} (optional)</span>
+                    <span>{tr("browser.note", { name: agentName })}</span>
                     <input type="text" data-testid="browser-release-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={BROWSER_LIMITS.noteMax} />
                   </label>
-                  <button type="submit" className="primary" data-testid="browser-release" disabled={busy}>Hand back</button>
+                  <button type="submit" className="primary" data-testid="browser-release" disabled={busy}>{tr("browser.handBack")}</button>
                 </form>
               </>
             ) : (
               <div className="bp-row">
-                <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={busy || !running}>Take control</button>
+                <button type="button" className="primary" data-testid="browser-take" onClick={() => void take()} disabled={busy || !running}>{tr("browser.take")}</button>
                 {confirmRestart ? (
                   <span className="bp-confirm">
-                    <span>Restart? Open pages close; logins stay.</span>
-                    <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} disabled={busy}>Restart</button>
-                    <button type="button" onClick={() => setConfirmRestart(false)}>Cancel</button>
+                    <span>{tr("browser.restartAsk")}</span>
+                    <button type="button" data-testid="browser-restart-now" onClick={() => void restart()} disabled={busy}>{tr("browser.restart")}</button>
+                    <button type="button" onClick={() => setConfirmRestart(false)}>{tr("common.cancel")}</button>
                   </span>
-                ) : <button type="button" data-testid="browser-restart-ask" onClick={() => setConfirmRestart(true)} disabled={busy}>Restart browser</button>}
+                ) : <button type="button" data-testid="browser-restart-ask" onClick={() => setConfirmRestart(true)} disabled={busy}>{tr("browser.restartBrowser")}</button>}
               </div>
             )}
           </div>
