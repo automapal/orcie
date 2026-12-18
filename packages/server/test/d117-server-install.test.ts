@@ -76,7 +76,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.modes.get(SERVER_ENV_FILE)).toBe(0o600);
     expect(w.files.get(SERVER_UNIT_FILE)).toBe(serverUnit("/opt/orcie/orcie", "/usr/local/bin:/usr/bin:/bin"));
     expect(w.ran.some((c) => c.startsWith("runuser -u orcie -- env ") && c.endsWith("setup --docker --port=8088 --yes"))).toBe(true);
-    expect(w.ran.at(-1)).toBe("systemctl enable --now orcie.service");
+    expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
     expect(w.out.join("\n")).toMatch(/127\.0\.0\.1:8088 only/);
   });
@@ -122,7 +122,7 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     const stop = w.ran.indexOf("systemctl stop orcie.service"), first = w.ran.findIndex((c) => c.startsWith("runuser"));
     expect(stop).toBeGreaterThan(-1); expect(stop).toBeLessThan(first);
-    expect(w.ran.at(-1)).toBe("systemctl enable --now orcie.service");
+    expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
   });
   it("a Docker or setup failure stops before the service is started", async () => {
     const noDocker = world({ fail: (c) => c === "docker" });
@@ -301,13 +301,14 @@ describe("D143 setup ends by linking the account", () => {
     const w = world({ typed: "3", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
     expect(await serverSetup(w.io, {})).toBe(0);
     expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
-    expect(w.ran.at(-1)).toContain(" connect");
+    expect(w.ran.at(-3)).toContain(" connect"); // then the #187 ending: wait, signin
   });
   it("the question: 1 or Enter keeps this machine only (no wait, lan or connect); a bad answer three times is 1", async () => {
     for (const typed of ["1", "", "9"]) {
       const w = world({ typed });
       expect(await serverSetup(w.io, {})).toBe(0);
-      expect(w.ran.some((c) => c.startsWith("runuser") && / (wait|lan|connect)\b/.test(c))).toBe(false);
+      expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect)\b/.test(c))).toBe(false);
+      expect(w.ran.filter((c) => c.startsWith("runuser") && / wait$/.test(c))).toHaveLength(1); // only the #187 ending's
       expect(w.out.join("\n")).toContain("Who should reach Orcie?");
       expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
     }
@@ -334,7 +335,31 @@ describe("D143 setup ends by linking the account", () => {
     expect(out).not.toMatch(/this machine only \(127\.0\.0\.1\); run `sudo orcie connect`/);
     const close = w.out.findIndex((l) => l === "Not linked: run `sudo orcie connect` to get the https link.");
     expect(close).toBeGreaterThan(-1);
-    expect(w.out.slice(close + 1).filter((l) => !/^\n?(Orcie runs as a system service|Run later commands)/.test(l))).toEqual([]);
+    expect(w.out.slice(close + 1).filter((l) => !/^\n?(Orcie runs as a system service|On a box with no screen|Next: `sudo orcie status`|Run later commands)/.test(l))).toEqual([]);
+  });
+  it("#187: the sign-in link comes from the running service, after the unit starts (the first-run server's link is dead)", async () => {
+    for (const yes of [true, false]) {
+      const w = world({ ask: async () => "1" });
+      expect(await serverSetup(w.io, { yes })).toBe(0);
+      const enable = w.ran.indexOf("systemctl enable --now orcie.service");
+      const signin = w.ran.findIndex((c) => c.startsWith("runuser") && c.endsWith(" signin"));
+      const wait = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" wait"));
+      expect(enable, String(yes)).toBeGreaterThan(-1);
+      expect(wait, String(yes)).toBeGreaterThan(enable);
+      expect(signin, String(yes)).toBeGreaterThan(wait);
+      expect(w.ran.filter((c) => c.endsWith(" signin")), String(yes)).toHaveLength(1);
+    }
+    const down = world({ fail: (c, a) => c === "runuser" && a.at(-1) === "wait" });
+    expect(await serverSetup(down.io, { yes: true })).toBe(0);
+    expect(down.ran.some((c) => c.endsWith(" signin"))).toBe(false);
+    expect(down.out.join("\n")).toMatch(/didn't answer yet: `sudo orcie status`.*`sudo orcie signin`/);
+  });
+  it("#187: the ending names only `sudo orcie` commands, and how to open it on a box with no screen", async () => {
+    const w = world();
+    expect(await serverSetup(w.io, { yes: true })).toBe(0);
+    const out = w.out.join("\n");
+    expect(out).not.toMatch(/\.\/orcie /);
+    expect(out).toMatch(/On a box with no screen, open it from your own computer: `sudo orcie lan on` .*ssh -L 8088:127\.0\.0\.1:8088/);
   });
   it("3 links the account and never turns the home network on", async () => {
     const w = world({ ask: async () => "3" });

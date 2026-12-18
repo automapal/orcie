@@ -221,7 +221,12 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       }
     }
   }
-  say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, then sign in to an AI provider on the page (Settings → AI providers).`);
+  // #187 walk: the sign-in link comes from the service that now runs (the first-run server's link died with it), once it answers.
+  say(`\nOrcie runs as a system service on http://127.0.0.1:${port} only.`);
+  say(`On a box with no screen, open it from your own computer: \`sudo orcie lan on\` for your home network, or an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`, then http://127.0.0.1:${port}).`);
+  if ((await asUser(["wait"])).code === 0) await asUser(["signin"]); // prints a fresh one-time link from the service
+  else say("The service didn't answer yet: `sudo orcie status` shows it, and `sudo orcie signin` gives a sign-in link once it does.");
+  say("Next: `sudo orcie status`, `sudo orcie signin` for a new sign-in link, then sign in to an AI provider on the page (Settings → AI providers).");
   say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
   return 0;
 }
