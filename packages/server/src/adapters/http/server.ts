@@ -2900,7 +2900,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { ...(orcieName ? { orcieName } : {}), kind });
         }
         // D107: Google is hidden on the Tailscale name (the cloud accepts only its own callback); the one-time link signs in there.
-        case "GET /api/auth/methods": return send(res, 200, { google: !ts && googleConfigured() });
+        case "GET /api/auth/methods": return send(res, 200, { google: !ts && googleConfigured(), ...(lan ? { lan: true } : {}) }); // `lan`: the home-network page shows only "sign in with a link from the server"
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();

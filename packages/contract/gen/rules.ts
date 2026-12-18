@@ -466,6 +466,9 @@ export const RULES = {
     "google": {
       "kind": "bool",
       "required": true
+    },
+    "lan": {
+      "kind": "bool"
     }
   },
   "orcie.v1.GoogleSettings": {
