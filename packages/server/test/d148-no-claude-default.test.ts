@@ -53,7 +53,7 @@ describe("D148 HR follows the first signed-in provider", () => {
 });
 
 describe("D148 a failed follow isn't retried on every provider check", () => {
-  it("HR's recreate on OpenAI throws: one attempt and one notice over several polls; a new sign-in tries once more", async () => {
+  it("HR's recreate on OpenAI throws: one follow (start + one retry), HR kept on OpenAI, one notice, and no more attempts over later polls or a re-sign-in", async () => {
     let onOpenai = 0;
     // Every container call is a no-op, except that HR's recreate throws while HR is stored on OpenAI (as Codex's does today).
     const containers = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : k === "recreate"
@@ -61,19 +61,21 @@ describe("D148 a failed follow isn't retried on every provider check", () => {
       : async () => ({ state: "running" }) }) as unknown as AgentContainers;
     const b = await boot({ containers });
     b.openai.login = "ok";
-    await until(() => onOpenai === 1);
+    await until(() => onOpenai === 2); // D100: the start is retried once
     await new Promise((r) => setTimeout(r, 7000)); // two more provider polls
     await srv!.idle();
-    expect(onOpenai).toBe(1);
-    expect(b.hr().providerId).toBe("claude");
-    const failed = async () => (await b.dm()).filter((m) => m.noticeReason === "agent.switch_failed").length;
-    expect(await failed()).toBe(1);
-    // The sign-in state changes (OpenAI out, then in again): one more try, still one notice per try.
+    expect(onOpenai).toBe(2);
+    // Claude is signed out, so the switch keeps the target (be-2's D100 fix) instead of rolling back.
+    expect(b.hr().providerId).toBe("openai");
+    const notices = async () => (await b.dm()).filter((m) => m.noticeReason === "agent.switch_failed_kept" || m.noticeReason === "agent.switch_failed");
+    expect((await notices()).map((m) => m.noticeReason)).toEqual(["agent.switch_failed_kept"]);
+    // HR's own provider is signed in again after a sign-out and sign-in: hrFollow has nothing to move, so no new attempt.
     b.openai.login = "missing"; await new Promise((r) => setTimeout(r, 3500));
-    b.openai.login = "ok";
-    await until(() => onOpenai === 2);
+    b.openai.login = "ok"; await new Promise((r) => setTimeout(r, 3500));
     await srv!.idle();
-    expect(await failed()).toBe(2);
+    expect(onOpenai).toBe(2);
+    expect(b.hr().providerId).toBe("openai");
+    expect(await notices()).toHaveLength(1);
   }, 30_000);
 });
 
