@@ -1687,6 +1687,8 @@
  "signin.lan.title": "用服务器上的链接登录",
  "signin.lan.lead": "在这个地址上，Orcie 通过一次性链接让你登录，不使用密码或 Google。请在运行 Orcie 的电脑上执行下面的命令，然后在此浏览器中打开它输出的链接。链接只能使用一次，10 分钟内有效。",
  "signin.lan.cmd": "在服务器上运行：",
+ "signin.lan.card": "你是所有者吗？请使用服务器上的链接",
+ "signin.lan.cardLead": "在运行 Orcie 的电脑上运行这条命令，然后在这个浏览器中打开它输出的链接。链接只能使用一次，10 分钟内有效。",
  "res.err.limits_failed": "容器拒绝了这个大小，它现在可能用着比这更多的内存。没有做任何更改。",
  "res.err.model_not_supported": "Orcie 目前还不能运行这个模型。请选另一个。没有做任何更改。",
  "res.err.model_not_for_provider": "这个模型不属于该智能体的服务商。没有做任何更改。",
