@@ -1163,7 +1163,11 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .ai-card { position: relative; display: flex; flex-direction: column; gap: 2px; min-width: 140px; padding: 10px 12px 10px 36px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .ai-card input { position: absolute; left: 12px; top: 13px; margin: 0; }
 .ai-card.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.ai-card.off { cursor: not-allowed; opacity: .6; }
+.ai-card.off { cursor: not-allowed; }
+/* A provider that isn't signed in: dim the card's contents, never its "Sign in first" link, so the link doesn't look disabled
+   (lead on fe/no-default-claude). The card itself stays at full opacity, as opacity on it would dim the link too. */
+.ai-card.off > input, .ai-card.off > .ai-card-name { opacity: .6; }
+.ai-card.off > .ai-card-sub > .link { cursor: pointer; opacity: 1; }
 .ai-card-name { font-weight: 600; }
 .ai-card-sub { font-size: 12px; color: var(--muted); }
 
