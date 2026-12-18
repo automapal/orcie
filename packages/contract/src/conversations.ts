@@ -2,7 +2,8 @@
 import type { MirrorInfo, RemoteMemberView, SharedWithView } from "./room-views.js";
 import type { MessageView } from "./events.js";
 
-export type ConversationKind = "owner-dm" | "room" | "agent-pair" | "member-dm";
+/** C3 `peerdm`: a paired Orcie's owner talking to one of our shared agents (owner read-only, never in the sidebar list). */
+export type ConversationKind = "owner-dm" | "room" | "agent-pair" | "member-dm" | "peerdm";
 
 export interface ConversationView {
   readonly id: string;
@@ -69,7 +70,7 @@ export function previewOf(text: string): string {
  * and do not count toward the owner's unread total (01 section 7b).
  */
 export function countsTowardOwnerUnread(kind: ConversationKind): boolean {
-  return kind !== "agent-pair";
+  return kind !== "agent-pair" && kind !== "peerdm";
 }
 
 /** Query for GET /api/conversations/:id/messages. */

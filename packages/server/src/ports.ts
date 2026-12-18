@@ -157,6 +157,12 @@ export interface Store {
   memberDmOf(conversationId: string): { personId: string; agentId: string } | undefined;
   /** D116: every member DM of one member (all agents). */
   memberDmsOf(personId: string): Array<{ conversationId: string; agentId: string }>;
+  /** C3: the one `peerdm` conversation of a pairing with one of our agents, made when first needed. Undefined for an unknown or retired agent. */
+  ensurePeerDm(agentId: string, peerId: string): string | undefined;
+  /** C3: which pairing and agent a `peerdm` conversation is; undefined for any other conversation. */
+  peerDmOf(conversationId: string): { peerId: string; agentId: string } | undefined;
+  /** C3: every `peerdm` conversation of one agent, newest last message first. */
+  peerDmsOfAgent(agentId: string): Array<{ conversationId: string; peerId: string }>;
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
@@ -598,7 +604,7 @@ export interface DeliveredMessage { readonly seq: number; readonly senderId: str
 
 /** Who is in a conversation, what each agent has seen, and what the loop guard needs (spec 01 sections 3 and 5). */
 export interface DeliveryStore {
-  kind(conversationId: string): "owner-dm" | "room" | "agent-pair" | "member-dm" | undefined;
+  kind(conversationId: string): "owner-dm" | "room" | "agent-pair" | "member-dm" | "peerdm" | undefined;
   title(conversationId: string): string | undefined;
   /** Agent members in member order: a room's members (none while it is archived), or the one agent of an owner DM. */
   members(conversationId: string): Array<{ id: string; name: string }>;
