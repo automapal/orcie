@@ -28,6 +28,7 @@ import { normalizeBrowserView } from "./browser/state";
 import { normalizeConversation, normalizeMessage, normalizeThread } from "./normalize";
 import { normalizeHirePlan } from "./hire-plan";
 import type { HirePlanView } from "./contract";
+import { t } from "./i18n";
 
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -45,7 +46,7 @@ export function normalizePeer(p: unknown): PeerView | undefined {
   if (o["state"] !== "pending_confirm" && o["state"] !== "active" && o["state"] !== "cut") return undefined;
   if (typeof o["fingerprint"] !== "string" || !FINGERPRINT.test(o["fingerprint"])) return undefined;
   const instanceId = typeof o["instanceId"] === "string" && /^[0-9a-f]{32}$/.test(o["instanceId"]) ? o["instanceId"] : "";
-  const name = cleanText(o["name"], PEER_LIMITS.nameMax).trim() || "Unnamed Orcie";
+  const name = cleanText(o["name"], PEER_LIMITS.nameMax).trim() || t("peer.unnamed");
   return {
     id: o["id"], instanceId, name, fingerprint: o["fingerprint"], state: o["state"],
     confirmedByMe: o["confirmedByMe"] === true, confirmedByPeer: o["confirmedByPeer"] === true, connected: o["connected"] === true,
@@ -1929,7 +1930,7 @@ export function parseVersion(s: { version?: unknown; build?: unknown } | undefin
   return { version: release ? v : "dev", ...(build ? { build } : {}) };
 }
 /** "Orcie 0.0.53 (0d41ba1)", or "Orcie development build (ca34a99)". */
-export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? "development build" : v.version}${v.build ? ` (${v.build})` : ""}`;
+export const versionText = (v: AppVersion): string => `Orcie ${v.version === "dev" ? t("version.dev") : v.version}${v.build ? ` (${v.build})` : ""}`;
 
 /** D103: a Google sign-in page and nothing else (https, accounts.google.com), so the page never opens a link the server didn't mean. */
 export function isGoogleSignInUrl(v: unknown): v is string {

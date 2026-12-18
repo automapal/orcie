@@ -2362,5 +2362,18 @@
  "app.plan.open": "你的智能体计划已打开。",
  "app.plan.show": "打开计划",
  "app.readOnly": "你可以阅读这个群聊。请让所有者允许你发言。",
- "app.readOnlyRetry": "重试"
+ "app.readOnlyRetry": "重试",
+ "createErr.name_taken": "这个名称已被另一个智能体使用。请换一个名称。",
+ "createErr.agent_limit": "这个工作区的智能体数量已达上限。请先移除一个，再招聘新的。",
+ "createErr.hire_rate": "过去一小时内招聘的智能体太多。请稍后再试。",
+ "createErr.agentRejected": "服务器没有接受这个名称、AI 服务商、CPU 或内存。CPU 和内存可能超出了这台电脑能提供的范围。",
+ "createErr.roomRejected": "服务器没有接受这个标题。",
+ "createErr.agentMissing": "所选的智能体中有一个找不到了。",
+ "createErr.agent": "无法创建智能体。请再试一次。",
+ "createErr.room": "无法创建房间。请再试一次。",
+ "browserProblem.wrong_profile": "浏览器已关闭：这台电脑上没有加载它的安全配置。",
+ "browserProblem.start_failed": "浏览器没有启动。下次会再试。",
+ "browserProblem.no_capacity": "现在没有空间再开一个浏览器；有空位时它会启动。",
+ "peer.unnamed": "未命名的 Orcie",
+ "version.dev": "开发版本"
 }

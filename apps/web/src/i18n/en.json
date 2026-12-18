@@ -2403,5 +2403,18 @@
  "app.plan.open": "Your agent plan is open.",
  "app.plan.show": "Open the plan",
  "app.readOnly": "You can read this room. Ask the owner to let you post.",
- "app.readOnlyRetry": "Try again"
+ "app.readOnlyRetry": "Try again",
+ "createErr.name_taken": "That name is already used by another agent. Pick a different name.",
+ "createErr.agent_limit": "This workspace already has the most agents it allows. Remove one before hiring another.",
+ "createErr.hire_rate": "Too many agents in the last hour. Try again later.",
+ "createErr.agentRejected": "The server did not accept that name, provider, CPU or memory. The CPU and memory may be more than this machine can give.",
+ "createErr.roomRejected": "The server did not accept that title.",
+ "createErr.agentMissing": "One of the chosen agents was not found.",
+ "createErr.agent": "Could not create the agent. Try again.",
+ "createErr.room": "Could not create the room. Try again.",
+ "browserProblem.wrong_profile": "The browser is off: its security profile isn't loaded on this computer.",
+ "browserProblem.start_failed": "The browser didn't start. It will try again next time.",
+ "browserProblem.no_capacity": "No room for another browser right now; it will start when one frees up.",
+ "peer.unnamed": "Unnamed Orcie",
+ "version.dev": "development build"
 }
