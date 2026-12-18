@@ -569,6 +569,24 @@ describe("App: working state from status after a reload (no typing replayed)", (
   });
 });
 
+describe("App: Stop per agent in the activity row (#208)", () => {
+  const bo = { id: "bo", name: "bo", kind: "container", role: "worker", providerId: "fake", model: "m", status: "working", dmId: "dm-bo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: "room1" };
+  it("in a room with two working agents, one agent's Stop stops only that agent", async () => {
+    window.history.pushState({}, "", "/c/room1");
+    const list = [{ id: "room1", kind: "room", title: "Team", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["ada", "bo"] }];
+    const ada = { ...bo, id: "ada", name: "ada", dmId: "dm-ada" };
+    const stopAgent = vi.fn(async () => undefined);
+    render(<App api={fakeApi({ conversations: vi.fn(async () => list), agents: vi.fn(async () => [ada, bo]), messages: vi.fn(async () => []), stopAgent })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await waitFor(() => expect(screen.getAllByTestId("activity-stop")).toHaveLength(2));
+    const boStop = screen.getByRole("button", { name: "Stop bo" });
+    fireEvent.click(boStop);
+    await waitFor(() => expect(stopAgent).toHaveBeenCalledWith("bo"));
+    expect(stopAgent).toHaveBeenCalledTimes(1);
+    expect(boStop).toHaveTextContent("Stopping…");
+    expect(screen.getByRole("button", { name: "Stop ada" })).toHaveTextContent(/^Stop$/);
+  });
+});
+
 describe("App: agent profiles and live workingIn", () => {
   const ada = { id: "ada", name: "ada", kind: "container", role: "worker", providerId: "fake", model: "m", status: "idle", dmId: "dm-echo", resources: { cpus: 1, memoryMb: 2048 }, workingIn: [], profile: { role: "Writer", description: "", instructions: "" } };
   it("shows the role in the DM header, edits the profile with PATCH and shows the new role", async () => {

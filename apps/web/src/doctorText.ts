@@ -11,7 +11,23 @@ export interface DoctorWords { readonly name: string; readonly detail: string; r
 const NAMES: Readonly<Record<string, TKey>> = {
   providers: "doctor.name.providers", agents: "doctor.name.agents", "agents-localhost": "doctor.name.agentsLocalhost",
   "browser-sandbox": "doctor.name.browserSandbox", disk: "doctor.name.disk", "server-log": "doctor.name.serverLog", "lan-https": "doctor.name.lanHttps",
+  vm: "doctor.name.vm",
 };
+
+/** #193: the Docker VM's warnings in the server's order (low disk first), with their sentence and fix. */
+const VM_WARNINGS: Readonly<Record<string, { detail: TKey; fix: TKey }>> = {
+  low_disk: { detail: "doctor.detail.vm.lowDisk", fix: "doctor.fix.vm.lowDisk" },
+  mem_near_vm: { detail: "doctor.detail.vm.memNearVm", fix: "doctor.fix.vm.memNearVm" },
+  overcommit: { detail: "doctor.detail.vm.overcommit", fix: "doctor.fix.vm.overcommit" },
+};
+/** #193: "4 CPUs, 8 GB memory (3.2 GB in use), 60 GB disk (40.0 GB free)", or undefined when a size is missing. */
+function vmSize(p: DoctorCheck["params"]): string | undefined {
+  const cpus = num(p, "cpus"), mem = num(p, "memGiB"), disk = num(p, "diskGiB"), free = num(p, "diskFreeGiB"), used = num(p, "memUsedGiB");
+  if (cpus === undefined || mem === undefined || disk === undefined || free === undefined) return undefined;
+  const one = (n: number) => n.toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const v = { cpus, mem, disk, diskFree: one(free) };
+  return used === undefined ? t("doctor.detail.vm.sizeNoUse", v) : t("doctor.detail.vm.size", { ...v, memUsed: one(used) });
+}
 
 const names = (p: DoctorCheck["params"], k: string): readonly string[] | undefined => {
   const v = p?.[k]; return Array.isArray(v) ? v : undefined;
@@ -74,6 +90,15 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
     case "lan-https.waiting": return { detail: t("doctor.detail.lan.waiting"), fix: t("doctor.fix.lan.waiting") };
     case "lan-https.not_linked": return { detail: t("doctor.detail.lan.notLinked"), fix: t("doctor.fix.lan.notLinked") };
     case "lan-https.problem": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.lan.problem", { error: e }), fix: t("doctor.fix.lan.problem") } : undefined; }
+    case "vm.ok": { const size = vmSize(p); return size ? { detail: size } : undefined; }
+    case "vm.warnings": {
+      const size = vmSize(p), ws = (names(p, "warnings") ?? []).map((w) => VM_WARNINGS[w]);
+      if (!size || !ws.length || ws.some((w) => !w)) return undefined;
+      return { detail: [size, ...ws.map((w) => t(w!.detail))].join(t("doctor.detail.sep")), fix: t(ws[0]!.fix) };
+    }
+    case "vm.restarting": return { detail: t("doctor.detail.vm.restarting"), fix: t("doctor.fix.vm.restarting") };
+    case "vm.resize_failed": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.vm.resizeFailed", { error: e }), fix: t("doctor.fix.vm.resizeFailed") } : undefined; }
+    case "vm.unreadable": return { detail: t("doctor.detail.vm.unreadable"), fix: t("doctor.fix.vm.unreadable") };
     default: return undefined;
   }
 }

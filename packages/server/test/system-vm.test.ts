@@ -1,10 +1,10 @@
 // D75/D79: Settings -> Docker VM. The server reads and resizes Orcie's own Colima profile ("orcie") only. A stand-in VmEngine
 // records every resize; the real adapter's commands are checked against a fake exec (argv only, profile "orcie" only).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { maxVmSize, recommendedVmSize, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
+import { maxVmSize, recommendedVmSize, type DoctorBody, type DoctorCheck, type SessionBody, type VmRuntime, type VmSize, type VmStatus } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openColimaVm, type Exec, type VmEngine } from "../src/adapters/colima-vm.js";
 import { ownerSession } from "./browser-auth.js";
@@ -169,6 +169,56 @@ describe("PUT /api/system/vm (owner, two-step sign-in, CSRF; restarts only the o
     vm.release!();
     await until(async () => (await status(full)).state === "failed");
     expect((await status(full)).reason).toMatch(/didn't start again/);
+  });
+});
+
+describe("#193 the Docker VM row in GET /api/doctor and, for `orcie doctor`, GET /api/fleet?vm=1", () => {
+  const bearer = () => ({ authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` });
+  const doctorRow = async (who: Who) => ((await (await call("GET", "/api/doctor", who)).json()) as DoctorBody).checks.find((c) => c.id === "vm");
+  const fleet = async (q: string) => (await (await fetch(`${srv!.url}/api/fleet${q}`, { headers: bearer() })).json()) as { vm?: DoctorCheck };
+  it("Orcie's own profile: size and live use from the same reading as GET /api/system/vm, and the same row on /api/fleet?vm=1 only", async () => {
+    const s = await start(fakeVm());
+    const who = await ownerSession(s.url, dir, false);
+    const row = await doctorRow(who);
+    expect(row).toMatchObject({ id: "vm", code: "vm.ok", level: "ok", detail: "4 CPUs, 8 GB memory (3.0 GB in use), 60 GB disk (40.0 GB free)" });
+    expect((await status(who)).warnings).toEqual([]);
+    expect((await fleet("?vm=1")).vm).toEqual(row);
+    // `orcie restart` polls /api/fleet every 2 s: without ?vm=1 the VM isn't read and there is no row.
+    expect((await fleet("")).vm).toBeUndefined();
+  });
+  it("a warning GET /api/system/vm raises is the doctor's warning too (low disk, its fix first)", async () => {
+    const vm = fakeVm({ size: { cpus: 4, memGiB: 8, diskGiB: 30 } }); // 20 GB used: 10 GB free, under VM_LOW_DISK_GIB
+    const s = await start(vm);
+    const who = await ownerSession(s.url, dir, false);
+    expect((await status(who)).warnings).toEqual(["low_disk"]);
+    const row = await doctorRow(who);
+    expect(row).toMatchObject({ code: "vm.warnings", level: "warn", params: { warnings: ["low_disk"], diskFreeGiB: 10 } });
+    expect(row?.fix).toContain("more disk");
+  });
+  it("while a resize restarts the VM, the row says so without reading the VM; a failed resize names its reason", async () => {
+    const vm = fakeVm();
+    const s = await start(vm);
+    const full = await ownerSession(s.url, dir, true);
+    expect((await call("PUT", "/api/system/vm", full, { cpus: 4, memGiB: 8, diskGiB: 80, confirm: true })).status).toBe(202);
+    let reads = 0; const read = vm.read; vm.read = async () => { reads++; return read(); };
+    expect(await doctorRow(full)).toMatchObject({ code: "vm.restarting", level: "warn" });
+    expect(reads).toBe(0);
+    vm.fail = true; vm.release!();
+    await until(async () => (await status(full)).state === "failed");
+    expect(await doctorRow(full)).toMatchObject({ code: "vm.resize_failed", level: "warn", params: { error: ["Orcie's engine didn't start again at the new size"] } });
+  });
+  it("the VM doesn't answer: a warning with what to run", async () => {
+    const vm = fakeVm(); vm.read = async () => undefined;
+    const s = await start(vm);
+    expect(await doctorRow(await ownerSession(s.url, dir, false))).toMatchObject({ code: "vm.unreadable", level: "warn" });
+  });
+  it("Docker Desktop, OrbStack, Linux or no engine wired: no Docker VM row", async () => {
+    let s = await start(fakeVm({ rt: "docker-desktop" }));
+    expect(await doctorRow(await ownerSession(s.url, dir, false))).toBeUndefined();
+    expect((await fleet("?vm=1")).vm).toBeUndefined();
+    await srv!.stop(); srv = undefined; rmSync(dir, { recursive: true, force: true });
+    s = await start();
+    expect(await doctorRow(await ownerSession(s.url, dir, false))).toBeUndefined();
   });
 });
 

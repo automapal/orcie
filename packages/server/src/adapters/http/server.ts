@@ -22,10 +22,10 @@ import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
 import { readServeStatus } from "../tailscale-cli.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
-import { doctorChecks, lanHttpsCheck, type DoctorFacts, type LanTlsFacts } from "../../domain/doctor.js";
+import { doctorChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
-import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
+import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
 import { DELIVERY_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
@@ -144,7 +144,7 @@ import { openSqliteDelivery } from "../sqlite-delivery.js";
 import { createReview } from "../../domain/review.js";
 import { openSqliteMemory } from "../sqlite-memory.js";
 import type { AgentContainers } from "../../domain/agent-containers.js";
-import type { VmEngine } from "../colima-vm.js";
+import type { VmEngine, VmReading } from "../colima-vm.js";
 import { reasonFields, type AgentRow, type AiProvider, type Clock, type CredentialStore, type NoticeReasonOf, type PairingStore, type ProviderRegistry, type Store } from "../../ports.js";
 import { inviteRefusal, invitesWaiting, ownerInviteView } from "../../domain/invite-routes.js";
 import { openSqliteMirrors } from "../sqlite-mirrors.js";
@@ -1314,6 +1314,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       diskCache = { at: now, diskFreeBytes, logBytes };
     }
     const { diskFreeBytes, logBytes } = diskCache;
+    const vm = await vmFacts();
     return {
       containers: !!opts.containers,
       signedIn,
@@ -1328,6 +1329,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       } } : {}),
       diskFreeBytes, logBytes,
       ...((() => { const lanTls = lanTlsFacts(); return lanTls ? { lanTls } : {}; })()),
+      ...(vm ? { vm } : {}),
     };
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
@@ -1771,6 +1773,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (m) stacks.set(m[1]!, (stacks.get(m[1]!) ?? 0) + 1); else others.push({ kind: "container", name: n });
     }
     return [...[...stacks].map(([name, count]): VmAlsoStops => ({ kind: "orcie-stack", name, count })), ...others];
+  };
+  const vmDiskFreeGiB = (r: VmReading) => r.diskUsedGiB !== undefined ? Math.max(0, Math.round((r.size.diskGiB - r.diskUsedGiB) * 10) / 10) : r.size.diskGiB;
+  /** #193: the doctor's Docker VM facts, only when Docker runs in Orcie's own Colima profile (the same reading GET /api/system/vm makes). */
+  const vmFacts = async (): Promise<VmFacts | undefined> => {
+    if (!opts.vm || await vmRuntime() !== "colima") return undefined;
+    const st = { state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}) };
+    // While a resize restarts the VM it can't answer; reading it then only waits.
+    const r = vmState.state === "restarting" ? undefined : await opts.vm.read().catch(() => undefined);
+    if (!r) return st;
+    const diskFreeGiB = vmDiskFreeGiB(r);
+    return { ...st, reading: { size: r.size, ...(r.memUsedGiB !== undefined ? { memUsedGiB: r.memUsedGiB } : {}), diskFreeGiB, warnings: vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, vmAgentsCeiling().memGiB) } };
   };
   const hostDiskFreeGiB = () => { try { const f = statfsSync(opts.dataDir); return Math.floor((f.bavail * f.bsize) / 1024 ** 3); } catch { return 0; } };
   const noteBrowserState = (agentId: string, st: BrowserState & { running: boolean }) => {
@@ -2503,8 +2516,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // D121 head 4: `hostBlock` only while an agent isn't blocked from the host yet (waiting, failed or reachable).
           // QA on e4ed0592: and whether this server's host block is on at all, so doctor never takes Docker's word for it.
           // #181: and, while the home network is on, the same HTTPS row GET /api/doctor sends, so `orcie doctor` prints it too.
+          // #193: and, only when asked with ?vm=1 (`orcie doctor`; `orcie restart` polls this every 2 s), the Docker VM row.
           const lan = lanTlsFacts();
-          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }), ...(lan ? { lanHttps: lanHttpsCheck(lan) } : {}) });
+          const vm = url.searchParams.get("vm") === "1" ? await vmFacts() : undefined;
+          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }), ...(lan ? { lanHttps: lanHttpsCheck(lan) } : {}), ...(vm ? { vm: vmCheck(vm) } : {}) });
         }
         case "POST /api/fleet/recreate": {
           const auth = req.headers.authorization ?? "";
@@ -3643,12 +3658,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const r = runtime === "colima" ? await opts.vm!.read().catch(() => undefined) : undefined;
           // Not Orcie's own profile: nothing to read or resize here; the free space is the machine's.
           if (!r) return send(res, 200, { runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings: [], diskFreeGiB: hostDiskFreeGiB() } satisfies VmStatus);
-          const diskFreeGiB = r.diskUsedGiB !== undefined ? Math.max(0, Math.round((r.size.diskGiB - r.diskUsedGiB) * 10) / 10) : r.size.diskGiB;
+          const diskFreeGiB = vmDiskFreeGiB(r);
           const ceiling = vmAgentsCeiling();
-          const warnings: VmWarning[] = [];
-          if (diskFreeGiB < VM_LOW_DISK_GIB) warnings.push("low_disk");
-          if (r.memUsedGiB !== undefined && r.memUsedGiB >= 0.9 * r.size.memGiB) warnings.push("mem_near_vm");
-          if (ceiling.memGiB > r.size.memGiB) warnings.push("overcommit");
+          const warnings: VmWarning[] = vmWarnings(r.size, r.memUsedGiB, diskFreeGiB, ceiling.memGiB);
           const body: VmStatus = {
             runtime, state: vmState.state, ...(vmState.reason ? { reason: vmState.reason } : {}), warnings, diskFreeGiB,
             // D94: every owner session has passed sign-in (and the owner's code where it applies), so it gets the details too.
