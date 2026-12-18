@@ -2,36 +2,39 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { copyText } from "./copyText";
 import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
+import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 // Owner two-factor screens (spec 04 section 2): the code screen, enrolment with a QR code and recovery codes shown once.
-// Every message is written here; the server's text is never shown.
+// Every message is written here; the server's text is never shown. Words in en.json / zh-CN.json under twofa.* (D140, #189).
 
 export function twoFactorErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "setup_code_required") return "That setup code didn't work. It works once and only for 10 minutes. On the computer running Orcie, run orcie 2fa setup-code for a new one.";
-    if (e.code === "2fa_setup_required") return "Set up two-step sign-in first. On the computer running Orcie, run orcie 2fa setup-code and enter the code here.";
-    if (e.status === 429 || e.code === "too_many_attempts") return "Too many attempts. Try again later.";
-    if (e.code === "bad_code" || e.status === 400) return "That code didn't work. Check the code and your phone's clock, then try again.";
-    if (e.code === "2fa_key_unavailable" || e.status === 503) return "This server can't check two-factor codes right now: its key is missing or has changed. On the computer running Orcie, run orcie 2fa-reset, then sign in again.";
-    if (e.code === "not_enrolled") return "Two-factor isn't set up yet.";
-    if (e.code === "already_enrolled") return "Two-factor is already set up.";
+    if (e.code === "setup_code_required") return t("twofa.err.setupCode");
+    if (e.code === "2fa_setup_required") return t("twofa.err.setupRequired");
+    if (e.status === 429 || e.code === "too_many_attempts") return t("twofa.err.tooMany");
+    if (e.code === "bad_code" || e.status === 400) return t("twofa.err.badCode");
+    if (e.code === "2fa_key_unavailable" || e.status === 503) return t("twofa.err.keyUnavailable");
+    if (e.code === "not_enrolled") return t("twofa.err.notEnrolled");
+    if (e.code === "already_enrolled") return t("twofa.err.alreadyEnrolled");
   }
-  if (e instanceof Error && /invalid (recovery )?code/.test(e.message)) return "Enter the 6-digit code from your authenticator app.";
-  return "Something went wrong. Try again.";
+  if (e instanceof Error && /invalid (recovery )?code/.test(e.message)) return t("twofa.code.lead");
+  return t("twofa.err.generic");
 }
 
 /** The server's own wait, in whole minutes (at least 1); 10 when it sent none. */
 export function tooManySetupCodes(retryAfter?: number): string {
   const m = retryAfter !== undefined ? Math.max(1, Math.ceil(retryAfter / 60)) : 10;
-  return `Too many wrong setup codes. Try again in ${m} minute${m === 1 ? "" : "s"}, or get a new code on the computer running Orcie.`;
+  return t("twofa.err.tooManySetupCodes", { count: m });
 }
 
 const digitsOnly = (s: string) => s.replace(/[^0-9]/g, "").slice(0, 6);
 
 function CodeInput({ value, onChange, testId = "twofa-code", autoFocus = true }: { value: string; onChange: (v: string) => void; testId?: string; autoFocus?: boolean }) {
+  const tr = useT();
   return (
     <input data-testid={testId} className="code-input" value={value} onChange={(e) => onChange(digitsOnly(e.target.value))}
-      inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label="6-digit code" autoFocus={autoFocus} />
+      inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} placeholder="123456" aria-label={tr("twofa.code.label")} autoFocus={autoFocus} />
   );
 }
 
@@ -42,6 +45,7 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
   const [recovery, setRecovery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const tr = useT();
   const ready = useRecovery ? cleanRecoveryCode(recovery).length >= 4 : code.length === 6;
 
   async function submit(e?: FormEvent) {
@@ -61,24 +65,24 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
   return (
     <main className="twofa" data-testid="twofa-verify">
       <form onSubmit={(e) => void submit(e)} className="twofa-card">
-        <h1>Two-factor check</h1>
+        <h1>{tr("twofa.verify.heading")}</h1>
         {useRecovery ? (
           <>
-            <p>Enter one of your recovery codes. Each code works once.</p>
-            <input data-testid="twofa-recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-label="Recovery code" autoFocus />
+            <p>{tr("twofa.verify.recoveryLead")}</p>
+            <input data-testid="twofa-recovery" value={recovery} onChange={(e) => setRecovery(e.target.value)} autoComplete="off" spellCheck={false} aria-label={tr("twofa.verify.recoveryLabel")} autoFocus />
           </>
         ) : (
           <>
-            <p>Enter the 6-digit code from your authenticator app.</p>
+            <p>{tr("twofa.code.lead")}</p>
             <CodeInput value={code} onChange={setCode} />
           </>
         )}
         {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
-        <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? "Checking…" : "Continue"}</button>
+        <button type="submit" data-testid="twofa-submit" disabled={!ready || busy}>{busy ? tr("twofa.checking") : tr("twofa.continue")}</button>
         <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
-          {useRecovery ? "Use a code from my app" : "Use a recovery code"}
+          {useRecovery ? tr("twofa.verify.useApp") : tr("twofa.verify.useRecovery")}
         </button>
-        <p className="hint">Lost your phone and your recovery codes? On the computer running Orcie, run <code>orcie 2fa-reset</code>.</p>
+        <p className="hint">{rich(tr("twofa.verify.lost"), { cmd: <code>orcie 2fa-reset</code> })}</p>
       </form>
     </main>
   );
@@ -93,6 +97,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   embedded?: boolean;
   /** A member who was approved must set this up by this time (ISO), or the approval lapses (D78). */
 }) {
+  const tr = useT();
   const [step, setStep] = useState<"start" | "scan" | "codes">("start");
   const [secret, setSecret] = useState<{ secret: string; otpauthUri: string } | undefined>(undefined);
   const [code, setCode] = useState("");
@@ -134,7 +139,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     // so go back to Start (the setup-code field shows again) and say what to do.
     let another = false;
     const body = await run(() => api.twoFactorConfirm(code), (err) => {
-      if (err instanceof ApiError && err.code === "setup_code_required") { another = true; return "Setup was started in another tab or window. Finish it there, or run orcie 2fa setup-code for a new code and start again here."; }
+      if (err instanceof ApiError && err.code === "setup_code_required") { another = true; return t("twofa.err.anotherTab"); }
       return twoFactorErrorText(err);
     });
     if (another) { setSecret(undefined); setStep("start"); }
@@ -146,7 +151,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
     try { await copyText(codesText); setCopied(true); } catch { /* clipboard may be unavailable */ }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([`Orcie recovery codes. Each works once.\n\n${codesText}\n`], { type: "text/plain" }));
+    const url = URL.createObjectURL(new Blob([`${tr("twofa.codes.fileHeader")}\n\n${codesText}\n`], { type: "text/plain" }));
     const a = document.createElement("a");
     a.href = url; a.download = "orcie-recovery-codes.txt";
     a.click();
@@ -156,53 +161,53 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
   return (
     <Frame embedded={embedded} cover={embedded && step === "codes"}>
       <div className="twofa-card">
-        <h1>{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label="Back">‹</button> : null}Set up two-factor</h1>
-        <ol className="twofa-steps" aria-label="Steps" data-testid="twofa-steps">
-          {(["Get an authenticator app", "Scan the code", "Save recovery codes"] as const).map((t, i) => {
+        <h1>{embedded && onCancel && step !== "codes" ? <button type="button" className="back" data-testid="back" onClick={onCancel} aria-label={tr("twofa.enroll.back")}>‹</button> : null}{tr("twofa.enroll.heading")}</h1>
+        <ol className="twofa-steps" aria-label={tr("twofa.enroll.steps")} data-testid="twofa-steps">
+          {([tr("twofa.enroll.step.app"), tr("twofa.enroll.step.scan"), tr("twofa.enroll.step.save")] as const).map((label, i) => {
             const at = step === "start" ? 0 : step === "scan" ? 1 : 2;
-            return <li key={t} className={i === at ? "now" : i < at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>{t}</li>;
+            return <li key={i} className={i === at ? "now" : i < at ? "done" : undefined} aria-current={i === at ? "step" : undefined}>{label}</li>;
           })}
         </ol>
         {step === "start" ? (
           <>
-            <p>{required ? "This Orcie needs a second step at sign-in. " : ""}With two-factor, signing in also needs a 6-digit code from your phone. Someone who gets hold of a sign-in link still can't get in without it.</p>
-            <p>You need an authenticator app on your phone, such as Google Authenticator, 1Password or Authy. It takes about a minute.</p>
+            <p>{tr(required ? "twofa.enroll.leadRequired" : "twofa.enroll.lead")}</p>
+            <p>{tr("twofa.enroll.app")}</p>
             {needsSetupCode ? (
               <>
-                <p>You're on the public address, so first get a setup code. On the computer running Orcie, run <code>orcie 2fa setup-code</code>, then enter it here. It works once and for 10 minutes.</p>
-                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label="Setup code" />
+                <p>{rich(tr("twofa.enroll.publicSetup"), { cmd: <code>orcie 2fa setup-code</code> })}</p>
+                <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")} />
               </>
             ) : null}
             {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
-            <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? "Starting…" : "Start"}</button>
-            {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? "Cancel" : "Not now"}</button> : null}
+            <button type="button" data-testid="twofa-start" disabled={busy || (needsSetupCode && setupCode.length === 0)} onClick={() => void start()}>{busy ? tr("twofa.enroll.starting") : tr("twofa.enroll.start")}</button>
+            {onCancel && !required ? <button type="button" className="link" data-testid="twofa-cancel" onClick={onCancel}>{embedded ? tr("twofa.enroll.cancel") : tr("twofa.enroll.notNow")}</button> : null}
           </>
         ) : null}
         {step === "scan" && secret ? (
           <form onSubmit={(e) => void confirm(e)}>
-            <p>In your authenticator app, add an account and scan this code.</p>
-            <QrCode text={secret.otpauthUri} label="QR code for your authenticator app" />
+            <p>{tr("twofa.enroll.scanLead")}</p>
+            <QrCode text={secret.otpauthUri} label={tr("twofa.enroll.qrLabel")} />
             <details className="secret">
-              <summary>Can't scan it? Type this key instead</summary>
+              <summary>{tr("twofa.enroll.cantScan")}</summary>
               <code data-testid="twofa-secret" className="secret-text">{secret.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
             </details>
-            <p>Then enter the 6-digit code it shows.</p>
+            <p>{tr("twofa.enroll.scanThen")}</p>
             <CodeInput value={code} onChange={setCode} autoFocus={false} />
             {error ? <p className="error" role="alert" data-testid="twofa-error">{error}</p> : null}
-            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? "Checking…" : "Turn on two-factor"}</button>
+            <button type="submit" data-testid="twofa-confirm" disabled={code.length !== 6 || busy}>{busy ? tr("twofa.checking") : tr("twofa.enroll.turnOn")}</button>
           </form>
         ) : null}
         {step === "codes" ? (
           <>
-            <p><strong>Save your recovery codes.</strong> If you lose your phone, each code lets you in once. They won't be shown again.</p>
+            <p><strong>{tr("twofa.codes.title")}</strong> {tr("twofa.codes.lead")}</p>
             <ol className="recovery-codes" data-testid="recovery-codes">{codes.map((c, i) => <li key={i}><code>{c}</code></li>)}</ol>
             <div className="row">
-              <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
-              <button type="button" data-testid="recovery-download" onClick={download}>Download</button>
+              <button type="button" data-testid="recovery-copy" onClick={() => void copy()}>{copied ? tr("twofa.codes.copied") : tr("twofa.codes.copy")}</button>
+              <button type="button" data-testid="recovery-download" onClick={download}>{tr("twofa.codes.download")}</button>
             </div>
-            <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> I saved these codes somewhere safe</label>
-            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone}>Continue</button>
-            {!saved ? <p className="hint" data-testid="twofa-done-why">Tick the box once the codes are saved, to continue.</p> : null}
+            <label className="check"><input type="checkbox" data-testid="recovery-saved" checked={saved} onChange={(e) => setSaved(e.target.checked)} /> {tr("twofa.codes.saved")}</label>
+            <button type="button" data-testid="twofa-done" disabled={!saved} onClick={onDone}>{tr("twofa.continue")}</button>
+            {!saved ? <p className="hint" data-testid="twofa-done-why">{tr("twofa.codes.doneWhy")}</p> : null}
           </>
         ) : null}
       </div>
@@ -212,10 +217,11 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
 
 /** Full screen when Orcie requires two-factor before anything else; a page in the app when the owner chose it. */
 function Frame({ embedded, cover, children }: { embedded: boolean; cover: boolean; children: ReactNode }) {
+  const tr = useT();
   // The recovery codes are shown once: from that step on, an in-app page covers the whole window (sidebar included), so a
   // stray click can't take the owner away before they are saved.
   return embedded
-    ? <section className={cover ? "twofa embedded cover" : "twofa embedded"} data-testid="twofa-enroll" aria-label="Set up two-factor"
+    ? <section className={cover ? "twofa embedded cover" : "twofa embedded"} data-testid="twofa-enroll" aria-label={tr("twofa.enroll.heading")}
         {...(cover ? { role: "dialog", "aria-modal": true } : {})}>{children}</section>
     : <main className="twofa" data-testid="twofa-enroll">{children}</main>;
 }
