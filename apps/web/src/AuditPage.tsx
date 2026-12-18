@@ -5,69 +5,71 @@ import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
 import type { ReactNode } from "react";
+import { t, useT, type TKey } from "./i18n";
 
 const PAGE = 100;
 
 /** Areas the owner can filter by; each is a kind prefix the server matches. */
-export const AUDIT_AREAS: readonly { id: string; label: string }[] = [
-  { id: "", label: "Everything" },
-  { id: "agent.", label: "Agents" },
-  { id: "hr.", label: "HR and hiring" },
-  { id: "room.", label: "Rooms" },
-  { id: "tool.", label: "Refused tools" },
-  { id: "person.", label: "People" },
-  { id: "session.", label: "Sessions" },
-  { id: "2fa.", label: "Two-factor" },
-  { id: "google.", label: "Google sign-in" },
+export const AUDIT_AREAS: readonly { id: string; label: TKey }[] = [
+  { id: "", label: "audit.area.all" },
+  { id: "agent.", label: "audit.area.agent" },
+  { id: "hr.", label: "audit.area.hr" },
+  { id: "room.", label: "audit.area.room" },
+  { id: "tool.", label: "audit.area.tool" },
+  { id: "person.", label: "audit.area.person" },
+  { id: "session.", label: "audit.area.session" },
+  { id: "2fa.", label: "audit.area.twofa" },
+  { id: "google.", label: "audit.area.google" },
 ];
 
-const WORDS: Readonly<Record<string, string>> = {
-  "agent.laid_off": "Agent laid off",
-  "agent.profile_changed": "Agent profile changed",
-  "agent.restarted": "Agent restarted",
-  "agent.stopped": "Agent stopped",
-  "hr.hired": "HR hired an agent",
-  "hr.refused": "HR request refused",
-  "hr.room_created": "HR created a room",
-  "hire.refused": "Hire refused",
-  "room.member_added": "Agent added to a room",
-  "room.member_removed": "Agent removed from a room",
-  "room.updated": "Room changed",
-  "tool.refused": "Tool call refused",
-  "person.signed_in": "Person signed in",
-  "person.signed_up": "Person asked to join",
-  "person.state": "Person approved or turned off",
-  "session.revoked": "Sign-in ended",
-  "2fa.enroll_started": "Two-factor set-up started",
-  "2fa.enrolled": "Two-factor turned on",
-  "2fa.failed": "Wrong two-factor code",
-  "2fa.locked": "Two-factor locked after too many tries",
-  "2fa.refused_locked": "Two-factor refused while locked",
-  "2fa.passed": "Two-factor passed",
-  "2fa.reset": "Two-factor reset",
-  "2fa.key_unavailable": "Two-factor key unavailable",
-  "google.linked": "Google account linked",
-  "google.unlinked": "Google account unlinked",
-  "google.link_started": "Google linking started",
-  "google.link_refused": "Google linking refused",
-  "google.owner_bound": "Owner's Google account bound",
-  "google.signin_failed": "Google sign-in failed",
-  "google.signin_refused": "Google sign-in refused",
-  "settings.google_client": "Google client settings changed",
-  "pause.on": "All agents paused",
-  "pause.off": "All agents resumed",
-  "agent.autonomy": "Agent autonomy changed",
-  "agent.resources": "Agent CPU, memory or model changed",
-  "agent.pause": "Agent paused",
-  "agent.resume": "Agent resumed",
-  "agent.limits": "Agent daily limits changed",
-  "agent.sudo": "Agent sudo switched",
-  "vault.refused": "Password refused to an agent",
+const WORDS: Readonly<Record<string, TKey>> = {
+  "agent.laid_off": "audit.kind.agent.laid_off",
+  "agent.profile_changed": "audit.kind.agent.profile_changed",
+  "agent.restarted": "audit.kind.agent.restarted",
+  "agent.stopped": "audit.kind.agent.stopped",
+  "hr.hired": "audit.kind.hr.hired",
+  "hr.refused": "audit.kind.hr.refused",
+  "hr.room_created": "audit.kind.hr.room_created",
+  "hire.refused": "audit.kind.hire.refused",
+  "room.member_added": "audit.kind.room.member_added",
+  "room.member_removed": "audit.kind.room.member_removed",
+  "room.updated": "audit.kind.room.updated",
+  "tool.refused": "audit.kind.tool.refused",
+  "person.signed_in": "audit.kind.person.signed_in",
+  "person.signed_up": "audit.kind.person.signed_up",
+  "person.state": "audit.kind.person.state",
+  "session.revoked": "audit.kind.session.revoked",
+  "2fa.enroll_started": "audit.kind.2fa.enroll_started",
+  "2fa.enrolled": "audit.kind.2fa.enrolled",
+  "2fa.failed": "audit.kind.2fa.failed",
+  "2fa.locked": "audit.kind.2fa.locked",
+  "2fa.refused_locked": "audit.kind.2fa.refused_locked",
+  "2fa.passed": "audit.kind.2fa.passed",
+  "2fa.reset": "audit.kind.2fa.reset",
+  "2fa.key_unavailable": "audit.kind.2fa.key_unavailable",
+  "google.linked": "audit.kind.google.linked",
+  "google.unlinked": "audit.kind.google.unlinked",
+  "google.link_started": "audit.kind.google.link_started",
+  "google.link_refused": "audit.kind.google.link_refused",
+  "google.owner_bound": "audit.kind.google.owner_bound",
+  "google.signin_failed": "audit.kind.google.signin_failed",
+  "google.signin_refused": "audit.kind.google.signin_refused",
+  "settings.google_client": "audit.kind.settings.google_client",
+  "pause.on": "audit.kind.pause.on",
+  "pause.off": "audit.kind.pause.off",
+  "agent.autonomy": "audit.kind.agent.autonomy",
+  "agent.resources": "audit.kind.agent.resources",
+  "agent.pause": "audit.kind.agent.pause",
+  "agent.resume": "audit.kind.agent.resume",
+  "agent.limits": "audit.kind.agent.limits",
+  "agent.sudo": "audit.kind.agent.sudo",
+  "vault.refused": "audit.kind.vault.refused",
 };
 
 /** Plain words for a kind; an unknown kind is shown as it is, so nothing is hidden. */
 export function auditWords(kind: string): string {
-  return WORDS[kind] ?? kind;
+  const key = Object.prototype.hasOwnProperty.call(WORDS, kind) ? WORDS[kind] : undefined;
+  return key ? t(key) : kind;
 }
 
 /** Problems stand out: refusals, failures and locks. */
@@ -85,6 +87,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   /** The tool-call feed (U11), shown on its own tab. */
   toolCalls?: ReactNode;
 }) {
+  const tr = useT();
   const [tab, setTab] = useState<"changes" | "calls">("changes");
   const [area, setArea] = useState("");
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -100,33 +103,33 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       setMore(page.length === PAGE);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError("Could not load the audit log. Try again.");
+      setError(t("audit.loadError"));
     } finally { setLoading(false); }
   }, [api, onSignedOut]);
 
   useEffect(() => { void load(area, undefined); }, [area, load]);
 
   return (
-    <section className="admin audit-page" data-testid="audit-page" aria-label="Audit log">
+    <section className="admin audit-page" data-testid="audit-page" aria-label={tr("audit.title")}>
       <h1 className="org-title">
-        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
-        Audit log
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("audit.back")}>‹</button> : null}
+        {tr("audit.title")}
       </h1>
       {toolCalls ? (
-        <div className="audit-tabs" role="tablist" aria-label="Audit log views">
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} aria-pressed={tab === "changes"} onClick={() => setTab("changes")}>Changes</button>
-          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} aria-pressed={tab === "calls"} onClick={() => setTab("calls")}>Tool calls</button>
+        <div className="audit-tabs" role="tablist" aria-label={tr("audit.views")}>
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-changes" aria-selected={tab === "changes"} aria-pressed={tab === "changes"} onClick={() => setTab("changes")}>{tr("audit.tab.changes")}</button>
+          <button type="button" role="tab" className="chip" data-testid="audit-tab-calls" aria-selected={tab === "calls"} aria-pressed={tab === "calls"} onClick={() => setTab("calls")}>{tr("audit.tab.calls")}</button>
         </div>
       ) : null}
       {tab === "calls" && toolCalls ? toolCalls : <>
-      <p className="admin-sub page-lead">Everything that changed who can do what: hiring, lay-offs, rooms, sign-ins, two-factor, and tool calls the platform refused. Newest first.</p>
-      <div className="audit-filters" role="group" aria-label="Show">
+      <p className="admin-sub page-lead">{tr("audit.lead")}</p>
+      <div className="audit-filters" role="group" aria-label={tr("audit.show")}>
         {AUDIT_AREAS.map((a) => (
-          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{a.label}</button>
+          <button key={a.id || "all"} type="button" className="chip" data-testid="audit-filter" data-area={a.id} aria-pressed={area === a.id} onClick={() => setArea(a.id)}>{tr(a.label)}</button>
         ))}
       </div>
       {error ? <p className="error" role="alert" data-testid="audit-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">Nothing recorded here yet.</p> : null}
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
           const agent = e.agentId ? agentName(e.agentId) ?? e.agentId : undefined;
@@ -146,23 +149,31 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       </ol>
       {more ? (
         <button type="button" className="audit-more" data-testid="audit-more" disabled={loading} onClick={() => void load(area, entries[entries.length - 1]?.id)}>
-          {loading ? "Loading…" : "Load older"}
+          {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}
-      {loading && entries.length === 0 ? <p className="admin-note">Loading…</p> : null}
+      {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
       </>}
     </section>
   );
 }
 
 // Profile changes arrive as "fields: role, org.team, …" (server field names); the page says them the way the forms do.
-const FIELD_WORDS: Readonly<Record<string, string>> = {
-  role: "role", description: "short description", instructions: "standing instructions",
-  "org.team": "team", "org.manager": "manager", "org.responsibilities": "responsibilities",
-  "web=true": "web access on", "web=false": "web access off", "browser=true": "browser on", "browser=false": "browser off",
+const FIELD_WORDS: Readonly<Record<string, TKey>> = {
+  "role": "audit.field.role",
+  "description": "audit.field.description",
+  "instructions": "audit.field.instructions",
+  "org.team": "audit.field.org.team",
+  "org.manager": "audit.field.org.manager",
+  "org.responsibilities": "audit.field.org.responsibilities",
+  "web=true": "audit.field.web=true",
+  "web=false": "audit.field.web=false",
+  "browser=true": "audit.field.browser=true",
+  "browser=false": "audit.field.browser=false",
 };
 export function detailWords(kind: string, detail: string): string {
   if (kind !== "agent.profile_changed" || !detail.startsWith("fields: ")) return detail;
   const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
-  return names.length === 0 ? "Nothing changed" : `Changed: ${names.map((f) => FIELD_WORDS[f] ?? f).join(", ")}`;
+  const word = (f: string) => { const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined; return key ? t(key) : f; };
+  return names.length === 0 ? t("audit.nothingChanged") : t("audit.changed", { fields: names.map(word).join(t("audit.listSep")) });
 }

@@ -8,6 +8,7 @@ import type { ActivityEntry } from "./contract";
 import { ago } from "./relativeTime";
 import { CallDetail } from "./CallDetail";
 import { orgOptions } from "./OrgTreeList";
+import { t, useT, type TKey } from "./i18n";
 
 const PAGE = 100;
 
@@ -23,32 +24,32 @@ export function callState(e: ActivityEntry, working: boolean): CallState {
   return working ? "running" : "interrupted";
 }
 
-const STATE_WORDS: Readonly<Record<CallState, string>> = {
-  ok: "worked", failed: "failed or stopped", running: "running", interrupted: "interrupted",
+const STATE_WORDS: Readonly<Record<CallState, TKey>> = {
+  ok: "activity.state.ok", failed: "activity.state.failed", running: "activity.state.running", interrupted: "activity.state.interrupted",
 };
 
 /**
  * The page's own words for the server's fixed end codes on a failed call (#76: refused by the tool rules, or the tool
  * reported an error). Only the code is read, never server text; any other value, or none, keeps "failed or stopped".
  */
-const REASON_WORDS: ReadonlyMap<unknown, string> = new Map([
-  ["refused", "refused: not allowed for this agent"],
-  ["error", "failed: the tool reported an error"],
+const REASON_WORDS: ReadonlyMap<unknown, TKey> = new Map<unknown, TKey>([
+  ["refused", "activity.reason.refused"],
+  ["error", "activity.reason.error"],
 ]);
-export function failedWords(reason: unknown): string { return REASON_WORDS.get(reason) ?? STATE_WORDS.failed; }
+export function failedWords(reason: unknown): string { return t(REASON_WORDS.get(reason) ?? STATE_WORDS.failed); }
 
 /** The words for a call's state; a failed call says why when the server sent a known code. */
-export function stateWords(st: CallState, reason: unknown): string { return st === "failed" ? failedWords(reason) : STATE_WORDS[st]; }
+export function stateWords(st: CallState, reason: unknown): string { return st === "failed" ? failedWords(reason) : t(STATE_WORDS[st]); }
 
 /** "0.4 s", "12 s", "3 min" — empty when there is no end. */
 export function duration(startedAt: string, endedAt: string | undefined): string {
   if (!endedAt) return "";
   const ms = Date.parse(endedAt) - Date.parse(startedAt);
   if (!Number.isFinite(ms) || ms < 0) return "";
-  if (ms < 100) return "under 0.1 s";
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)} s`;
-  if (ms < 120_000) return `${Math.round(ms / 1000)} s`;
-  return `${Math.round(ms / 60_000)} min`;
+  if (ms < 100) return t("activity.took.tiny");
+  if (ms < 10_000) return t("activity.took.s", { n: (ms / 1000).toFixed(1) });
+  if (ms < 120_000) return t("activity.took.s", { n: Math.round(ms / 1000) });
+  return t("activity.took.min", { n: Math.round(ms / 60_000) });
 }
 
 export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpenConversation, onSignedOut }: {
@@ -59,6 +60,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
   onOpenConversation: (id: string) => void;
   onSignedOut: () => void;
 }) {
+  const tr = useT();
   const [agentId, setAgentId] = useState("");
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -73,7 +75,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       setMore(page.length === PAGE);
     } catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError("Could not load the tool calls. Try again.");
+      setError(t("activity.loadError"));
     } finally { setLoading(false); }
   }, [api, onSignedOut]);
 
@@ -82,15 +84,15 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
 
   return (
     <div className="activity-feed" data-testid="activity-feed">
-      <p className="admin-note">Every tool call an agent made, newest first: the tool, a short summary, how long it took and how it ended. Tool output is never kept. Calls are kept for 30 days.</p>
-      <label className="plans-pick">Agent{" "}
+      <p className="admin-note">{tr("activity.lead")}</p>
+      <label className="plans-pick">{tr("activity.agent")}{" "}
         <select data-testid="activity-agent" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-          <option value="">All agents</option>
+          <option value="">{tr("activity.allAgents")}</option>
           {orgOptions(agents).map((o) => <option key={o.agent.id} value={o.agent.id}>{o.label}</option>)}
         </select>
       </label>
       {error ? <p className="error" role="alert" data-testid="activity-error">{error}</p> : null}
-      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="activity-empty">No tool calls recorded yet.</p> : null}
+      {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="activity-empty">{tr("activity.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
           const st = callState(e, isWorking(e.agentId, e.conversationId));
@@ -113,10 +115,10 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
       </ol>
       {more ? (
         <button type="button" className="audit-more" data-testid="activity-more" disabled={loading} onClick={() => void load(agentId, entries[entries.length - 1]?.id)}>
-          {loading ? "Loading…" : "Load older"}
+          {loading ? tr("common.loading") : tr("audit.loadOlder")}
         </button>
       ) : null}
-      {loading && entries.length === 0 ? <p className="admin-note">Loading…</p> : null}
+      {loading && entries.length === 0 ? <p className="admin-note">{tr("common.loading")}</p> : null}
     </div>
   );
 }
