@@ -21,7 +21,8 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "vault.granted_secret_hidden": { ...A, service: "GitHub" }, "vault.ungranted_secret_hidden": A,
   "agent.model_reset": { ...A, from: "m1", model: "m2" }, "agent.model_retired": { ...A, from: "m1", model: "m2", provider: "openai" },
   "agent.model_other_provider": { ...A, from: "m1", model: "m2", provider: "openai" }, "agent.switched_provider": { ...A, provider: "openai", model: "m2" },
-  "agent.switch_failed": { ...A, provider: "openai", from: "claude", model: "m1" }, "agent.web_browser_default_on": { names: "Ada, Bo" },
+  "agent.switch_failed": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" },
+  "agent.switch_failed_kept": { ...A, provider: "openai", from: "claude", model: "m1", error: "no such image" }, "agent.web_browser_default_on": { names: "Ada, Bo" },
   "browser.no_capacity": A, "browser.wrong_profile": A, "browser.start_failed": A, "request.expired": { id: 7 }, "request.dismissed": { id: 7 },
   "task.held_for_approval": { title: "\"Ship it\"", id: "t1" }, "task.blocked": { title: "\"Ship it\"", id: "t1", count: 3 },
   "member.dm_limit": {}, "member.dm_limit_owner": { name: "Kim", limit: 20, agent: "Ada" },
@@ -54,8 +55,10 @@ describe("#183 notice reasons on the web", () => {
     const m = { text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: "Ada" }, noticeCode: "agent-container-down" };
     expect(systemText(m, true)).toBe("Ada 无法回复：它的容器没有运行。请重启它，然后重新发送消息。");
     expect(systemText(m, false)).toBe("有个智能体无法回复，因为它的容器没有运行。");
-    expect(systemText({ text: SERVER, noticeReason: "agent.switch_failed", noticeParams: { agent: "Ada", provider: "openai", from: "claude", model: "m1" } }, true))
-      .toBe("Ada 无法在 OpenAI 上启动，所以继续使用 Claude（m1）。");
+    expect(systemText({ text: SERVER, noticeReason: "agent.switch_failed", noticeParams: { agent: "Ada", provider: "openai", from: "claude", model: "m1", error: "no such image" } }, true))
+      .toBe("Ada 无法在 OpenAI 上启动，所以继续使用 Claude（m1）。容器错误：no such image。");
+    expect(systemText({ text: SERVER, noticeReason: "agent.switch_failed_kept", noticeParams: { agent: "Ada", provider: "openai", from: "claude", model: "m1", error: "no such image" } }, true))
+      .toBe("Ada 无法在 OpenAI（m1）上启动，但由于 Claude 尚未登录，仍保留此提供商。容器错误：no such image。");
     expect(systemText({ text: SERVER, noticeReason: "limit.daily_reached", noticeParams: { agent: "Ada", kind: "actions", limit: 1500, day: "2026-12-18" } }, true))
       .toBe("Ada 已达到 2026-12-18 的每日操作上限（1,500 次工具调用），已停止。它会在 UTC 00:00 继续，或在你提高上限后继续。");
     expect(systemText({ text: SERVER, noticeReason: "room.agent_removed_by_host", noticeParams: { host: "Acme" } }, true)).toBe("有个智能体已被 Acme 移除");

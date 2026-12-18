@@ -1,7 +1,7 @@
 import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
-import { findCredential } from "../../domain/scrub-tokens.js";
+import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
@@ -1242,12 +1242,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
    * finish first and new ones wait (router.beginSwitch, stage "waiting"); then the provider is stored and the container restarted
    * on that provider's image with the same disk ("restarting"). Each stage and the end publish an agent event. Memory, notes,
    * promises, reminders, tasks, vault grants, rooms and history are server-side and stay; each provider keeps its own sessions,
-   * so switching back resumes them. If the container won't start on the new image, the old provider is put back, nothing is
-   * audited, and the agent's DM says so.
+   * so switching back resumes them. If the container won't start on the new image, it retries once; after a second failure it restores the old provider only if
+   * that provider is still signed in, and the agent's DM includes the container error.
    */
   const providerSwitches = new Map<string, ProviderSwitchView>();
   const publishAgent = (agentId: string) => store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId) });
   const providerName = (pid: string) => PROVIDERS[pid]?.name ?? pid;
+  const startupError = (e: unknown, agentId: string) => {
+    let message = e instanceof Error ? e.message : String(e);
+    let secrets: string[] = [];
+    try { secrets = [...(vault?.redactionSecrets(agentId) ?? []).map((s) => s.secret), opts.containers?.token(agentId) ?? ""]; }
+    catch { /* a failed vault read must not prevent reporting the container failure */ }
+    for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) message = message.split(secret).join("[redacted]");
+    return scrubTokens(message).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120) || "unknown error";
+  };
   /** An external agent runs elsewhere and a host agent (D114) in tmux on this Mac: neither has a container. */
   const hasContainer = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER;
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
@@ -1280,14 +1288,28 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         const moved = store.setProvider(a.id, to, model);
         if (!moved) return;
         if (opts.containers) {
-          try { await opts.containers.recreate(a.id); } catch (e) {
-            console.error("provider switch failed:", e instanceof Error ? e.message : "unknown error");
-            store.setProvider(a.id, from.providerId, from.model);
-            try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
-            store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
-              ...reasonFields(["agent.switch_failed", { agent: moved.name, provider: to, from: from.providerId, model: from.model }]),
-              text: `${moved.name} could not start on ${providerName(to)}, so it stays on ${providerName(from.providerId)} (${from.model}).` });
-            return;
+          try { await opts.containers.recreate(a.id); } catch (firstError) {
+            console.error("provider switch failed:", startupError(firstError, a.id));
+            // A transient image or runtime failure should not strand the agent after a successful provider change.
+            try { await opts.containers.recreate(a.id); } catch (retryError) {
+              const error = `${startupError(firstError, a.id)}; retry: ${startupError(retryError, a.id)}`.slice(0, 200);
+              console.error("provider switch retry failed:", startupError(retryError, a.id));
+              if (await providerSignedIn(from.providerId)) {
+                store.setProvider(a.id, from.providerId, from.model);
+                try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }
+                store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+                  ...reasonFields(["agent.switch_failed", { agent: moved.name, provider: to, from: from.providerId, model: from.model, error }]),
+                  text: `${moved.name} could not start on ${providerName(to)}, so it stays on ${providerName(from.providerId)} (${from.model}). Container error: ${error}` });
+              } else {
+                // Never roll back to a provider that is no longer signed in: that would leave the agent unable to answer at all.
+                // Keep the selected provider so its next turn can retry creating the container after the startup problem is fixed.
+                audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model} (container failed to start)` }, clock.now());
+                store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
+                  ...reasonFields(["agent.switch_failed_kept", { agent: moved.name, provider: to, from: from.providerId, model, error }]),
+                  text: `${moved.name} could not start on ${providerName(to)} (${model}), but remains on it because ${providerName(from.providerId)} is not signed in. Container error: ${error}` });
+              }
+              return;
+            }
           }
         }
         // A provider without a browser (Codex): the sidecar left from before the switch goes now, not at its idle time, so nothing

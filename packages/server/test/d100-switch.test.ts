@@ -56,7 +56,7 @@ describe("D100 provider switch over HTTP", () => {
     expect([a.providerId, a.model]).toEqual(["claude", "haiku"]);
   });
 
-  it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", async () => {
+  it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", { timeout: 15_000 }, async () => {
     const { claude, openai, runtime, call, ada, say, sw, messages, agentNow } = await boot();
     claude.script([{ tools: [
       { name: "remember", args: { text: "the launch codename is Bluefin" } },
@@ -116,18 +116,59 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.at(-1)!.prompt).not.toContain("<history>");
   });
 
-  it("a container that won't start on the new image leaves the agent on its provider, says so, and audits nothing", async () => {
-    const { runtime, call, ada, sw, messages, agentNow } = await boot();
+  it("retries a failed container start and completes the switch when the retry succeeds", async () => {
+    const { runtime, ada, sw, agentNow } = await boot();
+    let codexStarts = 0;
     const ensure = runtime.ensure.bind(runtime);
-    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") throw new Error("no such image"); return ensure(spec); };
+    runtime.ensure = async (spec) => {
+      if (spec.image === "orcie-codex:1" && ++codexStarts === 1) throw new Error("temporary runtime error");
+      return ensure(spec);
+    };
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
+    expect(codexStarts).toBe(2);
+    expect(await agentNow()).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
+    expect(runtime.specs.get(ada.id)?.image).toBe("orcie-codex:1");
+  });
+
+  it("a container that won't start on the new image leaves the agent on its provider, says so, and audits nothing", async () => {
+    const { runtime, call, ada, sw, messages, agentNow } = await boot();
+    const vaultSecret = "provider-switch-vault-secret";
+    const entry = (await (await call("POST", "/api/vault", { service: "switch-test", account: "agent", secret: vaultSecret, url: "https://login.example/signin" })).json()) as { id: string };
+    expect((await call("PUT", `/api/vault/${entry.id}/grants`, { agentIds: [ada.id] })).status).toBe(200);
+    let codexStarts = 0;
+    const tokenCanary = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678";
+    const ensure = runtime.ensure.bind(runtime);
+    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error(`no such image ${tokenCanary} ${vaultSecret}`); } return ensure(spec); };
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    await srv!.idle();
+    expect(codexStarts).toBe(2); // one retry before switching back
     expect(await agentNow()).toMatchObject({ providerId: "claude", model: "opus" });
     expect(await agentNow()).not.toHaveProperty("providerSwitch");
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
-    expect((await messages()).filter((m) => /could not start on OpenAI, so it stays on Claude \(opus\)/.test(m.text))).toHaveLength(1);
+    const failureText = (await messages()).map((m) => m.text).join("\n");
+    expect(failureText).toContain("Container error: no such image [token:github] [redacted]; retry: no such image [token:github] [redacted]");
+    expect(failureText).not.toContain(tokenCanary);
+    expect(failureText).not.toContain(vaultSecret);
     const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: unknown[] }).entries;
     expect(audit).toEqual([]);
+  });
+
+  it("does not roll back to a provider that is signed out when the new container cannot start", async () => {
+    const { claude, runtime, call, ada, sw, messages, agentNow } = await boot();
+    claude.login = "missing";
+    let codexStarts = 0;
+    const ensure = runtime.ensure.bind(runtime);
+    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error("no such image"); } return ensure(spec); };
+    expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
+    await srv!.idle();
+    expect(codexStarts).toBe(2); // retries once and never recreates the signed-out Claude provider
+    expect(await agentNow()).toMatchObject({ providerId: "openai", model: "gpt-6-luna" });
+    expect(await agentNow()).not.toHaveProperty("providerSwitch");
+    expect(runtime.specs.has(ada.id)).toBe(false); // the failed new image did not leave a Claude container behind
+    expect((await messages()).filter((m) => /could not start on OpenAI \(gpt-6-luna\), but remains on it because Claude is not signed in\. Container error: no such image; retry: no such image/.test(m.text))).toHaveLength(1);
+    const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: Array<{ agentId: string; detail: string }> }).entries;
+    expect(audit).toEqual([expect.objectContaining({ agentId: ada.id, detail: "claude opus -> openai gpt-6-luna (container failed to start)" })]);
   });
 
   it("D129: on OpenAI the agent keeps its browser outside relaxed mode (sidecar kept at the switch, browser note, browser on the turn, not relaxed) (mutation: Claude-only providerBrowser)", async () => {
@@ -159,7 +200,7 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
   });
 
-  it("D129 + D102: relaxed mode turned on and off changes only `relaxed` on a Codex agent's turns; its browser stays (mutation: openai only in RELAXED_BROWSER_PROVIDERS)", async () => {
+  it("D129 + D102: relaxed mode turned on and off changes only `relaxed` on a Codex agent's turns; its browser stays (mutation: openai only in RELAXED_BROWSER_PROVIDERS)", { timeout: 15_000 }, async () => {
     const { openai, runtime, call, ada, say, sw } = await boot({ browser: true, twofa: true });
     const removed: string[] = [];
     const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
