@@ -58,9 +58,6 @@ export function lanRefusalText(e: unknown): string | undefined {
   return Object.prototype.hasOwnProperty.call(LAN_REFUSAL_TEXT, o.code) ? LAN_REFUSAL_TEXT[o.code as keyof typeof LAN_REFUSAL_TEXT] : undefined;
 }
 
-/** The command named in the two-step line, the same in every language. */
-const ENROLL_CMD = "sudo orcie 2fa enroll";
-
 /**
  * D143 (#142, lead on af78e973): an owner who skipped two-step at `orcie connect` signs in over the cloud address with the
  * account alone, but passwords and admin actions still answer 403 `2fa_setup_required` there. Say that plainly, with where to
@@ -68,7 +65,7 @@ const ENROLL_CMD = "sudo orcie 2fa enroll";
  */
 export function twoStepNeededText(e: unknown): string | undefined {
   const o = e as { status?: unknown; code?: unknown } | null;
-  return o && typeof o === "object" && o.status === 403 && o.code === "2fa_setup_required" ? t("twostep.needed", { cmd: ENROLL_CMD }) : undefined;
+  return o && typeof o === "object" && o.status === 403 && o.code === "2fa_setup_required" ? t("twostep.needed") : undefined;
 }
 
 /** A page's own "not allowed" line, unless the refusal is the LAN listener's or two-step's, which say why and what to do. */

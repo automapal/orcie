@@ -50,7 +50,7 @@ describe("D140 Settings in zh-CN", () => {
     expect(screen.getByTestId("provider-state-claude")).toHaveTextContent("已登录");
     expect(screen.getByTestId("provider-state-deepseek")).toHaveTextContent("未登录");
     expect(screen.getByTestId("provider-state-gemini")).toHaveTextContent("尚未设置");
-    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("请在 Mac 上执行 orcie setup");
+    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("请在运行 Orcie 的电脑上执行 orcie setup（服务器安装：sudo orcie setup）");
     fireEvent.click(screen.getByTestId("provider-signout-claude"));
     expect(screen.getByTestId("provider-signout-ask-claude")).toHaveTextContent("退出 Claude 登录？");
     expect(screen.getByTestId("provider-signout-ask-claude")).toHaveTextContent("无法回复");

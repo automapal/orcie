@@ -14,6 +14,7 @@ import { connectErrorLine } from "./connectError";
 import { suggestCloudName } from "./cloudName";
 import { getLocale, t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { bothNodes } from "./commands";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -268,7 +269,7 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
               {s.nameState !== "pending" && certText(s.cert) ? (
                 <p className="admin-sub cloud-cert" data-testid="cloud-cert" data-state={s.cert!.state}>{certText(s.cert)}
-                  {certCovers(s.cert) && s.cert!.fingerprint ? <>{" "}{rich(tr("settings.cloud.certKey"), { key: <code className="cloud-key" data-testid="cloud-cert-key">{fingerprintShort(s.cert!.fingerprint)}</code>, cmd: <code>{STATUS_CMD}</code> })}</> : null}</p>
+                  {certCovers(s.cert) && s.cert!.fingerprint ? <>{" "}{rich(tr("settings.cloud.certKey"), { key: <code className="cloud-key" data-testid="cloud-cert-key">{fingerprintShort(s.cert!.fingerprint)}</code>, cmd: bothNodes(tr, STATUS_CMD) })}</> : null}</p>
               ) : null}
               {s.nameState === "pending" ? (
                 <div data-testid="cloud-rename-waiting">

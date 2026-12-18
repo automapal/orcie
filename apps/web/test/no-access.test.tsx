@@ -53,7 +53,7 @@ describe("first load refused or failed", () => {
     expect(screen.queryByTestId("no-access")).toBeNull();
     expect(screen.getByRole("heading").textContent).toBe(SETUP_TWO_STEP_TEXT.heading);
     expect(screen.getByTestId("setup-two-step-how").textContent).toContain("sudo orcie signin");
-    expect(screen.getByTestId("setup-two-step-enroll").textContent).toBe("On that computer, run orcie 2fa enroll (sudo orcie 2fa enroll on a server install) to set it up in the terminal.");
+    expect(screen.queryByTestId("setup-two-step-enroll")).toBeNull(); // setup offers two-step itself: no `2fa enroll` hint
     expect(screen.getByTestId("setup-two-step-lan").textContent).toContain("isn't encrypted");
     fireEvent.click(screen.getByTestId("setup-two-step-signout"));
     await waitFor(() => expect(api.logout).toHaveBeenCalled());
@@ -73,7 +73,6 @@ describe("first load refused or failed", () => {
       render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} />);
       expect(await screen.findByTestId("setup-two-step-first")).toBeTruthy();
       expect(screen.getByRole("heading").textContent).toBe("请先设置双重验证");
-      expect(screen.getByTestId("setup-two-step-enroll").textContent).toBe("在那台电脑上运行 orcie 2fa enroll（服务器安装请用 sudo orcie 2fa enroll），在终端里完成设置。");
       expect(screen.getByTestId("setup-two-step-how").textContent).toContain("sudo orcie signin");
       expect(screen.getByTestId("setup-two-step-lan").textContent).toContain("没有加密");
       expect(screen.getByTestId("setup-two-step-retry").textContent).toBe("重试");

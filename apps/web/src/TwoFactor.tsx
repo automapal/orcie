@@ -4,6 +4,7 @@ import { ApiError, cleanRecoveryCode, SignedOutError, type Api } from "./api";
 import { QrCode } from "./QrCode";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
+import { bothNodes } from "./commands";
 
 // Owner two-factor screens (spec 04 section 2): the code screen, enrolment with a QR code and recovery codes shown once.
 // Every message is written here; the server's text is never shown. Words in en.json / zh-CN.json under twofa.* (D140, #189).
@@ -82,7 +83,7 @@ export function VerifyScreen({ api, onPassed, onSignedOut }: { api: Api; onPasse
         <button type="button" className="link" data-testid="twofa-switch" onClick={() => { setUseRecovery((v) => !v); setError(undefined); }}>
           {useRecovery ? tr("twofa.verify.useApp") : tr("twofa.verify.useRecovery")}
         </button>
-        <p className="hint">{rich(tr("twofa.verify.lost"), { cmd: <code>orcie 2fa-reset</code> })}</p>
+        <p className="hint">{rich(tr("twofa.verify.lost"), { cmd: bothNodes(tr, "orcie 2fa-reset") })}</p>
       </form>
     </main>
   );
@@ -174,7 +175,7 @@ export function EnrollScreen({ api, required, onDone, onCancel, onSignedOut, onC
             <p>{tr("twofa.enroll.app")}</p>
             {needsSetupCode ? (
               <>
-                <p>{rich(tr("twofa.enroll.publicSetup"), { cmd: <code>orcie 2fa setup-code</code> })}</p>
+                <p>{rich(tr("twofa.enroll.publicSetup"), { cmd: bothNodes(tr, "orcie 2fa setup-code") })}</p>
                 <input data-testid="twofa-setup-code" value={setupCode} onChange={(e) => setSetupCode(e.target.value.replace(/\s+/g, "").slice(0, 20))} autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label={tr("twofa.enroll.setupCodeLabel")} />
               </>
             ) : null}

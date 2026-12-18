@@ -7,6 +7,7 @@ import { PasswordJoinForm, PasswordSignIn } from "./Password";
 import { t, type TKey, useT } from "./i18n";
 import { LanguagePicker } from "./i18n/LanguagePicker";
 import { rich } from "./i18n/rich";
+import { serverForm } from "./commands";
 
 // The fixed ?signin= codes (spec 04 section 1, D40). cloud_unreachable arrives with D40's contract; until then it is simply known here.
 type Outcome = SigninOutcome | "cloud_unreachable" | "requests_full" | "link_unknown" | "already_member";
@@ -48,20 +49,24 @@ function signedOutKind(): "first" | "by-hand" | "ended" {
 /** Installed with Homebrew (the owner's Mac): `orcie` is on the PATH. From the Orcie folder otherwise. */
 const SIGNIN_COMMAND = "orcie signin";
 const SIGNIN_COMMAND_FOLDER = "./orcie signin";
-const LAN_LINK_COMMAND = "sudo orcie lan link";
+const LAN_LINK_COMMAND_MAC = "orcie lan link";
+const LAN_LINK_COMMAND = serverForm(LAN_LINK_COMMAND_MAC);
+const SIGNIN_COMMAND_SERVER = serverForm(SIGNIN_COMMAND);
+type CopyWhich = "brew" | "folder" | "server" | "lan" | "lanMac";
+const COPY_TEXT: Readonly<Record<CopyWhich, string>> = { brew: SIGNIN_COMMAND, folder: SIGNIN_COMMAND_FOLDER, server: SIGNIN_COMMAND_SERVER, lan: LAN_LINK_COMMAND, lanMac: LAN_LINK_COMMAND_MAC };
 
 /** Signed out: what Orcie is (first visit) or what happened, then how to get in, step by step (spec 04 section 1). */
 export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Outcome | undefined; onSignedIn?: () => void }) {
   const [google, setGoogle] = useState(false);
   const [lan, setLan] = useState(false);
-  const [copied, setCopied] = useState<"" | "brew" | "folder" | "lan">("");
+  const [copied, setCopied] = useState<"" | CopyWhich>("");
   const kind = signedOutKind();
   const tr = useT();
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); }).catch(() => undefined); }, [api]);
-  const copy = (which: "brew" | "folder" | "lan") => { void copyText(which === "brew" ? SIGNIN_COMMAND : which === "lan" ? LAN_LINK_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
+  const copy = (which: CopyWhich) => { void copyText(COPY_TEXT[which]).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   // Owner, 2026-12-17: on the home-network address only a link from the server signs you in, so say that and nothing else.
-  // #184: unless the server offers Google there (its https listener, through the cloud): then the usual page, with this link as
-  // the owner's way in instead of `orcie signin` (whose link opens on that computer only).
+  // #184: unless the server offers Google there (its https listener, through the cloud): then the usual page without the terminal card.
+  // On plain http this link is the only way back in once the 2 h session ends, so it stays (server-commands test, LAN_LINK_KEPT).
   if (lan && !google) return (
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
@@ -70,6 +75,8 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         <p className="so-lead">{tr("signin.lan.lead")}</p>
         <p className="so-cmd-label">{tr("signin.lan.cmd")}</p>
         <span className="so-cmd"><code>{LAN_LINK_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-lan-copy" onClick={() => copy("lan")}>{tr(copied === "lan" ? "common.copied" : "common.copy")}</button></span>
+        <p className="so-cmd-label">{tr("signin.lan.cmdMac")}</p>
+        <span className="so-cmd"><code>{LAN_LINK_COMMAND_MAC}</code><button type="button" className="so-copy" data-testid="signin-lan-copy-mac" onClick={() => copy("lanMac")}>{tr(copied === "lanMac" ? "common.copied" : "common.copy")}</button></span>
       </div>
     </main>
   );
@@ -81,16 +88,15 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
       {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} /> : null}
-      {lan ? <div className="so-card" data-testid="signin-lan-card">
-        <h2>{tr("signin.lan.card")}</h2>
-        <p>{tr("signin.lan.cardLead")}</p>
-        <span className="so-cmd"><code>{LAN_LINK_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-lan-copy" onClick={() => copy("lan")}>{tr(copied === "lan" ? "common.copied" : "common.copy")}</button></span>
-      </div> : <div className="so-card">
+      {/* #184 + the server-commands rule: over the https home address the owner signs in with the cloud account above, as setup
+          linked it, so neither `lan link` nor `orcie signin` (whose link opens on that computer only) is offered here. */}
+      {lan ? null : <div className="so-card">
         <h2>{tr(google ? "signin.card.owner" : "signin.card")}</h2>
         <ol className="so-steps">
           <li>{tr("signin.step.terminal")}</li>
           <li>{tr("signin.step.run")} <span className="so-cmd"><code>{SIGNIN_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-copy" onClick={() => copy("brew")}>{tr(copied === "brew" ? "common.copied" : "common.copy")}</button></span>
-            <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{tr(copied === "folder" ? "common.copied" : "common.copy")}</button></span></span></li>
+            <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{tr(copied === "folder" ? "common.copied" : "common.copy")}</button></span></span>
+            <span className="so-alt" data-testid="signin-alt-server">{tr("signin.step.server")} <span className="so-cmd"><code>{SIGNIN_COMMAND_SERVER}</code><button type="button" className="so-copy" data-testid="signin-copy-server" onClick={() => copy("server")}>{tr(copied === "server" ? "common.copied" : "common.copy")}</button></span></span></li>
           <li>{tr("signin.step.open")}</li>
         </ol>
       </div>}
@@ -148,8 +154,6 @@ export const SETUP_TWO_STEP_TEXT = {
   get after() { return t("twostep.first.after"); },
 };
 // D141: the commands stay as written in every language.
-const ENROLL_CMD = "orcie 2fa enroll";
-const SUDO_ENROLL_CMD = "sudo orcie 2fa enroll";
 const SIGNIN_CMD = "orcie signin";
 const SUDO_SIGNIN_CMD = "sudo orcie signin";
 const SSH_CMD = "ssh -L PORT:127.0.0.1:PORT you@server";
@@ -160,7 +164,6 @@ export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { o
       <h1>{SETUP_TWO_STEP_TEXT.heading}</h1>
       <p data-testid="setup-two-step-lead">{SETUP_TWO_STEP_TEXT.lead}</p>
       {lan ? <p data-testid="setup-two-step-lan">{SETUP_TWO_STEP_TEXT.lan}</p> : null}
-      <p data-testid="setup-two-step-enroll">{rich(tr("twostep.first.enroll"), { enroll: <code>{ENROLL_CMD}</code>, sudoEnroll: <code>{SUDO_ENROLL_CMD}</code> })}</p>
       <p data-testid="setup-two-step-how">{rich(tr("twostep.first.how"), { signin: <code>{SIGNIN_CMD}</code>, sudoSignin: <code>{SUDO_SIGNIN_CMD}</code> })}</p>
       <p className="admin-sub">{rich(tr("twostep.first.ssh"), { ssh: <code>{SSH_CMD}</code> })}</p>
       <p>{SETUP_TWO_STEP_TEXT.after}</p>

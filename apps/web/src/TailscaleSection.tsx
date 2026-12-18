@@ -7,6 +7,7 @@ import { Api, ApiError, SignedOutError } from "./api";
 import type { TailscaleStatus } from "./api";
 import { forbiddenText } from "./notEncrypted";
 import { getLocale, t, useT } from "./i18n";
+import { bothText } from "./commands";
 
 // English keeps its 24-hour en-GB clock; other languages use their own.
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString(getLocale() === "en" ? "en-GB" : getLocale(), { hour: "2-digit", minute: "2-digit" });
@@ -15,13 +16,13 @@ const TS_ON_CMD = "orcie public tailscale on", TS_LINK_CMD = "orcie public tails
 // D140: read in the current language each time (getters); the English is the same as before.
 export const TAILSCALE_TEXT = {
   get heading() { return t("settings.tailscale.heading"); },
-  get off() { return t("settings.tailscale.off", { cmd: TS_ON_CMD }); },
+  get off() { return t("settings.tailscale.off", { cmd: bothText(TS_ON_CMD) }); },
   get on() { return t("settings.tailscale.on"); },
-  get notHere() { return t("settings.tailscale.notHere", { cmd: TS_ON_CMD }); },
+  get notHere() { return t("settings.tailscale.notHere", { cmd: bothText(TS_ON_CMD) }); },
   get funnel() { return t("settings.tailscale.funnel"); },
   get statusUnknown() { return t("settings.tailscale.statusUnknown"); },
   locked: (iso: string) => t("settings.tailscale.locked", { time: hhmm(iso) }),
-  get how() { return t("settings.tailscale.how", { cmd: TS_LINK_CMD }); },
+  get how() { return t("settings.tailscale.how", { cmd: bothText(TS_LINK_CMD) }); },
   get failed() { return t("settings.tailscale.failed"); },
 };
 

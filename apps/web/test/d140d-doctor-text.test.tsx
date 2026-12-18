@@ -55,7 +55,7 @@ describe("D140d doctor rows in Chinese", () => {
     expect(doctorWords(ROWS["agents-localhost.problem"]).fix).toContain("Docker Desktop");
     expect(doctorWords(ROWS["disk.free"]).detail).toBe("数据文件夹还有 7.3 GB 可用空间");
     expect(doctorWords({ ...ROWS["disk.free"], level: "ok", params: { gb: 50 } }).fix).toBeUndefined();
-    expect(doctorWords(ROWS["agents.start_failed"]).fix).toBe("请重启这个智能体。如果仍然无法启动，请查看 `orcie logs`。");
+    expect(doctorWords(ROWS["agents.start_failed"]).fix).toBe("请重启这个智能体。如果仍然无法启动，请查看 `orcie logs`（服务器安装：`sudo orcie logs`）。");
   });
   it("#193 the Docker VM row: size and use, each warning with the first one's fix, and an unknown warning keeps the English", () => {
     zh();

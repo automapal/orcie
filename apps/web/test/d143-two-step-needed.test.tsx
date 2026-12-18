@@ -9,7 +9,7 @@ import { forbiddenText, tryAgainText, twoStepNeededText } from "../src/notEncryp
 import { linkErrorText } from "../src/InviteLinks";
 
 afterEach(() => { act(() => setLocale("en")); });
-const EN = "Passwords and admin actions need two-step sign-in. To set it up, run sudo orcie 2fa enroll on the server.";
+const EN = "Passwords and admin actions need two-step sign-in. To set it up, choose Set up two-factor in the sidebar.";
 
 describe("2fa_setup_required on a power or secret route", () => {
   it("says what needs two-step and how to set it up, from every shared helper", () => {
@@ -19,7 +19,7 @@ describe("2fa_setup_required on a power or secret route", () => {
     expect(tryAgainText(e)).toBe(EN);
     expect(linkErrorText(e)).toBe(EN);
     act(() => setLocale("zh-CN"));
-    expect(forbiddenText(e)).toBe("密码和管理操作需要双重验证。要设置它，请在服务器上运行 sudo orcie 2fa enroll。");
+    expect(forbiddenText(e)).toBe("密码和管理操作需要双重验证。要设置它，请在侧栏中选择“设置双重验证”。");
   });
   it("only for that code on a 403", () => {
     expect(twoStepNeededText(new ApiError(400, "2fa_setup_required"))).toBeUndefined();

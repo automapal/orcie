@@ -162,7 +162,7 @@ describe("EnrollScreen on the public address (D85)", () => {
     fireEvent.click(screen.getByTestId("twofa-confirm"));
     const err = await screen.findByTestId("twofa-error");
     expect(err).toHaveTextContent("started in another tab or window");
-    expect(err).toHaveTextContent("orcie 2fa setup-code for a new code");
+    expect(err).toHaveTextContent("orcie 2fa setup-code (on a server install: sudo orcie 2fa setup-code) for a new code");
     expect(screen.getByTestId("twofa-setup-code")).toHaveValue("");
     expect(screen.getByTestId("twofa-start")).toBeInTheDocument();
     expect(screen.queryByTestId("qr-code")).toBeNull();
