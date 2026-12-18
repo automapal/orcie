@@ -95,6 +95,7 @@ import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js"
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
 import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
+import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
@@ -310,6 +311,8 @@ export interface ServerOptions {
   readonly pairingPollMs?: number;
   /** Tests only (ORCIE_TEST_ROOM_POST_DELAY_MS, test login): the host holds each room.post_result this long. */
   readonly roomPostAnswerDelayMs?: number;
+  /** C3 tests: how long GET /api/peers/:id/agents waits for the pairing to answer (default 3 s). */
+  readonly sharedAgentAnswerWaitMs?: number;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -784,6 +787,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const mirrors = openSqliteMirrors(opts.dataDir, workspaceId);
   // C3 (D82): which own agents are shared with which pairing. A cut pairing loses its shares (onCut below).
   const sharedAgents = openSqliteSharedAgents(opts.dataDir, workspaceId);
+  let sharedAgentLink: SharedAgentLink | undefined; // C3: set right after the peer link is built
   const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
   const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
   const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
@@ -4672,7 +4676,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!agent || !shareable(agent)) { req.resume(); return notFound(res); }
           if (key === "DELETE /api/peers/:id/shared-agents/:agentId") {
             req.resume();
-            if (sharedAgents.remove(peer.id, agent.id)) audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
+            if (sharedAgents.remove(peer.id, agent.id)) {
+              audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
+              sharedAgentLink?.changed(peer.id);
+            }
             return send(res, 204);
           }
           const body = await readJson(req);
@@ -4684,9 +4691,18 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (peer.state !== "active") return send(res, 409, { error: "the pairing is not confirmed on both sides yet", code: "peer_not_active" });
           if (!sharedAgents.share(peer.id, agent.id) && sharedAgents.shares(peer.id).length >= SHARED_AGENT_LIMITS.sharesPerPeerMax) return send(res, 409, { error: `at most ${SHARED_AGENT_LIMITS.sharesPerPeerMax} agents can be shared with one pairing`, code: "too_many_shares" });
           const r = sharedAgents.put(peer.id, agent.id, pct as number | undefined, clock.now());
-          if (r.created) audit.record({ kind: "peer.share", agentId: agent.id, detail: `${agent.name} shared with pairing ${peer.id} (${r.row.budgetPct}% of its daily budget)` }, clock.now());
+          if (r.created) {
+            audit.record({ kind: "peer.share", agentId: agent.id, detail: `${agent.name} shared with pairing ${peer.id} (${r.row.budgetPct}% of its daily budget)` }, clock.now());
+            sharedAgentLink?.changed(peer.id);
+          }
           else if (pct !== undefined) audit.record({ kind: "peer.share", agentId: agent.id, detail: `${agent.name}'s share with pairing ${peer.id}: ${r.row.budgetPct}% of its daily budget` }, clock.now());
           return send(res, 200, ownView(agent));
+        }
+        // C3 §6: what the pairing shares WITH US, asked over the link (cached briefly); `stale` when it couldn't answer now.
+        case "GET /api/peers/:id/agents": {
+          const peer = peerStore.peer(id!);
+          if (!peer || peer.state === "cut") return send(res, 404, { error: "no such pairing", code: "not_found" });
+          return send(res, 200, await sharedAgentLink!.list(peer.id));
         }
         case "GET /api/agents/:id/peer-budget":
         case "PUT /api/agents/:id/peer-budget": {
@@ -6069,11 +6085,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
   const guestTap = { isMirror: roomGuest.isMirror, ...roomGuest.hooks };
+  // C3 part 2: the list frames. What a pairing may see of our shares: only {ref, name, role} of agents still here and shareable.
+  sharedAgentLink = createSharedAgentLink({
+    peers, peerState: (id) => peerStore.peer(id)?.state, audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now().getTime(),
+    ...(opts.sharedAgentAnswerWaitMs !== undefined ? { answerWaitMs: opts.sharedAgentAnswerWaitMs } : {}),
+    sharedWith: (peerId) => sharedAgents.shares(peerId).flatMap((sh) => {
+      const a = store.agent(sh.agentId);
+      if (!a || a.providerId === EXTERNAL_PROVIDER || a.role === "hr") return [];
+      const role = (a.profile.role ?? "").trim();
+      return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
+    }),
+  });
   roomLink = createRoomLink({
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
