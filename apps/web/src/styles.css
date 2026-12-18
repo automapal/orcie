@@ -1203,7 +1203,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .profile-form details.instructions summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
 
 /* D58(d)/D62: why an agent's browser can't be used right now, under the header's status line. */
-.chat-status.browser-note { color: var(--warn-fg, #8a5a00); font-size: 12px; margin-top: 2px; }
+.chat-status.browser-note { color: var(--warn-text); font-size: 12px; margin-top: 2px; }
 
 /* D59: a pasted secret is drawn as discs (SecretInput); the field is never readable over a shoulder or in a screen share. */
 .secret-input.masked { -webkit-text-security: disc; }
@@ -1587,9 +1587,13 @@ select:disabled { opacity: .55; cursor: default; }
 /* Item 4: the doctor checks in Settings and on Home. */
 .doctor-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
 .doctor-check { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
-.doctor-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: var(--ok-bg, #e6f4ea); color: var(--ok, #1e7e34); }
-.doctor-check.warn .doctor-mark { background: #fff4d6; color: #8a5a00; }
-.doctor-check.fail .doctor-mark { background: #fde8e6; color: var(--bad); }
+/* #463 [automapal-orcie-fe-3]: the doctor's marks are a tint of their colour with readable text in both themes (the light pills
+   kept in dark mode read 2.4:1). --ok-text and --warn-text come from the a11y sweep's tokens. */
+:root { --ok-bg: #e6f4ea; --warn-bg: #fff4d6; --warn-mark: #8a5a00; --fail-bg: #fde8e6; }
+@media (prefers-color-scheme: dark) { :root { --ok-bg: color-mix(in srgb, #2fb36d 18%, #15161a); --warn-bg: color-mix(in srgb, #e0a106 18%, #15161a); --warn-mark: #e0b04a; --fail-bg: color-mix(in srgb, #f06a6a 14%, #15161a); } }
+.doctor-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: var(--ok-bg); color: var(--ok-text); }
+.doctor-check.warn .doctor-mark { background: var(--warn-bg); color: var(--warn-mark); }
+.doctor-check.fail .doctor-mark { background: var(--fail-bg); color: var(--bad); }
 .doctor-body { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .doctor-body small { display: block; }
 .doctor-fix { font-weight: 500; }
