@@ -93,9 +93,12 @@ describe("D144 orcie lan on --wait", () => {
     const plain = mk(() => ({ on: true, https: true, port: 7787, tls: { state: "active", name: "x.lan.orcie.automapal.com" } }));
     await lanCommand(plain.deps, ["on"]); expect(plain.polls()).toBe(0);
   });
-  it("not ready: --wait says why, and the usual lines (including the two-step one) still follow; exit 0", async () => {
+  it("not ready: --wait says why and leaves the two-step line to the `lan link` setup runs next (#180: said once); exit 0", async () => {
     const q = mk(() => ({ on: true, https: false, tls: { state: "queued", readyBy: Date.parse("2026-12-25T08:30:00Z") / 1000 } }));
     expect(await lanCommand(q.deps, ["on", "--wait"])).toBe(0);
-    expect(q.out.join("\n")).toContain("Your HTTPS name is queued; it's ready by 2026-12-25 08:30 UTC"); expect(q.out.join("\n")).toContain("Two-step sign-in is needed over the home network");
+    expect(q.out.join("\n")).toContain("Your HTTPS name is queued; it's ready by 2026-12-25 08:30 UTC"); expect(q.out.join("\n")).not.toContain("Two-step sign-in is needed");
+    const plain = mk(() => ({ on: true, https: false, tls: { state: "queued" } }));
+    expect(await lanCommand(plain.deps, ["on"])).toBe(0); // by hand, without --wait, `lan on` still says it
+    expect(plain.out.join("\n")).toContain("Two-step sign-in is needed over the home network");
   });
 });
