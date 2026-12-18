@@ -1,7 +1,7 @@
 import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
-import { findCredential } from "../../domain/scrub-tokens.js";
+import { findCredential, scrubTokens } from "../../domain/scrub-tokens.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
@@ -1233,7 +1233,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const providerSwitches = new Map<string, ProviderSwitchView>();
   const publishAgent = (agentId: string) => store.publishEvent({ type: "agent", agentId, status: router.status(agentId), workingIn: router.workingIn(agentId) });
   const providerName = (pid: string) => PROVIDERS[pid]?.name ?? pid;
-  const startupError = (e: unknown) => e instanceof Error ? e.message : String(e);
+  const startupError = (e: unknown, agentId: string) => {
+    let message = e instanceof Error ? e.message : String(e);
+    let secrets: string[] = [];
+    try { secrets = [...(vault?.redactionSecrets(agentId) ?? []).map((s) => s.secret), opts.containers?.token(agentId) ?? ""]; }
+    catch { /* a failed vault read must not prevent reporting the container failure */ }
+    for (const secret of secrets.filter(Boolean).sort((a, b) => b.length - a.length)) message = message.split(secret).join("[redacted]");
+    return scrubTokens(message).replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 120) || "unknown error";
+  };
   /** An external agent runs elsewhere and a host agent (D114) in tmux on this Mac: neither has a container. */
   const hasContainer = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER;
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
@@ -1262,11 +1269,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         if (!moved) return;
         if (opts.containers) {
           try { await opts.containers.recreate(a.id); } catch (firstError) {
-            console.error("provider switch failed:", startupError(firstError));
+            console.error("provider switch failed:", startupError(firstError, a.id));
             // A transient image or runtime failure should not strand the agent after a successful provider change.
             try { await opts.containers.recreate(a.id); } catch (retryError) {
-              const error = `${startupError(firstError)}; retry: ${startupError(retryError)}`;
-              console.error("provider switch retry failed:", startupError(retryError));
+              const error = `${startupError(firstError, a.id)}; retry: ${startupError(retryError, a.id)}`.slice(0, 200);
+              console.error("provider switch retry failed:", startupError(retryError, a.id));
               if (await providerSignedIn(from.providerId)) {
                 store.setProvider(a.id, from.providerId, from.model);
                 try { await opts.containers.recreate(a.id); } catch { /* it starts again before its next turn */ }

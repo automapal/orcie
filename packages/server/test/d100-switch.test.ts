@@ -134,15 +134,18 @@ describe("D100 provider switch over HTTP", () => {
   it("a container that won't start on the new image leaves the agent on its provider, says so, and audits nothing", async () => {
     const { runtime, call, ada, sw, messages, agentNow } = await boot();
     let codexStarts = 0;
+    const tokenCanary = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678";
     const ensure = runtime.ensure.bind(runtime);
-    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error("no such image"); } return ensure(spec); };
+    runtime.ensure = async (spec) => { if (spec.image === "orcie-codex:1") { codexStarts++; throw new Error(`no such image ${tokenCanary}`); } return ensure(spec); };
     expect((await sw({ providerId: "openai", model: "gpt-6-luna" })).status).toBe(202);
     await srv!.idle();
     expect(codexStarts).toBe(2); // one retry before switching back
     expect(await agentNow()).toMatchObject({ providerId: "claude", model: "opus" });
     expect(await agentNow()).not.toHaveProperty("providerSwitch");
     expect(runtime.specs.get(ada.id)?.image).toBe("orcie-agent:1");
-    expect((await messages()).filter((m) => /could not start on OpenAI, so it stays on Claude \(opus\)\. Container error: no such image; retry: no such image/.test(m.text))).toHaveLength(1);
+    const failureText = (await messages()).map((m) => m.text).join("\n");
+    expect(failureText).toContain("Container error: no such image [token:github]; retry: no such image [token:github]");
+    expect(failureText).not.toContain(tokenCanary);
     const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: unknown[] }).entries;
     expect(audit).toEqual([]);
   });
