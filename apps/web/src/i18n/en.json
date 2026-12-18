@@ -406,6 +406,15 @@
  "agent.res.disk": "{name}'s disk is now {gb} GB.",
  "agent.res.moves": " It moves to {model} once its current reply is done, then restarts; memory and work carry over.",
  "agent.res.now": "{name} now has {what}.",
+ "resLine.cpus": {
+  "one": "{count} CPU",
+  "other": "{count} CPUs"
+ },
+ "resLine.memory": "{size} memory",
+ "resLine.disk": "{gb} GB disk",
+ "resLine.diskUsed": "{used} of {gb} GB disk used",
+ "resLine.line": "{cpu}, {memory}",
+ "resLine.lineDisk": "{cpu}, {memory}, {disk}",
  "agent.res.nowModel": "{name} now has {what} and {model}.",
  "side.busy.browsing": "browsing",
  "side.busy.working": "working",

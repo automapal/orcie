@@ -12,7 +12,7 @@ import { PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
-import { t, useT, type TKey } from "./i18n";
+import { getLocale, t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes, bothText } from "./commands";
 
@@ -44,7 +44,7 @@ export function providerSignInErrorText(e: unknown, name: string, id?: string): 
   return t("settings.providers.err.generic");
 }
 
-const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const timeOf = (ms: number) => new Date(ms).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
 
 function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void }) {
   const tr = useT();
