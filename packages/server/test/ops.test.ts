@@ -548,7 +548,7 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     const mark = (w: { deps: Deps }) => existsSync(buildingMark(w.deps));
     const ok = await prepared({ [T.agent]: "0.0.37+55f1450", [T.browser]: BUILD, [T.codex]: BUILD, [T.gemini]: BUILD });
     const seen: boolean[] = []; const run = ok.w.deps.run.bind(ok.w.deps);
-    (ok.w.deps as { run: unknown }).run = (async (...a: Parameters<typeof run>) => { if (a[0] === "docker" && a[1][0] === "build") seen.push(mark(ok.w)); return run(...a); }) as typeof run;
+    (ok.w.deps as { run: unknown }).run = (async (...a: Parameters<typeof run>) => { if (a[0] === "docker" && a[1][0] === "build") { seen.push(mark(ok.w)); if (ok.w.spawned.length === 0) throw new Error("the server must be started before the images are rebuilt (#179)"); } return run(...a); }) as typeof run;
     expect(await up(ok.w.deps)).toBe(0);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every(Boolean)).toBe(true);
@@ -559,12 +559,11 @@ describe("up and images from another build (lead on 0.0.37)", () => {
   });
   it("fails closed: a failed agent rebuild starts nothing; a failed Codex rebuild drops OpenAI", async () => {
     const agent = await prepared({ [T.agent]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile"]);
-    expect(await up(agent.w.deps)).toBe(1);
+    expect(await up(agent.w.deps)).toBe(1); // #179: the server listens first, so the page is up; up still fails and says what to do
     expect(agent.w.logs.join("\n")).toMatch(/Run `\.\/orcie setup`/);
-    expect(agent.w.spawned).toHaveLength(0);
+    expect(agent.w.spawned).toHaveLength(1);
     const codex = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: "0.0.37+55f1450" }, ["packages/agent/Dockerfile.codex"]);
     expect(await up(codex.w.deps)).toBe(0);
-    expect(codex.w.spawned.at(-1)!["ORCIE_CODEX_IMAGE"]).toBeUndefined();
     expect(readSettings(codex.w.deps)?.codexImage).toBeUndefined();
     expect(codex.builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1); // not tried again in the same up
   });
@@ -605,9 +604,10 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(builds).toEqual([GEM]);
     expect(w.logs.join("\n")).toMatch(/Gemini agents aren't set up on this Orcie yet[\s\S]*Gemini agents are now available/);
     expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
-    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
+    expect(w.logs.join("\n")).toContain("appear after the next restart"); // the server was already started without it (#179)
     await down(w.deps);
     expect(await up(w.deps)).toBe(0);
+    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
     expect(builds).toEqual([GEM]); // recorded: not built again
   });
   it("a stale rebuild that builds an image settings never recorded records it, so it isn't built a second time", async () => {
@@ -616,7 +616,6 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(await up(w.deps)).toBe(0);
     expect(builds.filter((b) => b === GEM)).toHaveLength(1);
     expect(readSettings(w.deps)?.geminiImage).toBe("orcie-agent-gemini:1");
-    expect(w.spawned.at(-1)!["ORCIE_GEMINI_IMAGE"]).toBe(T.gemini);
   });
   it("a Gemini build that fails is tried once per build: up starts without it, does not retry, and setup tries again", async () => {
     const { w, builds } = await prepared({ [T.agent]: BUILD, [T.browser]: BUILD, [T.codex]: BUILD }, [GEM]);
