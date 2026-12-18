@@ -27,7 +27,7 @@ import { vaultLeaks } from "./vault-leaks.js";
 import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
 import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
-import { rootDesktopSetupRefusal, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
+import { rootMeansServer, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
@@ -269,10 +269,9 @@ const run = async (): Promise<number> => {
     case "setup": {
       if (flag("--help") || flag("-h") || rest[0] === "help") { console.log(SETUP_HELP); return 0; } // #187: never runs setup
       // Before anything is spawned: a deleted start folder makes every child `sh` print `getcwd() failed` (owner's server run, 2026-12-18).
-      leaveStartFolder(flag("--server"), homedir());
-      if (flag("--server")) return serverSetup(serverIo(), serverFlags());
-      const refusal = rootDesktopSetupRefusal(process.platform, process.getuid?.());
-      if (refusal) { console.log(refusal); return 1; }
+      const server = flag("--server") || rootMeansServer(process.platform, process.getuid?.()); // `sudo orcie setup` on Linux
+      leaveStartFolder(server, homedir());
+      if (server) return serverSetup(serverIo(), serverFlags());
       return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
     }
     case "up": return withNotice(up(deps));
