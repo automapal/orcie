@@ -204,7 +204,7 @@ describe("D117 sudo orcie uninstall --server", () => {
 
 describe("D117 the launcher re-runs commands as orcie", () => {
   const launcher = join(dirname(fileURLToPath(import.meta.url)), "../../../orcie");
-  function run(o: { envFile: boolean; user: string; id: string; args: string[]; launcherEnv?: string; installer?: boolean; nothing?: boolean; stopMark?: boolean }) {
+  function run(o: { envFile: boolean; user: string; id: string; args: string[]; os?: string; launcherEnv?: string; installer?: boolean; nothing?: boolean; stopMark?: boolean }) {
     const d = mkdtempSync(join(tmpdir(), "d117-"));
     try {
       // a release folder of its own (releases/<v>/orcie beside install.sh), as the package lays it out
@@ -214,6 +214,7 @@ describe("D117 the launcher re-runs commands as orcie", () => {
       const bin = join(d, "bin"); mkdirSync(bin);
       const fake = (name: string, body: string) => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755); };
       fake("id", `case "$1" in -un) echo ${o.user} ;; -u) echo ${o.id} ;; esac`);
+      fake("uname", `echo ${o.os ?? "Linux"}`);
       fake("runuser", 'echo "RUNUSER $*"; if [ -n "${NOTHING:-}" ]; then echo "Nothing was running for x."; exit 1; fi'); fake("systemctl", 'echo "SYSTEMCTL $*"');
       fake("sh", 'echo "INSTALLER $* BIN=$ORCIE_BIN_DIR"');
       const envFile = join(d, "orcie.env"); const dd = join(d, "data"); mkdirSync(dd); const mark = join(dd, "stopped"); if (o.stopMark) writeFileSync(mark, "");
@@ -234,6 +235,13 @@ describe("D117 the launcher re-runs commands as orcie", () => {
     for (const a of [["setup", "--headless", "--server"], ["uninstall", "--server"]]) expect(run({ envFile: true, user: "root", id: "0", args: a }).out).not.toContain("RUNUSER");
     expect(run({ envFile: true, user: "alex", id: "1000", args: ["help"] }).err).not.toContain("sudo");
     expect(run({ envFile: false, user: "alex", id: "1000", args: ["status"] }).err).not.toContain("system service");
+  });
+  it("D147: root's plain `setup` on Linux stays with root (server setup), also on a rerun; not on macOS, not for other users", () => {
+    expect(run({ envFile: true, user: "root", id: "0", args: ["setup"] }).out).not.toContain("RUNUSER");
+    expect(run({ envFile: true, user: "root", id: "0", args: ["setup", "--yes"] }).out).not.toContain("RUNUSER");
+    expect(run({ envFile: true, user: "root", id: "0", args: ["setup"], os: "Darwin" }).out).toContain("RUNUSER");
+    expect(run({ envFile: true, user: "root", id: "0", args: ["status"] }).out).toContain("RUNUSER");
+    expect(run({ envFile: true, user: "alex", id: "1000", args: ["setup"] }).err).toContain("use sudo orcie setup.");
   });
   it("down stops the unit first, then the containers as orcie; up restarts the unit and then waits for it, after clearing the stopped mark", () => {
     const down = run({ envFile: true, user: "root", id: "0", args: ["down"] }).out.trim().split("\n");

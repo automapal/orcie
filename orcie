@@ -63,6 +63,9 @@ esac
 # data folder are never written as root: root (sudo) re-runs itself as `orcie`; anyone else is told to use sudo.
 server_env="${ORCIE_SERVER_ENV_FILE:-/etc/orcie/orcie.env}"
 case " $* " in *" --server "*) server_flag=1 ;; *) server_flag=0 ;; esac
+# D147: `sudo orcie setup` on Linux is the server setup with or without --server (rootMeansServer in the node CLI), so root's rerun on a
+# box that already has the env file stays with root too; re-running it as orcie skipped the unit and exited 0 (#187 re-walk, 0.1.147).
+if [ "$cmd" = setup ] && [ "$server_flag" = 0 ] && [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ]; then server_flag=1; fi
 # On a server install `down`, `up` and `upgrade` go through systemd, so the unit and the service user agree: `down` stops the unit,
 # then the agent containers; `up` clears the stopped mark and restarts the unit; `upgrade` runs the installer from this release as root (the
 # program folder is root's, never writable by the service user), then restarts the unit.
