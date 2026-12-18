@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useFocusOnOpen } from "./focusOnOpen";
 import { copyText } from "./copyText";
 import { ApiError, DM_CAP_DEFAULT, DM_CAP_MAX, SignedOutError, dmCapOf, type Api } from "./api";
 import type { PersonView, SessionView } from "./contract";
@@ -105,6 +106,7 @@ export function managesLine(ids: readonly string[], agents: readonly { id: strin
 }
 
 export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agents }: { api: Api; onSignedOut: () => void; onBack?: (() => void) | undefined; onOpenNeeds?: (() => void) | undefined; rooms?: readonly RoomOpt[]; /** D116: agents a member may be let DM (workers, not HR). */ agents?: readonly GrantAgent[] | undefined }) {
+  const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   const [people, setPeople] = useState<readonly PersonView[] | undefined>(undefined);
   const [sessions, setSessions] = useState<readonly SessionView[]>([]);
@@ -139,7 +141,7 @@ export function PeoplePage({ api, onSignedOut, onBack, onOpenNeeds, rooms, agent
 
   return (
     <section className="admin" data-testid="people-page" aria-label={tr("side.people")}>
-      <h1>{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{tr("side.people")}</h1>
+      <h1 ref={titleRef} tabIndex={-1} data-testid="people-title">{onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}{tr("side.people")}</h1>
       <p className="admin-sub page-lead">{tr("people.lead")}</p>
       {error ? <p className="error" role="alert" data-testid="people-error">{error}</p> : null}
       {people === undefined ? <p>{tr("common.loading")}</p> : (

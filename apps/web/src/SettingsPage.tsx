@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { UpdateNotice } from "./UpdateNotice";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
@@ -162,10 +163,10 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
       <UpdateNotice api={api} onSignedOut={onSignedOut} testId="settings-update" />
     </>,
   };
-  // #463: opening Settings moves focus to its title, so the next Tab is inside the page. It stayed on the sidebar's Settings
-  // row: by keyboard the language was 22 Tabs away at 1280. Once, on open; picking a section leaves focus in the list.
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { titleRef.current?.focus(); }, []);
+  // #463: opening Settings moves focus to its title, so the next Tab is inside the page. Picking a section leaves focus in
+  // the list, except on a phone, where the list screen goes away: then the title takes it, not the page body.
+  const titleRef = useFocusOnOpen();
+  useEffect(() => { if (focusLost()) titleRef.current?.focus(); }, [section, titleRef]);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
 

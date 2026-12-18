@@ -2,6 +2,7 @@
 // CSS classes only (no inline styles, no innerHTML), so it stays within the CSP. The owner sets an agent's team,
 // manager and responsibilities with Edit on its card (PATCH /api/agents/:id {org}).
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useFocusOnOpen } from "./focusOnOpen";
 import { ApiError, type ManagerConfirmView } from "./api";
 import { Avatar } from "./Avatar";
 import { ORG_LIMITS, type AgentOrg } from "./contract";
@@ -231,6 +232,7 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
   /** Owner only: the agent menu (U4) on each card. */
   menuFor?: MenuFor | undefined;
 }) {
+  const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   const [editing, setEditing] = useState<string | undefined>(undefined);
   // HR first, like the sidebar; everyone else keeps the server's order.
@@ -244,7 +246,7 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
   const target = editing ? agents.find((a) => a.id === editing) : undefined;
   return (
     <section className="admin org-page" data-testid="org-chart" aria-label={tr("org.title")}>
-      <h1 className="org-title">
+      <h1 className="org-title" ref={titleRef} tabIndex={-1} data-testid="org-page-title">
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("org.back")}>‹</button> : null}
         {tr("org.title")}
       </h1>

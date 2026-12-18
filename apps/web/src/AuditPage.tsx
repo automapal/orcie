@@ -1,6 +1,7 @@
 // The owner's audit log (web-ui-parity U11), from GET /api/audit: newest first, a filter by area, and Load older.
 // Adapted under D38 from the earlier Orcie audit view: plain JSX and CSS classes only. `detail` is shown as text, never markup.
 import { useCallback, useEffect, useState } from "react";
+import { useFocusOnOpen } from "./focusOnOpen";
 import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
@@ -88,6 +89,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   /** The tool-call feed (U11), shown on its own tab. */
   toolCalls?: ReactNode;
 }) {
+  const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   const [tab, setTab] = useState<"changes" | "calls">("changes");
   const [area, setArea] = useState("");
@@ -112,7 +114,7 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
 
   return (
     <section className="admin audit-page" data-testid="audit-page" aria-label={tr("audit.title")}>
-      <h1 className="org-title">
+      <h1 className="org-title" ref={titleRef} tabIndex={-1} data-testid="audit-title">
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("audit.back")}>‹</button> : null}
         {tr("audit.title")}
       </h1>
