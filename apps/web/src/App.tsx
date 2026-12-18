@@ -195,7 +195,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const [, bump] = useState(0);
   // The plan window can step aside for HR's chat (on a phone it covers the screen) and come back with its draft intact.
   const [planHidden, setPlanHidden] = useState(false);
-  useEffect(() => { if (panel !== "hire") setPlanHidden(false); }, [panel]);
+
   // Two-factor set-up the owner chose opens as a page in the app, sidebar and all; only a required one takes the whole screen.
   // Two-factor set-up is a page with its own address (/settings/two-factor). Once the recovery codes are on screen, `codesUp`
   // keeps that page mounted (covering the window) whatever the address does next, until the owner presses Continue.
@@ -802,11 +802,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   // + Hire opens the hire wizard; it writes a request into HR's message box, and HR does the hiring.
   // The HR onboarding window (legacy parity): HR's chat on the left, the agent plan on the right. The plan is sent to HR as a
   // message, and HR does the hiring as always (no second way to hire).
+  // #463: Hire moves focus into the form (by keyboard it was up to 32 Tabs away); HR's own plan opening it doesn't.
+  const [hireFocus, setHireFocus] = useState(0);
+  // Closed, it forgets the press: a plan from HR that opens it later mounts it with 0 and leaves focus alone.
+  useEffect(() => { if (panel !== "hire") { setPlanHidden(false); setHireFocus(0); } }, [panel]);
   function hire() {
     const hr = allAgents.find((a) => agentRole(a) === "hr");
     if (!hr) return;
     openById(hr.dmId);
     setPanel("hire");
+    setHireFocus((n) => n + 1);
   }
   // HR's proposed plan (propose_plan): the live event, or the latest one read from the server. It is read when the window
   // opens (after a reload), and in HR's chat each time HR writes, so a plan whose live event was missed (the stream was
@@ -1346,7 +1351,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
           loadProviders={() => api.modelsByProvider()} onOpenSettings={openProviders}
-          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
+          proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} focusKey={hireFocus} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
           parent={messages.find((x) => x.seq === thread.seq)!}

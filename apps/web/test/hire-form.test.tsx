@@ -36,3 +36,22 @@ describe("Hire form explains a disabled submit", () => {
     expect(screen.queryByTestId("hire-why")).toBeNull();
   });
 });
+
+// #463: Hire (focusKey bumped) puts focus in the name field; the form opened by HR's plan (focusKey 0) leaves it alone.
+describe("Hire form focus", () => {
+  const props = { agents: [], takenNames: [], onDone: () => undefined, onSkip: () => undefined, onCancel: () => undefined };
+  it("focuses the name when the owner opens it, and again on the next press", () => {
+    const { rerender } = render(<><textarea data-testid="elsewhere" /><HireForm {...props} focusKey={1} /></>);
+    expect(document.activeElement).toBe(screen.getByTestId("hire-name"));
+    screen.getByTestId("elsewhere").focus();
+    rerender(<><textarea data-testid="elsewhere" /><HireForm {...props} focusKey={2} /></>);
+    expect(document.activeElement).toBe(screen.getByTestId("hire-name"));
+  });
+  it("doesn't take focus when it opens by itself", () => {
+    render(<><textarea data-testid="elsewhere" /><HireForm {...props} /></>);
+    screen.getByTestId("elsewhere").focus();
+    expect(document.activeElement).toBe(screen.getByTestId("elsewhere"));
+    render(<HireForm {...props} focusKey={0} />);
+    expect(document.activeElement).toBe(screen.getByTestId("elsewhere"));
+  });
+});
