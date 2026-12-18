@@ -82,6 +82,8 @@ export function contentDisposition(kind: "inline" | "attachment", name: string):
 
 /** Unattached uploads go after this long (contract files.ts). */
 export const UNATTACHED_TTL_MS = 24 * 60 * 60 * 1000;
+/** #85: file bytes with no row are removed once this old (an upload in progress writes its row well within it). */
+export const ORPHAN_BYTES_MIN_AGE_MS = 60 * 60 * 1000;
 
 /**
  * The instance total (FILE_LIMITS.instanceBytes) with uploads in progress counted as their bytes arrive (#84): each upload

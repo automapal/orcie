@@ -59,7 +59,7 @@ import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js"
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
 import { createHirePlans } from "../../domain/hire-plan.js";
-import { cleanFileName, contentDisposition, detectType, isInlineImage, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
+import { cleanFileName, contentDisposition, detectType, isInlineImage, ORPHAN_BYTES_MIN_AGE_MS, UNATTACHED_TTL_MS, UPLOAD_DRAIN_BYTES, UPLOAD_DRAIN_MS, uploadBudget } from "../../domain/files.js";
 import { openFileDisk } from "../file-disk.js";
 import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFile, DISK_HEADROOM_GB } from "@orcie/contract";
 import { DiskTooSmall } from "../agent-disks.js";
@@ -636,6 +636,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   const sweepFiles = () => {
     for (const fid of store.unattachedFiles(new Date(clock.now().getTime() - UNATTACHED_TTL_MS))) { fileDisk.remove(fid); store.deleteFile(fid); }
+    // #85: bytes with no row in any workspace. An upload writes its bytes before its row, so a crash or a failed insert in between
+    // left them on disk, counted by nothing (the quota sums rows). Only bytes older than an hour: an upload in progress has its row
+    // within the same request. The disk's own clock, not the server's test clock, since the age is the file's mtime.
+    for (const fid of fileDisk.idsOlderThan(new Date(Date.now() - ORPHAN_BYTES_MIN_AGE_MS))) if (store.fileRowExists?.(fid) === false) fileDisk.remove(fid);
   };
   sweepFiles();
   const fileSweep = setInterval(() => { try { sweepFiles(); } catch (e) { console.error("file sweep failed:", e instanceof Error ? e.message : "unknown error"); } }, 60 * 60 * 1000);

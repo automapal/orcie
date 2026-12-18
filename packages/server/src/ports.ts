@@ -171,6 +171,8 @@ export interface Store {
   /** Uploads never attached, created before `before`: the 24-hour sweep. */
   unattachedFiles(before: Date): string[];
   deleteFile(id: string): void;
+  /** #85: true when any workspace has a row for this file id (the bytes folder is shared by the data folder's workspaces). */
+  fileRowExists?(id: string): boolean;
   /** Bytes of every stored file (the instance quota). */
   fileBytes(): number;
   /** D63: who posted the message a file is attached to, and whether it was tainted; undefined while unattached (an owner upload). */
