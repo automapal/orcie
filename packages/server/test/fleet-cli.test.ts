@@ -6,7 +6,7 @@ import { doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
-import { lanHttpsCheck } from "../src/domain/doctor.js";
+import { lanHttpsCheck, vmCheck } from "../src/domain/doctor.js";
 
 let root: string; let dataDir: string;
 beforeEach(() => {
@@ -19,7 +19,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
 
 /** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
-function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown }; lanHttps?: unknown } = {}) {
+function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown }; lanHttps?: unknown; vm?: unknown } = {}) {
   const posts: Array<{ url: string; json: unknown; timeoutMs?: number; auth?: string }> = [];
   const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
   const alive = new Set<number>(o.running === false ? [] : [7]);
@@ -35,11 +35,12 @@ function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[
     get: async (u, h) => {
       if (u.endsWith("/api/health")) return healthy ? { status: 200, body: {} } : undefined;
       if (u.endsWith("/api/status")) return { status: 200, body: { version: "0.0.1", build: o.build ?? o.buildId ?? "dev" } };
-      if (u.endsWith("/api/fleet")) {
+      if (u.endsWith("/api/fleet") || u.endsWith("/api/fleet?vm=1")) {
+        const vm = u.endsWith("?vm=1") && o.vm !== undefined ? { vm: o.vm } : {};
         if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
         const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
         // "idle/waiting": status idle, hostBlock waiting (D121 head 4)
-        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), ...(o.lanHttps !== undefined ? { lanHttps: o.lanHttps } : {}), agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
+        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), ...(o.lanHttps !== undefined ? { lanHttps: o.lanHttps } : {}), ...vm, agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
       }
       return undefined;
     },
@@ -162,6 +163,32 @@ describe("orcie doctor", () => {
       await doctor(w3.deps);
       expect(w3.out.join("\n")).not.toMatch(/Home network HTTPS|boom/);
     }
+  });
+  it("#193 prints the server's Docker VM row (asked with ?vm=1), and none when the server sends none", async () => {
+    settings();
+    const row = vmCheck({ state: "ok", reading: { size: { cpus: 4, memGiB: 8, diskGiB: 60 }, memUsedGiB: 3.24, diskFreeGiB: 9, warnings: ["low_disk", "overcommit"] } });
+    const w = world({ statuses: [["idle"]], vm: row });
+    expect(await doctor(w.deps)).toBe(0); // warnings, not a problem
+    const text = w.out.join("\n");
+    expect(text).toContain("warn  Docker VM: 4 CPUs, 8 GB memory (3.2 GB in use), 60 GB disk (9.0 GB free); Docker's disk is nearly full; the agents together may use more memory than the VM has");
+    expect(text).toContain(`      → ${row.fix}`);
+    const failed = vmCheck({ state: "failed", reason: "Orcie's engine didn't start again at the new size" });
+    const w2 = world({ statuses: [["idle"]], vm: failed });
+    expect(await doctor(w2.deps)).toBe(1);
+    expect(w2.out.join("\n")).toContain("FAIL  Docker VM: the last resize didn't finish (Orcie's engine didn't start again at the new size)");
+    const w3 = world({ statuses: [["idle"]] });
+    await doctor(w3.deps);
+    expect(w3.out.join("\n")).not.toContain("Docker VM");
+  });
+  it("#193 `orcie restart` polls the fleet without ?vm=1, so it never makes the server run colima", async () => {
+    settings();
+    const asked: string[] = [];
+    const w = world({ statuses: [["idle"]] });
+    const get = w.deps.get;
+    const deps = { ...w.deps, get: (u: string, h?: Record<string, string>) => { asked.push(u); return get(u, h); } };
+    await restart(deps);
+    expect(asked.filter((u) => u.includes("/api/fleet"))).not.toHaveLength(0);
+    expect(asked.some((u) => u.includes("vm=1"))).toBe(false);
   });
   it("docker mode: the AppArmor probe runs on the browser image, and is skipped when that image is missing", async () => {
     settings("docker");

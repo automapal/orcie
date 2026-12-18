@@ -29,6 +29,11 @@ const ROWS: Record<(typeof DOCTOR_CODES)[number], DoctorCheck> = {
   "lan-https.waiting": row({ id: "lan-https", code: "lan-https.waiting", level: "warn", params: { state: ["ordering"] } }),
   "lan-https.problem": row({ id: "lan-https", code: "lan-https.problem", level: "warn", params: { error: ["http_404"] } }),
   "lan-https.not_linked": row({ id: "lan-https", code: "lan-https.not_linked", level: "warn" }),
+  "vm.ok": row({ id: "vm", code: "vm.ok", level: "ok", params: { cpus: 4, memGiB: 8, diskGiB: 60, diskFreeGiB: 40, memUsedGiB: 3.2 } }),
+  "vm.warnings": row({ id: "vm", code: "vm.warnings", level: "warn", params: { cpus: 4, memGiB: 8, diskGiB: 60, diskFreeGiB: 9, warnings: ["low_disk", "overcommit"] } }),
+  "vm.restarting": row({ id: "vm", code: "vm.restarting", level: "warn" }),
+  "vm.resize_failed": row({ id: "vm", code: "vm.resize_failed", level: "fail", params: { error: ["Orcie's engine didn't stop"] } }),
+  "vm.unreadable": row({ id: "vm", code: "vm.unreadable", level: "warn" }),
 };
 
 describe("D140d doctor rows in Chinese", () => {
@@ -52,16 +57,26 @@ describe("D140d doctor rows in Chinese", () => {
     expect(doctorWords({ ...ROWS["disk.free"], level: "ok", params: { gb: 50 } }).fix).toBeUndefined();
     expect(doctorWords(ROWS["agents.start_failed"]).fix).toBe("请重启这个智能体。如果仍然无法启动，请查看 `orcie logs`。");
   });
+  it("#193 the Docker VM row: size and use, each warning with the first one's fix, and an unknown warning keeps the English", () => {
+    zh();
+    expect(doctorWords(ROWS["vm.ok"]).detail).toBe("4 个 CPU，8 GB 内存（已用 3.2 GB），60 GB 磁盘（可用 40.0 GB）");
+    expect(doctorWords({ ...ROWS["vm.ok"], params: { cpus: 4, memGiB: 8, diskGiB: 60, diskFreeGiB: 40 } }).detail).toBe("4 个 CPU，8 GB 内存，60 GB 磁盘（可用 40.0 GB）");
+    expect(doctorWords(ROWS["vm.warnings"])).toEqual({ name: "Docker 虚拟机", detail: "4 个 CPU，8 GB 内存，60 GB 磁盘（可用 9.0 GB）；Docker 的磁盘快满了；所有智能体加起来可能用掉比虚拟机更多的内存",
+      fix: "请在“设置 → Docker 虚拟机”中给它更多磁盘，或删除不再使用的镜像和容器。" });
+    expect(doctorWords({ ...ROWS["vm.warnings"], params: { ...ROWS["vm.warnings"].params, warnings: ["mem_near_vm"] } }).fix).toContain("更多内存");
+    expect(doctorWords({ ...ROWS["vm.warnings"], params: { ...ROWS["vm.warnings"].params, warnings: ["something_new"] } }).detail).toBe("server detail");
+    expect(doctorWords(ROWS["vm.resize_failed"]).detail).toBe("上次调整大小没有完成（Orcie's engine didn't stop）");
+  });
   it("each row's exact Chinese name", () => {
     zh();
-    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志" };
+    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机" };
     for (const code of DOCTOR_CODES) expect(doctorWords(ROWS[code]).name, code).toBe(want[ROWS[code].id]);
   });
   it("every code with params falls back to the server's words when they are missing", () => {
     zh();
     // lan-https ok/queued/waiting say the same words without their params (the days or time are extras); problem needs the error code.
     const needsParams = DOCTOR_CODES.filter((c) => ROWS[c].params !== undefined && !["lan-https.ok", "lan-https.queued", "lan-https.waiting"].includes(c));
-    expect(needsParams.length).toBe(9);
+    expect(needsParams.length).toBe(12);
     for (const code of needsParams) {
       const w = doctorWords({ ...ROWS[code], params: {}, fix: "server fix" });
       expect(w, code).toEqual({ name: "Server name", detail: "server detail", fix: "server fix" });
