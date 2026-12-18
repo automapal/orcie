@@ -7,16 +7,18 @@ import { unusualDeviceText } from "./account";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { NoticeView } from "./notices-d94";
 import { ago } from "./relativeTime";
+import { t } from "./i18n";
 
+/** The section's words, in the chosen language: read when used, so a language switch applies at once. */
 export const NOTICE_TEXT = {
-  heading: "New devices",
-  signOut: "Sign out that device",
-  signedOut: "That device is signed out.",
-  thisDevice: "That's the device you're using now.",
-  openRoom: "Open room",
-  dismiss: "Dismiss",
-  failed: "That didn't work. Try again.",
-} as const;
+  get heading() { return t("secNotice.heading"); },
+  get signOut() { return t("secNotice.signOut"); },
+  get signedOut() { return t("secNotice.signedOut"); },
+  get thisDevice() { return t("secNotice.thisDevice"); },
+  get openRoom() { return t("secNotice.openRoom"); },
+  get dismiss() { return t("secNotice.dismiss"); },
+  get failed() { return t("common.tryAgain"); },
+};
 
 export function SecurityNotices({ api, changes, rooms, onCount, onOpenConversation, onSignedOut }: {
   api: Pick<Api, "notices" | "dismissNotice" | "sessions" | "revokeSession">;

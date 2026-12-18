@@ -62,4 +62,9 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/HostAgent.tsx": ["HostAgentBar"],
   "src/LimitsDialog.tsx": ["LimitsDialog"],
   "src/CallDetail.tsx": ["Block", "CallDetail"],
+  "src/QuickSwitcher.tsx": ["Highlighted", "QuickSwitcher"],
+  "src/RelaxedChat.tsx": ["RelaxedChatBar"],
+  "src/SecurityNotices.tsx": ["SecurityNotices", "NoticeCard"],
+  "src/ActivityRow.tsx": ["ActivityRow"],
+  "src/MessageText.tsx": ["CodeBlock", "MessageText"],
 };
