@@ -137,7 +137,40 @@ describe("D144 the home-network certificate, instance side", () => {
   it("forget removes the key and chain and starts over", async () => {
     const f = fake(); const o = make(f); await o.ensure(); o.forget();
     expect([existsSync(join(dir, LAN_KEY_FILE)), existsSync(join(dir, LAN_CHAIN_FILE))]).toEqual([false, false]); expect(o.state().state).toBe("none");
-    await o.ensure(); expect(f.orders).toHaveLength(2);
+    await o.ensure(); expect(f.orders).toHaveLength(1); // the CA's weekly limit: never again for the same name within 48 h, even after forget
+    expect(o.state()).toMatchObject({ state: "waiting", error: "ordered_recently" });
+    clockMs += 49 * 3_600_000; await o.ensure(); expect(f.orders).toHaveLength(2);
+  });
+  it("a restart while an order is open resumes it from disk: it polls the same order id and installs the chain, and orders nothing", async () => {
+    const t0 = clockMs;
+    const f = fake({ poll: (_id, csr) => (clockMs < t0 + 60_000 ? { kind: "pending" } as CertPollAnswer : { kind: "done", chainPem: issue(csr, FQDN, 90) }) });
+    // The first process: one order, still pending when it "dies".
+    const a = make(f); await a.ensure(); expect(f.orders).toHaveLength(1); expect(a.state().state).toBe("ordering");
+    // A new process with the same data folder (a release restarted the server): no new order, the same id polled, the chain installed.
+    clockMs += 120_000;
+    const b = make(f); const st = await b.ensure();
+    expect(f.orders).toHaveLength(1); expect(new Set(f.polls).size).toBe(1);
+    expect(st.state).toBe("active"); expect(existsSync(join(dir, LAN_CHAIN_FILE))).toBe(true);
+  });
+  it("many triggers in a row (link, lan on, a timer) never make a second order while one is open or was made in the last 48 h", async () => {
+    const f = fake({ poll: () => ({ kind: "pending" }) });
+    const o = make(f);
+    await Promise.all([o.ensure(), o.ensure(), o.ensure()]);
+    for (let i = 0; i < 6; i++) { clockMs += 55_000; await o.ensure(); }
+    expect(f.orders).toHaveLength(1);
+  });
+  it("the cloud forgetting the order (its queue is in memory) costs one failure, then it waits out the 48 h instead of ordering again", async () => {
+    const g = fake({ poll: () => ({ kind: "unknown" }) }); const o2 = make(g);
+    await o2.ensure(); clockMs += 2 * 3_600_000; await o2.ensure(); clockMs += 3_600_000 * 5; await o2.ensure();
+    expect(g.orders.length).toBe(1);
+    clockMs += 49 * 3_600_000; await o2.ensure(); expect(g.orders.length).toBe(2);
+  });
+  it("forget() while a poll is running neither throws nor orders again", async () => {
+    let o!: ReturnType<typeof make>;
+    const f = fake({ poll: () => { o.forget(); return { kind: "pending" }; } });
+    o = make(f);
+    await o.ensure(); await o.ensure();
+    expect(f.orders).toHaveLength(1);
   });
 });
 

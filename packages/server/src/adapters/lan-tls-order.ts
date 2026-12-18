@@ -15,6 +15,10 @@ export const LAN_CHAIN_FILE = "chain.pem";
 export const LAN_RENEW_BEFORE_MS = 30 * 86_400_000;
 export const LAN_HEARTBEAT_MS = 24 * 3_600_000;   // the cloud forgets an address after 30 days of silence: say so daily
 export const LAN_RETRY_MS = 3_600_000;
+/** Let's Encrypt allows 5 identical certificates a week per name: this server never orders again for a name within 48 h of its last order
+ *  (at most 4 a week), whatever restarted, was forgotten or failed meanwhile. The open order is kept on disk and resumed, not repeated. */
+export const LAN_MIN_REORDER_MS = 48 * 3_600_000;
+export const LAN_ORDER_FILE = "order.json";
 export type LanTlsState = {
   state: "none" | "no_address" | "reporting" | "ordering" | "queued" | "active" | "renewing" | "waiting" | "error";
   name?: string; notAfter?: string; readyBy?: number; retryAt?: string; error?: string;
@@ -36,11 +40,20 @@ export function createLanTlsOrderer(o: {
 }) {
   const now = o.now ?? Date.now, pollMs = o.pollMs ?? 3_000, firstWaitMs = o.firstWaitMs ?? 90_000;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref()));
-  const keyPath = join(o.dir, LAN_KEY_FILE), chainPath = join(o.dir, LAN_CHAIN_FILE);
+  const keyPath = join(o.dir, LAN_KEY_FILE), chainPath = join(o.dir, LAN_CHAIN_FILE), orderPath = join(o.dir, LAN_ORDER_FILE);
   const fqdn = (n: string) => `${n}.${o.lanDomain}`;
   let running = false, failures = 0, retryAt = 0, last: LanTlsState = { state: "none" };
   let reported: { key: string; at: number } | undefined;
   let pending: { orderId: string; key: KeyObject; name: string } | undefined;
+  /** What survives a restart: the open order (id and its key, 0600) and when this name was last ordered. */
+  type Saved = { name: string; lastOrderAt: number; orderId?: string; keyPem?: string };
+  const readSaved = (n: string): Saved | undefined => {
+    try { const j = JSON.parse(readFileSync(orderPath, "utf8")) as Saved; return j.name === n && Number.isFinite(j.lastOrderAt) ? j : undefined; } catch { return undefined; }
+  };
+  const writeSaved = (v: Saved): void => {
+    try { mkdirSync(o.dir, { recursive: true, mode: 0o700 }); const t = `${orderPath}.${process.pid}.tmp`; writeFileSync(t, JSON.stringify(v), { mode: 0o600 }); chmodSync(t, 0o600); renameSync(t, orderPath); } catch { /* the guard then falls back to memory */ }
+  };
+  let lastOrderMem: { name: string; at: number } | undefined;
 
   const current = (n: string): X509Certificate | undefined => {
     try {
@@ -90,8 +103,19 @@ export function createLanTlsOrderer(o: {
       }
       if (pending && pending.name !== n) pending = undefined; // renamed meanwhile: that order is not ours any more
       if (!pending) {
+        const sv = readSaved(n);
+        if (sv?.orderId && sv.keyPem && now() - sv.lastOrderAt < LAN_MIN_REORDER_MS) {
+          try { pending = { orderId: sv.orderId, key: createPrivateKey(sv.keyPem), name: n }; } catch { /* unreadable key: it can't install, the guard below still holds */ }
+        }
+      }
+      if (!pending) {
         if (!due(have)) { failures = 0; return (last = { state: "active", name: fqdn(n), notAfter: new Date(have!.validTo).toISOString() }); }
         if (!reported) return (last = { state: "no_address", name: fqdn(n) });
+        const prev = Math.max(readSaved(n)?.lastOrderAt ?? 0, lastOrderMem?.name === n ? lastOrderMem.at : 0);
+        if (prev > 0 && now() - prev < LAN_MIN_REORDER_MS) {
+          // Ordered recently and nothing to resume: wait, never order again (the CA's weekly limit is not ours to spend).
+          return fail("ordered_recently", Math.max(60_000, prev + LAN_MIN_REORDER_MS - now()));
+        }
         last = { state: have ? "renewing" : "ordering", name: fqdn(n) };
         const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
         const r = await o.cloud.orderCert(n, buildCsr(privateKey, fqdn(n)), { lan: true });
@@ -100,20 +124,25 @@ export function createLanTlsOrderer(o: {
         if (r.kind === "busy") return fail("order_in_progress", 60_000);
         if (r.kind === "refused") return fail(r.code);
         pending = { orderId: r.orderId, key: privateKey, name: n };
+        lastOrderMem = { name: n, at: now() };
+        writeSaved({ name: n, lastOrderAt: now(), orderId: r.orderId, keyPem: privateKey.export({ type: "pkcs8", format: "pem" }) as string });
         if (r.readyBy !== undefined) last = { state: "queued", name: fqdn(n), readyBy: r.readyBy };
       }
       const started = now();
+      const settle = (): void => { pending = undefined; writeSaved({ name: n, lastOrderAt: readSaved(n)?.lastOrderAt ?? lastOrderMem?.at ?? now() }); };
       for (;;) {
-        const p = await o.cloud.pollCert(pending.orderId);
+        const open = pending;
+        if (!open) return fail("order_forgotten", 60_000); // forget() ran mid-poll: the next step resumes from disk or waits, never re-orders
+        const p = await o.cloud.pollCert(open.orderId);
         if (p.kind === "done") {
-          const key = pending.key; pending = undefined;
+          const key = open.key; settle();
           const s = install(key, p.chainPem, n);
           if (!s) return fail("cert_mismatch");
           failures = 0; retryAt = 0;
           return s;
         }
-        if (p.kind === "failed") { pending = undefined; return fail(p.code); }
-        if (p.kind === "unknown") { pending = undefined; return fail("order_unknown"); }
+        if (p.kind === "failed") { settle(); return fail(p.code); }
+        if (p.kind === "unknown") { settle(); return fail("order_unknown"); }
         if (p.kind === "cloud_unreachable") return fail("cloud_unreachable");
         if (p.kind === "queued") return (last = { state: "queued", name: fqdn(n), readyBy: p.readyBy }); // a queue can take days: the next call polls again
         last = { state: have ? "renewing" : "ordering", name: fqdn(n) };
