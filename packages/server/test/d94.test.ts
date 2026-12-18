@@ -419,6 +419,89 @@ describe("D94: on a new device the owner signs in through the cloud and is recog
   });
 });
 
+describe("D149: an owner bound by an Automapal email account is recognised on the cloud sign-in by Identity Platform's own token", () => {
+  // [automapal-orcie-be-3] The owner's report: signed in on the public address with their Automapal email account and got
+  // "Waiting to be let in". The cloud hands over Identity Platform's token, which the callback only ever checked as Google's.
+  let nowMs = 0;
+  async function world() {
+    nowMs = Date.now();
+    const p = openSqlitePeople(dir, "default", new Date()); p.setSub(OWNER_ID, "idp:uid-own", "owner@example.com");
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
+    const reg = await (await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { result: string };
+    expect(reg.result).toBe("registered");
+  }
+  async function signIn(q: Record<string, string>) {
+    const st = await fetch(`${srv!.url}/api/auth/google/start`, { redirect: "manual" });
+    const pre = (st.headers.getSetCookie().find((c) => c.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const state = new URL(st.headers.get("location")!).searchParams.get("state")!;
+    const a = await fetch(`${srv!.url}/api/test/cloud/authorize?${new URLSearchParams({ state, ...q })}`, { headers: { authorization: `Bearer ${token()}` } });
+    const cb = await fetch(`${srv!.url}${((await a.json()) as { callback: string }).callback}`, { redirect: "manual", headers: { cookie: pre } });
+    const cookie = (cb.headers.getSetCookie().find((c) => c.startsWith("sid=")) ?? "").split(";")[0]!;
+    if (!cookie) return {};
+    return (await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as Record<string, unknown>;
+  }
+
+  it("the owner's email account (idp:<uid>) signing in through the cloud is the owner, not a stranger", async () => {
+    await world();
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+    // A second sign-in later (a new token; the same token twice is refused) works too.
+    nowMs += 2000;
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+  });
+
+  it("another uid, another email, a stale or non-password or other-project token, or no token: never the owner, and the owner's sub is unchanged", async () => {
+    await world();
+    const t = Math.floor(nowMs / 1000);
+    for (const q of <Array<Record<string, string>>>[
+      { sub: "pairwise-o", email: "owner@example.com" },
+      { sub: "pairwise-e", email: "eve@example.com", idp_uid: "uid-eve" },
+      { sub: "pairwise-o2", email: "owner@example.com", idp_uid: "uid-own", "gover.email": "eve@example.com" }, // the token names another email than the cloud asserts
+      { sub: "pairwise-o3", email: "owner@example.com", idp_uid: "uid-own", "gover.auth_time": String(t - 6 * 60) },
+      { sub: "pairwise-o4", email: "owner@example.com", idp_uid: "uid-own", "gover.email_verified": "false" },
+      { sub: "pairwise-o5", email: "owner@example.com", idp_uid: "uid-own", "gover.aud": "other-project", "gover.iss": "https://securetoken.google.com/other-project" },
+      { sub: "pairwise-o6", email: "owner@example.com", idp_uid: "uid-own", "gover.firebase": "google.com" },
+    ]) {
+      const s = await signIn(q);
+      expect([q, s["role"]]).not.toEqual([q, "owner"]);
+      expect([q, s["personId"]]).not.toEqual([q, OWNER_ID]);
+    }
+    expect(openSqlitePeople(dir, "default", new Date()).get(OWNER_ID)!.googleSub).toBe("idp:uid-own");
+  });
+
+  it("the owner's stray request from before (\"Waiting to be let in\") is removed once they are recognised, and only theirs", async () => {
+    await world();
+    // The owner's visit before the fix: no token the instance could match, so a pending request under the cloud's pairwise sub.
+    expect((await signIn({ sub: "pairwise-o", email: "owner@example.com" }))["role"]).not.toBe("owner");
+    await signIn({ sub: "pairwise-eve", email: "eve@example.com" }); // someone else's request
+    const pending = () => openSqlitePeople(dir, "default", new Date()).list().filter((x) => x.state === "pending").map((x) => x.googleSub).sort();
+    expect(pending()).toEqual(["cloud:pairwise-eve", "cloud:pairwise-o"]);
+    nowMs += 2000;
+    expect(await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" })).toMatchObject({ role: "owner", personId: OWNER_ID });
+    expect(pending()).toEqual(["cloud:pairwise-eve"]);
+  });
+
+  it("removePending never touches an approved person, a co-owner or the owner", () => {
+    const p = openSqlitePeople(dir, "default", new Date());
+    const a = p.create({ displayName: "A", email: "a@example.com", googleSub: "cloud:a" }, new Date()); p.setState(a.id, "approved", new Date());
+    const c = p.create({ displayName: "C", email: "c@example.com", googleSub: "cloud:c" }, new Date()); p.makeOwner(c.id);
+    p.setSub(OWNER_ID, "cloud:o", "o@example.com");
+    const w = p.create({ displayName: "W", email: "w@example.com", googleSub: "cloud:w" }, new Date());
+    for (const sub of ["cloud:a", "cloud:c", "cloud:o", "cloud:none"]) expect(p.removePending(sub), sub).toBeUndefined();
+    expect(p.removePending("cloud:w")).toBe(w.id);
+    expect(p.get(w.id)).toBeUndefined();
+    expect([p.get(a.id)?.state, p.get(c.id)?.role, p.get(OWNER_ID)?.googleSub]).toEqual(["approved", "owner", "cloud:o"]);
+  });
+
+  it("an email account's token never makes a first owner bind: with no owner bound yet, the same sign-in is a stranger", async () => {
+    nowMs = Date.now();
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, ownerEmail: "owner@example.com", clock: { now: () => new Date(nowMs) } });
+    await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
+    const s = await signIn({ sub: "pairwise-o", email: "owner@example.com", idp_uid: "uid-own" });
+    expect(s["role"]).not.toBe("owner");
+    expect(openSqlitePeople(dir, "default", new Date()).get(OWNER_ID)!.googleSub).toBeNull();
+  });
+});
+
 describe("D94: sensitive actions write an audit row; a new device's first day also raises a Needs-you notice", () => {
   let nowMs = 0;
   const ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";

@@ -401,11 +401,16 @@ export function createInProcessCloud(nowS: () => number, keep?: InProcessCloudKe
     idp,
     /** Google's public key list as Google serves it (the e2e instance reads it from a local URL). */
     googleJwks: () => ({ keys: [{ ...google.publicKey.export({ format: "jwk" }), kid: googleKid, kty: "RSA", alg: "RS256" }] }),
-    /** `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it. */
-    authorize(p: Parameters<TestCloud["assertion"]>[0], google?: { sub: string; over?: Record<string, unknown> }): string {
+    /**
+     * `google`: also hand over Google's own ID token for that Google sub (D94), with the flow's nonce unless `over` replaces it.
+     * `{ idp: uid }` (D149): an Automapal email account's sign-in instead, handing over Identity Platform's token for that uid.
+     */
+    authorize(p: Parameters<TestCloud["assertion"]>[0], google?: { sub: string; over?: Record<string, unknown> } | { idp: string; over?: Record<string, unknown> }): string {
       const code = randomBytes(18).toString("base64url");
       const t = nowS();
-      const tok = google ? idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: google.sub, email: p.email, email_verified: true, nonce: p.nonce, iat: t, exp: t + 3600, ...google.over }) : undefined;
+      const tok = !google ? undefined : "idp" in google
+        ? idpToken({ iss: `https://securetoken.google.com/${TEST_IDP_PROJECT}`, aud: TEST_IDP_PROJECT, sub: google.idp, user_id: google.idp, email: p.email, email_verified: true, iat: t, auth_time: t - 5, exp: t + 3600, firebase: { sign_in_provider: "password", identities: {} }, ...google.over })
+        : idToken({ iss: "https://accounts.google.com", aud: GOOGLE_CLIENT_ID, sub: google.sub, email: p.email, email_verified: true, nonce: p.nonce, iat: t, exp: t + 3600, ...google.over });
       codes.set(code, { assertion: cloud.assertion(p), exp: nowS() + 60, nonce: p.nonce, instanceId: p.instanceId, ...(tok ? { idToken: tok } : {}) });
       return code;
     },
