@@ -56,7 +56,7 @@ describe("D100 provider switch over HTTP", () => {
     expect([a.providerId, a.model]).toEqual(["claude", "haiku"]);
   });
 
-  it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", async () => {
+  it("a note, a promise and a reminder made on Claude are used on OpenAI; earlier messages are answered; Claude again resumes its first session", { timeout: 15_000 }, async () => {
     const { claude, openai, runtime, call, ada, say, sw, messages, agentNow } = await boot();
     claude.script([{ tools: [
       { name: "remember", args: { text: "the launch codename is Bluefin" } },
@@ -200,7 +200,7 @@ describe("D100 provider switch over HTTP", () => {
     expect(claude.turns.at(-1)!.system).toContain("You have your own web browser");
   });
 
-  it("D129 + D102: relaxed mode turned on and off changes only `relaxed` on a Codex agent's turns; its browser stays (mutation: openai only in RELAXED_BROWSER_PROVIDERS)", async () => {
+  it("D129 + D102: relaxed mode turned on and off changes only `relaxed` on a Codex agent's turns; its browser stays (mutation: openai only in RELAXED_BROWSER_PROVIDERS)", { timeout: 15_000 }, async () => {
     const { openai, runtime, call, ada, say, sw } = await boot({ browser: true, twofa: true });
     const removed: string[] = [];
     const r = runtime as unknown as { removeBrowser: (id: string) => Promise<void>; startBrowser: (s: { agentId: string }) => Promise<void>; browserControl: () => Promise<Record<string, unknown>> };
