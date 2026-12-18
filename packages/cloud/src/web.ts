@@ -109,8 +109,10 @@ export const pageParts = {
   confirm: (lang: Lang, where: string, email: string): string =>
     `<p>${tr(lang, "Sign in to {where} as {email}?", { where: `<b>${esc(where)}</b>`, email: `<b>${esc(email)}</b>` })}</p><p>${tr(lang, "It will see your email and name.")}</p>`,
   register: (lang: Lang, v: { email?: string | undefined; name?: string | undefined; nameDomain: string; fingerprint: string; warn?: "link" | "connect" | undefined }): string =>
-    `<p>${tr(lang, "An Orcie instance asks to be registered to your account{who}{name}.", {
-      who: v.email !== undefined ? tr(lang, " ({email})", { email: `<b>${esc(v.email)}</b>` }) : "",
+    // #201 (GAPS §4, D84 step 3): the account that will own the Orcie stands on its own line before Approve, so someone who
+    // types a code they were talked into sees whose Orcie it becomes.
+    (v.email !== undefined ? `<p class="owner">${tr(lang, "This Orcie will be owned by {email}.", { email: `<b>${esc(v.email)}</b>` })}</p>` : "")
+    + `<p>${tr(lang, "An Orcie instance asks to be registered to your account{name}.", {
       name: v.name ? tr(lang, " with the address {url}", { url: `<b>https://${esc(v.name)}.${esc(v.nameDomain)}</b>` }) : "",
     })}</p><p>${tr(lang, "Its key begins with {fp}; check that your Orcie shows the same.", { fp: `<code>${esc(v.fingerprint)}</code>` })}</p>`
     + (v.warn === undefined ? "" : `<p>${tr(lang, v.warn === "link" ? "<b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel." : "<b>Only continue if you just started Connect on your own Orcie.</b> If you didn't, press Cancel.")}</p>`),

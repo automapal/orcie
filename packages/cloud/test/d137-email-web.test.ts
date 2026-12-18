@@ -542,6 +542,9 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
         expect(page, l).toContain(l === "en" ? "asks to be registered" : "请求注册到你的账户");
         expect(page, l).not.toContain("<img");
         expect(page, l).toContain("&lt;img/src=x/onerror=alert(1)&gt;@example.com");
+        // #201: the owning account's own line, escaped, in either language.
+        const owner = `<b>${evilEmail.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b>`;
+        expect(page, l).toContain(l === "en" ? `This Orcie will be owned by ${owner}.` : `这个 Orcie 将归 ${owner} 所有。`);
       }
     });
   });
