@@ -66,6 +66,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
   "DELETE /api/peers/invites/:id",
   "DELETE /api/providers/:id",
   "DELETE /api/providers/:id/signin",
+  "DELETE /api/rooms/:id",
   "DELETE /api/rooms/:id/members/:agentId",
   "DELETE /api/rooms/:id/trust",
   "DELETE /api/vault/:id",
