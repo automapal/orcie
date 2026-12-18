@@ -170,7 +170,7 @@ describe("D140 first-run setup and chat in Chinese", () => {
     render(<GetStarted state={state} actions={{ onOpenProviders: () => undefined, onOpenOrg: () => undefined, onNewRoom: () => undefined }} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("欢迎使用 Orcie");
     expect(screen.getByTestId("gs-progress").textContent).toBe("已完成 2/7 步。你的智能体在这台电脑上运行，并保有自己的记忆。");
-    expect(screen.getByTestId("gs-provider").textContent).toBe("选择服务");
+    expect(screen.getByTestId("gs-provider").textContent).toBe("选择服务商");
     expect(screen.getByText("给 Ada 发第一条消息")).toBeTruthy();
     expect(screen.getByText("Ada 正在处理。回复会出现在你的聊天里，这一步也会在这里打勾。")).toBeTruthy();
     expect(screen.getByTestId("gs-org").textContent).toBe("组织结构图");
