@@ -92,7 +92,7 @@ function buildIdOf(dir: string): string | undefined {
 
 const deps: Deps = {
   buildId: buildIdOf(root),
-  // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE for the image builds.
+  // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE, ORCIE_FFMPEG_BASE for the image builds.
   mirrors: mirrorsFromEnv(process.env),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),

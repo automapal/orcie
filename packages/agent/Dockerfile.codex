@@ -2,7 +2,7 @@
 # Build from the repository root:
 #   docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .
 # The Codex version and its checksums are pinned in tools/versions.env; tools/fetch-codex.sh refuses a tarball that doesn't match.
-# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY and PROTOC_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
+# D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY, PROTOC_BASE and FFMPEG_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
 ARG NODE_IMAGE=node:24.22.3-slim
 
 FROM ${NODE_IMAGE} AS build
@@ -98,8 +98,9 @@ RUN bin="$(HOME=/tmp/protoc-home ORCIE_PROTOC_BASE="$PROTOC_BASE" sh /tmp/protoc
  && protoc --version && curl --version >/dev/null && unzip -v >/dev/null && jq --version && git --version && gh --version >/dev/null
 # ffmpeg for watch-video: one static binary (about 80 MB on x86_64, 51 MB on arm64, against +158 MB for Debian's package), pinned in
 # tools/versions.env and checked for size and SHA-256 by tools/fetch-ffmpeg.sh, so the build fails on a download nobody reviewed.
+ARG FFMPEG_BASE=
 COPY tools/fetch-ffmpeg.sh tools/versions.env /tmp/ffmpeg-tools/
-RUN bin="$(sh /tmp/ffmpeg-tools/fetch-ffmpeg.sh "" /tmp/ffmpeg-out)" \
+RUN bin="$(ORCIE_FFMPEG_BASE="$FFMPEG_BASE" sh /tmp/ffmpeg-tools/fetch-ffmpeg.sh "" /tmp/ffmpeg-out)" \
  && install -m 0755 "$bin" /usr/local/bin/ffmpeg && rm -rf /tmp/ffmpeg-tools /tmp/ffmpeg-out \
  && ffmpeg -version | head -1
 COPY packages/agent/bin/watch-video /usr/local/bin/watch-video

@@ -22,12 +22,14 @@ Unset, the builds are exactly as before. A malformed value stops the builds with
 | `ORCIE_NPM_REGISTRY` | `NPM_REGISTRY` | registry.npmjs.org | Every npm install in the images is `npm ci` from a committed lockfile (`packages/agent/image/build-tools`, `packages/agent/image/claude-code`, `packages/browser/mcp`), so npm checks each tarball's sha512. |
 | `ORCIE_APT_MIRROR` | `APT_MIRROR` | deb.debian.org and security.debian.org | apt checks Debian's signatures. The value is a mirror base that serves `/debian` and `/debian-security`. Use `http://`: the slim image may not have CA certificates before its first install, and the signatures cover integrity. |
 | `ORCIE_PROTOC_BASE` | `PROTOC_BASE` | GitHub's protobuf releases folder | `tools/fetch-protoc.sh` still checks the zip's SHA-256 pin in `tools/versions.env`. |
+| `ORCIE_FFMPEG_BASE` | `FFMPEG_BASE` | GitHub's ffmpeg-static releases folder (`eugeneware/ffmpeg-static`) | `tools/fetch-ffmpeg.sh` still checks the download's and the binary's size and SHA-256 pins in `tools/versions.env` (#196, automapal-orcie-be-4). |
 
 Example (a server in China):
 
 ```
 ORCIE_NODE_IMAGE=<registry mirror>/library/node:24.22.3-slim ORCIE_NPM_REGISTRY=https://<npm mirror> \
 ORCIE_APT_MIRROR=http://<debian mirror> ORCIE_PROTOC_BASE=https://<github releases mirror>/protocolbuffers/protobuf/releases/download \
+ORCIE_FFMPEG_BASE=https://<github releases mirror>/eugeneware/ffmpeg-static/releases/download \
 sudo -E orcie setup
 ```
 

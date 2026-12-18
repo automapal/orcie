@@ -3,7 +3,8 @@
 # download and of the unpacked binary, so a build nobody reviewed can't get into the agent image. Run in the image build with its
 # own curl and gzip. Prints the path of the ffmpeg binary. Author: automapal-backend-dev-2.
 # Usage: tools/fetch-ffmpeg.sh <x64|arm64> <dest-dir>      (no argument for the architecture: this machine's)
-# ORCIE_FFMPEG_BASE_URL replaces the release's download address (tests only; the pins still apply).
+# ORCIE_FFMPEG_BASE (D139(c)): a mirror of ffmpeg-static's GitHub releases folder; the size and SHA-256 pins still decide what is
+# accepted. The tests point it at a local folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/versions.env"
@@ -17,9 +18,9 @@ case "$arch" in
 esac
 sha_of() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
 size_of() { wc -c < "$1" | tr -d ' '; }
-base="${ORCIE_FFMPEG_BASE_URL:-https://github.com/eugeneware/ffmpeg-static/releases/download/$FFMPEG_RELEASE}"
+base="${ORCIE_FFMPEG_BASE:-https://github.com/eugeneware/ffmpeg-static/releases/download}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-curl -fsSLo "$tmp/ffmpeg.gz" "$base/ffmpeg-linux-$arch.gz"
+curl -fsSLo "$tmp/ffmpeg.gz" "${base%/}/$FFMPEG_RELEASE/ffmpeg-linux-$arch.gz"
 [ "$(size_of "$tmp/ffmpeg.gz")" = "$gz_size" ] || { echo "ffmpeg $arch: the download is $(size_of "$tmp/ffmpeg.gz") bytes, the pin is $gz_size" >&2; exit 1; }
 got="$(sha_of "$tmp/ffmpeg.gz")"
 [ "$got" = "$gz_sha" ] || { echo "ffmpeg $arch: SHA-256 $got does not match the pin $gz_sha" >&2; exit 1; }

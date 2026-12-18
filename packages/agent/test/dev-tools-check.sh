@@ -15,6 +15,17 @@ done
 protoc --version | grep -q "^libprotoc " || fail "protoc does not run"
 [ -f /usr/local/include/google/protobuf/timestamp.proto ] || fail "protoc well-known types are missing"
 echo "{\"a\":1}" | jq -e ".a == 1" >/dev/null || fail "jq does not run"
+# #196 (automapal-orcie-be-4): the pinned static ffmpeg, root-owned, and watch-video run against it on a clip made here
+# (3 s, picture and sound): 3 frames, the audio track found, the transcript off for want of a speech model.
+[ "$(command -v ffmpeg)" = /usr/local/bin/ffmpeg ] || fail "ffmpeg is missing or not the pinned one: $(command -v ffmpeg)"
+[ "$(stat -c "%U %a" /usr/local/bin/ffmpeg)" = "root 755" ] || fail "ffmpeg is not root-owned 0755"
+ffmpeg -version | grep -q "^ffmpeg version " || fail "ffmpeg does not run"
+ffmpeg -nostdin -v error -y -f lavfi -i testsrc=duration=3:size=160x120:rate=5 -f lavfi -i sine=duration=3 -shortest /tmp/clip.mp4 || fail "ffmpeg cannot make a test clip"
+wv=$(watch-video /tmp/clip.mp4) || fail "watch-video failed: $wv"
+[ "$(ls /tmp/clip.mp4.watch/frames | wc -l | tr -d " ")" = 3 ] || fail "watch-video made $(ls /tmp/clip.mp4.watch/frames | wc -l) frames, not 3"
+[ -f /tmp/clip.mp4.watch/audio.wav ] || fail "watch-video found no audio track"
+printf "%s\n" "$wv" | grep -q "transcript: off" || fail "watch-video: $wv"
+rm -rf /tmp/clip.mp4 /tmp/clip.mp4.watch
 # D66 gh wrapper (automapal-orcie-be-4): first on PATH, root-owned, and with no turn running (so no grant) it refuses to run gh.
 [ "$(command -v gh)" = /usr/local/bin/gh ] || fail "gh is not the wrapper: $(command -v gh)"
 [ "$(stat -c "%U %a" /usr/local/bin/gh)" = "root 755" ] || fail "the gh wrapper is not root-owned 0755"

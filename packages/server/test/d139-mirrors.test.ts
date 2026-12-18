@@ -16,18 +16,19 @@ describe("D139(c): mirror settings", () => {
   });
 
   it("plain addresses and a registry path to the pinned Node image are taken, trailing slashes dropped", () => {
-    const r = mirrorsFromEnv({ ORCIE_NODE_IMAGE: `mirror.example.cn:5000/library/${NODE_IMAGE_TAG}`, ORCIE_NPM_REGISTRY: "https://registry.npmmirror.example/", ORCIE_APT_MIRROR: "http://mirrors.example.cn", ORCIE_PROTOC_BASE: "https://files.example.cn/github/protobuf/releases/download/" });
-    expect(r).toEqual({ ok: true, mirrors: { nodeImage: `mirror.example.cn:5000/library/${NODE_IMAGE_TAG}`, npmRegistry: "https://registry.npmmirror.example", aptMirror: "http://mirrors.example.cn", protocBase: "https://files.example.cn/github/protobuf/releases/download" } });
+    const r = mirrorsFromEnv({ ORCIE_NODE_IMAGE: `mirror.example.cn:5000/library/${NODE_IMAGE_TAG}`, ORCIE_NPM_REGISTRY: "https://registry.npmmirror.example/", ORCIE_APT_MIRROR: "http://mirrors.example.cn", ORCIE_PROTOC_BASE: "https://files.example.cn/github/protobuf/releases/download/", ORCIE_FFMPEG_BASE: "https://files.example.cn/github/ffmpeg-static/releases/download/" });
+    expect(r).toEqual({ ok: true, mirrors: { nodeImage: `mirror.example.cn:5000/library/${NODE_IMAGE_TAG}`, npmRegistry: "https://registry.npmmirror.example", aptMirror: "http://mirrors.example.cn", protocBase: "https://files.example.cn/github/protobuf/releases/download", ffmpegBase: "https://files.example.cn/github/ffmpeg-static/releases/download" } });
     expect(mirrorBuildArgs(r.ok ? r.mirrors : undefined)).toEqual([
       "--build-arg", `NODE_IMAGE=mirror.example.cn:5000/library/${NODE_IMAGE_TAG}@${NODE_IMAGE_DIGEST}`, "--build-arg", "NPM_REGISTRY=https://registry.npmmirror.example",
       "--build-arg", "APT_MIRROR=http://mirrors.example.cn", "--build-arg", "PROTOC_BASE=https://files.example.cn/github/protobuf/releases/download",
+      "--build-arg", "FFMPEG_BASE=https://files.example.cn/github/ffmpeg-static/releases/download",
     ]);
   });
 
   it("refuses anything but a plain address: credentials, a query, a fragment, spaces, quotes, shell characters, other schemes, a sed delimiter", () => {
     for (const v of ["https://user:pw@npm.example.org", "https://npm.example.org/?a=1", "https://npm.example.org/#x", "https://npm.example.org/a b", "https://npm.example.org/\"x", "https://npm.example.org/$(id)",
       "https://npm.example.org/;rm", "ftp://npm.example.org", "npm.example.org", "https://", "https://-bad.example", "https://npm.example.org/a#b", "https://npm.example.org/\nx", `https://${"a".repeat(300)}.org`]) {
-      for (const key of ["ORCIE_NPM_REGISTRY", "ORCIE_APT_MIRROR", "ORCIE_PROTOC_BASE"]) {
+      for (const key of ["ORCIE_NPM_REGISTRY", "ORCIE_APT_MIRROR", "ORCIE_PROTOC_BASE", "ORCIE_FFMPEG_BASE"]) {
         const r = mirrorsFromEnv({ [key]: v });
         expect(r.ok, `${key}=${v}`).toBe(false);
         if (!r.ok) expect(r.error).toContain(key);
@@ -80,6 +81,8 @@ describe("D139(c): the Dockerfiles take the mirrors", () => {
         for (const r of runs) expect(r, f).toMatch(/^RUN sh \/tmp\/docker-mirrors\.sh && /);
       }
       if (text.includes("fetch-protoc.sh")) expect(text, f).toMatch(/ARG PROTOC_BASE=\n[\s\S]*ORCIE_PROTOC_BASE="\$PROTOC_BASE" sh \/tmp\/protoc-tools\/fetch-protoc\.sh/);
+      // #196: every agent image fetches the pinned ffmpeg, through the mirror when one is set.
+      if (f.startsWith("packages/agent/")) expect(text, f).toMatch(/ARG FFMPEG_BASE=\n[\s\S]*ORCIE_FFMPEG_BASE="\$FFMPEG_BASE" sh \/tmp\/ffmpeg-tools\/fetch-ffmpeg\.sh/);
     }
   });
 
@@ -88,6 +91,12 @@ describe("D139(c): the Dockerfiles take the mirrors", () => {
     const protoc = readFileSync(join(repo, "tools/fetch-protoc.sh"), "utf8");
     expect(protoc).toContain('base="${ORCIE_PROTOC_BASE:-https://github.com/protocolbuffers/protobuf/releases/download}"');
     expect(protoc.indexOf('[ "$got" = "$want" ]')).toBeGreaterThan(protoc.indexOf("${base%/}"));
+    // #196: the same for ffmpeg, whose download and unpacked binary are both checked after the fetch from the base.
+    expect(readFileSync(join(repo, "scripts/package-release.sh"), "utf8")).toMatch(/cp [^\n]*tools\/fetch-ffmpeg\.sh[^\n]*"\$out\/tools\/"/);
+    const ffmpeg = readFileSync(join(repo, "tools/fetch-ffmpeg.sh"), "utf8");
+    expect(ffmpeg).toContain('base="${ORCIE_FFMPEG_BASE:-https://github.com/eugeneware/ffmpeg-static/releases/download}"');
+    expect(ffmpeg.indexOf('[ "$got" = "$gz_sha" ]')).toBeGreaterThan(ffmpeg.indexOf("${base%/}"));
+    expect(ffmpeg.indexOf('[ "$got" = "$sha" ]')).toBeGreaterThan(ffmpeg.indexOf('[ "$got" = "$gz_sha" ]'));
     const script = readFileSync(join(repo, "tools/docker-mirrors.sh"), "utf8");
     expect(script).toContain('if [ -n "${APT_MIRROR:-}" ]');
     expect(script).toContain('npm config set --global registry "$NPM_REGISTRY"');

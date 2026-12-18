@@ -13,15 +13,15 @@ want() { # want <exit> <name> <message regex> -- args
   [ "$got" = "$code" ] && printf '%s' "$out" | grep -Eq "$re" || { echo "fetch-ffmpeg test FAILED: $name (want $code /$re/, got $got: $out)"; fails=1; }
   [ ! -e "$t/dest/ffmpeg" ] || { echo "fetch-ffmpeg test FAILED: $name installed a binary"; fails=1; rm -rf "$t/dest"; }
 }
-mkdir -p "$t/base"
+mkdir -p "$t/base/$FFMPEG_RELEASE"
 # the right size, the wrong bytes
-head -c "$FFMPEG_X64_GZ_SIZE" /dev/zero > "$t/base/ffmpeg-linux-x64.gz"
-ORCIE_FFMPEG_BASE_URL="file://$t/base" want 1 "right size, wrong content" "does not match the pin" "$fetch" x64 "$t/dest"
+head -c "$FFMPEG_X64_GZ_SIZE" /dev/zero > "$t/base/$FFMPEG_RELEASE/ffmpeg-linux-x64.gz"
+ORCIE_FFMPEG_BASE="file://$t/base" want 1 "right size, wrong content" "does not match the pin" "$fetch" x64 "$t/dest"
 # the wrong size
-printf 'short' > "$t/base/ffmpeg-linux-arm64.gz"
-ORCIE_FFMPEG_BASE_URL="file://$t/base" want 1 "wrong size" "the pin is $FFMPEG_ARM64_GZ_SIZE" "$fetch" arm64 "$t/dest"
+printf 'short' > "$t/base/$FFMPEG_RELEASE/ffmpeg-linux-arm64.gz"
+ORCIE_FFMPEG_BASE="file://$t/base" want 1 "wrong size" "the pin is $FFMPEG_ARM64_GZ_SIZE" "$fetch" arm64 "$t/dest"
 # nothing to download
-ORCIE_FFMPEG_BASE_URL="file://$t/none" want 37 "no such file" "Couldn.t open file" "$fetch" x64 "$t/dest"
+ORCIE_FFMPEG_BASE="file://$t/none" want 37 "no such file" "Couldn.t open file" "$fetch" x64 "$t/dest"
 # an unknown architecture
 want 2 "unknown architecture" "unknown architecture" "$fetch" riscv "$t/dest"
 # the pins are well formed
