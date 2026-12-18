@@ -22,7 +22,7 @@ import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
 import { readServeStatus } from "../tailscale-cli.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
-import { doctorChecks, type DoctorFacts } from "../../domain/doctor.js";
+import { doctorChecks, lanHttpsCheck, type DoctorFacts, type LanTlsFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, VM_LOW_DISK_GIB, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
@@ -1280,6 +1280,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // GET /api/doctor (domain/doctor.ts): asked only when the owner opens the panel. Names and counts only: no path, host name,
   // address or port. Only the disk and log reads are kept DOCTOR_CACHE_MS; everything a sign-in, a sign-out or a Restart changes
   // (providers, the agents, their last start) is read on every request, so "Run again" right after a fix shows it (QA on 88524de9).
+  /** D144 (#181): the home-network HTTPS facts, only while the home network is on. GET /api/doctor and GET /api/fleet share them. */
+  const lanTlsFacts = (): LanTlsFacts | undefined => {
+    if (!lanManager) return undefined;
+    const t = lanTlsOrderer?.state();
+    return { linked: !!cloud?.instanceId(), https: !!lanManager.status().tls, state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) };
+  };
   let diskCache: { at: number; diskFreeBytes: number | undefined; logBytes: number | undefined } | undefined;
   const doctorFacts = async (): Promise<DoctorFacts> => {
     const agents = store.agents().filter((a) => a.providerId !== EXTERNAL_PROVIDER);
@@ -1309,7 +1315,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
       } } : {}),
       diskFreeBytes, logBytes,
-      ...(lanManager ? (() => { const t = lanTlsOrderer?.state(); return { lanTls: { linked: !!cloud?.instanceId(), https: !!lanManager.status().tls, state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) } }; })() : {}),
+      ...((() => { const lanTls = lanTlsFacts(); return lanTls ? { lanTls } : {}; })()),
     };
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
@@ -2484,7 +2490,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!local || !given || !sameToken(given, serviceToken)) return send(res, 401);
           // D121 head 4: `hostBlock` only while an agent isn't blocked from the host yet (waiting, failed or reachable).
           // QA on e4ed0592: and whether this server's host block is on at all, so doctor never takes Docker's word for it.
-          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }) });
+          // #181: and, while the home network is on, the same HTTPS row GET /api/doctor sends, so `orcie doctor` prints it too.
+          const lan = lanTlsFacts();
+          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }), ...(lan ? { lanHttps: lanHttpsCheck(lan) } : {}) });
         }
         case "POST /api/fleet/recreate": {
           const auth = req.headers.authorization ?? "";
