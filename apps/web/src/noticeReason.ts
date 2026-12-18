@@ -1,0 +1,64 @@
+// #183 (D140d slice 2b, web half): a platform notice in the person's language. The server sends each notice's sentence in English
+// (`text`, which older clients and the CLI show) plus a stable `noticeReason` and the words it is built from (`noticeParams`). In
+// English the page keeps showing the server's own words, unchanged; in another language it builds the sentence from the reason and
+// the params. A reason it doesn't know, or params that don't fill the sentence, keep the server's English, so nothing is ever blank.
+// Params are plain text: the sentence is a string, never markup. Same pattern as doctorText. Author: automapal-orcie-fe-2.
+import { isNoticeReason, PROVIDERS, type NoticeParams, type NoticeReason } from "@orcie/contract";
+import { getLocale, t, type TKey } from "./i18n";
+
+const providerName = (id: string | number | undefined): string | undefined =>
+  typeof id === "string" ? PROVIDERS[id]?.name ?? id : undefined;
+
+/** Words joined the way the language joins a list ("A 或 B"). */
+function either(xs: readonly string[]): string {
+  try { return new Intl.ListFormat(getLocale(), { style: "long", type: "disjunction" }).format(xs); } catch { return xs.join(" / "); }
+}
+
+/** The catalog key and the words for a reason, or undefined when its sentence can't be built from these params. */
+function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Record<string, string | number> } | undefined {
+  const vars: Record<string, string | number> = { ...p };
+  let key = `notice.reason.${reason}`;
+  switch (reason) {
+    case "turn.model_not_supported": {
+      const prov = typeof p["provider"] === "string" ? PROVIDERS[p["provider"]] : undefined;
+      if (!prov?.supported?.length) return undefined;
+      vars["provider"] = prov.name; vars["supported"] = either(prov.supported);
+      break;
+    }
+    case "agent.model_retired": case "agent.model_other_provider": case "agent.switched_provider":
+      if (p["provider"] !== undefined) vars["provider"] = providerName(p["provider"])!;
+      break;
+    case "agent.switch_failed":
+      if (p["provider"] !== undefined) vars["provider"] = providerName(p["provider"])!;
+      if (p["from"] !== undefined) vars["from"] = providerName(p["from"])!;
+      break;
+    case "limit.daily_reached":
+      if (p["kind"] !== "tokens" && p["kind"] !== "actions") return undefined;
+      key = `notice.reason.limit.daily_reached.${p["kind"]}`;
+      if (typeof p["limit"] === "number") vars["limit"] = p["limit"].toLocaleString(getLocale());
+      break;
+    case "agent.web_browser_default_on":
+      if (typeof p["names"] === "string" && typeof p["more"] === "number") vars["names"] = t("notice.reason.agent.web_browser_default_on.more", { names: p["names"], more: p["more"] });
+      break;
+    case "room.agent_removed_by_host":
+      if (p["agent"] === undefined) key = "notice.reason.room.agent_removed_by_host.anon";
+      break;
+    default: break;
+  }
+  // Every {slot} in the sentence must be filled, or the server's English stays.
+  const template = t(key as TKey);
+  if (template === key) return undefined;
+  for (const m of template.matchAll(/\{(\w+)\}/g)) if (vars[m[1]!] === undefined || vars[m[1]!] === "") return undefined;
+  return { key: key as TKey, vars };
+}
+
+/** A notice in the current language from its reason and params; undefined in English, or when the server's own text should stay. */
+export function reasonText(m: { noticeReason?: unknown; noticeParams?: unknown }): string | undefined {
+  if (getLocale() === "en" || !isNoticeReason(m.noticeReason)) return undefined;
+  const raw = m.noticeParams;
+  const p: NoticeParams = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string | number] => typeof e[1] === "string" || (typeof e[1] === "number" && Number.isFinite(e[1]))))
+    : {};
+  const s = sentence(m.noticeReason, p);
+  return s ? t(s.key, s.vars) : undefined;
+}
