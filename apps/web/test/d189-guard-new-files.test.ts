@@ -10,7 +10,6 @@ import { WEB_ROOT, wordsWithOwners } from "./i18n-scan";
 const NOT_YET: Readonly<Record<string, readonly string[]>> = {
   "src/App.tsx": ["App"],
   "src/Password.tsx": ["ChangePassword"],
-  "src/ToolCalls.tsx": ["ToolCalls"],
   "src/TwoFactor.tsx": ["VerifyScreen", "EnrollScreen"],
 };
 
