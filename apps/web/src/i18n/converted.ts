@@ -68,4 +68,5 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/ActivityRow.tsx": ["ActivityRow"],
   "src/MessageText.tsx": ["CodeBlock", "MessageText"],
   "src/ModelSelect.tsx": ["ModelSelect"],
+  "src/ToolCalls.tsx": ["ToolCalls"],
 };

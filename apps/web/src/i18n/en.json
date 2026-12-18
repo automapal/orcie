@@ -2289,6 +2289,11 @@
  "msgText.copyFailed": "Copy failed",
  "qs.key.enter": "Enter",
  "qs.key.esc": "Esc",
+ "toolCalls.count": {
+  "one": "{count} tool call",
+  "other": "{count} tool calls"
+ },
+ "toolCalls.failed": "{count} failed or stopped",
  "modelSelect.filter": "Filter {count} models",
  "modelSelect.filterLabel": "Filter the {count} models",
  "modelSelect.none": "No other model matches.",
