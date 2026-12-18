@@ -902,6 +902,7 @@
   "other": "已拒绝 {n} 个来自家庭网络之外的请求。"
  },
  "settings.lan.how": "未加密。要开启或关闭，请在这台电脑上运行 {on} 或 {off}。",
+ "settings.lan.https": "HTTPS：{detail}",
  "settings.lan.failed": "无法读取家庭网络设置。请稍后再试。",
  "settings.lan.banner": "未加密：这个网络上的任何人都能看到你在这里看到和输入的内容。",
  "settings.lan.needsEncrypted": "无法通过家庭网络地址执行此操作，因为它没有加密。请在运行 Orcie 的电脑上直接打开，或通过 SSH 隧道打开。",

@@ -2,9 +2,13 @@
 // happens on this computer (`orcie lan on|off`, or the `orcie setup` question), never from a page that may itself travel
 // unencrypted. Everything from GET /api/lan is normalized (api.ts normalizeLan) and rendered as plain text, never as links.
 // Shown only when the server serves the route (`features.lan`). Author: automapal-frontend-dev.
+// #182: while the listener is on, the home-network HTTPS state, read from the same `lan-https` row as `orcie doctor`
+// (GET /api/doctor) and worded by doctorWords, so Connections, the CLI and the Doctor panel never disagree. [automapal-orcie-fe-4]
 import { useEffect, useState } from "react";
 import { Api, ApiError, SignedOutError } from "./api";
-import type { LanStatus } from "./api";
+import type { DoctorCheck, LanStatus } from "./api";
+import { doctorWords } from "./doctorText";
+import { withCode } from "./Doctor";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 
@@ -21,12 +25,33 @@ export const LAN_TEXT = {
   dropped: (n: number) => t("settings.lan.dropped", { count: n, n: n.toLocaleString("en") }),
   get how() { return t("settings.lan.how", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
   get failed() { return t("settings.lan.failed"); },
+  https: (detail: string) => t("settings.lan.https", { detail }),
 };
+
+/** #182: the doctor's `lan-https` row (no row: the server doesn't report it, so nothing is shown). */
+function LanHttps({ check }: { check: DoctorCheck }) {
+  const w = doctorWords(check);
+  return <div className={`lan-https doctor-check ${check.level}`} data-testid="lan-https" data-level={check.level} data-code={check.code}>
+    <p>{LAN_TEXT.https(w.detail)}</p>
+    {check.level !== "ok" && w.fix ? <p className="admin-sub" data-testid="lan-https-fix">{withCode(w.fix)}</p> : null}
+  </div>;
+}
 
 export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => void }) {
   useT(); // re-render in the new language (LAN_TEXT reads it)
   const [lan, setLan] = useState<LanStatus | undefined>();
   const [error, setError] = useState<string | undefined>();
+  const [https, setHttps] = useState<DoctorCheck | undefined>();
+  const on = lan?.on === true;
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    // Best effort: a doctor that fails or isn't served leaves the section as it was.
+    Promise.resolve().then(() => api.doctor()).then((checks) => {
+      if (live) setHttps(checks?.find((c) => c.id === "lan-https"));
+    }).catch((e) => { if (live && e instanceof SignedOutError) onSignedOut(); });
+    return () => { live = false; };
+  }, [api, on, onSignedOut]);
   useEffect(() => {
     let live = true;
     api.lan().then((l) => { if (live) setLan(l); }).catch((e) => {
@@ -47,6 +72,7 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
         </>}
         {lan.on && lan.names.length > 0 ? <p data-testid="lan-names">{LAN_TEXT.names} {lan.names.join(", ")}</p> : null}
         {lan.on && lan.skipped.length > 0 ? <p className="admin-sub" data-testid="lan-skipped">{LAN_TEXT.skipped} {lan.skipped.map((k) => `${k.iface} (${k.why})`).join(", ")}</p> : null}
+        {lan.on && https ? <LanHttps check={https} /> : null}
         {lan.dropped > 0 ? <p className="admin-sub" data-testid="lan-dropped">{LAN_TEXT.dropped(lan.dropped)}</p> : null}
         <p className="admin-sub" data-testid="lan-how">{LAN_TEXT.how}</p>
       </div>}
