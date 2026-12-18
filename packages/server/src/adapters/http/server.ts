@@ -54,7 +54,7 @@ import { openSqliteNotices } from "../sqlite-notices.js";
 import { deviceLabel, noticeName, unusualDevice, widensAccess, type SensitiveAction } from "../../domain/sensitive.js";
 import { eventForViewer, messageForViewer, OWNER_VIEWER, type Viewer } from "../../domain/stream-filter.js";
 import { createProviderRegistry } from "../../domain/provider-registry.js";
-import { parsePostBody } from "../../domain/messages.js";
+import { parsePostBody, SAVED_PASSWORD } from "../../domain/messages.js";
 import { revealsEmail, sanitizeDisplayName } from "../../domain/display-name.js";
 import type { RosterEntry } from "../../domain/turns.js";
 import { createFileTools, platformSecretCheck } from "../../domain/file-tools.js";
@@ -890,6 +890,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     vaultDown = e.message;
     console.error(`vault unavailable: ${e.message}`);
   }
+  /**
+   * #211: true when a person's text holds a password saved in the vault (granted or not; the vault keeps only grantable ones,
+   * 8 characters or more, for redaction). Such a post or answer is refused before anything is stored, like a token shape (#207).
+   */
+  const holdsVaultSecret = (text: string) => (vault?.redactionSecrets("") ?? []).some((v) => text.includes(v.secret));
   const people = openSqlitePeople(opts.dataDir, workspaceId, clock.now());
   const invites = openSqliteInvites(opts.dataDir, workspaceId);
   const inviteLinks = openSqliteInviteLinks(opts.dataDir, workspaceId);
@@ -3968,7 +3973,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (!isOwner) { req.resume(); return notFound(res); }
             const body = await readJson(req);
             if (!body.ok) return send(res, body.status, { error: "bad_body" });
-            const parsed = parsePostBody(body.value);
+            const parsed = parsePostBody(body.value, holdsVaultSecret);
             if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
             // Text only: a thread parent or an attachment here would name things the host doesn't have.
             if (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds) return send(res, 400, { error: "a post in a shared room is text only", code: "mirror_text_only" });
@@ -4011,7 +4016,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
-          const parsed = parsePostBody(body.value);
+          // #211: the vault check is the owner's only. For anyone else a "saved password" refusal would confirm a guess they chose.
+          const parsed = parsePostBody(body.value, isOwner ? holdsVaultSecret : undefined);
           if (!parsed.ok) return send(res, 400, { error: parsed.error, ...(parsed.code ? { code: parsed.code } : {}) });
           // A member's post is text only: no thread parent, no attachments.
           if (!isOwner && (parsed.value.parentSeq !== undefined || parsed.value.attachmentIds)) return send(res, 400, { error: "members post text only" });
@@ -4206,10 +4212,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
             // #207: an answer is posted into the agent's conversation for everyone in it to read and is stored there. One that
             // holds a credential is refused and the request stays open: the owner saves it in Passwords and grants it instead.
-            const secret = "text" in a ? findCredential(a.text) : undefined;
+            const secret = "text" in a ? findCredential(a.text) ?? (holdsVaultSecret(a.text) ? SAVED_PASSWORD : undefined) : undefined; // #211
             if (secret) {
               audit.record({ kind: "request.answer_refused", agentId: r.agentId, detail: `#${rid} looks like a secret (${secret})` }, now);
-              return send(res, 400, { error: "answer_is_secret", code: "answer_is_secret", detail: `this answer looks like a secret (${secret}); save it in Passwords and grant it to the agent instead` });
+              return send(res, 400, { error: "answer_is_secret", code: "answer_is_secret", detail: secret === SAVED_PASSWORD ? "this answer holds a password saved in Passwords; grant it to the agent there instead" : `this answer looks like a secret (${secret}); save it in Passwords and grant it to the agent instead` });
             }
             const done = requests.answer(rid, a, now);
             if (done === "not_found") return notFound(res);
