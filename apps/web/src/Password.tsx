@@ -35,6 +35,7 @@ export function PasswordJoinForm({ api, token, kind, onSignedIn }: { api: Pick<A
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const tr = useT();
   const submit = (ev: FormEvent) => {
     ev.preventDefault();
     if (busy) return;
@@ -55,18 +56,18 @@ export function PasswordJoinForm({ api, token, kind, onSignedIn }: { api: Pick<A
   };
   return (
     <form className="so-card password-form" data-testid="join-password-form" onSubmit={submit} noValidate>
-      <h2>Or use an email and password</h2>
-      <label>Email
+      <h2>{tr("password.join.heading")}</h2>
+      <label>{tr("password.field.email")}
         <input type="email" data-testid="join-password-email" autoComplete="username" inputMode="email" maxLength={254} value={email} onChange={(e) => setEmail(e.target.value)} />
       </label>
-      {kind === "email" ? <p className="admin-sub" data-testid="join-password-email-note">Use the address this invite was sent to.</p>
-        : <p className="admin-sub" data-testid="join-password-email-note">This is your sign-in name here. Orcie doesn't send it any mail.</p>}
-      <label>Password
+      {kind === "email" ? <p className="admin-sub" data-testid="join-password-email-note">{tr("password.join.noteEmail")}</p>
+        : <p className="admin-sub" data-testid="join-password-email-note">{tr("password.join.noteLink")}</p>}
+      <label>{tr("password.field.password")}
         <input type="password" data-testid="join-password-password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
-      <p className="admin-sub">At least {PASSWORD_MIN} characters. A few words you'll remember work well.</p>
+      <p className="admin-sub">{tr("password.join.hint", { min: PASSWORD_MIN })}</p>
       {error ? <p className="error" role="alert" data-testid="join-password-error">{error}</p> : null}
-      <button type="submit" className="primary" data-testid="join-password-submit" disabled={busy}>{busy ? "Joining…" : "Join"}</button>
+      <button type="submit" className="primary" data-testid="join-password-submit" disabled={busy}>{tr(busy ? "password.join.busy" : "password.join.submit")}</button>
     </form>
   );
 }
@@ -117,6 +118,7 @@ export function ResetPage({ api, token }: { api: Pick<Api, "resetUsable" | "rese
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
+  const tr = useT();
   useEffect(() => {
     let live = true;
     Promise.resolve().then(() => api.resetUsable(token)).then((v) => { if (live) setUsable(v); }, () => { if (live) setUsable(false); });
@@ -136,23 +138,23 @@ export function ResetPage({ api, token }: { api: Pick<Api, "resetUsable" | "rese
   return (
     <main className="signed-out reset-page" data-testid="reset-page">
       <p className="so-brand"><Logo />Orcie</p>
-      {usable === null ? <p className="so-lead" data-testid="reset-loading">Checking your link…</p>
+      {usable === null ? <p className="so-lead" data-testid="reset-loading">{tr("password.reset.loading")}</p>
         : done ? <>
-          <h1>Password changed</h1>
-          <p className="so-lead" data-testid="reset-done">Sign in with your email and the new password. Any other sign-ins you had have ended.</p>
-          <p><a className="primary-link" data-testid="reset-signin" href="/">Go to sign in</a></p>
+          <h1>{tr("password.reset.done.title")}</h1>
+          <p className="so-lead" data-testid="reset-done">{tr("password.reset.done.lead")}</p>
+          <p><a className="primary-link" data-testid="reset-signin" href="/">{tr("password.reset.signin")}</a></p>
         </> : !usable ? <>
-          <h1>This reset link doesn't work</h1>
-          <p className="so-lead" data-testid="reset-unknown">It may have been used or expired. Ask the owner of this Orcie for a new one.</p>
+          <h1>{tr("password.reset.unknown.title")}</h1>
+          <p className="so-lead" data-testid="reset-unknown">{tr("password.reset.unknown.lead")}</p>
         </> : <>
-          <h1>Choose a new password</h1>
+          <h1>{tr("password.reset.title")}</h1>
           <form className="so-card password-form" data-testid="reset-form" onSubmit={submit} noValidate>
-            <label>New password
+            <label>{tr("password.reset.field")}
               <input type="password" data-testid="reset-password" autoComplete="new-password" maxLength={PASSWORD_MAX * 2} value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
-            <p className="admin-sub">At least {PASSWORD_MIN} characters. This link works once.</p>
+            <p className="admin-sub">{tr("password.reset.hint", { min: PASSWORD_MIN })}</p>
             {error ? <p className="error" role="alert" data-testid="reset-error">{error}</p> : null}
-            <button type="submit" className="primary" data-testid="reset-submit" disabled={busy}>{busy ? "Saving…" : "Save password"}</button>
+            <button type="submit" className="primary" data-testid="reset-submit" disabled={busy}>{tr(busy ? "password.reset.busy" : "password.reset.submit")}</button>
           </form>
         </>}
     </main>

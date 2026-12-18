@@ -6,12 +6,13 @@ import type { MemberSessionState, MemberStatus, SessionBody } from "./contract";
 import { ResetPage, resetTokenOf } from "./Password";
 import { EnrollScreen, VerifyScreen } from "./TwoFactor";
 import { JoinPage, joinTokenOf, SignedOut, takeSigninOutcome, WaitingScreen } from "./SignedOut";
-import { adoptServerLocale } from "./i18n";
+import { adoptServerLocale, useT } from "./i18n";
 
 // Bundle ruling (2026-12-06): the sign-in screens are the small first download; the app itself loads only once there is a
 // session, so a signed-out phone on the public address does not fetch it at all.
 const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
-const loading = <main className="loading"><p>Loading…</p></main>;
+function Loading() { const tr = useT(); return <main className="loading"><p>{tr("common.loading")}</p></main>; }
+const loading = <Loading />;
 
 /** The public address allows a limited number of requests a minute; past it everything answers 429 for the rest of the minute.
  * Said plainly, with a reload, instead of a blank page (PM's find on alpha.user…). */
@@ -21,13 +22,12 @@ export function TooBusy({ kind, retryMs = 60_000, onRetry }: { kind: "limit" | "
     const t = setTimeout(onRetry, retryMs);
     return () => clearTimeout(t);
   }, [onRetry, retryMs]);
+  const tr = useT();
   return (
     <main className="signed-out" data-testid={kind === "limit" ? "too-many-requests" : "load-failed"} role="alert">
-      <h1>{kind === "limit" ? "Too many requests" : "Orcie didn't finish loading"}</h1>
-      <p>{kind === "limit"
-        ? "This address has had a lot of requests in the last minute. Wait a minute and reload."
-        : "Part of the page didn't arrive. This can happen when the address has had too many requests in the last minute. Wait a minute and reload."}</p>
-      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>Reload</button></p>
+      <h1>{tr(kind === "limit" ? "signin.busy.limit.title" : "signin.busy.load.title")}</h1>
+      <p>{tr(kind === "limit" ? "signin.busy.limit.lead" : "signin.busy.load.lead")}</p>
+      <p><button type="button" className="so-reload" data-testid="reload-page" onClick={() => window.location.reload()}>{tr("signin.busy.reload")}</button></p>
     </main>
   );
 }

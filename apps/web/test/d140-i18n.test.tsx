@@ -99,7 +99,7 @@ describe("D140 guard: no hard-coded words in converted components", () => {
   for (const [file, fns] of Object.entries(CONVERTED)) it(`${file}: ${fns.join(", ")}`, () => { expect(words(file, fns)).toEqual([]); });
   it("catches a hard-coded word (the guard itself)", () => {
     // An unconverted component in the same file still has its English words: the guard sees them.
-    expect(words("src/SignedOut.tsx", ["NoAccessScreen"]).length).toBeGreaterThan(0);
+    expect(words("src/Password.tsx", ["ChangePassword"]).length).toBeGreaterThan(0);
   });
 });
 

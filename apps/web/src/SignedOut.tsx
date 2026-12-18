@@ -102,13 +102,14 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
     return () => clearInterval(t);
   }, [onRecheck, recheckMs]);
   const denied = state?.status === "denied";
+  const tr = useT();
   return (
     <main className="signed-out" data-testid="waiting-approval" data-status={denied ? "denied" : "pending"}>
-      <h1>{denied ? "Your request wasn't approved" : "Waiting to be let in"}</h1>
+      <h1>{tr(denied ? "signin.waiting.title.denied" : "signin.waiting.title.pending")}</h1>
       {denied
-        ? <p data-testid="waiting-denied">The owner of {host} did not approve this sign-in.{state?.retryAfter !== undefined ? ` You can ask again ${retryText(state.retryAfter)}.` : ""}</p>
-        : <p data-testid="waiting-lead">Waiting for the owner of {host} to let you in. You're signed in, and you'll see conversations as soon as they approve you.</p>}
-      <button type="button" className="link" data-testid="waiting-signout" onClick={onSignOut}>Sign out</button>
+        ? <p data-testid="waiting-denied">{deniedText(host, state?.retryAfter)}</p>
+        : <p data-testid="waiting-lead">{tr("signin.waiting.lead", { host })}</p>}
+      <button type="button" className="link" data-testid="waiting-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
     </main>
   );
 }
@@ -118,13 +119,12 @@ export function WaitingScreen({ onSignOut, onRecheck, recheckMs = 15_000, state,
  * denied or not yet let in, or an account with no place here). Say so, with Sign out, instead of "Loading…" for ever.
  */
 export function NoAccessScreen({ onSignOut, code, host = window.location.host }: { onSignOut: () => void; code?: string | undefined; host?: string }) {
+  const tr = useT();
   return (
     <main className="signed-out" data-testid="no-access" data-code={code ?? ""}>
-      <h1>No access</h1>
-      <p data-testid="no-access-lead">{code === "denied" ? `The owner of ${host} did not let this account in.`
-        : code === "pending" ? `This account is waiting for the owner of ${host} to let it in.`
-        : `This account can't open ${host}. Ask its owner for access, or sign in with another account.`}</p>
-      <button type="button" className="primary" data-testid="no-access-signout" onClick={onSignOut}>Sign out</button>
+      <h1>{tr("signin.noAccess.title")}</h1>
+      <p data-testid="no-access-lead">{tr(code === "denied" ? "signin.noAccess.denied" : code === "pending" ? "signin.noAccess.pending" : "signin.noAccess.other", { host })}</p>
+      <button type="button" className="primary" data-testid="no-access-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
     </main>
   );
 }
@@ -168,24 +168,26 @@ export function SetupTwoStepFirstScreen({ onRetry, onSignOut, lan = false }: { o
 
 /** The first load failed for another reason (server error, network): say so and offer to try again, instead of "Loading…" for ever. */
 export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
+  const tr = useT();
   return (
     <main className="signed-out" data-testid="load-failed">
-      <h1>Couldn't load Orcie</h1>
-      <p>The server didn't answer as expected. It may be restarting.</p>
+      <h1>{tr("signin.loadFailed.title")}</h1>
+      <p>{tr("signin.loadFailed.lead")}</p>
       <div className="row">
-        <button type="button" className="primary" data-testid="load-retry" onClick={onRetry}>Try again</button>
-        <button type="button" className="link" data-testid="load-failed-signout" onClick={onSignOut}>Sign out</button>
+        <button type="button" className="primary" data-testid="load-retry" onClick={onRetry}>{tr("signin.loadFailed.retry")}</button>
+        <button type="button" className="link" data-testid="load-failed-signout" onClick={onSignOut}>{tr("signin.signOut")}</button>
       </div>
     </main>
   );
 }
 
-function retryText(seconds: number): string {
-  if (seconds <= 90) return "in a minute";
-  const hours = Math.round(seconds / 3600);
-  if (hours < 36) return `in ${Math.max(1, hours)} hour${hours === 1 ? "" : "s"}`;
-  const days = Math.round(seconds / 86_400);
-  return `in ${days} days`;
+/** The refusal, with when they can ask again if the server said (#189: one whole sentence per wait, so each language orders it). */
+export function deniedText(host: string, retryAfter?: number): string {
+  if (retryAfter === undefined) return t("signin.waiting.denied", { host });
+  if (retryAfter <= 90) return t("signin.waiting.deniedAgain.minute", { host });
+  const hours = Math.round(retryAfter / 3600);
+  if (hours < 36) return t("signin.waiting.deniedAgain.hours", { host, count: Math.max(1, hours) });
+  return t("signin.waiting.deniedAgain.days", { host, count: Math.round(retryAfter / 86_400) });
 }
 
 /** D113: the token in a `/join/<token>` address, or undefined. */
@@ -204,19 +206,20 @@ export function JoinPage({ api, token, outcome, onSignedIn }: { api: Pick<Api, "
     return () => { live = false; };
   }, [api, token]);
   const name = info?.orcieName;
+  const tr = useT();
   return (
     <main className="signed-out join-page" data-testid="join-page">
       <p className="so-brand"><Logo />Orcie</p>
-      {info === null ? <p className="so-lead" data-testid="join-loading">Checking your invite…</p>
+      {info === null ? <p className="so-lead" data-testid="join-loading">{tr("join.loading")}</p>
         : info === undefined ? <>
-          <h1>This invite link doesn't work</h1>
-          <p className="so-lead" data-testid="join-unknown">It may have been used up, expired or been revoked. Ask whoever sent it for a new one.</p>
+          <h1>{tr("join.unknown.title")}</h1>
+          <p className="so-lead" data-testid="join-unknown">{tr("join.unknown.lead")}</p>
         </> : <>
-          <h1 data-testid="join-title">{name ? <>You're invited to <span className="join-name">{name}</span></> : "You're invited to an Orcie"}</h1>
-          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{t(OUTCOME_KEY[outcome])}</p> : null}
-          <p className="so-lead">Orcie is a team of AI agents and the people who work with them. Join with your Google account, or with an email and password below. The owner chose what you can see and do here.</p>
-          <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>Sign in with Google</a></p>
-          <p className="admin-sub" data-testid="join-note">Some invites ask the owner to let you in first; you'll see a waiting page until they do.</p>
+          <h1 data-testid="join-title">{name ? rich(tr("join.title.named"), { name: <span className="join-name">{name}</span> }) : tr("join.title")}</h1>
+          {outcome ? <p className="error" role="alert" data-testid="signin-outcome">{tr(OUTCOME_KEY[outcome])}</p> : null}
+          <p className="so-lead">{tr("join.lead")}</p>
+          <p><a className="google-signin" data-testid="join-google" rel="noreferrer" href={`/api/auth/google/start?join=${encodeURIComponent(token)}`}>{tr("signin.google")}</a></p>
+          <p className="admin-sub" data-testid="join-note">{tr("join.note")}</p>
           {onSignedIn ? <PasswordJoinForm api={api} token={token} kind={info.kind} onSignedIn={onSignedIn} /> : null}
         </>}
     </main>
