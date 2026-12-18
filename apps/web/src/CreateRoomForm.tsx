@@ -30,8 +30,9 @@ export function CreateRoomForm({ agents, onCreate, onCancel }: { agents: readonl
     <form className="create-form" onSubmit={(e) => void submit(e)} aria-label={tr("room.create.aria")}>
       <h1>{tr("room.create.title")}</h1>
       <p className="hint">{tr("room.create.lead", { name: agents[0]?.name ?? tr("room.create.exampleName") })}</p>
+      {/* #463: only ever opened by the owner, so focus goes straight to the name (by keyboard it was 10 Tabs away at 1280). */}
       <label>{tr("room.create.name")}
-        <input data-testid="room-title" value={title} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder={tr("room.create.namePlaceholder")} />
+        <input data-testid="room-title" autoFocus value={title} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setTitle(e.target.value)} autoComplete="off" placeholder={tr("room.create.namePlaceholder")} />
       </label>
       <fieldset className="pick-agents">
         <legend>{tr("room.create.agents")}</legend>
