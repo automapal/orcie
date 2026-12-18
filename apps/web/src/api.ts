@@ -21,6 +21,7 @@ import {
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
+import { SHARED_AGENT_LIMITS, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
@@ -281,6 +282,21 @@ export function managerConfirmOf(b: Record<string, unknown>): ManagerConfirmView
   };
 }
 const namesOf = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, 200).filter((x): x is string => typeof x === "string" && x.length > 0).map((x) => x.slice(0, 80)) : []);
+
+/** A whole percent from 1 to `max`. */
+const pctOk = (n: unknown, max: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= max;
+/** C3: one row of the owner's share list, only when every field looks right. Name and role are plain text. */
+function ownSharedAgentOf(v: unknown): OwnSharedAgent | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || typeof o["agentId"] !== "string" || !isValidId(o["agentId"])) return undefined;
+  if (typeof o["name"] !== "string" || o["name"] === "" || o["name"].length > 200 || typeof o["role"] !== "string" || o["role"].length > 200) return undefined;
+  if (typeof o["shared"] !== "boolean" || !pctOk(o["budgetPct"], 100)) return undefined;
+  return { agentId: o["agentId"], name: o["name"], role: o["role"], shared: o["shared"], budgetPct: o["budgetPct"] };
+}
+function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
+  const n = (v as { totalPct?: unknown } | null)?.totalPct;
+  return pctOk(n, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) ? { totalPct: n } : undefined;
+}
 
 async function refusal(res: Response): Promise<{ code?: string; field?: keyof AgentProfile; gate?: true; retryAfter?: number; rooms?: SharedRoomRef[]; extra?: { confirm?: ManagerConfirmView; members?: string[] } }> {
   try {
@@ -805,8 +821,8 @@ export class Api {
 
   /** Which optional route groups this server serves (GET /api/session `features`). Missing or not `true` reads as off,
    * so the page never calls a route that would answer 501 (and log a console error the page can't silence). */
-  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean } {
-    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown } } | undefined)?.features;
+  static features(s: SessionBody | undefined): { requests: boolean; files: boolean; browser: boolean; vault: boolean; vm: boolean; invites: boolean; exports: boolean; lan: boolean; tailscale: boolean; sharedAgents: boolean } {
+    const f = (s as { features?: { requests?: unknown; files?: unknown; browser?: unknown; vault?: unknown; vm?: unknown; invites?: unknown; exports?: unknown; lan?: unknown; tailscale?: unknown; sharedAgents?: unknown } } | undefined)?.features;
     // D98: `invites` is on only when the pairing record is wired; off, the page never calls /api/peers/invites (it would answer 501).
     return { requests: f?.requests === true, files: f?.files === true, browser: f?.browser === true, vault: f?.vault === true, vm: f?.vm === true, invites: f?.invites === true,
       // D131: Settings → Export and import shows only once the server serves /api/exports and /api/imports.
@@ -814,7 +830,9 @@ export class Api {
       // D136: Settings → Connections reads GET /api/lan only once the server serves it.
       lan: f?.lan === true,
       // D107: Settings → Connections reads GET /api/tailscale only once the server serves it.
-      tailscale: f?.tailscale === true };
+      tailscale: f?.tailscale === true,
+      // C3 (D82): the share screen and the peer budget call their routes only once the server serves them.
+      sharedAgents: f?.sharedAgents === true };
   }
   /**
    * Which Orcie this is (owner's request: the UI shows the version). GET /api/version: owner-only, and unlike /api/status it
@@ -1771,6 +1789,29 @@ export class Api {
     const codes = (Array.isArray(r?.codes) ? r.codes : []).map(normalizePendingCode).filter((c): c is PendingCodeView => c !== undefined);
     const nameDomain = domainOf(r?.nameDomain);
     return { ...(nameDomain ? { nameDomain } : {}), peers, codes };
+  }
+  /** C3 (D82): this Orcie's own agents and whether each is shared with the peer. Rows that don't look right are dropped. */
+  async ownSharedAgents(peerId: string): Promise<OwnSharedAgentsView> {
+    const r = await this.call<{ agents?: unknown }>("GET", `/api/peers/${Api.id(peerId)}/shared-agents`);
+    return { agents: (Array.isArray(r?.agents) ? r.agents : []).map(ownSharedAgentOf).filter((a): a is OwnSharedAgent => a !== undefined) };
+  }
+  /** C3: share an agent with the peer (idempotent), with that share's budget in percent (1..100) when given. */
+  async shareAgent(peerId: string, agentId: string, budgetPct?: number): Promise<OwnSharedAgent | undefined> {
+    if (budgetPct !== undefined && !pctOk(budgetPct, 100)) throw new Error("invalid budget");
+    const r = await this.call<unknown>("PUT", `/api/peers/${Api.id(peerId)}/shared-agents/${Api.id(agentId)}`, budgetPct !== undefined ? { budgetPct } : {});
+    return ownSharedAgentOf(r);
+  }
+  /** C3: stop sharing; the server cancels that peer's running turns with the agent. */
+  async unshareAgent(peerId: string, agentId: string): Promise<void> {
+    await this.call("DELETE", `/api/peers/${Api.id(peerId)}/shared-agents/${Api.id(agentId)}`);
+  }
+  /** C3: the agent's one total for all peers' turns, in percent of its daily budget (1..99). */
+  async peerBudget(agentId: string): Promise<PeerBudgetView | undefined> {
+    return peerBudgetOf(await this.call<unknown>("GET", `/api/agents/${Api.id(agentId)}/peer-budget`));
+  }
+  async setPeerBudget(agentId: string, totalPct: number): Promise<PeerBudgetView | undefined> {
+    if (!pctOk(totalPct, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax)) throw new Error("invalid budget");
+    return peerBudgetOf(await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/peer-budget`, { totalPct }));
   }
   /** C2 is hidden while the server answers 501 here. */
   async peersAvailable(): Promise<boolean> {

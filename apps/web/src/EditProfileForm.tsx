@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { ORG_LIMITS, type AgentProfile } from "./contract";
 import { profileErrorText } from "./formError";
 import { draftOf, ProfileFields, profileTooLong, type ProfileDraft } from "./ProfileFields";
@@ -20,7 +20,7 @@ export interface ProfileRoom { readonly id: string; readonly title: string; read
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
 export type ManagerField = keyof typeof MANAGER_FIELDS;
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, onSave, onCancel }: {
   /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
   profileBy?: Partial<Record<ManagerField, string>> | undefined;
   /** D125: a person's name for the note; "a manager" when unknown. */
@@ -34,6 +34,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   /** D124: the owner clears it (DELETE /api/agents/:id/report). */
   onClearReport?: (() => Promise<void>) | undefined;
   rooms?: readonly ProfileRoom[] | undefined; onOpenRoom?: ((id: string) => void) | undefined;
+  /** C3 (D82): the agent's total peer budget field, saved on its own; given only with features.sharedAgents. */
+  peerBudget?: ReactNode;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const tr = useT();
@@ -164,6 +166,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
         </>
       ) : null}
       </>}
+      {peerBudget ? <><h2 className="form-section">{tr("peerBudget.title")}</h2>{peerBudget}</> : null}
       {error ? <p data-testid="form-error" role="alert" className="error">{error.text}</p> : null}
       <div className="actions profile-actions">
         <button type="button" data-testid="profile-save" disabled={!canSave} onClick={() => void submit()}>{busy ? tr("profile.saving") : tr("profile.save")}</button>

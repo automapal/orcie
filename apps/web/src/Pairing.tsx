@@ -4,10 +4,11 @@
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
 import { InviteSection } from "./PeerInvites";
 import { copyText } from "./copyText";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { decodePairingCode, NAME_DOMAIN, parseRelayAddress, PEER_LIMITS, type CodeStateView, type PeerView, type PendingCodeView } from "./contract";
 import { QrCode } from "./QrCode";
+import { PeerSharesPanel } from "./PeerShares";
 import { ago } from "./relativeTime";
 import { forbiddenText, tryAgainText } from "./notEncrypted";
 import { t, useT } from "./i18n";
@@ -231,7 +232,7 @@ export function routeLine(p: PeerView, domain: string = NAME_DOMAIN): string {
   return name ? t("settings.pairing.route.cloudName", { address: `${name}.${domain}` }) : t("settings.pairing.route.cloud");
 }
 
-function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void> }) {
+function PeerRow({ p, now, domain, onCheck, onCut, onShare, children }: { domain: string; p: PeerView; now: number; onCheck: () => void; onCut: () => Promise<void>; /** C3: only with features.sharedAgents and an active pairing. */ onShare?: (() => void) | undefined; children?: ReactNode }) {
   const tr = useT();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -244,6 +245,7 @@ function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerVi
       </div>
       <div className="pair-row-actions">
         {p.state === "pending_confirm" && !p.confirmedByMe ? <button type="button" data-testid="pair-row-check" onClick={onCheck}>{tr("settings.pairing.row.check")}</button> : null}
+        {onShare ? <button type="button" data-testid="pair-row-share" onClick={onShare}>{tr("settings.pairing.row.share")}</button> : null}
         {sure
           ? <>
               <button type="button" className="danger" data-testid="pair-cut-confirm" disabled={busy} onClick={() => { setBusy(true); void onCut().finally(() => { setBusy(false); setSure(false); }); }}>{tr("settings.pairing.row.cutConfirm")}</button>
@@ -251,6 +253,7 @@ function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerVi
             </>
           : <button type="button" data-testid="pair-cut" onClick={() => setSure(true)}>{tr("settings.pairing.row.cut")}</button>}
       </div>
+      {children}
     </li>
   );
 }
@@ -258,7 +261,7 @@ function PeerRow({ p, now, domain, onCheck, onCut }: { domain: string; p: PeerVi
 type Panel = { kind: "none" } | { kind: "code"; made: { id: string; code: string; expiresAt: string } } | { kind: "paste" } | { kind: "check"; peerId: string };
 
 /** Settings section: pairings with other Orcies. Hidden entirely while the server answers 501. */
-export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = false, invitesChanges = 0 }: { api: Api; onSignedOut: () => void; pollMs?: number; invites?: boolean; invitesChanges?: number }) {
+export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = false, invitesChanges = 0, sharedAgents = false }: { api: Api; onSignedOut: () => void; pollMs?: number; invites?: boolean; invitesChanges?: number; /** C3: GET /api/session features.sharedAgents; off, no share button and no C3 route is called. */ sharedAgents?: boolean }) {
   const tr = useT();
   const [available, setAvailable] = useState<boolean | undefined>(undefined);
   const [peers, setPeers] = useState<readonly PeerView[]>([]);
@@ -269,6 +272,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
   const [error, setError] = useState<string | undefined>(undefined);
   const [note, setNote] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState<string | undefined>(undefined); // C3: the peer whose share panel is open
   const now = useNow(30_000, peers.length > 0);
   const waiting = useRef<ReadonlySet<string>>(new Set());
 
@@ -355,7 +359,15 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
         ? <p className="muted" data-testid="pair-empty">{tr("settings.pairing.empty")}</p>
         : (
           <ul className="pair-list" data-testid="pair-list">
-            {peers.map((p) => <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)} />)}
+            {peers.map((p) => {
+              const canShare = sharedAgents && p.state === "active";
+              return (
+                <PeerRow key={p.id} p={p} now={now} domain={nameDomain} onCheck={() => setPanel({ kind: "check", peerId: p.id })} onCut={() => cut(p.id)}
+                  onShare={canShare ? () => setSharing((s) => (s === p.id ? undefined : p.id)) : undefined}>
+                  {canShare && sharing === p.id ? <PeerSharesPanel api={api} peer={{ id: p.id, name: p.name }} onClose={() => setSharing(undefined)} onSignedOut={onSignedOut} /> : null}
+                </PeerRow>
+              );
+            })}
           </ul>
         )}
     </section>
