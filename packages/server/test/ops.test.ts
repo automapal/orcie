@@ -41,6 +41,13 @@ describe("prerequisites", () => {
     expect(checks.map((c) => c.name)).toEqual(["Node.js 22 or newer", "git", "Claude command-line tool"]);
     expect(checks.find((c) => c.name === "git")!.ok).toBe(true);
   });
+  it("#213: a missing Claude CLI is optional and its fix needs nothing installed: no npm, which a server install doesn't have", async () => {
+    const w = world({ run: async (cmd) => ({ code: cmd === "claude" ? 127 : 0, stdout: "x", stderr: "" }) });
+    const claude = (await checkPrerequisites(w.deps, "docker")).find((c) => c.name === "Claude command-line tool")!;
+    expect(claude).toMatchObject({ ok: false, required: false });
+    expect(claude.fix).not.toMatch(/\bnpm\b/);
+    expect(claude.fix).toContain("sudo orcie provider signin claude");
+  });
   it("fake mode needs neither Docker nor the Claude tool, and an old Node is refused", async () => {
     const w = world({ nodeVersion: "v20.1.0" });
     const c = await checkPrerequisites(w.deps, "fake");
