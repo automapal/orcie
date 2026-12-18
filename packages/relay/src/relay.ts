@@ -190,8 +190,9 @@ export function createRelay(o: RelayOptions): Relay {
     if (o.cap.used() >= o.cap.cfg.globalBytes) return refuse("cap_reached");
     let path: string;
     try { path = new URL(req.url ?? "/", "http://cloud.invalid").pathname; } catch { return refuse("not_found"); }
-    // The name lookup is the relay's own route to the cloud, never a visitor's (whatever the signature headers say).
-    if (LOOKUP_PATH.test(path)) return refuse("not_found");
+    // The name lookup (a GET) is the relay's own route to the cloud, never a visitor's (whatever the signature headers say). Other methods
+    // on the same shape pass: POST /api/v1/names/lan-address is the instance's home-network report (D144), refused here on 0.1.121.
+    if (LOOKUP_PATH.test(path) && (req.method === "GET" || req.method === "HEAD")) return refuse("not_found");
     const declared = Number(req.headers["content-length"] ?? 0);
     if (!Number.isFinite(declared) || declared > CLOUD_BODY_MAX) return refuse("too_large");
     // Requests open at once from one address to the cloud: their own count, apart from names' streams (a page's parallel loads
