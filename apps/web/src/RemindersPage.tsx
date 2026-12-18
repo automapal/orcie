@@ -2,6 +2,7 @@
 // Open promises come first, overdue ones marked; the owner can cancel a pending reminder. Adapted under D38 from the
 // earlier Orcie reminders view: plain JSX and CSS classes only, notes and promise text shown as text.
 import { useCallback, useEffect, useState } from "react";
+import { useFocusOnOpen } from "./focusOnOpen";
 import { ApiError, SignedOutError, type Api } from "./api";
 import type { PromiseView, ReminderView } from "./contract";
 import { orgOptions } from "./OrgTreeList";
@@ -43,6 +44,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   onSignedOut: () => void;
   onBack?: (() => void) | undefined;
 }) {
+  const titleRef = useFocusOnOpen(); // #463: the title takes focus when the page opens
   const tr = useT();
   const [all, setAll] = useState(false);
   const [reminders, setReminders] = useState<ReminderView[]>([]);
@@ -75,7 +77,7 @@ export function RemindersPage({ api, agents, agentId, onPickAgent, onSignedOut, 
   const showAgent = agentId === undefined;
   return (
     <section className="admin plans-page" data-testid="reminders-page" aria-label={tr("agent.menu.reminders")}>
-      <h1 className="org-title">
+      <h1 className="org-title" ref={titleRef} tabIndex={-1} data-testid="reminders-title">
         {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
         {tr("agent.menu.reminders")}
       </h1>
