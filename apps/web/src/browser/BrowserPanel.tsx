@@ -6,7 +6,7 @@ import { Api, ApiError, SignedOutError } from "../api";
 import { BROWSER_LIMITS, type BrowserState, type BrowserView } from "../contract";
 import { Icon } from "../Icons";
 import { t, useT, type TKey } from "../i18n";
-import { startLive, defaultLiveDeps, type LiveDeps, type LiveHandle, type LiveStatus } from "./live";
+import { startLive, defaultLiveDeps, type LiveDeps, type LiveFallback, type LiveHandle, type LiveStatus } from "./live";
 
 export interface BrowserPanelProps {
   api: Pick<Api, "browserView" | "browserTake" | "browserRelease" | "browserRestart" | "browserType"> & { readonly publicAddress?: boolean };
@@ -76,21 +76,12 @@ function errorText(e: unknown, name: string): string {
   return t("common.tryAgain");
 }
 
-/** live.ts says why the live view fell back in English; the panel shows its own words for the known reasons, any other as sent. */
-const WHY_KEYS: Readonly<Record<string, TKey>> = {
-  "the live view couldn't load": "browser.why.load",
-  "the live view couldn't connect": "browser.why.connect",
-  "the live view couldn't start": "browser.why.start",
-  "no answer in 10 seconds": "browser.why.noAnswer",
-  "no picture 8 seconds after connecting": "browser.why.noPicture",
-  "the live view was refused": "browser.why.refused",
-  "the live view closed": "browser.why.closed",
-  "the live view dropped": "browser.why.dropped",
+/** The words for live.ts's fallback code, in the chosen language. */
+const WHY_KEYS: Readonly<Record<LiveFallback, TKey>> = {
+  load: "browser.why.load", connect: "browser.why.connect", start: "browser.why.start", noAnswer: "browser.why.noAnswer",
+  noPicture: "browser.why.noPicture", refused: "browser.why.refused", closed: "browser.why.closed", dropped: "browser.why.dropped",
 };
-export function whyWords(why: string): string {
-  const key = Object.prototype.hasOwnProperty.call(WHY_KEYS, why) ? WHY_KEYS[why] : undefined;
-  return key ? t(key) : why;
-}
+export function whyWords(why: LiveFallback): string { return t(WHY_KEYS[why]); }
 
 /** Which down head a refusal shows, if any: from the view poll, Take or Restart. */
 function downOf(e: unknown): "off" | "down" | "busy" | undefined {

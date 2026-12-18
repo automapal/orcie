@@ -95,7 +95,7 @@ describe("startLive (B3, timeouts from legacy/import @ 6e5c523 web/app.js)", () 
     const x = harness(); await x.flush();
     expect(x.rfb.viewOnly).toBe(true);
     x.fire(LIVE_CONNECT_MS);
-    expect(x.statuses.at(-1)).toEqual({ kind: "shots", why: "no answer in 10 seconds" });
+    expect(x.statuses.at(-1)).toEqual({ kind: "shots", why: "noAnswer" });
     expect(x.rfb.disconnect).toHaveBeenCalled();
   });
   it("connected but no picture in 8 s falls back; a picture first makes it live and cancels that", async () => {
