@@ -12,6 +12,7 @@ const SHOWN_ARG: Readonly<Record<string, string | undefined>> = {
   send_message: "conversationId",
   hire_agent: "name",
   create_room: "title",
+  set_agent_org: "agent",
 };
 
 const PLATFORM_PREFIX = "mcp__orcie__";

@@ -1,4 +1,4 @@
-// HR's hire_agent and create_room (D33, spec 02.3, scenario 31). Only the HR agent may use them, and only in a turn the router
+// HR's hire_agent, set_agent_org (#206) and create_room (D33, spec 02.3, scenario 31). Only the HR agent may use them, and only in a turn the router
 // marked ownerOnly: its own owner DM, every delivered message written by the owner, nothing tainted. The agent cannot claim it.
 import type { AuditLog, Clock, Store, ToolContext } from "../ports.js";
 import type { HiringTools } from "./agent-tools.js";
@@ -39,6 +39,11 @@ export function createHiring(d: {
   /** Starts a hired agent's container (fire and forget). */
   started?: (agentId: string) => void;
   caps?: HireCaps;
+  /**
+   * #206: sets an agent's team, manager (agent id, "" = the owner) and responsibilities with the owner's PATCH rules (D125);
+   * the reason it was refused, or undefined. Without it, hire_agent's org and set_agent_org are refused.
+   */
+  setOrg?: (agentId: string, org: { team?: string; manager?: string; responsibilities?: string }) => string | undefined;
   /** HR's proposed plans (propose_plan); without it the tool is unknown. */
   plans?: HirePlans;
 }): HiringTools {
@@ -47,6 +52,30 @@ export function createHiring(d: {
     throw new Error(reason);
   };
   const perTurn = new WeakMap<ToolContext, number>(); // each turn has its own context object
+  /** #206: HR's org object (team, manager by name or id, responsibilities), with the manager resolved to an id; or why not. */
+  const orgArg = (v: unknown, self?: string): { ok: true; org: { team?: string; manager?: string; responsibilities?: string } } | { ok: false; error: string } => {
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return { ok: false, error: "org must be an object" };
+    const o = v as Record<string, unknown>, out: { team?: string; manager?: string; responsibilities?: string } = {};
+    for (const k of Object.keys(o)) {
+      if (k === "managerPerson") return { ok: false, error: "only the owner can make a person an agent's manager" };
+      if (k !== "team" && k !== "manager" && k !== "responsibilities") return { ok: false, error: `org: unknown field ${k.slice(0, 40)}` };
+      if (typeof o[k] !== "string") return { ok: false, error: `org.${k} must be text` };
+    }
+    if (typeof o["team"] === "string") out.team = o["team"];
+    if (typeof o["responsibilities"] === "string") out.responsibilities = o["responsibilities"];
+    if (typeof o["manager"] === "string") {
+      const m = o["manager"].trim();
+      if (m === "" || m.toLowerCase() === "owner" || m.toLowerCase() === "the owner") out.manager = "";
+      else {
+        const a = d.store.agents().find((x) => x.id === m) ?? d.store.agents().find((x) => agentNameKey(x.name) === agentNameKey(m));
+        if (!a) return { ok: false, error: `no agent named ${m.slice(0, 40)}` };
+        if (a.id === self) return { ok: false, error: "an agent can't report to itself" };
+        out.manager = a.id;
+      }
+    }
+    if (Object.keys(out).length === 0) return { ok: false, error: "org: give team, manager or responsibilities" };
+    return { ok: true, org: out };
+  };
   return {
     call(ctx, name, args) {
       const caller = d.store.agent(ctx.agentId);
@@ -69,7 +98,12 @@ export function createHiring(d: {
         // Web access is the owner's to grant (agent-browser B1): HR cannot set it, even to off.
         if (typeof args === "object" && args !== null && "web" in args) return refuse(ctx, name, "only the owner can switch web access");
         if (typeof args === "object" && args !== null && "browser" in args) return refuse(ctx, name, "only the owner can switch the browser");
-        const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...(args as Record<string, unknown>) } : args;
+        // #206: the org (team, manager, responsibilities) is checked first and set right after the hire, with the owner's rules.
+        const { org: orgRaw, ...rest } = typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : { org: undefined };
+        const org = orgRaw === undefined ? undefined : orgArg(orgRaw);
+        if (org && !org.ok) return refuse(ctx, name, org.error);
+        if (org && !d.setOrg) return refuse(ctx, name, "org can't be set on this Orcie");
+        const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...rest } : args;
         const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
         // P0: the same refusals as the web route, as tool errors with the code first.
@@ -92,9 +126,27 @@ export function createHiring(d: {
         d.store.publishEvent({ type: "agent", agentId: a.id, status: "idle", workingIn: [] });
         d.store.publishEvent({ type: "conversation", conversationId: a.dmId, unread: 0 });
         d.started?.(a.id);
-        return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}`;
+        const orgRefused = org?.ok ? d.setOrg!(a.id, org.org) : undefined;
+        const orgLine = !org?.ok ? "" : orgRefused ? `; its org was not set: ${orgRefused}` : org.org.manager === undefined ? "; org set" : `; reports to ${org.org.manager ? d.store.agent(org.org.manager)?.name ?? org.org.manager : "the owner"}`;
+        return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}${orgLine}`;
         });
         });
+      }
+      if (name === "set_agent_org") {
+        // #206: change an existing agent's team, manager or responsibilities, under the same rule as a hire (above).
+        if (!d.setOrg) return refuse(ctx, name, "unknown tool");
+        if (typeof args !== "object" || args === null || Array.isArray(args)) return refuse(ctx, name, "give agent and org");
+        const { agent: who, ...orgFields } = args as Record<string, unknown>;
+        if (typeof who !== "string" || !who.trim()) return refuse(ctx, name, "agent must be the agent's name or id");
+        const target = d.store.agents().find((x) => x.id === who) ?? d.store.agents().find((x) => agentNameKey(x.name) === agentNameKey(who));
+        if (!target) return refuse(ctx, name, `no agent named ${who.slice(0, 40)}`);
+        const org = orgArg(orgFields, target.id);
+        if (!org.ok) return refuse(ctx, name, org.error);
+        const why = d.setOrg(target.id, org.org);
+        if (why) return refuse(ctx, name, why);
+        d.audit.record({ kind: "hr.org_set", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${target.id}: ${Object.keys(org.org).join(",")}` }, d.clock.now());
+        const m = org.org.manager;
+        return `${target.name}: ${Object.keys(org.org).join(", ")} updated${m === undefined ? "" : `; reports to ${m ? d.store.agent(m)?.name ?? m : "the owner"}`}`;
       }
       const parsed = parseCreateRoom(args);
       if (!parsed.ok) return refuse(ctx, name, parsed.error);

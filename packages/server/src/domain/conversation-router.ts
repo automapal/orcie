@@ -1100,7 +1100,7 @@ const NO_ACTION_TOOLS: ReadonlySet<string> = new Set(["ToolSearch"]);
  * Platform tools whose effect a retry must not repeat (posts, reminders, promises, notes, hires, rooms). A call the kill cut
  * mid-run (no end logged) counts as done: repeating a post is worse than missing one, and the retry line tells the agent to check.
  */
-const REPEATABLE_ONCE = new Set(["send_message", "remind_me", "promise_add", "remember", "hire_agent", "create_room"]);
+const REPEATABLE_ONCE = new Set(["send_message", "remind_me", "promise_add", "remember", "hire_agent", "create_room", "set_agent_org"]);
 
 /** A short, stable key for a call's redacted arguments (53-bit string hash plus length; collisions only merge two retries' calls). */
 function argsKey(args: unknown): string {

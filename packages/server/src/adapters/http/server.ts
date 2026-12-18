@@ -1316,6 +1316,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const hirePlans = createHirePlans((plan) => store.publishEvent({ type: "hire_plan", plan }));
   const hiring = createHiring({
     plans: hirePlans,
+    setOrg: (id, org) => hrSetOrg(id, org),
     store, providerIds: hireableProviderIds, signedIn: providerSignedIn, models: (pid) => providers.models(pid), host: hostSize, audit, clock, ...(opts.hireCaps ? { caps: opts.hireCaps } : {}),
     started: (id) => {
       if (!opts.containers) return;
@@ -1990,6 +1991,41 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const g of gained) if (grantableAgent(g)) store.ensureMemberDm(g, pid);
       audit.record({ kind: "grant.manager_derived", detail: `${pid} +[${gained.join(" ")}] -[${lost.join(" ")}]` }, clock.now());
     }
+  };
+  /**
+   * #206: HR sets an agent's team, manager (another agent, or "" for the owner) and responsibilities, on hire or later. The same
+   * rules as the owner's PATCH: the manager is another active agent and the chain has no loop. HR never sets a person manager, and
+   * a change that would let a person manage more agents is refused: that needs the owner's confirm on the agent's profile (D125).
+   * Setting an agent manager clears a person manager, as in the PATCH; what a person loses by it is audited (reconcileManagers).
+   */
+  const hrSetOrg = (agentId: string, org: { team?: string; manager?: string; responsibilities?: string }): string | undefined => {
+    const parsed = parseUpdateAgent({ org });
+    if (!parsed.ok) return parsed.error;
+    const cur = store.agent(agentId);
+    if (!cur) return "no such agent";
+    let next = parsed.value.org!;
+    if (next.manager !== undefined) next = { ...next, managerPerson: "" };
+    if (next.manager) {
+      const known = new Map(store.agents().map((a) => [a.id, a]));
+      let at: string | undefined = next.manager, steps = 0;
+      while (at) {
+        if (at === agentId || !known.has(at) || ++steps > known.size) return "the manager must be another agent, without a loop";
+        at = known.get(at)!.org.manager || undefined;
+      }
+    }
+    const before = managedMap();
+    const then = managedMap(store.agents().map((a) => (a.id === agentId ? { ...a, org: { ...a.org, ...next } } : a)));
+    for (const [pid, ids] of then) {
+      const gained = ids.filter((x) => !(before.get(pid) ?? []).includes(x));
+      if (gained.length) return `that would let a member manage ${gained.map((x) => store.agent(x)?.name ?? x).join(", ")}; the owner confirms that on the agent's profile`;
+    }
+    const updated = store.updateProfile(agentId, {}, undefined, next);
+    if (!updated) return "no such agent";
+    audit.record({ kind: "agent.profile_changed", agentId, detail: `fields: ${Object.keys(next).map((k) => `org.${k}`).join(", ")} (by HR)` }, clock.now());
+    if ((cur.org.managerPerson ?? "") !== (updated.org.managerPerson ?? "")) audit.record({ kind: "agent.manager_person", agentId, detail: `${agentId} -> ${updated.org.managerPerson || "none"}` }, clock.now());
+    reconcileManagers(before);
+    publishAgent(agentId);
+    return undefined;
   };
   /** D116: every agent a member may DM, granted or taken away, leaves an audit row (and a revoke hides the DM at once: canSee reads the grant fresh). */
   const setAccessAudited = (personId: string, a: Parameters<typeof people.setAccess>[1]) => {

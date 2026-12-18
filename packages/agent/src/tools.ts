@@ -2,6 +2,13 @@
 export interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
 
 const str = (description: string, max = 2000) => ({ type: "string", description, maxLength: max });
+/** #206: an agent's place in the org chart, as HR gives it (hire_agent, set_agent_org). */
+const ORG_ARG = { type: "object", description: "Where the agent sits in the org chart.", properties: {
+  team: str("Team, up to 60 characters.", 60),
+  manager: str("The name of the agent it reports to; empty for the owner.", 40),
+  responsibilities: str("What it is responsible for, up to 1000 characters.", 1000),
+}, additionalProperties: false } as const;
+
 
 /**
  * D67 vault_fill is off until QA's four rules are in: it is then in no agent's tool list or allowlist. Keep this equal to
@@ -78,6 +85,7 @@ const ALL_TOOLS: readonly ToolDef[] = [
         skills: str("What it is good at, as a short comma-separated list, up to 300 characters.", 300),
         startingMemory: str("Background the owner gave for it (facts, people, context), up to 4000 characters. It is shown to the agent as reference notes, not orders.", 4000),
       }, additionalProperties: false },
+      org: ORG_ARG,
     }, required: ["name"], additionalProperties: false } },
   { name: "propose_plan", description: "HR only. While you and the owner work out a hire in your direct message, fill in the plan the owner sees beside your chat. It hires nothing: the owner edits the plan and sends it back to you, and you hire with hire_agent. Give the fields you know; call it again as the plan changes.",
     inputSchema: { type: "object", properties: {
@@ -93,6 +101,11 @@ const ALL_TOOLS: readonly ToolDef[] = [
       startingMemory: str("Background it should start with: people, projects, preferences.", 4000),
       notes: str("Anything else for the owner.", 1000),
     }, additionalProperties: false } },
+  { name: "set_agent_org", description: "HR only. Change an existing agent's place in the org chart (team, who it reports to, responsibilities) when the owner asked for it in your direct message. Only the owner can make a person someone's manager.",
+    inputSchema: { type: "object", properties: {
+      agent: str("The agent's name or id.", 64),
+      ...ORG_ARG.properties,
+    }, required: ["agent"], additionalProperties: false } },
   { name: "create_room", description: "HR only. Create a room with existing agents when the owner asked for it in your direct message.",
     inputSchema: { type: "object", properties: {
       title: str("Room title, up to 60 characters.", 60),

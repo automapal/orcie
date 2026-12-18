@@ -11,7 +11,7 @@ import type { TaskTools } from "./task-tools.js";
 /** D116: the only tools a member's own DM turn has; the memory store keeps each to that member, so the taint gate lets them run. */
 export const MEMBER_DM_TOOLS: ReadonlySet<string> = new Set(["remember", "recall", "read_room"]);
 
-export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "list_rooms", "hire_agent", "create_room",
+export const GATED: ReadonlySet<string> = new Set(["remember", "recall", "read_room", "list_rooms", "hire_agent", "create_room", "set_agent_org",
   // Reminders and promises (spec 03.3-03.4): refused while handling untrusted input.
   "remind_me", "still_working", "list_reminders", "cancel_reminder", "promise_add", "promise_list", "promise_done", "promise_cancel",
   // The vault (D37): never in a tainted turn. vault-tools.ts refuses it again on its own.
@@ -56,7 +56,7 @@ export interface RequestTools {
 
 /** HR's tools (spec 02.3): the platform decides who may use them; see domain/hiring.ts. */
 export interface HiringTools {
-  call(ctx: ToolContext, name: "hire_agent" | "create_room" | "propose_plan", args: unknown): string | Promise<string>;
+  call(ctx: ToolContext, name: "hire_agent" | "create_room" | "propose_plan" | "set_agent_org", args: unknown): string | Promise<string>;
 }
 
 const obj = (v: unknown, keys: readonly string[]): Record<string, unknown> => {
@@ -267,6 +267,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
       case "hire_agent":
       case "create_room":
       case "propose_plan":
+      case "set_agent_org":
         if (!hiring) throw new Error("unknown tool");
         return hiring.call(ctx, name, args);
       case "vault_list":
