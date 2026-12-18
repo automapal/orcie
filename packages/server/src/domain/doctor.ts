@@ -24,6 +24,8 @@ export interface DoctorFacts {
   readonly diskFreeBytes: number | undefined;
   /** The server log's size in bytes; undefined when there is none. */
   readonly logBytes: number | undefined;
+  /** D144 (#181): only when the home network is on. `notAfter` is the certificate's end; `readyBy` a queued order's date (epoch s). */
+  readonly lanTls?: { readonly linked: boolean; readonly https: boolean; readonly state: string; readonly error?: string; readonly notAfter?: string; readonly readyBy?: number };
 }
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -72,6 +74,16 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
   }
   if (f.logBytes !== undefined && f.logBytes > 200 * MB) {
     out.push({ id: "server-log", code: "server-log.big", params: { mb: Math.round(f.logBytes / MB) }, name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
+  }
+  if (f.lanTls) {
+    const t = f.lanTls;
+    const days = t.notAfter !== undefined ? Math.max(0, Math.floor((Date.parse(t.notAfter) - Date.now()) / 86_400_000)) : undefined;
+    const name = "Home network HTTPS";
+    if (t.https) out.push({ id: "lan-https", code: "lan-https.ok", ...(days !== undefined ? { params: { days } } : {}), name, level: "ok", detail: days !== undefined ? `serving, certificate good for ${days} more days` : "serving" });
+    else if (!t.linked) out.push({ id: "lan-https", code: "lan-https.not_linked", name, level: "warn", detail: "needs this server linked to the Automapal cloud; the plain http link works meanwhile", fix: "Run `sudo orcie connect` on the server." });
+    else if (t.state === "queued") out.push({ id: "lan-https", code: "lan-https.queued", ...(t.readyBy !== undefined ? { params: { readyBy: t.readyBy } } : {}), name, level: "warn", detail: "the certificate is queued (a weekly limit); the plain http link works meanwhile", fix: "Nothing to do: it goes on by itself." });
+    else if (t.state === "error") out.push({ id: "lan-https", code: "lan-https.problem", params: { error: [(t.error ?? "error").slice(0, 40)] }, name, level: "warn", detail: `the certificate isn't ready (${(t.error ?? "error").slice(0, 40)}); the plain http link works meanwhile`, fix: "It retries by itself; `orcie lan status` shows when." });
+    else out.push({ id: "lan-https", code: "lan-https.waiting", params: { state: [t.state] }, name, level: "warn", detail: "the certificate is on its way; the plain http link works meanwhile", fix: "Give it a few minutes; `orcie lan status` shows how it goes." });
   }
   return out;
 }

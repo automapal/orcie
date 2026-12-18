@@ -416,10 +416,13 @@ export async function up(d: Deps): Promise<number> {
   // D48: an install from before keeps its settings and gets its namespace now (its old containers are moved by the server).
   if (s.mode === "docker" && !s.dockerNamespace) { s = { ...s, dockerNamespace: namespaceFor(d.dataDir) }; writeSettings(d, s); }
   const img = imagesFor(d.buildId);
+  // #179 listen first: the server starts on the settings as they are, and the images of this build are rebuilt after it answers
+  // (below), so the page and the owner's data are up while it works. A turn that fails meanwhile says so (conversation-router).
+  const offered = { codex: s.codexImage, gemini: s.geminiImage }; // what the server below is started with
+  const rebuildImages = async (): Promise<number> => {
   // Images from another build (an upgrade without setup, lead on 0.0.37) lack the fixes since: rebuild them, as setup does.
   // The agent image must rebuild or nothing starts; a failed Codex rebuild drops OpenAI (fails closed, as in bdbee23).
   if (s.mode === "docker" && d.buildId) {
-    try { mkdirSync(d.dataDir, { recursive: true, mode: 0o700 }); writeFileSync(buildingMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder yet: nothing to wait for */ }
     try {
     const stale = [...(s.image.startsWith("orcie-agent:") ? [img.agent] : []), img.browser, ...(s.codexImage ? [img.codex] : []), ...(s.geminiImage ? [img.gemini] : [])];
     const old: string[] = [];
@@ -439,6 +442,9 @@ export async function up(d: Deps): Promise<number> {
     s = (await addMissingImages(d, s)).s;
     } finally { rmSync(buildingMark(d), { force: true }); }
   }
+    if (s.codexImage !== offered.codex || s.geminiImage !== offered.gemini) d.log("The agent images are ready. Providers added by this build appear after the next restart (`orcie restart`).");
+    return 0;
+  };
   mkdirSync(d.dataDir, { recursive: true, mode: 0o700 });
   rmSync(stoppedMark(d), { force: true });
   // Only these settings reach the server (an allow-list, spec 09.1).
@@ -459,13 +465,19 @@ export async function up(d: Deps): Promise<number> {
   if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down" first.`); return 1; }
   const refused = d.mayNotStart?.();
   if (refused !== undefined) { d.log(refused); return 1; }
+  if (s.mode === "docker" && d.buildId) { try { writeFileSync(buildingMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to wait for */ } }
   const pid = d.spawnServer(env);
   writeFileSync(pidFile(d), `${pid}\n`, { mode: 0o600 });
   for (let i = 0; i < 100; i++) {
-    if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) { d.log(`Running at ${url(s.port)}`); return 0; }
-    if (!d.alive(pid)) { d.log(`The server stopped right after starting. See ${logFile(d)}`); rmSync(pidFile(d), { force: true }); return 1; }
+    if ((await d.get(`${url(s.port)}/api/health`))?.status === 200) {
+      d.log(`Running at ${url(s.port)}`);
+      const rc = await rebuildImages(); // removes the mark when done
+      return rc;
+    }
+    if (!d.alive(pid)) { rmSync(buildingMark(d), { force: true }); d.log(`The server stopped right after starting. See ${logFile(d)}`); rmSync(pidFile(d), { force: true }); return 1; }
     await d.sleep(300);
   }
+  rmSync(buildingMark(d), { force: true });
   d.log(`The server did not answer in time. See ${logFile(d)}`);
   return 1;
 }
