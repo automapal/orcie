@@ -155,7 +155,7 @@ describe("D100 provider switch over HTTP", () => {
   });
 
   it("does not roll back to a provider that is signed out when the new container cannot start", async () => {
-    const { claude, runtime, ada, sw, messages, agentNow } = await boot();
+    const { claude, runtime, call, ada, sw, messages, agentNow } = await boot();
     claude.login = "missing";
     let codexStarts = 0;
     const ensure = runtime.ensure.bind(runtime);
@@ -167,6 +167,8 @@ describe("D100 provider switch over HTTP", () => {
     expect(await agentNow()).not.toHaveProperty("providerSwitch");
     expect(runtime.specs.has(ada.id)).toBe(false); // the failed new image did not leave a Claude container behind
     expect((await messages()).filter((m) => /could not start on OpenAI \(gpt-6-luna\), but remains on it because Claude is not signed in\. Container error: no such image; retry: no such image/.test(m.text))).toHaveLength(1);
+    const audit = ((await (await call("GET", "/api/audit?kind=agent.provider_changed")).json()) as { entries: Array<{ agentId: string; detail: string }> }).entries;
+    expect(audit).toEqual([expect.objectContaining({ agentId: ada.id, detail: "claude opus -> openai gpt-6-luna (container failed to start)" })]);
   });
 
   it("D129: on OpenAI the agent keeps its browser outside relaxed mode (sidecar kept at the switch, browser note, browser on the turn, not relaxed) (mutation: Claude-only providerBrowser)", async () => {

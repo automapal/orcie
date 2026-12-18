@@ -1303,6 +1303,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               } else {
                 // Never roll back to a provider that is no longer signed in: that would leave the agent unable to answer at all.
                 // Keep the selected provider so its next turn can retry creating the container after the startup problem is fixed.
+                audit.record({ kind: "agent.provider_changed", agentId: a.id, detail: `${from.providerId} ${from.model} -> ${to} ${model} (container failed to start)` }, clock.now());
                 store.append({ conversationId: moved.dmId, senderId: "system", senderName: "System", senderRole: "system",
                   ...reasonFields(["agent.switch_failed_kept", { agent: moved.name, provider: to, from: from.providerId, model, error }]),
                   text: `${moved.name} could not start on ${providerName(to)} (${model}), but remains on it because ${providerName(from.providerId)} is not signed in. Container error: ${error}` });
