@@ -1,7 +1,7 @@
 // Agent tools for the task queue (spec 06.3; scenarios 25 and 26): task_next, task_add, task_finish. An agent sees only its own tasks.
 import { TASK_LIMITS, type TaskView } from "@orcie/contract";
 import { guarded } from "./taint-guard.js";
-import type { AuditLog, Clock, ToolContext } from "../ports.js";
+import type { AuditLog, Clock, NoticeReasonOf, ToolContext } from "../ports.js";
 import type { TaskStore } from "../adapters/sqlite-tasks.js";
 import { flatten, neutralize } from "./memory-block.js";
 
@@ -16,7 +16,7 @@ export interface TaskToolDeps {
   /** Why the agent may not start work now (paused, over budget), or undefined. */
   readonly blocked: (agentId: string) => string | undefined;
   /** A system note into the owner's DM with the agent. */
-  readonly noteOwner: (agentId: string, text: string) => void;
+  readonly noteOwner: (agentId: string, text: string, reason: NoticeReasonOf) => void;
 }
 
 const KEYS = (a: Record<string, unknown>, allowed: string[]) => { for (const k of Object.keys(a)) if (!allowed.includes(k)) throw new Error(`unknown argument "${k}"`); };
@@ -65,7 +65,7 @@ export function createTaskTools(d: TaskToolDeps): TaskTools {
           const r = d.tasks.add({ agentId: ctx.agentId, source: "agent", title, text, dueAt: due, held }, now);
           if (r === "limit") throw new Error(`you already have ${TASK_LIMITS.queuedPerAgent} open tasks`);
           d.audit.record({ kind: "task.created", agentId: ctx.agentId, detail: `${r.id} source agent${held ? " held" : ""}` }, now);
-          if (held) d.noteOwner(ctx.agentId, `${"A task the agent created while handling untrusted input is waiting for your approval"}: ${JSON.stringify(neutralize(flatten(title)))} (${r.id}).`);
+          if (held) d.noteOwner(ctx.agentId, `${"A task the agent created while handling untrusted input is waiting for your approval"}: ${JSON.stringify(neutralize(flatten(title)))} (${r.id}).`, ["task.held_for_approval", { title: JSON.stringify(neutralize(flatten(title))), id: r.id }]);
           return held ? `task ${r.id} created and held: the owner has to approve it before it can start` : `task ${r.id} queued`;
         }
         case "task_finish": {
@@ -76,7 +76,7 @@ export function createTaskTools(d: TaskToolDeps): TaskTools {
           if (res === "not_yours") throw new Error("not one of your tasks"); // same answer for unknown and for another agent's
           if (res === "not_running") throw new Error("that task is not running");
           d.audit.record({ kind: res.blocked ? "task.blocked" : a["ok"] ? "task.done" : "task.requeued", agentId: ctx.agentId, detail: `${id} attempts ${res.task.attempts}` }, now);
-          if (res.blocked) d.noteOwner(ctx.agentId, `A task failed ${TASK_LIMITS.maxAttempts} times and is blocked: ${JSON.stringify(neutralize(flatten(res.task.title)))} (${id}). You can retry it.`);
+          if (res.blocked) d.noteOwner(ctx.agentId, `A task failed ${TASK_LIMITS.maxAttempts} times and is blocked: ${JSON.stringify(neutralize(flatten(res.task.title)))} (${id}). You can retry it.`, ["task.blocked", { title: JSON.stringify(neutralize(flatten(res.task.title))), id, count: TASK_LIMITS.maxAttempts }]);
           return res.blocked ? "recorded; the task failed 3 times and is blocked for the owner" : a["ok"] ? "recorded; done" : "recorded; it will be tried again";
         }
         default: throw new Error("unknown tool");

@@ -4,6 +4,7 @@
 //
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
+import type { NoticeReasonOf } from "../ports.js";
 import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
@@ -28,7 +29,8 @@ export interface RoomGuestDeps {
   /** This Orcie's own org name, never listed as "added". */
   selfOrg(): string;
   /** A system line in the mirror ("<agent> was removed by <org>", "Removed by <org>", "Pairing cut"). */
-  notice(conversationId: string, text: string): void;
+  /** #183: `reason` is which sentence `text` is, with its words. */
+  notice(conversationId: string, text: string, reason: NoticeReasonOf): void;
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
   now(): Date;
@@ -196,7 +198,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         d.store.setOrgs(m.conversationId, f.orgs);
         // The text names an org of the host's choosing, so the line is stored tainted like any other peer text.
         for (const org of added) {
-          d.notice(m.conversationId, `${m.hostOrg} shared this room with ${org}, including earlier messages.`);
+          d.notice(m.conversationId, `${m.hostOrg} shared this room with ${org}, including earlier messages.`, ["room.shared_with_org", { host: m.hostOrg, org }]);
           d.notifyOrgAdded({ conversationId: m.conversationId, roomId: m.roomId, roomName: m.roomName, hostOrg: m.hostOrg, newOrg: org });
         }
       },
@@ -211,14 +213,14 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         if (f.agentId === undefined) {
           d.store.end(m.conversationId, "removed");
           endPosts(m.conversationId);
-          d.notice(m.conversationId, `Removed by ${m.hostOrg}`);
+          d.notice(m.conversationId, `Removed by ${m.hostOrg}`, ["room.removed_by_host", { host: m.hostOrg }]);
           return;
         }
         const name = d.ownAgent(f.agentId)?.name;
         if (!d.store.removeAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.leave", "not_added");
         // The host's removal is final there, so it is final here too: both sides must agree (the guest's own remove is not).
         d.store.markHostRemoved(m.conversationId, f.agentId);
-        d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`);
+        d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`, ["room.agent_removed_by_host", { host: m.hostOrg, ...(name ? { agent: name } : {}) }]);
       },
     },
     isMirror: (roomId, peerId) => d.store.byRoom(peerId, roomId) !== undefined,
@@ -312,7 +314,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       return { ok: true };
     },
     peerCut(peerId) {
-      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut"); }
+      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); }
       turns.delete(peerId);
     },
   };
