@@ -113,7 +113,7 @@ describe("SettingsPage", () => {
     const { unmount } = render(<SettingsPage api={api} onSignedOut={() => undefined} linkPending={false} />);
     expect(await screen.findByTestId("google-status")).toHaveTextContent("Automapal cloud");
     // The brew form and the folder form both, and a link that brings the cloud section (with its name field) into view.
-    expect(screen.getByTestId("google-status")).toHaveTextContent("run orcie signin in Terminal (installed with Homebrew), or ./orcie signin in the Orcie folder");
+    expect(screen.getByTestId("google-status")).toHaveTextContent("run orcie signin in Terminal (installed with Homebrew), ./orcie signin in the Orcie folder, or sudo orcie signin on a Linux server install");
     const target = document.createElement("div"); target.id = "cloud-section";
     const field = document.createElement("input"); target.append(field); document.body.append(target);
     const scroll = vi.fn(); target.scrollIntoView = scroll;

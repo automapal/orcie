@@ -14,6 +14,7 @@ import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { bothNodes, bothText } from "./commands";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -27,15 +28,16 @@ const notAToken = () => t("settings.providers.err.notAToken");
 /** "Or, on the computer running Orcie, run <code>cmd</code>." under each card's first button. */
 /** What a Claude sign-in token starts with: a literal, the same in every language. */
 const CLAUDE_TOKEN_PREFIX = "sk-ant-oat";
-const cliHint = (tr: (k: TKey) => string, cmd: string) => rich(tr("settings.providers.cliHint"), { cmd: <code>{cmd}</code> });
+const cliHint = (tr: (k: TKey, v?: Record<string, string | number>) => string, cmd: string) => rich(tr("settings.providers.cliHint"), { cmd: bothNodes(tr, cmd) });
 
-export function providerSignInErrorText(e: unknown, name: string): string {
+/** `id`: the provider's id, for the `orcie provider signin <id>` a provider that signs in elsewhere names. */
+export function providerSignInErrorText(e: unknown, name: string, id?: string): string {
   if (e instanceof ApiError) {
     if (e.code === "token_invalid") return notAToken();
     if (e.code === "bad_request") return t("settings.providers.err.tooLong");
     if (e.code === "device_code_unavailable") return t("settings.providers.err.deviceCodeOff");
     if (e.code === "provider_unreachable") return t("settings.providers.err.unreachable", { name });
-    if (e.code === "sign_in_not_here") return t("settings.providers.err.notHere", { name });
+    if (e.code === "sign_in_not_here") return t("settings.providers.err.notHere", { name, cmd: bothText(`orcie provider signin${id ? ` ${id}` : ""}`) });
     if (e.code === "provider_unknown" || e.status === 404) return t("settings.providers.err.unknown", { name });
     if (e.status === 403) return forbiddenText(e);
   }
@@ -56,7 +58,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   const name = nameOf(provider);
 
   const end = useCallback((text?: string) => { live.current = undefined; setFlow(undefined); setShown(false); setError(text); }, []);
-  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(providerSignInErrorText(e, name)); }, [onSignedOut, name]);
+  const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) onSignedOut(); else setError(providerSignInErrorText(e, name, provider.id)); }, [onSignedOut, name, provider.id]);
 
   // Leaving the page cancels a sign-in that is still waiting, so a stale code can't be finished later.
   useEffect(() => () => { const id = live.current; live.current = undefined; if (id) void api.cancelProviderSignIn(provider.id, id).catch(() => undefined); }, [api, provider.id]);
@@ -78,7 +80,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
         if (stop) return;
         if (e instanceof SignedOutError) { onSignedOut(); return; }
         if (e instanceof ApiError && e.status === 404) { end(t("settings.providers.chatgpt.ended")); return; }
-        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { end(providerSignInErrorText(e, name)); return; }
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) { end(providerSignInErrorText(e, name, provider.id)); return; }
         // A network blip or a 5xx: keep the code on screen and try again.
       }
       timer = setTimeout(() => void tick(), POLL_MS);
@@ -201,7 +203,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
     try { await api.saveClaudeToken(pasted); setOpen(false); onSignedIn(); }
     catch (e) {
       if (e instanceof SignedOutError) { onSignedOut(); return; }
-      setError(providerSignInErrorText(e, "Claude"));
+      setError(providerSignInErrorText(e, "Claude", "claude"));
     } finally { setBusy(false); }
   }
 
@@ -256,7 +258,7 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
   const failed = (e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
     const key = e instanceof ApiError && e.code ? GEMINI_ERRORS[e.code] : undefined;
-    setError(key ? t(key) : providerSignInErrorText(e, "Gemini"));
+    setError(key ? t(key) : providerSignInErrorText(e, "Gemini", "gemini"));
     if (e instanceof ApiError && (e.code === "no_flow" || e.code === "exchange_failed")) setUrl(undefined);
   };
   async function start() {
@@ -321,7 +323,7 @@ export function ProvidersSection({ api, onSignedOut, onChanged, claudeOpen = fal
     setConfirming(undefined);
     setBusy(true); setNote(undefined);
     try { await api.signOutProvider(p.id); setNote({ ok: true, text: t("settings.providers.noteSignedOut", { name: nameOf(p) }) }); await load(); onChanged?.(); }
-    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p)) }); }
+    catch (e) { if (e instanceof SignedOutError) onSignedOut(); else setNote({ ok: false, text: providerSignInErrorText(e, nameOf(p), p.id) }); }
     finally { setBusy(false); }
   }
   const signedIn = useCallback((p: ProviderInfo) => { setNote({ ok: true, text: t("settings.providers.noteSignedIn", { name: nameOf(p) }) }); void load(); onChanged?.(); }, [load, onChanged]);

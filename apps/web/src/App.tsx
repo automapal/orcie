@@ -17,6 +17,7 @@ import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
 import { t, useT } from "./i18n";
+import { bothNodes } from "./commands";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
 import { AuditPage } from "./AuditPage";
@@ -1189,7 +1190,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       <main className="chat">
         {isOwner && twoFactor?.enrolled && twoFactor.recoveryCodesLeft !== undefined && twoFactor.recoveryCodesLeft <= 2 ? (
           <p className="notice warn" role="status" data-testid="recovery-low">
-            {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}<code>{RESET_2FA_CMD}</code>{tr("app.recovery.lostAfter")}
+            {twoFactor.recoveryCodesLeft === 0 ? tr("app.recovery.none") : tr(twoFactor.recoveryCodesLeft === 1 ? "app.recovery.one" : "app.recovery.few", { count: twoFactor.recoveryCodesLeft })} {tr("app.recovery.lostBefore")}{bothNodes(tr, RESET_2FA_CMD)}{tr("app.recovery.lostAfter")}
           </p>
         ) : null}
         {(location.kind === "twofa" && panel === "none") || codesUp ? (

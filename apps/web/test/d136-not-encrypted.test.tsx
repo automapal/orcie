@@ -76,7 +76,7 @@ describe("D136 home-network line in Settings", () => {
     expect(screen.getByTestId("lan-names")).toHaveTextContent("orcie-box.local");
     expect(screen.getByTestId("lan-skipped")).toHaveTextContent("docker0 (bridge)");
     expect(screen.getByTestId("lan-dropped")).toHaveTextContent(LAN_TEXT.dropped(2));
-    expect(screen.getByTestId("lan-how")).toHaveTextContent("orcie lan on");
+    expect(screen.getByTestId("lan-how")).toHaveTextContent("sudo orcie lan off"); // no `lan on`: setup runs it
     expect(screen.getByTestId("lan-on")).toHaveTextContent(LAN_TEXT.on(7900));
   });
   it("off, on with no address, and a refusal each say so", async () => {

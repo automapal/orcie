@@ -121,7 +121,7 @@ describe("Settings → AI providers (P1, D49: ChatGPT by device code)", () => {
     const api = mk({ providers: vi.fn(async () => [{ id: "claude", label: "claude", signedIn: true }, { id: "gemini", label: "gemini", signedIn: false, notSetUp: true }, { id: "openai", label: "openai", signedIn: false, notSetUp: true }]) });
     render(<ProvidersSection api={api} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("provider-state-gemini")).toHaveTextContent("Not set up");
-    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("run orcie setup to add them");
+    expect(screen.getByTestId("provider-setup-gemini")).toHaveTextContent("run orcie setup (on a server install: sudo orcie setup) to add them");
     expect(screen.queryByTestId("gemini-signin-start")).toBeNull();
     expect(screen.getByTestId("provider-state-openai")).toHaveTextContent("Not set up");
     expect(screen.queryByTestId("provider-signin-openai")).toBeNull();

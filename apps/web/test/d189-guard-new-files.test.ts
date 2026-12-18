@@ -9,7 +9,6 @@ import { WEB_ROOT, wordsWithOwners } from "./i18n-scan";
 /** Components still in hard-coded English on 2026-12-18 (main 4766f22a+), by file. "(file)" = words outside any function. */
 const NOT_YET: Readonly<Record<string, readonly string[]>> = {
   "src/Password.tsx": ["ChangePassword"],
-  "src/TwoFactor.tsx": ["VerifyScreen", "EnrollScreen"],
 };
 
 type Listed = Readonly<Record<string, readonly string[]>>;

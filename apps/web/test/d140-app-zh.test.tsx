@@ -34,7 +34,7 @@ describe("D140 App in zh-CN", () => {
     app("/c/nope", { twoFactor: { enrolled: true, recoveryCodesLeft: 1 } });
     expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("找不到这个对话。");
     expect(screen.getByTestId("unknown-home")).toHaveTextContent("前往首页");
-    expect(screen.getByTestId("recovery-low")).toHaveTextContent("只剩 1 个恢复码。 如果手机丢失，请在运行 Orcie 的电脑上运行 orcie 2fa-reset 并重新设置两步验证以获得新的恢复码。");
+    expect(screen.getByTestId("recovery-low")).toHaveTextContent("只剩 1 个恢复码。 如果手机丢失，请在运行 Orcie 的电脑上运行 orcie 2fa-reset（服务器安装：sudo orcie 2fa-reset） 并重新设置两步验证以获得新的恢复码。");
   });
 
   it("an empty room's first line is in Chinese; the room title stays", async () => {
@@ -53,7 +53,7 @@ describe("D140 App in zh-CN", () => {
   it("English is unchanged, word for word", async () => {
     app("/c/nope", { twoFactor: { enrolled: true, recoveryCodesLeft: 2 } });
     expect(await screen.findByTestId("unknown-conversation")).toHaveTextContent("That conversation could not be found.");
-    expect(screen.getByTestId("recovery-low").textContent).toBe("Only 2 recovery codes left. If you lose your phone, run orcie 2fa-reset on the computer running Orcie and set up two-factor again for new codes.");
+    expect(screen.getByTestId("recovery-low").textContent).toBe("Only 2 recovery codes left. If you lose your phone, run orcie 2fa-reset (on a server install: sudo orcie 2fa-reset) on the computer running Orcie and set up two-factor again for new codes.");
     expect(deliveryErrorText(new Error("x"))).toBe("That didn't work. Try again.");
     expect(roomPickable({ memberIds: ["a_gone"] }, [])[0]).toMatchObject({ name: "Laid-off agent (a_gone)", role: "(laid off)" });
   });

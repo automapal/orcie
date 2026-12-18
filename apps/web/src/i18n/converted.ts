@@ -7,6 +7,8 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/i18n/LanguagePicker.tsx": ["LanguagePicker"],
   "src/Password.tsx": ["PasswordSignIn", "PasswordJoinForm", "ResetPage"],
   "src/Root.tsx": ["Loading", "TooBusy"],
+  // Their last hard-coded words were the two commands, now shown in both forms (fe/server-commands).
+  "src/TwoFactor.tsx": ["VerifyScreen", "EnrollScreen"],
   "src/DeepSeekKey.tsx": ["DeepSeekKey"],
   "src/UsageSection.tsx": ["UsageSection", "UsageTable"],
   "src/Providers.tsx": ["ProvidersSection", "ChatGPTSignIn", "CopyCommand", "ClaudeTokenSignIn", "GeminiSignIn"],

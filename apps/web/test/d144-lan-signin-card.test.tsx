@@ -23,17 +23,17 @@ describe("signed out on the home network", () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("sudo orcie lan link"));
   });
   // #184: on the https home-network address with the cloud, the server says google: members sign in there with Google or a
-  // password too, and the owner's card is the link from the server (never `orcie signin`, whose link opens on that computer only).
-  it("offers Google and the password box too when the server says google there, with the link as the owner's card", async () => {
+  // password too, and so does the owner, with the cloud account setup linked: no terminal card (no `lan link`, no `orcie signin`).
+  it("offers Google and the password box too when the server says google there, and no terminal card: the owner signs in with the cloud account", async () => {
     render(<SignedOut api={api({ google: true, lan: true })} onSignedIn={() => undefined} />);
     expect(await screen.findByTestId("google-signin")).toHaveAttribute("href", "/api/auth/google/start");
     expect(screen.getByTestId("password-signin")).toBeInTheDocument();
-    expect(screen.getByTestId("signin-lan-card")).toHaveTextContent("Are you the owner? Use a link from the server");
-    expect(screen.getByTestId("signin-lan-card")).toHaveTextContent("sudo orcie lan link");
+    expect(screen.queryByTestId("signin-lan-card")).toBeNull();
+    expect(screen.queryByText(/orcie lan link/)).toBeNull();
     expect(screen.queryByTestId("signin-copy")).toBeNull();
     expect(screen.queryByText("orcie signin")).toBeNull();
     act(() => setLocale("zh-CN"));
-    expect(screen.getByTestId("signin-lan-card")).toHaveTextContent("你是所有者吗？请使用服务器上的链接");
+    expect(screen.getByTestId("google-signin")).toBeInTheDocument();
   });
   it("is in Chinese, and the normal page stays where lan is off", async () => {
     act(() => setLocale("zh-CN"));

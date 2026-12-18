@@ -28,13 +28,13 @@ describe("D140 Settings sections: the text constants follow the language", () =>
   it("reads English, then Chinese, from the same constants", () => {
     expect(SAFETY_TEXT.on).toBe("Relaxed mode is on. Your agents work with fewer guards.");
     expect(LAN_TEXT.dropped(1)).toBe("1 request from outside the home network was refused.");
-    expect(TAILSCALE_TEXT.off).toBe("Off. To reach Orcie from your own devices over Tailscale, run orcie public tailscale on on this computer.");
+    expect(TAILSCALE_TEXT.off).toBe("Off. To reach Orcie from your own devices over Tailscale, run orcie public tailscale on (on a server install: sudo orcie public tailscale on) on this computer.");
     expect(LAN_REFUSAL_TEXT.needs_encrypted_connection).toBe(NEEDS_ENCRYPTED_TEXT);
     zh();
     expect(SAFETY_TEXT.on).toBe("宽松模式已开启。你的智能体在更少的防护下工作。");
     expect(SHARED_NAME_TEXT.tooLong).toBe("请使用不超过 60 个字符。");
     expect(LAN_TEXT.dropped(1234)).toBe("已拒绝 1,234 个来自家庭网络之外的请求。");
-    expect(LAN_TEXT.how).toContain("orcie lan on"); // the command stays as written
+    expect(LAN_TEXT.how).toContain("orcie lan off"); // the command stays as written
     expect(TAILSCALE_TEXT.how).toContain("orcie public tailscale link");
     expect(updateText("0.2.0")).toBe("Orcie 0.2.0 已发布。");
     expect(CLOUD_TEXT.link).toBe("登录以链接这个 Orcie");
@@ -107,8 +107,8 @@ describe("D140 Settings sections in Chinese", () => {
     expect(await screen.findByTestId("shared-name-save")).toHaveTextContent("保存");
     expect(screen.getByTestId("shared-name-input")).toHaveAttribute("placeholder", "所有者");
     expect(await screen.findByTestId("lan-on")).toHaveTextContent("开启，端口 7900。你家庭网络中的设备可以通过以下地址打开 Orcie：");
-    expect(screen.getByTestId("lan-how")).toHaveTextContent("未加密。要开启或关闭，请在这台电脑上运行 orcie lan on 或 orcie lan off。");
-    expect(await screen.findByTestId("tailscale-off")).toHaveTextContent("关闭。要通过 Tailscale 从你自己的设备访问 Orcie，请在这台电脑上运行 orcie public tailscale on。");
+    expect(screen.getByTestId("lan-how")).toHaveTextContent("未加密。要关闭，请在这台电脑上运行 orcie lan off（服务器安装：sudo orcie lan off）。");
+    expect(await screen.findByTestId("tailscale-off")).toHaveTextContent("关闭。要通过 Tailscale 从你自己的设备访问 Orcie，请在这台电脑上运行 orcie public tailscale on（服务器安装：sudo orcie public tailscale on）。");
     expect(screen.getByRole("heading", { name: "家庭网络" })).toBeInTheDocument();
   });
 

@@ -20,6 +20,7 @@ import { TailscaleSection } from "./TailscaleSection";
 import { LanguagePicker } from "./i18n/LanguagePicker";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
+import { serverForm } from "./commands";
 
 /** D122: the sub-nav, in order. `hint` is the line under each on the phone list. */
 // D140: each entry reads the catalog in the current language when read (getters).
@@ -134,7 +135,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
         ? <p>{tr("settings.google.linkedLine")} <button type="button" className="link" data-testid="google-unlink" disabled={busy} onClick={() => void unlink()}>{tr("settings.google.unlink")}</button></p>
         : google
           ? <p>{tr("settings.google.linkLead")} <a className="google-signin" data-testid="google-link" href="/api/auth/google/link">{tr("settings.google.link")}</a></p>
-          : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
+          : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
     providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,

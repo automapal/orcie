@@ -42,7 +42,7 @@ describe("D140 provider sign-in cards in zh-CN", () => {
     const api = { saveClaudeToken: vi.fn() } as unknown as Api;
     const { unmount } = render(<ClaudeTokenSignIn api={api} onSignedIn={noop} onSignedOut={noop} />);
     expect(screen.getByTestId("claude-signin-open")).toHaveTextContent("登录 Claude");
-    expect(screen.getByTestId("provider-hint-claude")).toHaveTextContent("或者，在运行 Orcie 的电脑上运行 orcie provider signin claude。");
+    expect(screen.getByTestId("provider-hint-claude")).toHaveTextContent("或者，在运行 Orcie 的电脑上运行 orcie provider signin claude（服务器安装：sudo orcie provider signin claude）。");
     fireEvent.click(screen.getByTestId("claude-signin-open"));
     const card = screen.getByTestId("claude-signin-card");
     expect(screen.getByLabelText("Claude 登录令牌")).toBeInTheDocument();

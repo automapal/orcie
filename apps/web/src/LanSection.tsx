@@ -12,9 +12,10 @@ import { doctorWords } from "./doctorText";
 import { withCode } from "./Doctor";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { bothText } from "./commands";
 
 /** The commands, the same in every language; they go into the sentence as {on} and {off}. */
-const LAN_ON_CMD = "orcie lan on", LAN_OFF_CMD = "orcie lan off";
+const LAN_OFF_CMD = "orcie lan off"; // no `lan on` hint: setup turns it on (server-commands rule)
 // D140: read in the current language each time (getters); the English is the same as before.
 export const LAN_TEXT = {
   get heading() { return t("settings.lan.heading"); },
@@ -24,9 +25,9 @@ export const LAN_TEXT = {
   get names() { return t("settings.lan.names"); },
   get skipped() { return t("settings.lan.skipped"); },
   dropped: (n: number) => t("settings.lan.dropped", { count: n, n: n.toLocaleString("en") }),
-  get how() { return t("settings.lan.how", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
+  get how() { return t("settings.lan.how", { off: bothText(LAN_OFF_CMD) }); },
   /** While HTTPS is serving, the "Not encrypted" line would be wrong for the https link. */
-  get howHttps() { return t("settings.lan.howHttps", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
+  get howHttps() { return t("settings.lan.howHttps", { off: bothText(LAN_OFF_CMD) }); },
   get failed() { return t("settings.lan.failed"); },
   https: (detail: string) => t("settings.lan.https", { detail }),
   get httpsLink() { return t("settings.lan.httpsLink"); },
@@ -86,7 +87,7 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
         {lan.on && lan.skipped.length > 0 ? <p className="admin-sub" data-testid="lan-skipped">{LAN_TEXT.skipped} {lan.skipped.map((k) => `${k.iface} (${k.why})`).join(", ")}</p> : null}
         {lan.on && https ? <LanHttps check={https} /> : null}
         {lan.dropped > 0 ? <p className="admin-sub" data-testid="lan-dropped">{LAN_TEXT.dropped(lan.dropped)}</p> : null}
-        <p className="admin-sub" data-testid="lan-how">{lan.on && lan.httpsLink ? LAN_TEXT.howHttps : LAN_TEXT.how}</p>
+        {lan.on ? <p className="admin-sub" data-testid="lan-how">{lan.httpsLink ? LAN_TEXT.howHttps : LAN_TEXT.how}</p> : null}
       </div>}
   </section>;
 }

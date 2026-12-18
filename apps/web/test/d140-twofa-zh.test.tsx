@@ -24,7 +24,7 @@ describe("the two-factor check screen", () => {
     expect(screen.getByLabelText("6 位验证码")).toBeInTheDocument();
     expect(screen.getByTestId("twofa-submit")).toHaveTextContent("继续");
     expect(screen.getByText("orcie 2fa-reset").tagName).toBe("CODE");
-    expect(screen.getByText(/手机和恢复码都丢了/)).toHaveTextContent("手机和恢复码都丢了？请在运行 Orcie 的电脑上运行 orcie 2fa-reset。");
+    expect(screen.getByText(/手机和恢复码都丢了/)).toHaveTextContent("手机和恢复码都丢了？请在运行 Orcie 的电脑上运行 orcie 2fa-reset（服务器安装：sudo orcie 2fa-reset）。");
     fireEvent.click(screen.getByTestId("twofa-switch"));
     expect(screen.getByLabelText("恢复码")).toBeInTheDocument();
     expect(screen.getByTestId("twofa-switch")).toHaveTextContent("使用应用中的验证码");
