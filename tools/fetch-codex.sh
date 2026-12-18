@@ -2,6 +2,7 @@
 # Fetches the pinned Codex CLI for one architecture and checks its SHA-256 against tools/versions.env (P1, row P).
 # Used by CI's codex-gate job and by the Codex agent image build, so a tarball nobody reviewed can't get into either.
 # Usage: tools/fetch-codex.sh <x64|arm64> <dest-dir>   Prints the path of the codex binary.
+# codex-code-mode-host (D65 code mode) is in the same folder; the image installs both.
 set -euo pipefail
 arch="${1:?x64 or arm64}"; dest="${2:?destination directory}"
 here="$(cd "$(dirname "$0")" && pwd)"
