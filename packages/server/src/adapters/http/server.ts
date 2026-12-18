@@ -2625,7 +2625,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             await stopTs("orcie public tailscale on: another port or name");
             try { await startTs(tsWant.port as number, (tsWant.name as string).toLowerCase()); } catch (e) { failed["tailscale"] = (e as Error).message; }
           }
-          const now = { lan: lanManager ? { on: true, port: lanPort } : { on: false }, tailscale: tsServer ? { on: true, port: tsPort, name: tsName } : { on: false } };
+          // #187 walk on 0.1.150: on but bound nowhere (point-to-point interfaces only), so `orcie lan on` doesn't say it opened anything.
+          const now = { lan: lanManager ? { on: true, port: lanPort, ...(lanTlsFacts()?.noLanInterface ? { noLanInterface: true } : {}) } : { on: false }, tailscale: tsServer ? { on: true, port: tsPort, name: tsName } : { on: false } };
           return send(res, Object.keys(failed).length ? 409 : 200, Object.keys(failed).length ? { ...now, code: "listener_failed", failed } : now);
         }
         case "POST /api/local-signin/new": {

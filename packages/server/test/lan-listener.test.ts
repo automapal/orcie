@@ -244,5 +244,8 @@ describe("#187 a point-to-point box (a cloud VM's /32)", () => {
     const r = await fetch(`${srv.url}/api/local-signin/new?lan=1`, { method: "POST", headers: { authorization: `Bearer ${token()}` } });
     expect(r.status).toBe(409);
     expect(((await r.json()) as { code: string }).code).toBe("no_lan_interface");
+    // `orcie lan on` asks the listeners route: it says so there too, so the CLI doesn't say it opened anything (#187 walk on 0.1.150).
+    const l = await fetch(`${srv.url}/api/listeners`, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify({ lan: port }) });
+    expect([l.status, ((await l.json()) as { lan: unknown }).lan]).toEqual([200, { on: true, port, noLanInterface: true }]);
   });
 });
