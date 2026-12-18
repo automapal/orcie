@@ -1,7 +1,8 @@
 // The agent menu (web-ui-parity U4): Restart and Lay off, owner only, from the agent's DM header and the org chart.
 // Lay off needs the agent's exact name typed (the server checks it again) and can pack the agent's files first.
 // Adapted under D38 from the earlier Orcie Manage menu and its lay-off dialog: plain JSX and CSS classes only.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { HeaderNoteContext } from "./headerNote";
 import { ApiError } from "./api";
 import type { ResourceHostView } from "./contract";
 import { ResourcesDialog, type AgentSize, type ResourcesLoad, type SizeChange } from "./ResourcesDialog";
@@ -131,6 +132,10 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [resources, setResources] = useState(false);
   const [limits, setLimits] = useState(false);
   const [note, setNote] = useState<{ text: string; error: boolean } | undefined>(undefined);
+  // In a chat header the note goes to the banner under it, not beside the buttons.
+  const toHeader = useContext(HeaderNoteContext);
+  useEffect(() => { toHeader?.(note); }, [toHeader, note]);
+  useEffect(() => () => toHeader?.(undefined), [toHeader]);
   const [restarting, setRestarting] = useState(false);
   const [shownToken, setShownToken] = useState<{ token: string; endpoint: string | null } | undefined>(undefined);
   const [revoking, setRevoking] = useState(false);
@@ -249,7 +254,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           {agent.role !== "hr" ? <button type="button" role="menuitem" className="danger-text" data-testid="menu-layoff" onClick={() => { setOpen(false); setLayoff(true); }}>{tr("agent.menu.layoff")}</button> : null}
         </div>
       ) : null}
-      {note ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
+      {note && !toHeader ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
         <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
