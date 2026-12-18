@@ -40,6 +40,8 @@ export const ZH: Readonly<Record<string, string>> = {
   "Sign in with email": "用邮箱登录",
   "Email sign-in isn't available for this request. Use Continue with Google.": "此请求不支持邮箱登录。请使用「使用 Google 继续」。",
   "Continue with Google": "使用 Google 继续",
+  "or": "或",
+  "Code": "代码",
   "Connect your Orcie": "连接你的 Orcie",
   "Approve this Orcie?": "批准这个 Orcie？",
   "Approve this address?": "批准这个地址？",

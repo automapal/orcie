@@ -414,7 +414,7 @@ describe("D137/D139(a): email sign-in at the cloud, the cloud calling Identity P
       const link = await (await get(t, "/link", undefined, "zh-CN")).text();
       expect(link).toContain("<title>连接你的 Orcie</title>");
       expect(link).toContain("输入你的终端上显示的代码。");
-      expect(link).toContain("<button>继续</button>");
+      expect(link).toContain(">继续</button>");
       expect(await (await get(t, "/approve?request=nope", undefined, "zh-CN")).text()).toContain("没有这个请求。");
       // A refusal is translated too.
       expect(await (await get(t, "/signin", undefined, "zh-CN")).text()).toContain("这个登录链接无效。");
