@@ -1,9 +1,11 @@
+import { useEffect, useState } from "react";
 import { StatusDot } from "./Avatar";
 import { callDetail } from "./toolText";
 import { duration, failedWords } from "./ActivityFeed";
 import { clock, span, turnSpan, useNow } from "./elapsed";
 import { CallDetail } from "./CallDetail";
 import type { ActivityCall } from "./stream-state";
+import { useT } from "./i18n";
 
 export interface WorkingAgent { readonly agentId: string; readonly name: string; readonly calls: readonly ActivityCall[] }
 
@@ -29,10 +31,27 @@ function turnSoFar(calls: readonly ActivityCall[], now: number): string {
 // Live activity above the composer, owner only (design §6): what each working agent is doing now, how long the
 // current call has been running, and a running total for the turn. Summaries come from the server (tool name plus
 // an allowed argument) and render as plain text.
-export function ActivityRow({ working, tickMs = 1000 }: { working: readonly WorkingAgent[]; tickMs?: number }) {
+// #208: with onStop (the owner's view), each agent's line has its own Stop, which stops that agent only, without asking
+// first. It reads "Stopping…" from the click until the agent leaves the row; if the stop fails it can be clicked again.
+export function ActivityRow({ working, tickMs = 1000, onStop }: {
+  working: readonly WorkingAgent[]; tickMs?: number; onStop?: ((agentId: string) => Promise<void>) | undefined;
+}) {
+  const tr = useT();
   const ticking = working.some((w) => w.calls.some((c) => !c.done));
   const now = useNow(ticking, tickMs);
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  const ids = working.map((w) => w.agentId).join("\n");
+  // An agent that has left the row is no longer stopping, so a later turn of it gets a fresh Stop.
+  useEffect(() => {
+    const here = new Set(ids.split("\n"));
+    setStopping((old) => ([...old].every((id) => here.has(id)) ? old : new Set([...old].filter((id) => here.has(id)))));
+  }, [ids]);
   if (working.length === 0) return null;
+  function stop(agentId: string) {
+    if (!onStop || stopping.has(agentId)) return;
+    setStopping((old) => new Set(old).add(agentId));
+    onStop(agentId).catch(() => setStopping((old) => { const next = new Set(old); next.delete(agentId); return next; }));
+  }
   return (
     <div className="activity" data-testid="activity-row" aria-live="polite">
       {working.map((w) => {
@@ -53,6 +72,13 @@ export function ActivityRow({ working, tickMs = 1000 }: { working: readonly Work
                 <span className="count" data-testid="activity-turn" title="Show each tool call">
                   {n} {n === 1 ? "tool call" : "tool calls"}{failed ? ` · ${failed} failed` : ""}{total ? ` · ${total}` : ""}
                 </span>
+              ) : null}
+              {onStop ? (
+                <button type="button" className="activity-stop" data-testid="activity-stop" disabled={stopping.has(w.agentId)}
+                  aria-label={`${tr("header.stop")} ${w.name}`}
+                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); stop(w.agentId); }}>
+                  {stopping.has(w.agentId) ? tr("header.stopping") : tr("header.stop")}
+                </button>
               ) : null}
             </summary>
             {n > 0 ? (

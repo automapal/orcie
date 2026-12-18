@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DOCTOR_CHECK_IDS, DOCTOR_CODES, type DoctorBody } from "@orcie/contract";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import type { AgentContainers } from "../src/domain/agent-containers.js";
-import { doctorChecks, type DoctorFacts } from "../src/domain/doctor.js";
+import { doctorChecks, vmCheck, vmWarnings, type DoctorFacts, type VmFacts } from "../src/domain/doctor.js";
 import { trackStarts } from "../src/domain/start-tracking.js";
 
 const facts = (over: Partial<DoctorFacts> = {}): DoctorFacts => ({
@@ -38,6 +38,51 @@ describe("doctorChecks codes (D140d: the web says each sentence in the person's 
     for (const t of [{ linked: true, https: false, state: "error", error: "http_404" }, { linked: false, https: false, state: "none" }]) {
       const c = code({ lanTls: t }, "lan-https")!; expect(`${c.detail} ${c.fix}`).not.toMatch(/\d+\.\d+\.\d+|:\d{4}|lan\.orcie/);
     }
+  });
+  it("#193 Docker VM: no row off Orcie's own Colima; size and live use when fine; each warning, a restart, a failed resize, no answer", () => {
+    expect(code({}, "vm")).toBeUndefined();
+    const size = { cpus: 4, memGiB: 8, diskGiB: 60 };
+    const ok = code({ vm: { state: "ok", reading: { size, memUsedGiB: 3.24, diskFreeGiB: 40, warnings: [] } } }, "vm")!;
+    expect(ok).toMatchObject({ code: "vm.ok", level: "ok", name: "Docker VM", params: { cpus: 4, memGiB: 8, diskGiB: 60, memUsedGiB: 3.2, diskFreeGiB: 40 } });
+    expect(ok.detail).toBe("4 CPUs, 8 GB memory (3.2 GB in use), 60 GB disk (40.0 GB free)");
+    expect(ok.fix).toBeUndefined();
+    // The VM didn't say its memory use: no "(… in use)" and no memUsedGiB param.
+    const noMem = vmCheck({ state: "ok", reading: { size, diskFreeGiB: 40, warnings: [] } });
+    expect(noMem.detail).toBe("4 CPUs, 8 GB memory, 60 GB disk (40.0 GB free)");
+    expect(noMem.params).not.toHaveProperty("memUsedGiB");
+    // Each warning alone: its sentence after the size, and its own fix.
+    const fixes = new Set<string>();
+    for (const w of ["low_disk", "mem_near_vm", "overcommit"] as const) {
+      const c = vmCheck({ state: "ok", reading: { size, memUsedGiB: 3, diskFreeGiB: 40, warnings: [w] } });
+      expect(c).toMatchObject({ code: "vm.warnings", level: "warn", params: { warnings: [w] } });
+      expect(c.detail.startsWith("4 CPUs, 8 GB memory")).toBe(true);
+      expect(c.fix).toContain("Settings → Docker VM");
+      fixes.add(c.fix!);
+    }
+    expect(fixes.size).toBe(3);
+    // Several: every sentence, and low disk's fix first (D75: the disk comes first).
+    const all = vmCheck({ state: "ok", reading: { size, memUsedGiB: 7.5, diskFreeGiB: 5, warnings: ["low_disk", "mem_near_vm", "overcommit"] } });
+    expect(all.detail.split("; ")).toHaveLength(4);
+    expect(all.fix).toBe(vmCheck({ state: "ok", reading: { size, diskFreeGiB: 5, warnings: ["low_disk"] } }).fix);
+    const at = (v: VmFacts) => { const c = vmCheck(v); return [c.code, c.level]; };
+    expect(at({ state: "restarting" })).toEqual(["vm.restarting", "warn"]);
+    // A failed resize: a warning while the VM still runs, a failure when it doesn't answer either.
+    expect(at({ state: "failed", reason: "Orcie's engine didn't stop", reading: { size, diskFreeGiB: 40, warnings: [] } })).toEqual(["vm.resize_failed", "warn"]);
+    expect(at({ state: "failed", reason: "Orcie's engine didn't start again at the new size" })).toEqual(["vm.resize_failed", "fail"]);
+    expect(vmCheck({ state: "failed", reason: "Orcie's engine didn't stop" })).toMatchObject({ params: { error: ["Orcie's engine didn't stop"] }, detail: "the last resize didn't finish (Orcie's engine didn't stop)" });
+    expect(at({ state: "ok" })).toEqual(["vm.unreadable", "warn"]);
+    for (const v of [{ state: "restarting" }, { state: "failed", reason: "x" }, { state: "ok" }] as VmFacts[]) expect(vmCheck(v).fix, v.state).toBeTruthy();
+  });
+  it("#193 vmWarnings: low disk under 15 GB free, memory at 90% of the VM, agents' memory ceilings over the VM's memory", () => {
+    const size = { cpus: 4, memGiB: 10, diskGiB: 60 };
+    expect(vmWarnings(size, 3, 40, 8)).toEqual([]);
+    expect(vmWarnings(size, 3, 14.9, 8)).toEqual(["low_disk"]);
+    expect(vmWarnings(size, 3, 15, 8)).toEqual([]);
+    expect(vmWarnings(size, 9, 40, 8)).toEqual(["mem_near_vm"]);
+    expect(vmWarnings(size, 8.9, 40, 8)).toEqual([]);
+    expect(vmWarnings(size, undefined, 40, 8)).toEqual([]);
+    expect(vmWarnings(size, 3, 40, 10.5)).toEqual(["overcommit"]);
+    expect(vmWarnings(size, 9.5, 2, 12)).toEqual(["low_disk", "mem_near_vm", "overcommit"]);
   });
   it("each situation has its own code, and the level agrees with it (a failing row never carries an ok code)", () => {
     const at = (o: Partial<DoctorFacts>, id: string) => { const c = code(o, id)!; return [c.code, c.level]; };

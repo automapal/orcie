@@ -9,7 +9,7 @@ export type DoctorLevel = "ok" | "warn" | "fail";
 
 /** Stable ids: key rows and buttons on these, never on `name` (display text). Not every id is in every answer. */
 export const DOCTOR_CHECK_IDS = [
-  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "browser-sandbox", "browser-consent", "disk", "lan-https",
+  "setup", "server", "server-build", "server-log", "providers", "agents", "agents-localhost", "browser-sandbox", "browser-consent", "disk", "lan-https", "vm",
 ] as const;
 export type DoctorCheckId = (typeof DOCTOR_CHECK_IDS)[number];
 
@@ -27,6 +27,7 @@ export const DOCTOR_CODES = [
   "agents-localhost.ok", "agents-localhost.problem",
   "browser-sandbox.off", "disk.free", "server-log.big",
   "lan-https.ok", "lan-https.queued", "lan-https.waiting", "lan-https.problem", "lan-https.not_linked",
+  "vm.ok", "vm.warnings", "vm.restarting", "vm.resize_failed", "vm.unreadable",
 ] as const;
 export type DoctorCode = (typeof DOCTOR_CODES)[number];
 /** Names (agents, providers) are arrays; sizes are numbers (GB or MB as the code says). */

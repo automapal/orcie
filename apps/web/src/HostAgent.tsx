@@ -3,28 +3,31 @@
 import { useState } from "react";
 import { ApiError, SignedOutError } from "./api";
 import type { HostAgentView } from "./contract";
+import { t, useT } from "./i18n";
 
+/** The words for a host agent, in the chosen language. "Mac" is the machine's name and stays as it is. */
 export const HOST_AGENT_TEXT = {
-  tag: "Mac",
-  runsIn: (folder: string) => `Runs on this Mac, as you, in ${folder}.`,
-  off: "Host agents are off, so it takes no turns. An owner can turn them on under Settings → Safety.",
-  crashed: "Its session stopped twice, so it waits for you.",
-  stopped: "Its session starts with its next turn.",
-} as const;
+  get tag() { return t("host.tag"); },
+  runsIn: (folder: string) => t("host.runsIn", { folder }),
+  get off() { return t("host.off"); },
+  get crashed() { return t("host.crashed"); },
+  get stopped() { return t("host.stopped"); },
+};
 
 /** The row tag's words and hover text. */
 export function hostTag(h: HostAgentView): { text: string; title: string; warn: boolean } {
-  const text = h.off ? `${HOST_AGENT_TEXT.tag} · off` : h.state === "crashed" ? `${HOST_AGENT_TEXT.tag} · stopped` : HOST_AGENT_TEXT.tag;
+  const text = h.off ? t("host.tagOff", { tag: HOST_AGENT_TEXT.tag }) : h.state === "crashed" ? t("host.tagStopped", { tag: HOST_AGENT_TEXT.tag }) : HOST_AGENT_TEXT.tag;
   return { text, title: HOST_AGENT_TEXT.runsIn(h.folder), warn: !h.off && h.state === "crashed" };
 }
 
 export function hostRestartErrorText(e: unknown): string {
   if (e instanceof ApiError && e.code === "host_agents_off") return HOST_AGENT_TEXT.off;
-  return "Could not restart. Try again.";
+  return t("host.err.restart");
 }
 
 /** Under an owner's chat with a host agent: where it runs, and off or crashed with Restart. */
 export function HostAgentBar({ host, onRestart, onSignedOut }: { host: HostAgentView; onRestart?: (() => Promise<void>) | undefined; onSignedOut: () => void }) {
+  const tr = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   async function restart() {
@@ -35,9 +38,9 @@ export function HostAgentBar({ host, onRestart, onSignedOut }: { host: HostAgent
   const crashed = !host.off && host.state === "crashed";
   return (
     <div className={`host-agent-bar${crashed ? " warn" : ""}${host.off ? " off" : ""}`} data-testid="host-agent-bar">
-      <p><span data-testid="host-agent-folder">{HOST_AGENT_TEXT.runsIn(host.folder)}</span>{" "}
-        {host.off ? <span data-testid="host-agent-off">{HOST_AGENT_TEXT.off}</span>
-          : crashed ? <><span data-testid="host-agent-crashed">{HOST_AGENT_TEXT.crashed}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" disabled={busy} onClick={() => void restart()}>{busy ? "Restarting…" : "Restart"}</button></> : null}</>
+      <p><span data-testid="host-agent-folder">{tr("host.runsIn", { folder: host.folder })}</span>{" "}
+        {host.off ? <span data-testid="host-agent-off">{tr("host.off")}</span>
+          : crashed ? <><span data-testid="host-agent-crashed">{tr("host.crashed")}</span>{onRestart ? <> <button type="button" className="link" data-testid="host-agent-restart" disabled={busy} onClick={() => void restart()}>{tr(busy ? "host.restarting" : "host.restart")}</button></> : null}</>
           : null}
       </p>
       {error ? <p className="error" role="alert" data-testid="host-agent-error">{error}</p> : null}

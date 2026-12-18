@@ -1,6 +1,6 @@
 // GET /api/doctor: the install checks the running server can see, in the shape `orcie doctor` prints (contract doctor.ts).
 // Pure: the server gathers the facts, this turns them into checks. No path, host name, address or port goes into the words.
-import type { DoctorCheck } from "@orcie/contract";
+import { VM_LOW_DISK_GIB, type DoctorCheck, type VmSize, type VmState, type VmWarning } from "@orcie/contract";
 
 export interface DoctorFacts {
   /** False with the fake provider (tests, `--fake`): provider and container rows don't apply. */
@@ -26,6 +26,16 @@ export interface DoctorFacts {
   readonly logBytes: number | undefined;
   /** D144 (#181): only when the home network is on. `notAfter` is the certificate's end; `readyBy` a queued order's date (epoch s). */
   readonly lanTls?: { readonly linked: boolean; readonly https: boolean; readonly state: string; readonly error?: string; readonly notAfter?: string; readonly readyBy?: number };
+  /** D75/D79 (#193): only when Docker runs in Orcie's own Colima profile. `reading` is undefined when the VM didn't answer. */
+  readonly vm?: VmFacts;
+}
+
+/** D75 (#193): what GET /api/system/vm reads, for the doctor's Docker VM row. */
+export interface VmFacts {
+  readonly state: VmState;
+  /** Plain text, only when `state` is "failed". */
+  readonly reason?: string;
+  readonly reading?: { readonly size: VmSize; readonly memUsedGiB?: number; readonly diskFreeGiB: number; readonly warnings: readonly VmWarning[] };
 }
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -76,6 +86,7 @@ export function doctorChecks(f: DoctorFacts): DoctorCheck[] {
     out.push({ id: "server-log", code: "server-log.big", params: { mb: Math.round(f.logBytes / MB) }, name: "Server log", level: "warn", detail: `${Math.round(f.logBytes / MB)} MB`, fix: "It is safe to empty the server log in the data folder while Orcie is stopped." });
   }
   if (f.lanTls) out.push(lanHttpsCheck(f.lanTls));
+  if (f.vm) out.push(vmCheck(f.vm));
   return out;
 }
 
@@ -90,4 +101,41 @@ export function lanHttpsCheck(t: LanTlsFacts, now = Date.now()): DoctorCheck {
   if (t.state === "queued") return { id: "lan-https", code: "lan-https.queued", ...(t.readyBy !== undefined ? { params: { readyBy: t.readyBy } } : {}), name, level: "warn", detail: "the certificate is queued (a weekly limit); the plain http link works meanwhile", fix: "Nothing to do: it goes on by itself." };
   if (t.state === "error") return { id: "lan-https", code: "lan-https.problem", params: { error: [(t.error ?? "error").slice(0, 40)] }, name, level: "warn", detail: `the certificate isn't ready (${(t.error ?? "error").slice(0, 40)}); the plain http link works meanwhile`, fix: "It retries by itself; `orcie lan status` shows when." };
   return { id: "lan-https", code: "lan-https.waiting", params: { state: [t.state] }, name, level: "warn", detail: "the certificate is on its way; the plain http link works meanwhile", fix: "Give it a few minutes; `orcie lan status` shows how it goes." };
+}
+
+/**
+ * D75 (#193): the VM's warnings, worst first. GET /api/system/vm and the doctor's Docker VM row share them. `memUsedGiB` is
+ * undefined when the VM didn't say; `agentsMemGiB` is the sum of every agent's memory ceiling.
+ */
+export function vmWarnings(size: VmSize, memUsedGiB: number | undefined, diskFreeGiB: number, agentsMemGiB: number): VmWarning[] {
+  const w: VmWarning[] = [];
+  if (diskFreeGiB < VM_LOW_DISK_GIB) w.push("low_disk");
+  if (memUsedGiB !== undefined && memUsedGiB >= 0.9 * size.memGiB) w.push("mem_near_vm");
+  if (agentsMemGiB > size.memGiB) w.push("overcommit");
+  return w;
+}
+
+const VM_WARNING_TEXT: Readonly<Record<VmWarning, { readonly detail: string; readonly fix: string }>> = {
+  low_disk: { detail: "Docker's disk is nearly full", fix: "Give the VM more disk in Settings → Docker VM, or remove images and containers you no longer use." },
+  mem_near_vm: { detail: "memory in use is near the VM's size", fix: "Give the VM more memory in Settings → Docker VM, or stop an agent you don't need now." },
+  overcommit: { detail: "the agents together may use more memory than the VM has", fix: "Give the VM more memory in Settings → Docker VM, or lower some agents' memory." },
+};
+const gb1 = (n: number) => (Math.round(n * 10) / 10).toFixed(1);
+
+/** D75 (#193): the Docker VM row: its size and live use, then its warnings (low disk first), a resize under way, or one that failed. */
+export function vmCheck(v: VmFacts): DoctorCheck {
+  const name = "Docker VM";
+  const r = v.reading;
+  if (v.state === "restarting") return { id: "vm", code: "vm.restarting", name, level: "warn", detail: "restarting at a new size; agents are back when it's done", fix: "Wait a few minutes, then run doctor again." };
+  if (v.state === "failed") {
+    const why = (v.reason ?? "it didn't finish").slice(0, 80);
+    return { id: "vm", code: "vm.resize_failed", params: { error: [why] }, name, level: r ? "warn" : "fail", detail: `the last resize didn't finish (${why})`,
+      fix: "Try again in Settings → Docker VM. If it fails again, run `colima start orcie` to see why." };
+  }
+  if (!r) return { id: "vm", code: "vm.unreadable", name, level: "warn", detail: "the VM didn't say its size or use", fix: "Run `colima status orcie`. If it is stopped, `orcie up` starts it." };
+  const params = { cpus: r.size.cpus, memGiB: r.size.memGiB, diskGiB: r.size.diskGiB, diskFreeGiB: Math.round(r.diskFreeGiB * 10) / 10, ...(r.memUsedGiB !== undefined ? { memUsedGiB: Math.round(r.memUsedGiB * 10) / 10 } : {}) };
+  const size = `${r.size.cpus} CPUs, ${r.size.memGiB} GB memory${r.memUsedGiB !== undefined ? ` (${gb1(r.memUsedGiB)} GB in use)` : ""}, ${r.size.diskGiB} GB disk (${gb1(r.diskFreeGiB)} GB free)`;
+  if (r.warnings.length === 0) return { id: "vm", code: "vm.ok", params, name, level: "ok", detail: size };
+  return { id: "vm", code: "vm.warnings", params: { ...params, warnings: [...r.warnings] }, name, level: "warn",
+    detail: [size, ...r.warnings.map((w) => VM_WARNING_TEXT[w].detail)].join("; "), fix: VM_WARNING_TEXT[r.warnings[0]!].fix };
 }
