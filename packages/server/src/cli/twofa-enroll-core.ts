@@ -34,7 +34,7 @@ export async function runEnroll(io: EnrollIo): Promise<number> {
   io.log("The secret was sent to this terminal only; it never crossed the network.\n");
   for (let i = 0; i < MAX_TRIES; i++) {
     const code = ((await io.ask("Enter the 6-digit code the app shows: ")) ?? "").replace(/\s+/g, "");
-    if (code === "") { io.log("No code entered; nothing was saved. Run `orcie 2fa enroll` again."); return 1; }
+    if (code === "") { io.log("No code entered; nothing was saved. Try the two-step setup again."); return 1; }
     const r = await io.post("/api/2fa/local-confirm", { code });
     const j = r.json as { recoveryCodes?: unknown; error?: unknown } | undefined;
     if (r.status === 200 && Array.isArray(j?.recoveryCodes)) {
@@ -43,11 +43,11 @@ export async function runEnroll(io: EnrollIo): Promise<number> {
       for (const c of j.recoveryCodes) io.log(`  ${String(c)}`);
       return 0;
     }
-    if (r.status === 429 || j?.error === "too_many_attempts") { io.log("Too many wrong codes. Wait a few minutes, then run `orcie 2fa enroll` again."); return 1; }
+    if (r.status === 429 || j?.error === "too_many_attempts") { io.log("Too many wrong codes. Wait a few minutes, then try the two-step setup again."); return 1; }
     if (r.status === 409) { io.log("Two-step sign-in is already set up."); return 1; }
     if (j?.error !== "bad_code") { io.log(`The server refused (${r.status}${typeof j?.error === "string" ? `, ${j.error}` : ""}).`); return 1; }
     io.log(i + 1 < MAX_TRIES ? "That code didn't match. Check the app's clock is right, wait for the next code and try again." : "That code didn't match.");
   }
-  io.log("Nothing was turned on. Run `orcie 2fa enroll` to try again.");
+  io.log("Nothing was turned on. Try the two-step setup again.");
   return 1;
 }

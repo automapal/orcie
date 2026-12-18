@@ -267,6 +267,13 @@ export const SETUP_HELP = [
   "Checks this machine, builds the agent images and starts Orcie on 127.0.0.1. --yes asks nothing; --port picks the local web port.",
   "AI providers are signed in on the page (Settings → AI providers) or with `orcie provider signin <name>`.",
 ].join("\n");
+
+/** Keep server setup's built-in cloud and home-network steps out of its top-level command list. [automapal-orcie-be-3] */
+export function cliUsage(serverInstall = false): string {
+  const base = "Usage: setup [--fake|--docker] [--yes] [--port=N] | up | browser-profile [on|off|status] | down | restart [--now] [--wait=SECONDS] | status | logs [-n N] [-f] | doctor | recreate <agent>|--all [--now] | public on <name> [--port=N]|off|status|link";
+  const lan = serverInstall ? " | lan off|status" : " | lan on [--port=N] [--wait]|off|status|link";
+  return `${base}${lan} | owner-password reset | autostart on|off|status | watch | provider list|signin claude [--paste]|signin openai [--browser]|signin openrouter|signin deepseek|remove claude|openai|openrouter|deepseek | images [list|prune] | uninstall | reset [--offline]`;
+}
 export const SETUP_PROVIDER_NEXT = "Next: sign in to an AI provider on the page (Settings → AI providers).";
 export const validPort = (n: number) => Number.isInteger(n) && n >= 1024 && n <= 65535;
 
@@ -1161,7 +1168,7 @@ export async function ensureLanTls(d: Deps, o: { timeoutS?: number } = {}): Prom
     if (st?.tls.state === "error" || st?.tls.state === "waiting") { d.log(`HTTPS for the home network isn't ready (${st.tls.error ?? st.tls.state}); the http link works meanwhile, and it retries by itself. \`orcie lan status\` shows when it is.`); return false; }
     // Right after a link the name is still being claimed ("none" for a few seconds): keep looking for the wait, then say what is missing.
     // A box that is not linked at all says so at once (older servers send no `linked`: they get the wait).
-    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud (`sudo orcie connect`); the http link works meanwhile."); return false; }
+    if (st?.tls.state === "none" && (st.linked === false || waited >= (o.timeoutS ?? 90))) { d.log("HTTPS for the home network needs this server linked to the Automapal cloud; the http link works meanwhile."); return false; }
     if (waited >= (o.timeoutS ?? 90)) { d.log("HTTPS for the home network isn't ready yet; the http link works meanwhile, and it goes on in the background. `orcie lan status` shows when it is."); return false; }
     await d.sleep(3000);
   }
@@ -1191,7 +1198,7 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
       // #180: setup (the only `--wait` caller) runs `lan link` next, which says the two-step line itself: said once there, not twice.
       if (args.includes("--wait")) return 0;
-      d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
+      d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Set up two-step sign-in in Settings first. Then \`orcie lan link\` gives you the link.`);
       return 0;
     }
     case "off": {
@@ -1203,14 +1210,14 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       return 0;
     }
     case "status": {
-      if (!s.lanPort) { d.log("Home-network access: off. `orcie lan on` turns it on."); return 0; }
+      if (!s.lanPort) { d.log("Home-network access: off. Turn it on during setup."); return 0; }
       let token = "";
       try { token = readFileSync(join(d.dataDir, "service-token"), "utf8").trim(); } catch { /* shown as not running below */ }
       d.log(`Home-network access: on, port ${s.lanPort}. See Settings -> Connections for the addresses.`);
       void token;
       const st = await lanTlsState(d, s);
       if (st?.https) d.log(`HTTPS: on, https://${st.tls.name}:${st.port ?? s.lanPort} (certificate until ${st.tls.notAfter ?? "?"}).`);
-      else if (st) d.log(st.tls.state === "queued" ? "HTTPS: your name is queued; the http link works meanwhile." : st.tls.state === "none" ? "HTTPS: not yet (link this server with `sudo orcie connect` first)." : `HTTPS: not ready (${st.tls.error ?? st.tls.state}).`);
+      else if (st) d.log(st.tls.state === "queued" ? "HTTPS: your name is queued; the http link works meanwhile." : st.tls.state === "none" ? "HTTPS: not ready; the http link works meanwhile." : `HTTPS: not ready (${st.tls.error ?? st.tls.state}).`);
       return 0;
     }
     case "link": {
@@ -1220,10 +1227,10 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       const r = await d.post(`${url(s.port)}/api/local-signin/new?lan=1`, { authorization: `Bearer ${token}` });
       const link = r?.status === 200 ? (r.body as { link?: string }).link : undefined;
       const twofa = r?.status === 200 ? (r.body as { twofa?: boolean }).twofa : undefined;
-      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open: run `orcie lan on` again, and check you are on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
+      if (typeof link !== "string") { d.log(r?.status === 409 ? "The running Orcie has no home-network address open. Check Settings → Connections and make sure this device is on a private network." : "Could not get a link: is Orcie running? (`orcie up`)"); return 1; }
       // Over the home network the page asks for a two-step code the owner can't give yet, so no link is shown until it is set up.
       const https = r?.status === 200 && (r.body as { https?: boolean }).https === true;
-      if (twofa === false && !https) { d.log(`Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first; no link until then.`); return 1; }
+      if (twofa === false && !https) { d.log(`Two-step sign-in must be set up in Settings before a home-network sign-in link can be made.`); return 1; }
       d.log(https ? `One-time link for the home network (10 minutes, works once; encrypted, open it on your own device):\n${link}` : `One-time link for the home network (10 minutes, works once; your two-step code is asked next; plain http, open it on your own device):\n${link}`);
       return 0;
     }

@@ -130,7 +130,7 @@ describe("D141 orcie lan on / link say what the home network asks", () => {
   it("link: without two-step it prints the needed line and no link (exit 1); with two-step it gives the link and says the code is asked", async () => {
     const off = mk(false);
     expect(await lanCommand(off.deps, ["link"])).toBe(1);
-    expect(off.out.join("\n")).toContain("Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first");
+    expect(off.out.join("\n")).toContain("Two-step sign-in must be set up in Settings before a home-network sign-in link can be made");
     expect(off.out.join("\n")).not.toContain("http://192.168");
     const on = mk(true);
     expect(await lanCommand(on.deps, ["link"])).toBe(0);
@@ -142,7 +142,7 @@ describe("D141 orcie lan on / link say what the home network asks", () => {
     for (const status of [{ twofa: false }, undefined]) {
       const w = mk(undefined, status);
       expect(await lanCommand(w.deps, ["on", "--port=7787"])).toBe(0);
-      expect(w.out.join("\n")).toContain("Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first");
+      expect(w.out.join("\n")).toContain("Two-step sign-in must be set up in Settings before a home-network sign-in link can be made");
       expect(w.out.join("\n")).not.toContain("Next, `orcie lan link`");
       w.done();
     }

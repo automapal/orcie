@@ -196,7 +196,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   // D136 setup question, then D143: who should reach Orcie. Asked only with a terminal and no --yes (nothing but a person's typed
   // answer widens access). Without one: this machine only, and the later commands are named.
   // A refusal or a skip never fails setup.
-  if (flags.yes === true || !io.interactive) say("\nOrcie answers on this machine only for now. To reach it from your home network run `sudo orcie lan on`; to link it to your Automapal account run `sudo orcie connect`.");
+  if (flags.yes === true || !io.interactive) say("\nOrcie answers on this machine only for now.");
   else {
     say("\nWho should reach Orcie?\n  1  This machine only\n  2  My home network\n  3  Anywhere (link your Automapal account, Google or email)");
     let pick = "";
@@ -205,7 +205,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       if (!/^[123]$/.test(pick)) say("Please type 1, 2 or 3.");
     }
     if (!/^[123]$/.test(pick)) pick = "1";
-    if (pick === "1") say("Orcie answers on this machine only (127.0.0.1). Later: `sudo orcie lan on` for your home network, or `sudo orcie connect` to link your account.");
+    if (pick === "1") say("Orcie answers on this machine only (127.0.0.1).");
     else {
       await asUser(["wait"]);
       // Both 2 and 3 link the account first (connect asks the two-step y/N and the name, shows the code, and links once it is approved on the page). The home
@@ -213,17 +213,17 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
       const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
       // #180: option 2 still turns the home network on unlinked, so it doesn't say "this machine only"; it closes with the connect line.
-      if (!linked && pick === "3") say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+      if (!linked && pick === "3") say("Not linked. The server keeps running and answers on this machine only (127.0.0.1).");
       if (pick === "2") {
-        if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. Run `sudo orcie lan on` when you are ready.");
-        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (the two-step line, once)
-        if (!linked) say("Not linked: run `sudo orcie connect` to get the https link.");
+        if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on.");
+        else if ((await asUser(["lan", "link"])).code !== 0) say("The home-network sign-in link could not be made. For recovery, run `sudo orcie lan link`."); // setup normally makes this link itself
+        if (!linked) say("Not linked yet; run server setup again to retry cloud linking.");
       }
     }
   }
   // #187 walk: the sign-in link comes from the service that now runs (the first-run server's link died with it), once it answers.
   say(`\nOrcie runs as a system service on http://127.0.0.1:${port} only.`);
-  say(`On a box with no screen, open it from your own computer: \`sudo orcie lan on\` for your home network, or an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`, then http://127.0.0.1:${port}).`);
+  say(`On a box with no screen, open it from your own computer through an SSH tunnel (\`ssh -L ${port}:127.0.0.1:${port} <this box>\`, then http://127.0.0.1:${port}).`);
   if ((await asUser(["wait"])).code === 0) await asUser(["signin"]); // prints a fresh one-time link from the service
   else say("The service didn't answer yet: `sudo orcie status` shows it, and `sudo orcie signin` gives a sign-in link once it does.");
   say("Next: `sudo orcie status`, `sudo orcie signin` for a new sign-in link, then sign in to an AI provider on the page (Settings → AI providers).");

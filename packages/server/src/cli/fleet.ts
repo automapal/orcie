@@ -121,8 +121,8 @@ export async function disconnect(d: Deps): Promise<number> {
   if (r.status === 409 && b.code === "public_fixed") { d.log("This Orcie has a fixed public address, set where it was installed, so it can't be disconnected here."); return 1; }
   if (r.status !== 200) { d.log(`The server refused (${r.status}).`); return 1; }
   d.log(b.cloud === "pending"
-    ? "Disconnected: the cloud address and its sign-ins stopped working now. Orcie keeps telling the cloud in the background. Run `sudo orcie connect` to link the right account."
-    : "Disconnected: the cloud address and its sign-ins stopped working, and the cloud released the name. Run `sudo orcie connect` to link the right account.");
+    ? "Disconnected: the cloud address and its sign-ins stopped working now. Orcie keeps telling the cloud in the background. Reconnect this Orcie in Settings."
+    : "Disconnected: the cloud address and its sign-ins stopped working, and the cloud released the name. Reconnect this Orcie in Settings.");
   return 0;
 }
 

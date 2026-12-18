@@ -80,7 +80,7 @@ describe("D144 orcie lan link and status", () => {
     const q = mk(() => ({ on: true, https: false, tls: { state: "queued" } }));
     await lanCommand(q.deps, ["status"]); expect(q.out.join("\n")).toContain("HTTPS: your name is queued");
     const n = mk(() => ({ on: true, https: false, tls: { state: "none" } }));
-    await lanCommand(n.deps, ["status"]); expect(n.out.join("\n")).toContain("HTTPS: not yet (link this server with `sudo orcie connect` first)");
+    await lanCommand(n.deps, ["status"]); expect(n.out.join("\n")).toContain("HTTPS: not ready; the http link works meanwhile");
   });
 });
 

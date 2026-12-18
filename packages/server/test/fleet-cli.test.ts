@@ -142,7 +142,7 @@ describe("orcie disconnect (owner, 2026-12-18: the way back from a link to the w
     expect(ok.code).toBe(0);
     expect(ok.posts).toEqual([{ url: "http://127.0.0.1:8090/api/cloud/device/disconnect", json: undefined, auth: "Bearer tok" }]);
     expect(ok.text).toContain("Disconnected");
-    expect(ok.text).toContain("sudo orcie connect");
+    expect(ok.text).not.toContain("orcie connect");
     expect((await said({ status: 200, body: { disconnected: true, cloud: "pending" } })).text).toContain("in the background");
     const none = await said({ status: 409, body: { code: "not_registered" } });
     expect(none).toMatchObject({ code: 0 });

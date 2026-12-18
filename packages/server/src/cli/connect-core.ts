@@ -26,15 +26,15 @@ export const plain = (v: unknown): string => String(v ?? "").replace(/\x1b\[[0-9
 
 const WHY: Record<string, string> = {
   token_invalid: "The sign-in could not be checked, so nothing was linked.",
-  token_stale: "That sign-in was too old, so nothing was linked. Run `orcie connect` again.",
+  token_stale: "That sign-in was too old, so nothing was linked. Run server setup again to retry.",
   email_unverified: "That email address isn't verified, so nothing was linked.",
   email_unavailable: "Email accounts aren't set up on this Orcie, so nothing was linked. Sign in with Google instead.",
   owner_linked_elsewhere: "This Orcie already belongs to another account, so nothing was linked.",
-  request_expired: "The code ran out (10 minutes). Run `orcie connect` again.",
-  name_taken: "That name was taken first. Run `orcie connect` again and pick another.",
+  request_expired: "The code ran out (10 minutes). Run server setup again to retry.",
+  name_taken: "That name was taken first. Run server setup again and pick another.",
   google_account_is_member: "That account is already a member here, so it can't become the owner.",
   google_account_disabled: "That account is blocked here, so it can't become the owner.",
-  refused: "The cloud refused the request. Run `orcie connect` again.",
+  refused: "The cloud refused the request. Run server setup again to retry.",
 };
 const POLL_MS = 5000, LIFE_MS = 10 * 60_000 + 15_000;
 
@@ -48,9 +48,9 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
     // Optional (owner decision #142): offered, never forced. Only a typed y starts it.
     const yn = ((await io.ask("Set up two-step sign-in now? It asks for a code from your phone as well. [y/N] ")) ?? "").trim().toLowerCase();
     if (yn === "y" || yn === "yes") {
-      if ((await io.enroll()) !== 0) { io.log("\nTwo-step sign-in was not set up. Nothing is linked yet; run `orcie connect` again."); return 1; }
+      if ((await io.enroll()) !== 0) { io.log("\nTwo-step sign-in was not set up. Nothing is linked yet; run server setup again to retry."); return 1; }
       io.log("");
-    } else { skippedTwoStep = true; io.log("Skipped: the cloud address will sign you in with your account alone. Passwords and admin actions (export, host agents, relaxed mode) need two-step sign-in. Turn two-step on later in Settings or with `sudo orcie 2fa enroll`.\n"); }
+    } else { skippedTwoStep = true; io.log("Skipped: the cloud address will sign you in with your account alone. Passwords and admin actions (export, host agents, relaxed mode) need two-step sign-in. Turn two-step on later in Settings.\n"); }
   }
   let name = opts.name;
   let started: { userCode: string; linkUrl: string; keyPrefix: string } | undefined;
@@ -74,7 +74,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
     const code = plain(j?.["code"] ?? j?.["error"]);
     if (r.status === 409 && code === "already_registered") { io.log("This Orcie is already linked to the cloud. Disconnect it first (Settings, or `sudo orcie disconnect`), then run this again."); return 1; }
     if (r.status === 400) { io.log(code === "name_reserved" ? "That name is reserved. Pick another." : "Names are 3 to 32 characters: a-z, 0-9 and inner -. Pick another."); name = opts.name !== undefined ? undefined : undefined; if (opts.name !== undefined) return 1; continue; }
-    io.log(r.status === 502 ? "The cloud can't be reached. Check the network and run `orcie connect` again; this Orcie works on your home network meanwhile." : r.status === 429 ? "Too many tries; wait a minute and run `orcie connect` again." : `Could not start the link (${r.status}${code ? `: ${code}` : ""}).`);
+    io.log(r.status === 502 ? "The cloud can't be reached. Check the network and run server setup again to retry; this Orcie works on your home network meanwhile." : r.status === 429 ? "Too many tries; wait a minute, then run server setup again to retry." : `Could not start the link (${r.status}${code ? `: ${code}` : ""}).`);
     return 1;
   }
   if (!started) { io.log("No usable name. Nothing was changed."); return 1; }
@@ -85,7 +85,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
   io.log("Waiting for you to approve it there...");
   const until = io.now() + LIFE_MS;
   for (;;) {
-    if (io.now() > until) { await io.post("/api/cloud/device/cancel"); io.log("The code ran out. Nothing was linked. Run `orcie connect` again."); return 1; }
+    if (io.now() > until) { await io.post("/api/cloud/device/cancel"); io.log("The code ran out. Nothing was linked. Run server setup again to retry."); return 1; }
     const p = await io.post("/api/cloud/device/poll");
     const pj = p.json as { state?: string; email?: unknown; name?: unknown; code?: unknown } | undefined;
     if (p.status !== 200) { io.log(`The server stopped answering (${p.status}). Nothing was linked.`); return 1; }

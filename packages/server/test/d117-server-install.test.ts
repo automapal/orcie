@@ -288,19 +288,20 @@ describe("D143 setup ends by linking the account", () => {
     const connect = w.ran.findIndex((c, i) => i > enable && c.startsWith("runuser") && c.endsWith(" connect --name=alice"));
     expect(enable).toBeGreaterThan(-1); expect(wait).toBeGreaterThan(enable); expect(connect).toBeGreaterThan(wait);
   });
-  it("--yes or no terminal: connect is not run (only a person's typed y binds), and the later command is named", async () => {
+  it("--yes or no terminal: no cloud link is attempted and setup does not print redundant commands", async () => {
     const w = world();
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     expect(w.ran.some((c) => c.endsWith(" connect"))).toBe(false);
-    expect(w.out.join("\n")).toContain("sudo orcie connect");
+    expect(w.out.join("\n")).not.toMatch(/orcie (connect|lan on|lan link|2fa enroll)/);
     const n = world({ interactive: false });
     expect(await serverSetup(n.io, { yes: true })).toBe(0);
     expect(n.ran.some((c) => c.includes(" connect"))).toBe(false);
   });
-  it("a refused or skipped link never fails setup: it says the server answers on this machine only and names the command", async () => {
+  it("a refused or skipped link never fails setup and does not suggest running connect manually", async () => {
     const w = world({ typed: "3", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
     expect(await serverSetup(w.io, {})).toBe(0);
-    expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1.*sudo orcie connect/);
+    expect(w.out.join("\n")).toMatch(/Not linked\..*127\.0\.0\.1/);
+    expect(w.out.join("\n")).not.toContain("orcie connect");
     expect(w.ran.at(-3)).toContain(" connect"); // then the #187 ending: wait, signin
   });
   it("the question: 1 or Enter keeps this machine only (no wait, lan or connect); a bad answer three times is 1", async () => {
@@ -311,6 +312,7 @@ describe("D143 setup ends by linking the account", () => {
       expect(w.ran.filter((c) => c.startsWith("runuser") && / wait$/.test(c))).toHaveLength(1); // only the #187 ending's
       expect(w.out.join("\n")).toContain("Who should reach Orcie?");
       expect(w.out.join("\n")).toMatch(/this machine only \(127\.0\.0\.1\)/);
+      expect(w.out.join("\n")).not.toMatch(/orcie (connect|lan on|lan link|2fa enroll)/);
     }
   });
   const seq = (...a: string[]) => { const q = [...a]; return async () => q.shift() ?? ""; };
@@ -330,12 +332,10 @@ describe("D143 setup ends by linking the account", () => {
     expect(await serverSetup(w.io, {})).toBe(0);
     expect(w.ran.some((c) => c.endsWith(" lan on --wait"))).toBe(true);
     expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(true);
-    // #180: no "this machine only" (the home network is on), and it ends with the one line naming connect for the https link
+    // #180: no "this machine only" (the home network is on), and setup suggests retrying setup for cloud linking
     const out = w.out.join("\n");
-    expect(out).not.toMatch(/this machine only \(127\.0\.0\.1\); run `sudo orcie connect`/);
-    const close = w.out.findIndex((l) => l === "Not linked: run `sudo orcie connect` to get the https link.");
-    expect(close).toBeGreaterThan(-1);
-    expect(w.out.slice(close + 1).filter((l) => !/^\n?(Orcie runs as a system service|On a box with no screen|Next: `sudo orcie status`|Run later commands)/.test(l))).toEqual([]);
+    expect(out).not.toMatch(/orcie (connect|lan on|2fa enroll)/);
+    expect(out).toContain("Not linked yet; run server setup again to retry cloud linking.");
   });
   it("#187: the sign-in link comes from the running service, after the unit starts (the first-run server's link is dead)", async () => {
     for (const yes of [true, false]) {
@@ -359,7 +359,8 @@ describe("D143 setup ends by linking the account", () => {
     expect(await serverSetup(w.io, { yes: true })).toBe(0);
     const out = w.out.join("\n");
     expect(out).not.toMatch(/\.\/orcie /);
-    expect(out).toMatch(/On a box with no screen, open it from your own computer: `sudo orcie lan on` .*ssh -L 8088:127\.0\.0\.1:8088/);
+    expect(out).toMatch(/On a box with no screen, open it from your own computer through an SSH tunnel .*ssh -L 8088:127\.0\.0\.1:8088/);
+    expect(out).not.toMatch(/orcie (connect|lan on|2fa enroll)/);
   });
   it("3 links the account and never turns the home network on", async () => {
     const w = world({ ask: async () => "3" });
@@ -374,11 +375,18 @@ describe("D143 setup ends by linking the account", () => {
     expect(asked).toEqual([]);
     expect(w.ran.some((c) => c.startsWith("runuser") && / (lan|connect|2fa)\b/.test(c))).toBe(false);
   });
+  it("keeps `sudo orcie lan link` as a recovery path when setup cannot make the link", async () => {
+    const w = world({ ask: async () => "2", fail: (c, a) => c === "runuser" && a.at(-1) === "link" });
+    expect(await serverSetup(w.io, {})).toBe(0);
+    expect(w.out.join("\n")).toContain("For recovery, run `sudo orcie lan link`.");
+    expect(w.out.join("\n")).not.toMatch(/orcie (connect|lan on|2fa enroll)/);
+  });
   it("2: a failed `lan on` never fails setup and gives no link", async () => {
     const f = world({ ask: async () => "2", fail: (c, a) => c === "runuser" && a.at(-1) === "--wait" });
     expect(await serverSetup(f.io, {})).toBe(0);
     expect(f.ran.some((c) => c.endsWith(" lan link"))).toBe(false);
-    expect(f.out.join("\n")).toMatch(/Home network access is not on.*sudo orcie lan on/);
+    expect(f.out.join("\n")).toContain("Home network access is not on.");
+    expect(f.out.join("\n")).not.toContain("orcie lan on");
   });
 
 });
