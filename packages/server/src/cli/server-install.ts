@@ -221,7 +221,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       }
     }
   }
-  say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, \`sudo orcie provider signin claude --paste\`.`);
+  say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, then sign in to an AI provider on the page (Settings → AI providers).`);
   say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
   return 0;
 }
