@@ -75,10 +75,11 @@ describe("#183 turn notices over HTTP", () => {
     }
     fake.login = "missing"; await send();
     const out = (await notices()).at(-1)!;
-    expect([out.noticeReason, out.noticeParams, out.text]).toEqual(["turn.provider_signed_out", { agent: "Ada", provider: "fake" }, "Ada cannot answer: its AI provider is not signed in."]);
+    // D148: the only provider is signed out, so nothing is signed in: the notice names no provider and says to sign in to one.
+    expect([out.noticeReason, out.noticeParams, out.text]).toEqual(["turn.no_provider_signed_in", undefined, "Sign in to an AI provider to start."]);
     await srv!.stop(); await start();
     expect((await notices()).every((m) => typeof m.noticeReason === "string")).toBe(true);
-    expect((await notices()).map((m) => m.noticeReason)).toEqual([...want.map((w) => w[1]), "turn.provider_signed_out"]);
+    expect((await notices()).map((m) => m.noticeReason)).toEqual([...want.map((w) => w[1]), "turn.no_provider_signed_in"]);
   });
 });
 

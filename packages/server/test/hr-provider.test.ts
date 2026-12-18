@@ -1,7 +1,7 @@
 // D138c: HR's first provider. Author: automapal-backend-dev-2.
 import { describe, expect, it } from "vitest";
-import { defaultModel } from "@orcie/contract";
-import { hrProviderFor } from "../src/domain/hr-provider.js";
+import { defaultModel, firstSignedIn, PROVIDER_ORDER, PROVIDERS } from "@orcie/contract";
+import { hrFollowTarget, hrProviderFor } from "../src/domain/hr-provider.js";
 
 const has = (...ids: string[]) => (id: string) => ids.includes(id);
 describe("hrProviderFor", () => {
@@ -15,8 +15,32 @@ describe("hrProviderFor", () => {
   it("stays Claude when nothing is signed in (the page asks for the sign-in)", () => {
     expect(hrProviderFor(has(), "sonnet")).toEqual({ providerId: "claude", model: "sonnet" });
   });
-  it("another provider's key doesn't count", () => {
-    expect(hrProviderFor(has("openai", "gemini"), "sonnet")).toEqual({ providerId: "claude", model: "sonnet" });
+  it("D148 (owner, 2026-12-18: \"no need to default to claude\"): any signed-in provider counts, in PROVIDER_ORDER", () => {
+    expect(hrProviderFor(has("openai", "gemini"), "sonnet")).toEqual({ providerId: "openai", model: defaultModel("openai") });
+    expect(hrProviderFor(has("gemini"), "sonnet")).toEqual({ providerId: "gemini", model: defaultModel("gemini") });
+    expect(hrProviderFor(has("deepseek", "openai"), "sonnet").providerId).toBe(PROVIDER_ORDER.find((p) => p === "deepseek" || p === "openai"));
+  });
+});
+
+describe("D148 hrFollowTarget: HR moves only off a provider that isn't signed in, to the first one that is", () => {
+  it("stays on a signed-in provider, even when it isn't first (the owner's choice)", () => {
+    expect(hrFollowTarget("deepseek", has("claude", "deepseek"))).toBeUndefined();
+    expect(hrFollowTarget("claude", has("claude"))).toBeUndefined();
+  });
+  it("moves to the first signed-in one when its own isn't, and nowhere when none is", () => {
+    expect(hrFollowTarget("claude", has("openai"))).toBe("openai");
+    expect(hrFollowTarget("claude", has("gemini", "openai"))).toBe("openai");
+    expect(hrFollowTarget("openai", has())).toBeUndefined();
+  });
+});
+
+describe("D148 firstSignedIn (contract): the one order the server and the web pick a default in", () => {
+  it("is the PROVIDERS key order, Claude first, and picks nothing when nothing is signed in", () => {
+    expect(PROVIDER_ORDER[0]).toBe("claude");
+    expect(PROVIDER_ORDER).toEqual(Object.keys(PROVIDERS));
+    expect(firstSignedIn([])).toBeUndefined();
+    expect(firstSignedIn(["gemini", "openai"])).toBe("openai");
+    expect(firstSignedIn((id) => id === "deepseek")).toBe("deepseek");
   });
 });
 

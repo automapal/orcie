@@ -4,7 +4,7 @@ import type { AuditLog, Clock, Store, ToolContext } from "../ports.js";
 import type { HiringTools } from "./agent-tools.js";
 import { agentNameKey, parseCreateAgent, parseCreateRoom } from "./agents.js";
 import type { HostResources } from "./resources.js";
-import { defaultModel, modelSupported } from "@orcie/contract";
+import { defaultModel, modelSupported, PROVIDER_ORDER } from "@orcie/contract";
 import { checkModelFor, listsWith, providerNotSignedIn } from "./provider-models.js";
 import { parseHirePlan, type HirePlans } from "./hire-plan.js";
 
@@ -25,6 +25,9 @@ export function hireCapHit(store: Pick<Store, "agents" | "agentsCreatedBetween">
   if (store.agentsCreatedBetween(new Date(now.getTime() - 3600_000), now) >= caps.perHour) return { cap: "rate", reason: `at most ${caps.perHour} agents can be hired per hour; try again later` };
   return undefined;
 }
+
+/** D148: a hire with no provider named, while no AI provider is signed in. Names no provider. */
+export const NO_PROVIDER_SIGNED_IN = { error: "Sign in to an AI provider to start.", code: "no_provider_signed_in" } as const;
 
 export function createHiring(d: {
   store: Store;
@@ -52,6 +55,13 @@ export function createHiring(d: {
     throw new Error(reason);
   };
   const perTurn = new WeakMap<ToolContext, number>(); // each turn has its own context object
+  /** D148: HR's own provider if it is signed in, else the first signed-in one in PROVIDER_ORDER (then any other offered), else none. */
+  const defaultProvider = async (own: string): Promise<string | undefined> => {
+    if (await d.signedIn(own)) return own;
+    const ids = d.providerIds();
+    for (const pid of [...PROVIDER_ORDER.filter((p) => ids.includes(p)), ...ids.filter((p) => !PROVIDER_ORDER.includes(p))]) if (pid !== own && await d.signedIn(pid)) return pid;
+    return undefined;
+  };
   /** #206: HR's org object (team, manager by name or id, responsibilities), with the manager resolved to an id; or why not. */
   const orgArg = (v: unknown, self?: string): { ok: true; org: { team?: string; manager?: string; responsibilities?: string } } | { ok: false; error: string } => {
     if (typeof v !== "object" || v === null || Array.isArray(v)) return { ok: false, error: "org must be an object" };
@@ -103,7 +113,12 @@ export function createHiring(d: {
         const org = orgRaw === undefined ? undefined : orgArg(orgRaw);
         if (org && !org.ok) return refuse(ctx, name, org.error);
         if (org && !d.setOrg) return refuse(ctx, name, "org can't be set on this Orcie");
-        const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: caller.providerId, ...rest } : args;
+        // D148 (owner, 2026-12-18: "no need to default to claude"): with no provider named, HR's own if it is signed in, else the
+        // first signed-in one in PROVIDER_ORDER; with none signed in the hire is refused without naming a provider.
+        const named = typeof args === "object" && args !== null && !Array.isArray(args) && "providerId" in args;
+        return (named ? Promise.resolve(caller.providerId) : defaultProvider(caller.providerId)).then((def) => {
+        if (def === undefined) return refuse(ctx, name, `${NO_PROVIDER_SIGNED_IN.code}: ${NO_PROVIDER_SIGNED_IN.error}`);
+        const raw = typeof args === "object" && args !== null && !Array.isArray(args) ? { providerId: def, ...rest } : args;
         const parsed = parseCreateAgent(raw, d.providerIds(), d.host);
         if (!parsed.ok) return refuse(ctx, name, parsed.error);
         // P0: the same refusals as the web route, as tool errors with the code first.
@@ -129,6 +144,7 @@ export function createHiring(d: {
         const orgRefused = org?.ok ? d.setOrg!(a.id, org.org) : undefined;
         const orgLine = !org?.ok ? "" : orgRefused ? `; its org was not set: ${orgRefused}` : org.org.manager === undefined ? "; org set" : `; reports to ${org.org.manager ? d.store.agent(org.org.manager)?.name ?? org.org.manager : "the owner"}`;
         return `hired ${a.name} (id ${a.id}, ${a.cpus} CPU, ${a.memoryMb} MB); the owner can talk to it in its direct message ${a.dmId}${orgLine}`;
+        });
         });
         });
       }

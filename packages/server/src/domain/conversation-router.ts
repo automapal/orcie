@@ -78,6 +78,8 @@ export interface RouterDeps {
   turnEnded?: ((agentId: string, conversationId: string) => void) | undefined;
   restricted?: ((conversationId: string, agentId: string) => { readonly tools: readonly string[]; readonly tainted?: boolean; /** D116: a member's own DM turn: it gets the memory block and its own notes, nothing else of an ordinary turn. */ readonly member?: boolean; readonly refused?: (reason: string) => void } | undefined) | undefined;
   audit: AuditLog;
+  /** D148: true when no AI provider is signed in at all; the signed-out notice then names none and says to sign in to one. */
+  noneSignedIn?: (() => Promise<boolean>) | undefined;
   /** Reminders and promises (U7): open promises go in the memory block; due reminders are delivered by `remind`. */
   reminders?: ReminderStore | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
@@ -436,6 +438,11 @@ export function createRouter(d: RouterDeps): Router {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
+      // D148 (owner, 2026-12-18): with nothing signed in, no provider is named; the owner is told to sign in to one.
+      if (found.reason !== "unknown-provider" && await d.noneSignedIn?.().catch(() => false)) {
+        notice(conversationId, ["turn.no_provider_signed_in", {}], "Sign in to an AI provider to start.", "provider_signed_out", false, agent.id);
+        return;
+      }
       notice(conversationId, [found.reason === "unknown-provider" ? "turn.provider_unavailable" : "turn.provider_signed_out", { agent: agent.name, provider: agent.providerId }], `${agent.name} cannot answer: its AI provider is ${found.reason === "unknown-provider" ? "not available" : "not signed in"}.`, "provider_signed_out", false, agent.id);
       return;
     }

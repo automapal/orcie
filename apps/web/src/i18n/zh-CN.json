@@ -223,6 +223,7 @@
  "notice.generic": "一条系统通知。",
  "notice.reason.turn.provider_unavailable": "{agent} 无法回复：它的 AI 服务商不可用。",
  "notice.reason.turn.provider_signed_out": "{agent} 无法回复：它的 AI 服务商未登录。",
+ "notice.reason.turn.no_provider_signed_in": "请先登录一个 AI 服务商再开始。",
  "notice.reason.turn.model_not_supported": "{agent} 无法回复：Orcie 还不支持 {provider} 的 {model}，平台尚未检查它的请求格式。请选择 {supported}。在“资源和模型”里更改它的模型。",
  "notice.reason.turn.codex_model_not_supported": "{agent} 无法回复：用 ChatGPT 账号使用 Codex 时不支持“{model}”模型。请在它的“资源和模型”里选择其他模型，然后重新发送消息。",
  "notice.reason.turn.container_down": "{agent} 无法回复：它的容器没有运行。请重启它，然后重新发送消息。",

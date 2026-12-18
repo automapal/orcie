@@ -104,7 +104,7 @@ import { createIdpChecker, IDP_PROJECT, isIdpToken, type IdpChecker } from "../i
 import { localCloudCerts, type LocalCloud } from "../local-cloud.js";
 import type { CloudProfile } from "../cloud-profile.js";
 import { GOOGLE_CLIENT_ID } from "../../domain/google-idtoken.js";
-import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
+import { CLAUDE_TOKEN_BODY_MAX, CLAUDE_TOKEN_HINT, PROVIDERS, PROVIDER_ORDER, defaultModel, modelSupported, checkName, NAME_DOMAIN, PEER_RELAY_AUTH_HEADER, PEER_RELAY_PATH } from "@orcie/contract";
 
 /** C1: the owner's words for the cloud's name refusals. */
 const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
@@ -113,6 +113,7 @@ const NAME_TEXT: Partial<Record<NameClaimRefusal, string>> = {
   cloud_unreachable: "the cloud can't be reached; try again", not_registered: "connect to the cloud first",
 };
 import { PROVIDER_VIA_RESOURCES, checkModelFor, crossProviderModels, listsWith, providerNotSignedIn, touchesProvider } from "../../domain/provider-models.js";
+import { hrFollowTarget } from "../../domain/hr-provider.js";
 import { BROWSER_LIMITS, BROWSER_LIVE_REPLACED, type AgentBrowserStatus, type BrowserHolder, type BrowserState } from "@orcie/contract";
 import { acceptUpgrade, refuseUpgrade, type WsConn } from "./ws.js";
 import { RfbClientFilter, RfbRefused } from "../../domain/rfb-filter.js";
@@ -1245,8 +1246,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!(await providerSignedIn(to))) return send(res, 400, providerNotSignedIn(to));
     const wrong = checkModelFor(to, model, listsWith(to, await providers.models(to)));
     if (wrong) return send(res, 400, wrong);
+    if (!runProviderSwitch(a, to, model)) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    return send(res, 202, { agent: agentView(a) });
+  };
+  /** D100's background part, for the owner's switch above and HR following a sign-in (D148): false when one is already running. */
+  const runProviderSwitch = (a: AgentRow, to: string, model: string): boolean => {
     const drained = providerSwitches.has(a.id) ? undefined : router.beginSwitch(a.id);
-    if (!drained) return send(res, 409, { error: `${a.name} is already switching or being laid off`, code: "provider_switch_running" });
+    if (!drained) return false;
     const startedAt = clock.now().toISOString();
     providerSwitches.set(a.id, { providerId: to, model, startedAt, stage: "waiting" });
     const run = (async () => {
@@ -1287,7 +1293,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     })().finally(() => pending.delete(run));
     pending.add(run);
     publishAgent(a.id);
-    return send(res, 202, { agent: agentView(a) });
+    return true;
   };
   // GET /api/doctor (domain/doctor.ts): asked only when the owner opens the panel. Names and counts only: no path, host name,
   // address or port. Only the disk and log reads are kept DOCTOR_CACHE_MS; everything a sign-in, a sign-out or a Restart changes
@@ -1627,7 +1633,32 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (out) signedOut.add(pid); else signedOut.delete(pid);
       for (const a of store.agents()) if (a.providerId === pid) router.publishStatus(a.id);
     }
+    await hrFollow();
   })().catch((e: unknown) => { console.error("provider sign-in check failed:", e instanceof Error ? e.message : "unknown error"); }).finally(() => { checking = undefined; }));
+  /** D148: whether any AI provider an agent can run on is signed in here (a registered test provider counts too). */
+  const anySignedIn = async () => {
+    for (const pid of new Set([...PROVIDER_ORDER, ...providers.ids()])) if (pid !== EXTERNAL_PROVIDER && pid !== HOST_PROVIDER && await providerSignedIn(pid)) return true;
+    return false;
+  };
+  /**
+   * D148 (owner, 2026-12-18: "no need to default to claude"): HR follows the first signed-in provider. When HR's own provider isn't
+   * signed in and another one is, HR moves there with that provider's first usable model, through D100's switch (its DM gets
+   * "HR now runs on …"). Only a shipped provider, never an external, host or test one; an HR the owner put on a signed-in
+   * provider stays. Asked on each provider check, so it follows a sign-in from the page or from the terminal.
+   */
+  const hrFollow = async () => {
+    const hr = store.agents().find((a) => a.role === "hr");
+    if (!hr || !PROVIDERS[hr.providerId] || !signedOut.has(hr.providerId) || providerSwitches.has(hr.id)) return;
+    const ids = hireableProviderIds();
+    const signed = new Set<string>();
+    for (const pid of PROVIDER_ORDER) if (pid !== hr.providerId && ids.includes(pid) && await providerSignedIn(pid)) signed.add(pid);
+    const to = hrFollowTarget(hr.providerId, (id) => signed.has(id));
+    if (!to) return;
+    const offered = await providers.models(to).catch(() => undefined);
+    const model = offered?.find((m) => modelSupported(to, m)) ?? defaultModel(to);
+    if (!model || checkModelFor(to, model, (offered ? listsWith(to, offered) : undefined))) return;
+    if (runProviderSwitch(hr, to, model)) audit.record({ kind: "hr.followed_provider", agentId: hr.id, detail: `${hr.providerId} is not signed in -> ${to} ${model}` }, clock.now());
+  };
   const providerPoll = setInterval(() => { void checkProviders(); }, 3000);
   providerPoll.unref();
   // D63: an image's bytes for a turn, read whole only when it is within `max`.
@@ -1671,7 +1702,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ usage, review, restricted: restrictedFor, ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
+  const router = createRouter({ usage, review, restricted: restrictedFor, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },

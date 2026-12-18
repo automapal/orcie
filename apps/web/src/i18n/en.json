@@ -228,6 +228,7 @@
  "notice.generic": "A system notice.",
  "notice.reason.turn.provider_unavailable": "{agent} cannot answer: its AI provider is not available.",
  "notice.reason.turn.provider_signed_out": "{agent} cannot answer: its AI provider is not signed in.",
+ "notice.reason.turn.no_provider_signed_in": "Sign in to an AI provider to start.",
  "notice.reason.turn.model_not_supported": "{agent} cannot answer: {provider}'s {model} isn't supported in Orcie yet: the platform hasn't checked what its requests look like. Pick {supported}. Change its model under Resources.",
  "notice.reason.turn.codex_model_not_supported": "{agent} could not answer: the '{model}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.",
  "notice.reason.turn.container_down": "{agent} could not answer: its container isn't running. Restart it, then send the message again.",

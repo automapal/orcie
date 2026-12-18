@@ -227,7 +227,9 @@ describe("P0 in HR's hire", () => {
     const hr = store.ensureHr("claude");
     const ctx = { agentId: hr.id, conversationId: hr.dmId, tainted: false, ownerOnly: true };
     const out = createHiring({ store, providerIds: () => ["claude"], signedIn: async () => false, host: HOST, audit, clock });
-    await expect(out.call(ctx, "hire_agent", { name: "Cy", model: "haiku" })).rejects.toThrow(/^provider_not_signed_in: /);
+    await expect(out.call(ctx, "hire_agent", { name: "Cy", providerId: "claude", model: "haiku" })).rejects.toThrow(/^provider_not_signed_in: /);
+    // D148: with no provider named and none signed in, the refusal names none.
+    await expect(out.call(ctx, "hire_agent", { name: "Cy", model: "haiku" })).rejects.toThrow(/^no_provider_signed_in: Sign in to an AI provider to start\.$/);
     const on = createHiring({ store, providerIds: () => ["claude"], signedIn: async () => true, host: HOST, audit, clock });
     await expect(Promise.resolve().then(() => on.call(ctx, "hire_agent", { name: "Cy", model: "gpt-5" }))).rejects.toThrow(/^model_not_for_provider: /);
     expect(store.agent("cy")).toBeUndefined();
