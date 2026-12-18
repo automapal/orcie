@@ -16,5 +16,5 @@ export function TypingIndicator({ agentIds, names }: { agentIds: readonly string
   if (agentIds.length === 1) text = tr("typing.one", { name: label(agentIds[0]!) });
   else if (agentIds.length === 2) text = tr("typing.two", { a: label(agentIds[0]!), b: label(agentIds[1]!) });
   else text = tr("typing.many", { count: agentIds.length });
-  return <p className="typing" data-testid="typing" aria-live="polite">{text}</p>;
+  return <p className="typing" data-testid="typing">{text}</p>;
 }

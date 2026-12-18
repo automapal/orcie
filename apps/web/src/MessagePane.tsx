@@ -39,11 +39,20 @@ export interface MessagePaneProps {
   /** Owner only: what a failed turn's notice offers (see noticeActions.ts), and agent names for its label. */
   onNoticeAction?: ((a: NoticeAction) => void) | undefined;
   agentName?: ((agentId: string) => string | undefined) | undefined;
+  /** #463: whether this conversation's history has been read yet. New replies are announced only after it has, so the
+   *  history itself is never read out. */
+  historyLoaded?: boolean | undefined;
+}
+
+/** #463: a reply as a screen reader hears it: markdown marks dropped, links as their words, capped in length. */
+export function spokenText(md: string): string {
+  const t = md.replace(/```[\s\S]*?```/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_~`#>|]+/g, "").replace(/\s+/g, " ").trim();
+  return t.length > 300 ? `${t.slice(0, 299)}…` : t;
 }
 
 /** The conversation's message list (spec 08 section 1.1): runs, day headings, the New line, and scroll behaviour. */
 export function MessagePane(props: MessagePaneProps) {
-  const { conversationId, messages, isOwner, pending = [], highlightSeq, newFromSeq, emptyText, onOpenThread, onLoadOlder, onRetry, onDiscard } = props;
+  const { conversationId, messages, isOwner, pending = [], highlightSeq, newFromSeq, emptyText, onOpenThread, onLoadOlder, onRetry, onDiscard, historyLoaded = true } = props;
   const tr = useT();
   const scroller = useRef<HTMLDivElement>(null);
   const posts = useMemo(() => messages.filter((m) => m.parentSeq === undefined), [messages]);
@@ -56,6 +65,20 @@ export function MessagePane(props: MessagePaneProps) {
 
   const newest = posts.length > 0 ? posts[posts.length - 1]!.seq : 0;
   const oldest = posts.length > 0 ? posts[0]!.seq : 0;
+
+  // #463: new agent replies are read out once, by a polite live region of their own: sender and text. The list itself isn't
+  // live (it read history as it loaded, older pages as you scrolled back, and every button in a post). What was there once
+  // the history arrived is the baseline; only later replies, and at most the last 3 of a burst, are spoken.
+  const [said, setSaid] = useState<readonly { seq: number; text: string }[]>([]);
+  const heard = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!historyLoaded) return;
+    const from = heard.current;
+    heard.current = Math.max(newest, from ?? 0);
+    if (from === undefined || newest <= from) return;
+    const fresh = posts.filter((m) => m.seq > from && m.senderRole === "agent").slice(-3);
+    if (fresh.length > 0) setSaid((s) => [...s, ...fresh.map((m) => ({ seq: m.seq, text: tr("pane.said", { name: m.senderName, text: spokenText(m.text) }) }))].slice(-3));
+  }, [newest, historyLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function toEnd() { const el = scroller.current; if (el) el.scrollTop = el.scrollHeight; setAtEnd(true); setMissed(0); }
   function reveal(sel: string, block: ScrollLogicalPosition): boolean {
@@ -118,7 +141,8 @@ export function MessagePane(props: MessagePaneProps) {
 
   return (
     <div className="pane">
-      <div className="pane-scroll" ref={scroller} onScroll={onScroll} data-testid="message-list" role="log" aria-live="polite" aria-relevant="additions" aria-label={tr("pane.messages")}>
+      <div className="sr-only" aria-live="polite" data-testid="reply-announcer">{said.map((x) => <p key={x.seq}>{x.text}</p>)}</div>
+      <div className="pane-scroll" ref={scroller} onScroll={onScroll} data-testid="message-list" role="log" aria-live="off" aria-label={tr("pane.messages")}>
         {posts.length === 0 && pending.length === 0 && emptyText ? <p className="pane-empty" data-testid="empty-conversation">{emptyText}</p> : null}
         <ol className="pane-items">
           {entries.map((e) => {

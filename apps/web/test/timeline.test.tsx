@@ -86,11 +86,12 @@ describe("MessagePane scrolling", () => {
     expect(onRetry).toHaveBeenCalledWith("l1");
     expect(onDiscard).toHaveBeenCalledWith("l1");
   });
-  it("is a polite live log, and a follow-on message shows its time without a header", () => {
+  it("is a log (not live: #463's reply announcer speaks new replies), and a follow-on message shows its time without a header", () => {
     render(<MessagePane conversationId="c1" messages={[post(1, 0), post(2, 1)]} isOwner />);
     const sc = screen.getByTestId("message-list");
     expect(sc).toHaveAttribute("role", "log");
-    expect(sc).toHaveAttribute("aria-live", "polite");
+    expect(sc).toHaveAttribute("aria-live", "off");
+    expect(screen.getByTestId("reply-announcer")).toHaveAttribute("aria-live", "polite");
     const [a, b] = screen.getAllByTestId("message");
     expect(a!.querySelector(".post-author")).not.toBeNull();
     expect(b!.querySelector(".post-author")).toBeNull();
