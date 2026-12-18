@@ -251,17 +251,36 @@ describe("Settings: Automapal cloud", () => {
 describe("Settings: Automapal cloud, Disconnect", () => {
   const ACTIVE: CloudStatus = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" };
   const OFF: CloudStatus = { offered: true, registered: false, signInReady: false };
-  it("asks first with the lead's words, then disconnects and says the address no longer works", async () => {
+  it("D99: 'Unlink this Orcie' on the button and in its confirm, asked first; then says the address no longer works", async () => {
     const api = { ...fake([ACTIVE, OFF]), cloudDisconnect: vi.fn(async () => ({ cloud: "deleted" as const })) };
     render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
-    fireEvent.click(await screen.findByTestId("cloud-disconnect"));
+    expect(await screen.findByTestId("cloud-disconnect")).toHaveTextContent("Unlink this Orcie…");
+    fireEvent.click(screen.getByTestId("cloud-disconnect"));
     const box = screen.getByTestId("cloud-disconnect-confirm");
-    expect(box).toHaveTextContent("Your address stops working now. The name stays reserved for you for 30 days.");
+    expect(box).toHaveAccessibleName("Unlink this Orcie from the Automapal cloud");
+    expect(box.querySelector("b")).toHaveTextContent(/^Unlink this Orcie\?$/);
+    expect(box).toHaveTextContent("Your public address stops working, and your name is held for this Google account under the usual rules.");
+    expect(box).not.toHaveTextContent(/Disconnect/);
+    expect(screen.getByTestId("cloud-disconnect-yes")).toHaveTextContent("Unlink this Orcie");
     expect(api.cloudDisconnect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
-    expect(await screen.findByTestId("cloud-disconnected")).toHaveTextContent("Your address no longer works");
+    expect(await screen.findByTestId("cloud-disconnected")).toHaveTextContent("Unlinked. Your public address no longer works");
     expect(api.cloudDisconnect).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("cloud-connect")).toBeInTheDocument();
+  });
+  it("D99 in zh-CN: the button and its confirm say 解除关联这个 Orcie (Author: automapal-orcie-fe-2)", async () => {
+    const { setLocale } = await import("../src/i18n");
+    act(() => setLocale("zh-CN"));
+    try {
+      const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => ({ cloud: "deleted" as const })) };
+      render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+      expect(await screen.findByTestId("cloud-disconnect")).toHaveTextContent("解除关联这个 Orcie…");
+      fireEvent.click(screen.getByTestId("cloud-disconnect"));
+      const box = screen.getByTestId("cloud-disconnect-confirm");
+      expect(box).toHaveTextContent("要解除关联这个 Orcie 吗？你的公开地址会停止工作，你的名称会按照通常的规则为这个 Google 账号保留。");
+      expect(box).not.toHaveTextContent(/断开/);
+      expect(screen.getByTestId("cloud-disconnect-yes")).toHaveTextContent("解除关联这个 Orcie");
+    } finally { act(() => setLocale("en")); localStorage.clear(); }
   });
   it("Cancel leaves everything as it was", async () => {
     const api = { ...fake([ACTIVE]), cloudDisconnect: vi.fn(async () => ({ cloud: "deleted" as const })) };
@@ -278,7 +297,7 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     fireEvent.click(await screen.findByTestId("cloud-disconnect"));
     fireEvent.click(screen.getByTestId("cloud-disconnect-yes"));
     const note = await screen.findByTestId("cloud-disconnect-pending");
-    expect(note).toHaveTextContent("your address no longer reaches it");
+    expect(note).toHaveTextContent("Unlinked on this computer: your public address no longer reaches it");
     expect(note).toHaveTextContent("clock is more than 5 minutes off");
   });
   it("D94: Unlink refused with a stray 2fa_required isn't a two-step prompt; Connect while the cloud is still being told explains the wait", async () => {
@@ -292,9 +311,9 @@ describe("Settings: Automapal cloud, Disconnect", () => {
     unmount();
     const api2 = fake([{ ...OFF, disconnectPending: true, disconnectReason: "cloud_not_updated" }], async () => { throw new ApiError(409, "disconnect_pending"); });
     render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
-    expect(await screen.findByTestId("cloud-disconnect-pending")).toHaveTextContent("doesn't take disconnects yet");
+    expect(await screen.findByTestId("cloud-disconnect-pending")).toHaveTextContent("doesn't take unlinks yet");
     fireEvent.click(screen.getByTestId("cloud-connect"));
-    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("still telling the cloud about the last disconnect");
+    expect(await screen.findByTestId("cloud-error")).toHaveTextContent("still telling the cloud about the last unlink");
   });
   it("the status keeps only known reasons, and the call sends DELETE /api/cloud", async () => {
     const { Api } = await import("../src/api");
