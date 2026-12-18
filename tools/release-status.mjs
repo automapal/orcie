@@ -5,7 +5,10 @@
 //   npm run release:status                 a page on http://127.0.0.1:7795 that refreshes itself every 30 s
 //   npm run release:status -- --once       the same, once, as text in the terminal
 //   options: --port=N (default 7795; 7790 is Orcie's external-agent port), --no-fetch (don't `git fetch` first), --json (with --once)
-//   env: ORCIE_TEST_SERVER (default http://10.0.0.46:8088), GH_TOKEN or GITHUB_TOKEN (optional, raises GitHub's rate limit)
+//   env: ORCIE_TEST_SSH (e.g. steven@10.0.0.46: the test server's version is read with `ssh … orcie version`; it listens on
+//        127.0.0.1 only, so HTTP can't reach it), ORCIE_TEST_SERVER (HTTP fallback when ORCIE_TEST_SSH is unset, default
+//        http://10.0.0.46:8088), ORCIE_AUTORELEASE_LOG (the autorelease log; its last lines are shown), GH_TOKEN or GITHUB_TOKEN
+//        (optional, raises GitHub's rate limit)
 //
 // It answers: what is the newest release, which commits on main are not released yet, would the next autorelease run ship
 // them or hold them (a "do not release" line, or the Mac hook-run gate of scripts/release-brew.sh), what the release host and
@@ -38,6 +41,15 @@ export function holdMarker(messages) {
   for (const l of messages.split("\n")) if (/^\s*(do not release|release ok)/i.test(l)) return /do not release/i.test(l) ? l.trim() : undefined;
   return undefined;
 }
+
+/** `orcie version` output: "orcie 0.1.142 (built from f00bfe4)" -> { version, from } */
+export function parseVersion(out) {
+  const m = /^orcie (\S+)(?: \(built from ([0-9a-f]{7,40})\))?/m.exec(out ?? "");
+  return m ? { version: m[1], ...(m[2] ? { from: m[2] } : {}) } : undefined;
+}
+
+/** The last n non-empty lines of a log. */
+export const tailLines = (body, n = 20) => String(body ?? "").split("\n").filter((l) => l.trim()).slice(-n);
 
 /** "Built from automapal/orcie f00bfe4." -> "f00bfe4" */
 export const builtFrom = (body) => /built from \S+ ([0-9a-f]{7,40})/i.exec(body ?? "")?.[1];
@@ -88,8 +100,27 @@ export async function collect({ fetchGit = true } = {}) {
   } else if (head && latest && !base) notes.push(`release ${latest.version}'s source commit ${latest.from ?? "?"} isn't in this clone; fetch main`);
 
   let published; try { published = (await getText(LATEST_URL, 5000)).trim(); } catch (e) { notes.push(`release host: ${e.message}`); }
-  const testUrl = process.env.ORCIE_TEST_SERVER ?? "http://10.0.0.46:8088";
-  let testServer; try { testServer = JSON.parse(await getText(`${testUrl}/api/version`, 3000)); } catch { testServer = undefined; }
+  let testServer;
+  const ssh = process.env.ORCIE_TEST_SSH;
+  if (ssh) {
+    const url = `ssh ${ssh}`;
+    try {
+      const out = execFileSync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ssh, "orcie", "version"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] });
+      const v = parseVersion(out);
+      testServer = v ? { url, ...v } : { url, unreachable: true };
+    } catch { testServer = { url, unreachable: true }; }
+  } else {
+    const url = process.env.ORCIE_TEST_SERVER ?? "http://10.0.0.46:8088";
+    try { testServer = { url, ...JSON.parse(await getText(`${url}/api/version`, 3000)) }; } catch { testServer = { url, unreachable: true }; }
+    if (testServer.unreachable) notes.push("test server unreachable over HTTP (it may listen on 127.0.0.1 only); set ORCIE_TEST_SSH=user@host to read it with ssh");
+  }
+
+  let autorelease;
+  const logPath = process.env.ORCIE_AUTORELEASE_LOG;
+  if (logPath) {
+    try { autorelease = { path: logPath, at: statSync(logPath).mtime.toISOString(), lines: tailLines(readFileSync(logPath, "utf8")) }; }
+    catch (e) { notes.push(`autorelease log ${logPath}: ${e.code ?? e.message}`); }
+  }
 
   // Only on the release Mac: release-brew.sh writes its pid here while it runs (same default path as the script).
   const lockPath = process.env.ORCIE_RELEASE_LOCK || join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "orcie-release", "release.pid");
@@ -107,7 +138,7 @@ export async function collect({ fetchGit = true } = {}) {
   else if (gate.state === "held") next = `held: ${gate.why}`;
   else next = `the next autorelease run (every 10 min) should release ${unreleased[0].sha} with ${unreleased.length} new commit${unreleased.length === 1 ? "" : "s"}, if its CI passes`;
 
-  return { at: new Date().toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer: testServer ? { url: testUrl, ...testServer } : { url: testUrl, unreachable: true }, running, next, notes };
+  return { at: new Date().toISOString(), head, headLine, latest, releases, unreleased, held, gate, published, testServer, autorelease, running, next, notes };
 }
 
 function isAncestor(a, b) {
@@ -124,6 +155,7 @@ export function text(s) {
     `Hook gate: ${s.gate.state}${s.gate.why ? ` (${s.gate.why})` : ""}`,
     `Unreleased on main (${s.unreleased.length}):`,
     ...s.unreleased.map((c) => `  ${c.sha} ${c.when.padEnd(14)} ${c.subject}`),
+    ...(s.autorelease ? [`Autorelease log ${s.autorelease.path} (last written ${s.autorelease.at}):`, ...s.autorelease.lines.map((l) => `  ${l}`)] : []),
     ...s.notes.map((n) => `note: ${n}`),
   ];
   return out.join("\n");
@@ -147,7 +179,7 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:24px 0 8px}.muted{colo
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
 .card{border:1px solid var(--line);border-radius:10px;padding:12px}.card b{display:block;font-size:18px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-code{font:13px ui-monospace,monospace}</style></head><body>
+code{font:13px ui-monospace,monospace}pre{overflow-x:auto;border:1px solid var(--line);border-radius:10px;padding:12px}</style></head><body>
 <h1>Orcie release status <span class="badge ${badge[0]}">${badge[1]}</span></h1>
 <div class="muted">Updated ${esc(when(s.at))}, refreshes every 30 s</div>
 <p><b>Next:</b> ${esc(s.next)}</p>
@@ -162,6 +194,7 @@ code{font:13px ui-monospace,monospace}</style></head><body>
 <h2>Recent releases</h2>
 <table><tr><th>Version</th><th>Published</th><th>Built from</th></tr>${rows(s.releases, (r) => `<tr><td>${esc(r.version)}</td><td>${esc(when(r.at))}</td><td><code>${esc(r.from)}</code></td></tr>`)}</table>
 ${s.held ? `<p><b>Hold:</b> ${esc(s.held)}</p>` : ""}${s.running ? `<p><b>Running:</b> pid ${esc(s.running.pid)} since ${esc(s.running.since)}</p>` : ""}
+${s.autorelease ? `<h2>Autorelease log</h2><div class="muted"><code>${esc(s.autorelease.path)}</code>, last written ${esc(when(s.autorelease.at))}</div><pre><code>${esc(s.autorelease.lines.join("\n"))}</code></pre>` : ""}
 ${s.notes.map((n) => `<p class="muted">Note: ${esc(n)}</p>`).join("")}
 </body></html>`;
 }
