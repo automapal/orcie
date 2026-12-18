@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
-import { DELIVERY_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -94,6 +94,7 @@ import { openSqliteCloud } from "../sqlite-cloud.js";
 import { createInProcessCloud, type InProcessCloudKeep } from "../test-cloud.js";
 import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
+import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
@@ -781,6 +782,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // C4 release 1: the rooms this Orcie shares (host) and the rooms shared with it (guest mirrors). Frames go through `peers`.
   const netRooms = openSqliteNetRooms(opts.dataDir, workspaceId);
   const mirrors = openSqliteMirrors(opts.dataDir, workspaceId);
+  // C3 (D82): which own agents are shared with which pairing. A cut pairing loses its shares (onCut below).
+  const sharedAgents = openSqliteSharedAgents(opts.dataDir, workspaceId);
   const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
   const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
   const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
@@ -4616,6 +4619,55 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           req.resume();
           return (await peers!.cut(id!)) ? send(res, 204) : send(res, 404, { error: "no such pairing", code: "not_found" });
         }
+        // C3 (D82, docs/design/c3-shared-agents.md §5): the owner's share screen. Owner only (route table), two-step and CSRF like
+        // every owner route; writes audited as peer.share / peer.unshare with the agent's name and the pairing id, never message text.
+        case "GET /api/peers/:id/shared-agents":
+        case "PUT /api/peers/:id/shared-agents/:agentId":
+        case "DELETE /api/peers/:id/shared-agents/:agentId": {
+          const peer = peerStore.peer(id!);
+          if (!peer || peer.state === "cut") { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
+          // An external agent has no turn here to run, and HR's hiring powers stay the owner's alone: neither can be shared.
+          const shareable = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr";
+          const ownView = (a: AgentRow) => { const sh = sharedAgents.share(peer.id, a.id); return { agentId: a.id, name: a.name, role: a.profile.role ?? "", shared: sh !== undefined, budgetPct: sh?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault }; };
+          if (key === "GET /api/peers/:id/shared-agents") return send(res, 200, { agents: store.agents().filter(shareable).map(ownView) });
+          const agentId = hit.params["agentId"];
+          const agent = agentId !== undefined && isValidId(agentId) ? store.agent(agentId) : undefined;
+          if (!agent || !shareable(agent)) { req.resume(); return notFound(res); }
+          if (key === "DELETE /api/peers/:id/shared-agents/:agentId") {
+            req.resume();
+            if (sharedAgents.remove(peer.id, agent.id)) audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
+            return send(res, 204);
+          }
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> | null : null;
+          const pct = b?.["budgetPct"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).some((k) => k !== "budgetPct") || (pct !== undefined && !(Number.isInteger(pct) && (pct as number) >= 1 && (pct as number) <= 100))) {
+            return send(res, 400, { error: "send {budgetPct?: 1 to 100}", code: "bad_body" });
+          }
+          if (peer.state !== "active") return send(res, 409, { error: "the pairing is not confirmed on both sides yet", code: "peer_not_active" });
+          if (!sharedAgents.share(peer.id, agent.id) && sharedAgents.shares(peer.id).length >= SHARED_AGENT_LIMITS.sharesPerPeerMax) return send(res, 409, { error: `at most ${SHARED_AGENT_LIMITS.sharesPerPeerMax} agents can be shared with one pairing`, code: "too_many_shares" });
+          const r = sharedAgents.put(peer.id, agent.id, pct as number | undefined, clock.now());
+          if (r.created) audit.record({ kind: "peer.share", agentId: agent.id, detail: `${agent.name} shared with pairing ${peer.id} (${r.row.budgetPct}% of its daily budget)` }, clock.now());
+          else if (pct !== undefined) audit.record({ kind: "peer.share", agentId: agent.id, detail: `${agent.name}'s share with pairing ${peer.id}: ${r.row.budgetPct}% of its daily budget` }, clock.now());
+          return send(res, 200, ownView(agent));
+        }
+        case "GET /api/agents/:id/peer-budget":
+        case "PUT /api/agents/:id/peer-budget": {
+          const agent = store.agent(id!);
+          if (!agent || agent.providerId === EXTERNAL_PROVIDER) { req.resume(); return notFound(res); }
+          if (key.startsWith("GET")) return send(res, 200, { totalPct: sharedAgents.totalPct(agent.id) });
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> | null : null;
+          const pct = b?.["totalPct"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "totalPct" || !Number.isInteger(pct) || (pct as number) < 1 || (pct as number) > SHARED_AGENT_LIMITS.peerBudgetTotalPctMax) {
+            return send(res, 400, { error: `send {totalPct: 1 to ${SHARED_AGENT_LIMITS.peerBudgetTotalPctMax}}`, code: "bad_body" });
+          }
+          if (pct !== sharedAgents.totalPct(agent.id)) {
+            sharedAgents.setTotalPct(agent.id, pct as number);
+            audit.record({ kind: "peer.budget", agentId: agent.id, detail: `${agent.name}: all pairings together may use ${pct}% of its daily budget` }, clock.now());
+          }
+          return send(res, 200, { totalPct: pct });
+        }
         // External agents (spec 07.5, milestone X).
         case "GET /api/external": return send(res, 200, { listener: externalApi ? { host: externalApi.host, port: externalApi.port } : null });
         case "POST /api/agents/external": {
@@ -5980,7 +6032,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); } });
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6099,7 +6151,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close(); usageStore.close();
+      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();
