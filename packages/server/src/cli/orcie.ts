@@ -14,7 +14,7 @@ import { Writable } from "node:stream";
 import { createClaudeProvider, signInCommand } from "../adapters/claude-provider.js";
 import { createDockerRuntime } from "../adapters/docker-runtime.js";
 import { openFileCredentials } from "../adapters/file-credentials.js";
-import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, uninstall, up, validPort, type Deps } from "./ops.js";
+import { readSettings, imagesFor, browserProfileCommand, status as statusOf, down, imagesCommand, logFile, namespaceFor, printStatus, lanCommand, ownerPasswordCommand, waitCommand, providerCommand, publicCommand, reset, setup, SETUP_HELP, uninstall, up, validPort, type Deps } from "./ops.js";
 import { createPrivateKey } from "node:crypto";
 import { openSqliteCloud, readCloudName } from "../adapters/sqlite-cloud.js";
 import { loadPeerIdentity } from "../adapters/peer-identity.js";
@@ -266,6 +266,7 @@ const run = async (): Promise<number> => {
       writeCache: (c) => writeCache(dataDir, c), now: Date.now, log: (l) => console.log(l),
     }, { check: flag("--check") });
     case "setup": {
+      if (flag("--help") || flag("-h") || rest[0] === "help") { console.log(SETUP_HELP); return 0; } // #187: never runs setup
       if (flag("--server")) return serverSetup(serverIo(), serverFlags());
       const refusal = rootDesktopSetupRefusal(process.platform, process.getuid?.());
       if (refusal) { console.log(refusal); return 1; }

@@ -77,6 +77,25 @@ describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () =
   });
 });
 
+describe("#187: setup's ending on a server install", () => {
+  it("as the service user (server mode) it makes no sign-in link (that server is stopped next) and names no ./orcie command", async () => {
+    const posts: string[] = [];
+    const w = world({ serverMode: true });
+    w.deps = { ...w.deps, post: async (u) => { posts.push(u); return { status: 200, body: { link: "http://127.0.0.1:8088/api/local-signin?t=dead" } }; } };
+    expect(await setup(w.deps, { yes: true })).toBe(0);
+    const out = w.logs.join("\n");
+    expect(posts.filter((u) => u.endsWith("/api/local-signin/new"))).toEqual([]);
+    expect(out).not.toMatch(/one-time link|local-signin/);
+    expect(out).not.toMatch(/\.\/orcie /);
+    expect(w.logs.at(-1)).toMatch(/system service takes over next/);
+  });
+  it("on a desktop it still prints the link and the ./orcie commands", async () => {
+    const w = world();
+    expect(await setup(w.deps, { yes: true })).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/one-time link[\s\S]*local-signin\?t=x[\s\S]*`\.\/orcie status`/);
+  });
+});
+
 describe("setup", () => {
   it("fake mode: builds, writes settings (mode 600), starts the server on loopback and prints the address and a sign-in link", async () => {
     const w = world();

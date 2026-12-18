@@ -260,6 +260,13 @@ export const readPid = (d: Deps): number | undefined => {
 };
 
 /** #234: setup's one line about AI providers, at its end. */
+/** #187: `orcie setup --help`. */
+export const SETUP_HELP = [
+  "Usage: orcie setup [--fake|--docker] [--yes] [--port=N]",
+  "       sudo orcie setup --server [--yes] [--port=N] [--name=NAME]   (Linux: a system service)",
+  "Checks this machine, builds the agent images and starts Orcie on 127.0.0.1. --yes asks nothing; --port picks the local web port.",
+  "AI providers are signed in on the page (Settings → AI providers) or with `orcie provider signin <name>`.",
+].join("\n");
 export const SETUP_PROVIDER_NEXT = "Next: sign in to an AI provider on the page (Settings → AI providers).";
 export const validPort = (n: number) => Number.isInteger(n) && n >= 1024 && n <= 65535;
 
@@ -591,6 +598,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   writeSettings(d, next);
   const code = await up(d, { fromSetup: true });
   if (code !== 0) return code;
+  // #187 walk: on a server install `setup --server` stops this first-run server and starts the unit, so a link made here is dead
+  // by the time it is opened; `setup --server` prints a fresh one once the service answers, with the `sudo orcie` commands.
+  if (d.serverMode === true) { d.log("\nFirst-run steps done; the system service takes over next."); return 0; }
   const link = await signInLink(d);
   d.log(`\nOrcie is running: ${url(port)}`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
