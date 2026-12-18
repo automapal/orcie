@@ -1,0 +1,90 @@
+#!/bin/sh
+# D66: `gh` in the agent container. It comes before Debian's /usr/bin/gh on PATH. On each call it asks git-credential-orcie
+# for github.com's code-host token and hands the token to that one gh run only, in GH_TOKEN. The caller's environment never
+# gets it, and it is never printed or written to a file. gh's config starts from a fresh empty folder each time, which is
+# removed afterwards, so no login, alias or extension carries over from one call to the next.
+# Commands that would show, save or hand on the token (auth token/login/refresh/setup-git, auth status -t), or that run
+# other programs with it (extensions, aliases, config set), are refused with exit 2 before any token is fetched.
+# [automapal-orcie-be-4]
+
+# The installed wrapper always uses the image's own helper and gh. A copy anywhere else (the tests) may point both at
+# fakes. A copy gains nothing: it gets the token only as the helper itself would give it to any process in the turn.
+HELPER=/usr/local/bin/git-credential-orcie
+REAL_GH=/usr/bin/gh
+if [ "$(readlink -f "$0" 2>/dev/null)" != /usr/local/bin/gh ]; then
+  HELPER=${ORCIE_GH_HELPER:-$HELPER}
+  REAL_GH=${ORCIE_GH_REAL:-$REAL_GH}
+fi
+
+refuse() {
+  echo "gh: '$1' is not available to agents: the code-host token is never shown or saved (D66)" >&2
+  exit 2
+}
+
+# The command and its subcommand: the first two words that aren't flags. -R/--repo take a value, so it is skipped too.
+cmd="" sub="" skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$a" in
+    --) break ;;
+    -R|--repo) skip=1 ;;
+    -*) ;;
+    *) if [ -z "$cmd" ]; then cmd=$a; elif [ -z "$sub" ]; then sub=$a; break; fi ;;
+  esac
+done
+
+case "$cmd" in
+  extension|extensions|ext) refuse "$cmd" ;;
+  alias) [ "$sub" = set ] && refuse "alias set" ;;
+  config) [ "$sub" = set ] && refuse "config set" ;;
+  auth)
+    case "$sub" in
+      token|login|refresh|setup-git) refuse "auth $sub" ;;
+      status)
+        # -t, --show-token, or a short-flag group holding t (-at). Over-refusing (-hgithub.com) is fine.
+        for a in "$@"; do
+          case "$a" in
+            --show-token|--show-token=*) refuse "auth status --show-token" ;;
+            --*) ;;
+            -*t*) refuse "auth status -t" ;;
+          esac
+        done ;;
+    esac ;;
+esac
+
+# Nothing the caller set may stand in for the token, or carry another one.
+unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+
+dir=$(mktemp -d "${TMPDIR:-/tmp}/orcie-gh.XXXXXXXX") || { echo "gh: could not make a temporary folder" >&2; exit 1; }
+trap 'rm -rf "$dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+# gh reads nothing the agent left behind (config, extensions, state), and starts no pager, editor or browser of the
+# caller's choosing, since those would run with the token in their environment.
+run() {
+  GH_CONFIG_DIR="$dir/config" GH_DATA_DIR="$dir/data" GH_STATE_DIR="$dir/state" \
+    XDG_CONFIG_HOME="$dir/config" XDG_DATA_HOME="$dir/data" XDG_STATE_HOME="$dir/state" \
+    GH_HOST=github.com GH_PAGER=cat PAGER=cat GH_EDITOR=/bin/false EDITOR=/bin/false VISUAL=/bin/false \
+    GH_BROWSER=/bin/false BROWSER=/bin/false GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+    "$@"
+}
+mkdir -m 0700 "$dir/config" "$dir/data" "$dir/state" || exit 1
+
+# `gh --version`, `gh help` and the like need no token.
+case "$cmd" in
+  ""|help|version|completion) run "$REAL_GH" "$@"; exit $? ;;
+esac
+
+# git's credential protocol: the host in, `password=` out. With no grant (or a tainted turn) the helper says nothing.
+token=$(printf 'protocol=https\nhost=github.com\n\n' | "$HELPER" get 2>/dev/null | sed -n 's/^password=//p' | head -n 1)
+if [ -z "$token" ]; then
+  echo "gh: no code-host grant for github.com" >&2
+  exit 1
+fi
+
+# Exported in a subshell only, so it reaches that gh run and nothing after it. Never on a command line (ps would show it).
+( export GH_TOKEN="$token"; run "$REAL_GH" "$@" )
+status=$?
+token=""
+exit "$status"
