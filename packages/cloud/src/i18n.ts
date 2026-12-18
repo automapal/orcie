@@ -80,8 +80,8 @@ export const ZH: Readonly<Record<string, string>> = {
   "Your email address is verified. Go back to your Orcie and sign in again.": "你的邮箱地址已验证。请回到你的 Orcie 重新登录。",
   "Your password is changed. Go back to your Orcie and sign in.": "你的密码已更改。请回到你的 Orcie 登录。",
   // Registering an Orcie, and its address
-  "An Orcie instance asks to be registered to your account{who}{name}.": "一个 Orcie 实例请求注册到你的账户{who}{name}。",
-  " ({email})": "（{email}）",
+  "This Orcie will be owned by {email}.": "这个 Orcie 将归 {email} 所有。",
+  "An Orcie instance asks to be registered to your account{name}.": "一个 Orcie 实例请求注册到你的账户{name}。",
   " with the address {url}": "，地址为 {url}",
   "Its key begins with {fp}; check that your Orcie shows the same.": "它的密钥以 {fp} 开头；请确认你的 Orcie 上显示的相同。",
   "<b>Only continue if you just ran <code>orcie setup</code> yourself.</b> If you didn't, press Cancel.": "<b>只有在你刚刚亲自运行了 <code>orcie setup</code> 时才继续。</b>否则请按“取消”。",

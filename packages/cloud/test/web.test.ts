@@ -435,6 +435,9 @@ describe("C0 /approve at the cloud", () => {
     const html = await (await get(t, `/auth/google/callback?${new URLSearchParams(t.g.consent(to.href))}`, cookieFrom(r))).text();
     expect(html).toContain("Only continue if you just ran <code>orcie setup</code> yourself.");
     expect(html).toContain(a.pk.slice(0, 8));
+    // #201: the account that will own this Orcie, on its own line before the buttons.
+    expect(html).toContain("This Orcie will be owned by <b>owner@example.com</b>.");
+    expect(html.indexOf("This Orcie will be owned by")).toBeLessThan(html.indexOf('value="deny"'));
     expect(html.indexOf('value="deny"')).toBeLessThan(html.indexOf('value="approve"'));
     expect((await enter(t, a.user_code)).status).toBe(400);
   });
