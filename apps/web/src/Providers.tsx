@@ -8,11 +8,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copyText } from "./copyText";
 import { ApiError, SignedOutError, isOpenAISignInUrl, type Api, type DeviceSignIn, type ProviderInfo } from "./api";
-import { CLAUDE_TOKEN_HINT, PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
+import { PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
-import { t, useT } from "./i18n";
+import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
@@ -22,15 +22,18 @@ const POLL_MS = 3000;
 // The server's label can be the bare id ("gemini"); the shared provider list (the one Hire uses) has the display name.
 const nameOf = (p: ProviderInfo) => NAMES[p.id] ?? PROVIDERS[p.id]?.name ?? p.label;
 
-/** The contract's hint, without its Markdown backticks: the page shows plain text. */
-const TOKEN_HINT = CLAUDE_TOKEN_HINT.replace(/`/g, "");
-const NOT_A_TOKEN = `That isn't a Claude sign-in token. ${TOKEN_HINT}`;
+/** #189: the contract's CLAUDE_TOKEN_HINT in the page's language (plain text, no Markdown backticks). */
+const notAToken = () => t("settings.providers.err.notAToken");
+/** "Or, on the computer running Orcie, run <code>cmd</code>." under each card's first button. */
+/** What a Claude sign-in token starts with: a literal, the same in every language. */
+const CLAUDE_TOKEN_PREFIX = "sk-ant-oat";
+const cliHint = (tr: (k: TKey) => string, cmd: string) => rich(tr("settings.providers.cliHint"), { cmd: <code>{cmd}</code> });
 
 export function providerSignInErrorText(e: unknown, name: string): string {
   if (e instanceof ApiError) {
-    if (e.code === "token_invalid") return NOT_A_TOKEN;
-    if (e.code === "bad_request") return "That token is too long. Copy it again, then paste.";
-    if (e.code === "device_code_unavailable") return "OpenAI has switched off sign-in by code. On the computer running Orcie, run orcie provider signin openai --browser.";
+    if (e.code === "token_invalid") return notAToken();
+    if (e.code === "bad_request") return t("settings.providers.err.tooLong");
+    if (e.code === "device_code_unavailable") return t("settings.providers.err.deviceCodeOff");
     if (e.code === "provider_unreachable") return t("settings.providers.err.unreachable", { name });
     if (e.code === "sign_in_not_here") return t("settings.providers.err.notHere", { name });
     if (e.code === "provider_unknown" || e.status === 404) return t("settings.providers.err.unknown", { name });
@@ -42,6 +45,7 @@ export function providerSignInErrorText(e: unknown, name: string): string {
 const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void }) {
+  const tr = useT();
   const [flow, setFlow] = useState<DeviceSignIn | undefined>(undefined);
   const [shown, setShown] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -63,17 +67,17 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       if (stop) return;
-      if (Date.now() > flow.expiresAt + POLL_MS) { end("The code ran out. Start again to get a new one."); return; }
+      if (Date.now() > flow.expiresAt + POLL_MS) { end(t("settings.providers.chatgpt.expired")); return; }
       try {
         const status = await api.providerSignInStatus(provider.id, flow.id);
         if (stop) return;
         if (status === "done") { end(); onSignedIn(); return; }
-        if (status === "expired") { end("The code ran out. Start again to get a new one."); return; }
-        if (status === "denied") { end(`${name} didn't allow the sign-in. Start again if you want to retry.`); return; }
+        if (status === "expired") { end(t("settings.providers.chatgpt.expired")); return; }
+        if (status === "denied") { end(t("settings.providers.chatgpt.denied", { name })); return; }
       } catch (e) {
         if (stop) return;
         if (e instanceof SignedOutError) { onSignedOut(); return; }
-        if (e instanceof ApiError && e.status === 404) { end("This sign-in ended. Start again to get a new code."); return; }
+        if (e instanceof ApiError && e.status === 404) { end(t("settings.providers.chatgpt.ended")); return; }
         if (e instanceof ApiError && e.status >= 400 && e.status < 500) { end(providerSignInErrorText(e, name)); return; }
         // A network blip or a 5xx: keep the code on screen and try again.
       }
@@ -103,7 +107,7 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
     try { await api.cancelProviderSignIn(provider.id); }
     catch (e) {
       setBusy(false);
-      if (e instanceof ApiError && e.status === 404) { setError("A sign-in started on another device is still waiting. Finish it there, or try again after its code runs out (up to 15 minutes)."); setWaitingElsewhere(false); return; }
+      if (e instanceof ApiError && e.status === 404) { setError(t("settings.providers.chatgpt.elsewhere")); setWaitingElsewhere(false); return; }
       fail(e); return;
     }
     setBusy(false);
@@ -125,39 +129,40 @@ function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; p
   if (flow && isOpenAISignInUrl(flow.verificationUrl)) {
     return (
       <div className="provider-signin openai-signin" data-testid={`provider-signin-flow-${provider.id}`}>
-        <p className="provider-step-lead">Sign in to OpenAI with this one-time code. It works until {timeOf(flow.expiresAt)}.</p>
+        <p className="provider-step-lead">{tr("settings.providers.chatgpt.lead", { time: timeOf(flow.expiresAt) })}</p>
         <p className="provider-code-row">
-          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : "Code hidden"}>{shown ? flow.userCode : "••••-•••••"}</code>
-          <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{shown ? "Hide code" : "Show code"}</button>
+          <code className="provider-code" data-testid={`provider-signin-code-${provider.id}`} aria-label={shown ? undefined : tr("settings.providers.chatgpt.codeHidden")}>{shown ? flow.userCode : "••••-•••••"}</code>
+          <button type="button" className="link" data-testid={`provider-signin-show-${provider.id}`} onClick={() => setShown((s) => !s)}>{tr(shown ? "settings.providers.chatgpt.hideCode" : "settings.providers.chatgpt.showCode")}</button>
         </p>
-        <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>Copy code and open OpenAI</button></div>
+        <div className="row"><button type="button" className="primary" data-testid={`provider-signin-go-${provider.id}`} onClick={go}>{tr("settings.providers.chatgpt.go")}</button></div>
         <ol>
-          <li>On the OpenAI page, sign in with your ChatGPT account if it asks.</li>
-          <li>OpenAI then asks for a code: paste it there (the blue button copies it) and confirm.</li>
-          <li>Come back here. This card says <strong>Signed in</strong> by itself.</li>
+          <li>{tr("settings.providers.chatgpt.step1")}</li>
+          <li>{tr("settings.providers.chatgpt.step2")}</li>
+          <li>{rich(tr("settings.providers.chatgpt.step3"), { state: <strong>{tr("settings.providers.state.signedIn")}</strong> })}</li>
         </ol>
-        <p className="admin-sub">On another device? Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> there and type the code.{" "}
-          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{copied ? "Copied" : "Copy code"}</button></p>
-        <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>Waiting for OpenAI. Keep this page open.</p>
-        <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>Cancel</button>
+        <p className="admin-sub">{rich(tr("settings.providers.chatgpt.otherDevice"), { link: <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer" data-testid={`provider-signin-link-${provider.id}`}>{flow.verificationUrl.replace(/^https:\/\//, "")}</a> })}{" "}
+          <button type="button" className="link" data-testid={`provider-signin-copy-${provider.id}`} onClick={() => void copy()}>{tr(copied ? "common.copied" : "settings.providers.chatgpt.copyCode")}</button></p>
+        <p className="admin-sub" role="status" data-testid={`provider-signin-waiting-${provider.id}`}>{tr("settings.providers.chatgpt.waiting")}</p>
+        <button type="button" data-testid={`provider-signin-cancel-${provider.id}`} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
     );
   }
   return (
     <div className="provider-signin">
       {waitingElsewhere ? (
-        <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>A sign-in is already waiting.{" "}
-          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} disabled={busy} onClick={() => void startOver()}>Start over</button></p>
+        <p className="admin-sub" data-testid={`provider-signin-pending-${provider.id}`}>{tr("settings.providers.chatgpt.pending")}{" "}
+          <button type="button" className="link" data-testid={`provider-signin-restart-${provider.id}`} disabled={busy} onClick={() => void startOver()}>{tr("settings.providers.chatgpt.startOver")}</button></p>
       ) : (
-        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Sign in with ChatGPT"}</button>
+        <button type="button" className="primary" data-testid={`provider-signin-${provider.id}`} disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.chatgpt.signIn")}</button>
       )}
       {error ? <p className="error" role="alert" data-testid={`provider-signin-error-${provider.id}`}>{error}</p> : null}
-      <p className="admin-sub">Uses your ChatGPT plan. Orcie keeps the sign-in on the computer running Orcie; agents and this page never see it.</p>
+      <p className="admin-sub">{tr("settings.providers.chatgpt.privacy")}</p>
     </div>
   );
 }
 
 /** #178: what the Claude card asks the owner to run, each with its own Copy button. */
+export const CLAUDE_SERVER_COMMAND = "sudo orcie provider signin claude";
 export const CLAUDE_INSTALL_COMMAND = "npm install -g @anthropic-ai/claude-code";
 export const CLAUDE_TOKEN_COMMAND = "claude setup-token";
 function CopyCommand({ cmd, testId }: { cmd: string; testId: string }) {
@@ -191,7 +196,7 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
     const pasted = field.current?.value ?? "";
     wipe(); // cleared on send, whatever the answer
     setError(undefined);
-    if (!isClaudeToken(normalizeClaudeToken(pasted))) { setError(NOT_A_TOKEN); return; }
+    if (!isClaudeToken(normalizeClaudeToken(pasted))) { setError(notAToken()); return; }
     setBusy(true);
     try { await api.saveClaudeToken(pasted); setOpen(false); onSignedIn(); }
     catch (e) {
@@ -203,34 +208,37 @@ export function ClaudeTokenSignIn({ api, onSignedIn, onSignedOut, startOpen = fa
   if (!open) {
     return (
       <div className="provider-signin claude-signin">
-        <div className="row"><button type="button" className="primary" data-testid="claude-signin-open" onClick={() => { setOpen(true); setError(undefined); }}>Sign in to Claude</button></div>
-        <p className="admin-sub" data-testid="provider-hint-claude">Or, on the computer running Orcie, run <code>orcie provider signin claude</code>.</p>
+        <div className="row"><button type="button" className="primary" data-testid="claude-signin-open" onClick={() => { setOpen(true); setError(undefined); }}>{tr("settings.providers.claude.open")}</button></div>
+        <p className="admin-sub" data-testid="provider-hint-claude">{cliHint(tr, "orcie provider signin claude")}</p>
       </div>
     );
   }
   return (
     <div className="provider-signin claude-signin" data-testid="claude-signin-card">
+      {/* #213: a server install has no npm; lead with the CLI, which uses the Claude tool in Orcie's agent image. */}
+      <p data-testid="claude-step-server">{rich(tr("settings.providers.claude.server"), { cmd: <CopyCommand cmd={CLAUDE_SERVER_COMMAND} testId="claude-server" /> })}</p>
+      <p data-testid="claude-step-elsewhere">{tr("settings.providers.claude.elsewhere")}</p>
       <ol>
         <li data-testid="claude-step-install">{rich(tr("settings.providers.claude.install"), { cmd: <CopyCommand cmd={CLAUDE_INSTALL_COMMAND} testId="claude-install" /> })}</li>
         <li data-testid="claude-step-token">{rich(tr("settings.providers.claude.run"), { cmd: <CopyCommand cmd={CLAUDE_TOKEN_COMMAND} testId="claude-setup-token" /> })}</li>
-        <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>sk-ant-oat</code> })}</li>
+        <li>{rich(tr("settings.providers.claude.paste"), { prefix: <code>{CLAUDE_TOKEN_PREFIX}</code> })}</li>
       </ol>
-      <SecretInput testId="claude-token" label="Claude sign-in token" inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
+      <SecretInput testId="claude-token" label={tr("settings.providers.claude.label")} inputRef={field} onFilled={setFilled} onEscape={close} disabled={busy} invalid={error !== undefined} autoFocus />
       <div className="row">
-        <button type="button" className="primary" data-testid="claude-token-save" disabled={busy || !filled} onClick={() => void send()}>{busy ? "Signing in…" : "Sign in"}</button>
-        <button type="button" data-testid="claude-token-cancel" disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="primary" data-testid="claude-token-save" disabled={busy || !filled} onClick={() => void send()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
+        <button type="button" data-testid="claude-token-cancel" disabled={busy} onClick={close}>{tr("settings.providers.cancel")}</button>
       </div>
       {error ? <p className="error" role="alert" data-testid="claude-signin-error">{error}</p> : null}
-      <p className="admin-sub">Orcie keeps the token on the computer running Orcie; agents and this page never see it again. The token uses your Claude plan.</p>
+      <p className="admin-sub">{tr("settings.providers.claude.privacy")}</p>
     </div>
   );
 }
 
-const GEMINI_ERRORS: Readonly<Record<string, string>> = {
-  no_flow: "That sign-in ran out (it lasts ten minutes). Start again.",
-  bad_code: "That code didn't work. Copy it again from Google's page, then paste.",
-  exchange_failed: "Google didn't accept the code. Start again.",
-  no_project: "This Google account has no Gemini Code Assist set up. Open Gemini Code Assist with it once, or use another account.",
+const GEMINI_ERRORS: Readonly<Record<string, TKey>> = {
+  no_flow: "settings.providers.gemini.err.noFlow",
+  bad_code: "settings.providers.gemini.err.badCode",
+  exchange_failed: "settings.providers.gemini.err.exchangeFailed",
+  no_project: "settings.providers.gemini.err.noProject",
 };
 
 /**
@@ -238,6 +246,7 @@ const GEMINI_ERRORS: Readonly<Record<string, string>> = {
  * page; the owner signs in there, Google shows a code, and it is pasted here once. The tokens stay on the server.
  */
 export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSignedIn: () => void; onSignedOut: () => void }) {
+  const tr = useT();
   const [url, setUrl] = useState<string | undefined>(undefined);
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
@@ -246,7 +255,8 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
   const wipe = useCallback(() => { clearSecret(field); setFilled(false); }, []);
   const failed = (e: unknown) => {
     if (e instanceof SignedOutError) { onSignedOut(); return; }
-    setError(e instanceof ApiError && e.code && GEMINI_ERRORS[e.code] ? GEMINI_ERRORS[e.code] : providerSignInErrorText(e, "Gemini"));
+    const key = e instanceof ApiError && e.code ? GEMINI_ERRORS[e.code] : undefined;
+    setError(key ? t(key) : providerSignInErrorText(e, "Gemini"));
     if (e instanceof ApiError && (e.code === "no_flow" || e.code === "exchange_failed")) setUrl(undefined);
   };
   async function start() {
@@ -267,8 +277,8 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
   if (!url) {
     return (
       <div className="provider-signin gemini-signin">
-        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" disabled={busy} onClick={() => void start()}>{busy ? "Starting…" : "Sign in with Google"}</button></div>
-        <p className="admin-sub" data-testid="provider-hint-gemini">Or, on the computer running Orcie, run <code>orcie provider signin gemini</code>.</p>
+        <div className="row"><button type="button" className="primary" data-testid="gemini-signin-start" disabled={busy} onClick={() => void start()}>{tr(busy ? "settings.providers.starting" : "settings.providers.gemini.start")}</button></div>
+        <p className="admin-sub" data-testid="provider-hint-gemini">{cliHint(tr, "orcie provider signin gemini")}</p>
         {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
       </div>
     );
@@ -276,16 +286,16 @@ export function GeminiSignIn({ api, onSignedIn, onSignedOut }: { api: Api; onSig
   return (
     <div className="provider-signin gemini-signin" data-testid="gemini-signin-card">
       <ol>
-        <li><a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">Open Google's sign-in</a> and sign in with the Google account you use for Gemini.</li>
-        <li>Google then shows a code. Copy it and paste it here.</li>
+        <li>{rich(tr("settings.providers.gemini.step1"), { link: <a href={url} target="_blank" rel="noopener noreferrer" data-testid="gemini-signin-open">{tr("settings.providers.gemini.openLink")}</a> })}</li>
+        <li>{tr("settings.providers.gemini.step2")}</li>
       </ol>
-      <SecretInput testId="gemini-code" label="Code from Google" inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
+      <SecretInput testId="gemini-code" label={tr("settings.providers.gemini.label")} inputRef={field} onFilled={setFilled} onEscape={() => void cancel()} disabled={busy} invalid={error !== undefined} />
       <div className="row">
-        <button type="button" className="primary" data-testid="gemini-code-save" disabled={busy || !filled} onClick={() => void finish()}>{busy ? "Signing in…" : "Sign in"}</button>
-        <button type="button" data-testid="gemini-signin-cancel" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+        <button type="button" className="primary" data-testid="gemini-code-save" disabled={busy || !filled} onClick={() => void finish()}>{tr(busy ? "settings.providers.signingIn" : "settings.providers.signIn")}</button>
+        <button type="button" data-testid="gemini-signin-cancel" disabled={busy} onClick={() => void cancel()}>{tr("settings.providers.cancel")}</button>
       </div>
       {error ? <p className="error" role="alert" data-testid="gemini-signin-error">{error}</p> : null}
-      <p className="admin-sub">The code works once and runs out after ten minutes. Orcie keeps the sign-in on the computer running Orcie; agents never see it.</p>
+      <p className="admin-sub">{tr("settings.providers.gemini.privacy")}</p>
     </div>
   );
 }
