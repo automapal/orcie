@@ -2964,8 +2964,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (!client && !cloudFlow) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           // Google sends the browser back to the address it started from: the public name over https, or this machine. The cloud
           // accepts only its registered kinds: https on the public name, or loopback 127.0.0.1 on any port (RFC 8252).
+          // #184 (D144): on the home network's TLS listener the cloud sends the browser back to that listener, at the address built
+          // from this server's own certificate name and listener port, never from the Host header or anything else the client sent.
+          const lanTls = cloudFlow && isLanTls(req);
+          const lanCb = lanTls ? lanCloudCallback() : undefined;
+          if (lanTls && !lanCb) return redirect(linking ? "/settings?link=failed" : "/?signin=failed");
           const redirectUri = cloudFlow
-            ? (isPub(req) ? `https://${publicHost}/api/auth/cloud/callback` : `http://127.0.0.1:${uiPort}/api/auth/cloud/callback`)
+            ? (lanCb ?? (isPub(req) ? `https://${publicHost}/api/auth/cloud/callback` : `http://127.0.0.1:${uiPort}/api/auth/cloud/callback`))
             : isPub(req) ? `https://${publicHost}/api/auth/google/callback` : `http://${linkHost()}/api/auth/google/callback`;
           if (linking) {
             // Tied to this owner session, which must complete the link itself after the callback (QA, lead).
@@ -5563,6 +5568,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const lanDomain = tlsCfg?.domain ?? "lan.orcie.automapal.com";
   /** The certificate's name: given, or the cloud name once this server has one (read from the store alone: this runs before the cloud client exists). */
   const lanTlsName = (): string | undefined => { const t = tlsCfg; if (!t) return undefined; if (t.name) return t.name; const a = cloudStore.nameState().active; return a ? `${a}.${lanDomain}` : undefined; };
+  /** #184: the cloud callback on the home network's TLS listener, from the certificate's name and the listener's port only. */
+  const lanCloudCallback = (): string | undefined => {
+    const name = lanTlsName(), port = lanPort;
+    if (!name || !port) return undefined;
+    return `https://${name}${port === 443 ? "" : `:${port}`}/api/auth/cloud/callback`;
+  };
   const lanTlsCreds = (): TlsCreds | undefined => {
     const t = tlsCfg;
     const name = lanTlsName();

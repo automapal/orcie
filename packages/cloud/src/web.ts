@@ -65,6 +65,8 @@ export interface WebOptions {
   readonly origin: string;
   /** The domain instance names live under, e.g. user.orcie.automapal.com. */
   readonly nameDomain: string;
+  /** #184 (D144): the domain home-network names live under, e.g. lan.orcie.automapal.com. Unset: no home-network callback is accepted. */
+  readonly lanDomain?: string;
   /** The cloud-only secret the per-instance `sub` is keyed with. */
   readonly subSecret: Buffer;
   readonly nowMs: () => number;
@@ -213,14 +215,18 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const emailByAddr = createLimiter({ max: EMAIL_ADDR_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
   const emailByAccount = createLimiter({ max: EMAIL_ACCOUNT_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
 
-  /** Only the two kinds of address the spec allows, in their exact form: loopback on any port, or the instance's public name. */
+  /** Only the kinds of address the spec allows, in their exact form: loopback on any port, the instance's public name, or (#184) its home-network name on a port. */
   const redirectOk = (instanceId: string, uri: string): boolean => {
     let u: URL;
     try { u = new URL(uri); } catch { return false; }
     if (u.username || u.password || u.search || u.hash || u.pathname !== "/api/auth/cloud/callback") return false;
     if (u.protocol === "http:" && u.hostname === "127.0.0.1") return uri === `${u.origin}/api/auth/cloud/callback`;
     const name = o.names?.activeName(instanceId);
-    return !!name && uri === `https://${name}.${o.nameDomain}/api/auth/cloud/callback`;
+    if (!name || u.protocol !== "https:") return false;
+    if (uri === `https://${name}.${o.nameDomain}/api/auth/cloud/callback`) return true;
+    // #184 (D144): the instance's own home-network name over https, on the port its TLS listener uses. Only this instance's
+    // active name, never another's, and in the exact form the URL parser gives back (no default-port or leading-zero variants).
+    return !!o.lanDomain && uri === `https://${name}.${o.lanDomain}${u.port ? `:${u.port}` : ""}/api/auth/cloud/callback`;
   };
 
   /** A new flow for this browser: its id (for the cookie) and what is held for it. */

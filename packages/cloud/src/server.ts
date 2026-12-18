@@ -127,7 +127,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
   });
 
   const web = o.google && o.registry && o.subSecret && o.subSecret.length >= 32
-    ? createWeb({ ...(o.adminSub && o.activity ? { admin: { sub: o.adminSub, summary: () => o.activity!.summary() } } : {}), google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}), ...(o.idp ? { idp: o.idp } : {}) }, { send, json, readBody, address: clientAddress })
+    ? createWeb({ ...(o.adminSub && o.activity ? { admin: { sub: o.adminSub, summary: () => o.activity!.summary() } } : {}), google: o.google, registry: o.registry, store: o.store, ...(o.names ? { names: o.names } : {}), origin: (o.publicOrigin ?? "https://orcie.automapal.com").replace(/\/+$/, ""), nameDomain: o.nameDomain ?? NAME_DOMAIN, lanDomain: o.lanDomain ?? LAN_DOMAIN, subSecret: o.subSecret, nowMs, ...(o.log ? { log: o.log } : {}), ...(o.idp ? { idp: o.idp } : {}) }, { send, json, readBody, address: clientAddress })
     : undefined;
 
   const readJson = async (req: IncomingMessage, res: ServerResponse): Promise<unknown> => {

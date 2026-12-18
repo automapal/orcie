@@ -204,6 +204,38 @@ describe("C0 sign-in at the cloud", () => {
     expect((await get(t, signinUrl(inst))).status).toBe(400);
   });
 
+  it("#184: /signin accepts the instance's own home-network name over https on its port, and nothing near it", async () => {
+    const t = await boot();
+    const inst = instance(t), other = instance(t, "google:google-sub-2");
+    const lan = (host: string) => signinUrl(inst, { redirect_uri: `${host}/api/auth/cloud/callback` });
+    // No name yet: no home-network address either.
+    expect((await get(t, lan("https://alpha.lan.orcie.automapal.com:7822"))).status).toBe(400);
+    firstName(t, inst, "alpha");
+    firstName(t, other, "beta");
+    for (const ok of ["https://alpha.lan.orcie.automapal.com:7822", "https://alpha.lan.orcie.automapal.com"]) {
+      const r = await get(t, lan(ok));
+      expect(r.status, ok).toBe(302);
+    }
+    const bad = [
+      "https://beta.lan.orcie.automapal.com:7822", // another instance's name
+      "http://alpha.lan.orcie.automapal.com:7822", // not https
+      "https://alpha.lan.user.orcie.automapal.com:7822", // not the home-network domain
+      "https://alpha.lan.orcie.automapal.com.evil.example:7822",
+      "https://x.alpha.lan.orcie.automapal.com:7822",
+      "https://alpha.lan.orcie.automapal.com:07822", // not the parser's own form
+      "https://alpha.lan.orcie.automapal.com:443", // the default port written out
+      "https://ALPHA.lan.orcie.automapal.com:7822",
+      "https://user@alpha.lan.orcie.automapal.com:7822",
+    ];
+    for (const b of bad) {
+      const r = await get(t, lan(b));
+      expect(r.status, b).toBe(400);
+      expect(r.headers.get("location"), b).toBeNull();
+    }
+    expect((await get(t, signinUrl(inst, { redirect_uri: "https://alpha.lan.orcie.automapal.com:7822/api/auth/cloud/callback?x=1" }))).status).toBe(400);
+    expect((await get(t, signinUrl(inst, { redirect_uri: "https://alpha.lan.orcie.automapal.com:7822/api/auth/google/callback" }))).status).toBe(400);
+  });
+
   it("Google's callback works only in the browser that started the flow, with its state, once", async () => {
     const t = await boot();
     const inst = instance(t);
