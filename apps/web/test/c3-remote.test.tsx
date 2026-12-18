@@ -139,6 +139,12 @@ describe("the remote DM view", () => {
     expect(e).toHaveTextContent(words);
     expect(e).not.toHaveTextContent("server words");
   });
+  it("a thread that couldn't be loaded shows the error only, never 'No messages yet' (found in the browser check)", async () => {
+    const { api } = await apiWith(() => json({ error: "not_found", code: "not_found" }, 404));
+    render(<RemoteDmView api={api} peerId="peer_1" agent={REX} onClose={vi.fn()} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("remote-dm-error")).toHaveTextContent("That agent or pairing is gone.");
+    expect(screen.queryByTestId("remote-dm-empty")).toBeNull();
+  });
   it("text over 8 KiB of UTF-8 can't be sent", async () => {
     const { api, calls } = await apiWith(thread([]));
     render(<RemoteDmView api={api} peerId="peer_1" agent={REX} onClose={vi.fn()} onSignedOut={vi.fn()} />);

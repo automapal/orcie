@@ -42,6 +42,8 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
 }) {
   const tr = useT();
   const [messages, setMessages] = useState<readonly RemoteDmMessage[] | undefined>(undefined);
+  /** The last load failed: the error says so, and no "no messages yet" is claimed for a thread we couldn't read. */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -50,7 +52,7 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
   signedOut.current = onSignedOut;
   const fail = useCallback((e: unknown) => { if (e instanceof SignedOutError) signedOut.current(); else setError(remoteErrorText(e)); }, []);
   const load = useCallback(async () => {
-    try { setMessages((await api.remoteDm(peerId, agent.ref)).messages); } catch (e) { setMessages((m) => m ?? []); fail(e); }
+    try { setMessages((await api.remoteDm(peerId, agent.ref)).messages); setLoadFailed(false); } catch (e) { setMessages((m) => m ?? []); setLoadFailed(true); fail(e); }
   }, [api, peerId, agent.ref, fail]);
   useEffect(() => { void load(); }, [load, changes]);
   const tooBig = bytes(text) > SHARED_AGENT_LIMITS.textMaxBytes;
@@ -68,7 +70,7 @@ export function RemoteDmView({ api, peerId, agent, changes = 0, onClose, onSigne
       <h3>{tr("remoteDm.title", { name: agent.name })}</h3>
       <p className="admin-sub">{tr("remoteDm.lead", { name: agent.name })}</p>
       {messages === undefined ? <p className="muted" data-testid="remote-dm-loading">{tr("peerShare.loading")}</p>
-        : messages.length === 0 ? <p className="muted" data-testid="remote-dm-empty">{tr("remoteDm.empty", { name: agent.name })}</p>
+        : messages.length === 0 ? (loadFailed ? null : <p className="muted" data-testid="remote-dm-empty">{tr("remoteDm.empty", { name: agent.name })}</p>)
         : (
           <ol className="remote-dm-list" data-testid="remote-dm-list">
             {messages.map((m) => (
