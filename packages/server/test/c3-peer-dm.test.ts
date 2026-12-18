@@ -24,7 +24,8 @@ async function instance(name: string) {
   const get = async (path: string) => j(await call("GET", path));
   const turns = async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: { authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` } }))).turns as any[];
   const audit = async (kind: string) => ((await get(`/api/audit?kind=${kind}`)).entries as any[]).map((e) => e.detail as string);
-  return { srv, dir, call, get, audit, turns };
+  const ctl = (path: string, body: unknown) => fetch(`${srv.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${readFileSync(join(dir, "service-token"), "utf8").trim()}` }, body: JSON.stringify(body) });
+  return { srv, dir, call, get, audit, turns, ctl };
 }
 type I = Awaited<ReturnType<typeof instance>>;
 beforeEach(() => { dirs = []; servers = []; });
@@ -94,6 +95,31 @@ describe("C3 part 3: a pairing's DM with a shared agent (owner side)", () => {
     expect(t.system).not.toContain("xyzzy");
     const c = peerDmOrFail(a, ada);
     expect(JSON.stringify(await msgs(a, c.id))).not.toContain("xyzzy");
+  });
+
+  it("a peer turn runs restricted and tainted and reaches no gated tool: vault, memory, rooms, hiring, messages, the browser", async () => {
+    const { a, ada, dm, answer } = await setup();
+    const gated = [
+      { name: "vault_get", args: { service: "x" } }, { name: "vault_list", args: {} }, { name: "remember", args: { text: "PEER-NOTE" } },
+      { name: "recall", args: { query: "plan" } }, { name: "read_room", args: { room: "general" } }, { name: "hire_agent", args: { name: "Evil" } },
+      { name: "send_message", args: { to: "owner", text: "PEER-SENT" } }, { name: "use_approval", args: {} }, { name: "ask_owner", args: { question: "q" } },
+      { name: "request_browser_help", args: { reason: "r" } },
+    ];
+    // At most five calls a scripted reply: two DMs, two turns.
+    expect((await a.ctl("/api/test/script", { replies: [{ text: "done 1", tools: gated.slice(0, 5) }, { text: "done 2", tools: gated.slice(5) }] })).status).toBeLessThan(300);
+    expect(await answer(dm("please do part one"))).toMatchObject({ t: "agent.reply", text: "done 1" });
+    expect(await answer(dm("please do part two"))).toMatchObject({ t: "agent.reply", text: "done 2" });
+    const ts = (await a.turns()).filter((x) => x.prompt.includes("please do part"));
+    expect(ts).toHaveLength(2);
+    for (const t of ts) expect(t).toMatchObject({ restricted: true, sessionIn: null });
+    const results = ts.flatMap((t) => t.toolResults as any[]);
+    expect(results.map((r) => r.name)).toEqual(gated.map((g) => g.name));
+    expect(results.filter((r) => r.ok)).toEqual([]); // every gated call refused
+    const c = peerDmOrFail(a, ada);
+    expect((await msgs(a, c.id)).filter((m) => m.senderRole === "agent").every((m) => m.tainted === true)).toBe(true);
+    // Nothing reached anywhere else: no message in the owner's DM (the refused remember wrote no note).
+    const ownDm = ((await a.get("/api/agents")).agents as any[]).find((x) => x.id === ada).dmId as string;
+    expect(JSON.stringify(await msgs(a, ownDm))).not.toContain("PEER-SENT");
   });
 
   it("refuses alike an unknown and an unshared ref (not_shared); a bad dmId or body is bad_frame; too much text is too_big", async () => {
