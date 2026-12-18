@@ -20,6 +20,7 @@
 // the account it will see, Cancel comes first, and only a same-origin form post with the flow's CSRF token issues the code.
 // The code always goes to the redirect address stored with the flow, never to anything from the form. Loopback goes straight on.
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
+import { GOOGLE_G, pageHtml } from "./pageLook.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
@@ -200,9 +201,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
   const lang = (res: ServerResponse): Lang => langs.get(res) ?? "en";
   const L = (res: ServerResponse, en: string, vars?: Record<string, string>): string => tr(lang(res), en, vars);
   const page = (res: ServerResponse, status: number, title: string, body: string, extra: Record<string, string> = {}): void =>
-    h.send(res, status, `<!doctype html><html lang="${langs.get(res) ?? "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(L(res, title))}</title>`
-      + `<style>body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;color:#222}code{word-break:break-all}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}</style></head>`
-      + `<body><h1>${esc(L(res, title))}</h1>${body}</body></html>`, "text/html; charset=utf-8", { "cache-control": "no-store", vary: "accept-language", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
+    h.send(res, status, pageHtml(langs.get(res) ?? "en", esc(L(res, title)), body), "text/html; charset=utf-8", { "cache-control": "no-store", vary: "accept-language", "content-security-policy": PAGE_CSP, "referrer-policy": "same-origin", ...extra });
+  /** The sign-in choice: Google as the main button with its mark, email as the second. */
+  const signinChoice = (res: ServerResponse): string =>
+    `<div class="actions"><a class="btn google" href="/signin/google">${GOOGLE_G}${L(res, "Continue with Google")}</a>`
+    + `<p class="or">${L(res, "or")}</p><a class="btn" href="/signin/email">${L(res, "Sign in with email")}</a></div>`;
   const refuse = (res: ServerResponse, status: number, text: string): void => page(res, status, "Orcie", `<p>${esc(L(res, text))}</p>`);
   // D139(a): Google now sees every try from this one server, so the cloud limits them itself, per client and per account.
   const emailByAddr = createLimiter({ max: EMAIL_ADDR_MAX, windowMs: EMAIL_WINDOW_MS, nowMs: () => o.nowMs() });
@@ -278,7 +281,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     page(res, 200, "Sign in to this Orcie?",
       pageParts.confirm(lang(res), where, who.email)
       + `<form method="post" action="/signin/confirm"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-      + `<button name="decision" value="cancel" autofocus>${L(res, "Cancel")}</button><button name="decision" value="continue">${L(res, "Sign in")}</button></form>`,
+      + `<div class="actions"><button name="decision" value="cancel" autofocus>${L(res, "Cancel")}</button><button class="primary" name="decision" value="continue">${L(res, "Sign in")}</button></div></form>`,
       { "x-frame-options": "DENY", "content-security-policy": confirmCsp(where) });
   };
 
@@ -339,8 +342,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     // D84: a signed registration's page puts Cancel first (and focused), so a stray Enter refuses.
     const d84 = f.what === "register" && !!o.registry.nonceOf(f.request);
     const form = `<form method="post" action="/approve"><input type="hidden" name="csrf" value="${cur.f.csrf}">`
-      + (d84 ? `<button name="decision" value="deny" autofocus>${L(res, "Cancel")}</button><button name="decision" value="approve">${L(res, "Approve")}</button></form>`
-        : `<button name="decision" value="approve">${L(res, "Approve")}</button><button name="decision" value="deny">${L(res, "Deny")}</button></form>`);
+      + (d84 ? `<div class="actions"><button name="decision" value="deny" autofocus>${L(res, "Cancel")}</button><button class="primary" name="decision" value="approve">${L(res, "Approve")}</button></div></form>`
+        : `<div class="actions"><button class="primary" name="decision" value="approve">${L(res, "Approve")}</button><button name="decision" value="deny">${L(res, "Deny")}</button></div></form>`);
     page(res, 200, f.what === "name" ? "Approve this address?" : "Approve this Orcie?", d.html + form);
   };
   /** The code form; its CSRF value is also in a short cookie for this path (double submit) and posts must be same-origin. */
@@ -348,7 +351,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const csrf = rand(32);
     page(res, status, "Connect your Orcie",
       `${note}<p>${L(res, "Enter the code your terminal shows.")}</p><form method="post" action="${at}"><input type="hidden" name="csrf" value="${csrf}">`
-      + `<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus> <button>${L(res, "Continue")}</button></form>`,
+      + `<input name="code" aria-label="${L(res, "Code")}" placeholder="ABCD-EFGH" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16" required autofocus><div class="actions"><button class="primary">${L(res, "Continue")}</button></div></form>`,
       { "set-cookie": `${LINK_COOKIE}=${csrf}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600` });
   };
   /** Minutes left of a global lockout, or 0 when /link takes codes. */
@@ -418,7 +421,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     if (!o.idp) { toGoogle(req, res, f); return true; }
     // D143: email sign-in is on, so the owner picks, as at /signin; both choices continue this flow.
     const { id } = newFlow(req, f);
-    page(res, 200, "Sign in", `<p><a href="/signin/google">${L(res, "Continue with Google")}</a></p><p><a href="/signin/email">${L(res, "Sign in with email")}</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+    page(res, 200, "Sign in", signinChoice(res), { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
     return true;
   };
 
@@ -474,7 +477,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!o.idp) { toGoogle(req, res, { kind: "signin", instanceId, purpose, state, nonce, redirectUri }); return true; }
         // D137: email sign-in is on, so the person picks. Both choices continue this flow (the cookie is set now).
         const { id } = newFlow(req, { kind: "signin", instanceId, purpose, state, nonce, redirectUri });
-        page(res, 200, "Sign in", `<p><a href="/signin/google">${L(res, "Continue with Google")}</a></p><p><a href="/signin/email">${L(res, "Sign in with email")}</a></p>`, { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+        page(res, 200, "Sign in", signinChoice(res), { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
         return true;
       }
 
@@ -497,8 +500,8 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
             `<form id="f" data-csrf="${cur.f.csrf}">`
             + `<p><label>${L(res, "Email")}<br><input id="e" type="email" autocomplete="username" required maxlength="254"></label></p>`
             + `<p><label>${L(res, "Password")}<br><input id="p" type="password" autocomplete="current-password" required minlength="6" maxlength="256"></label></p>`
-            + `<p><button value="signin">${L(res, "Sign in")}</button><button value="create">${L(res, "Create account")}</button><button value="reset" formnovalidate>${L(res, "Forgot password")}</button></p></form>`
-            + `<p id="m" role="status"></p><p>${L(res, "Your password is passed on to Google (Identity Platform), which keeps it. Orcie never stores it.")}</p><script>${EMAIL_SCRIPT}</script>`,
+            + `<div class="actions"><button class="primary" value="signin">${L(res, "Sign in")}</button><button value="create">${L(res, "Create account")}</button><button value="reset" formnovalidate>${L(res, "Forgot password")}</button></div></form>`
+            + `<p id="m" role="status"></p><p class="note">${L(res, "Your password is passed on to Google (Identity Platform), which keeps it. Orcie never stores it.")}</p><script>${EMAIL_SCRIPT}</script>`,
             { "content-security-policy": EMAIL_CSP, "x-frame-options": "DENY" });
           return true;
         }
@@ -563,13 +566,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
           // link (QA-2 on 90b0c341) can't use it up before the person clicks.
           const hidden = `<input type="hidden" name="mode" value="${mode}"><input type="hidden" name="oobCode" value="${esc(code)}">`;
           if (mode === "verifyEmail") {
-            page(res, 200, "Verify your email address", `<form method="post" action="/auth/email/action">${hidden}<p><button>${L(res, "Verify my address")}</button></p></form>`);
+            page(res, 200, "Verify your email address", `<form method="post" action="/auth/email/action">${hidden}<div class="actions"><button class="primary">${L(res, "Verify my address")}</button></div></form>`);
             return true;
           }
           page(res, 200, "Choose a new password",
             `<form method="post" action="/auth/email/action">${hidden}`
             + `<p><label>${L(res, "New password")}<br><input name="password" type="password" autocomplete="new-password" required minlength="6" maxlength="256"></label></p>`
-            + `<p><button>${L(res, "Save")}</button></p></form>`);
+            + `<div class="actions"><button class="primary">${L(res, "Save")}</button></div></form>`);
           return true;
         }
         if (m !== "POST") { h.json(res, 405, { error: "method" }); return true; }
