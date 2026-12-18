@@ -304,6 +304,9 @@ export function createRouter(d: RouterDeps): Router {
     return true;
   }
   const overBudget = new Set<string>(); // agents a limit stopped, woken by tick() when it no longer applies
+  /** #210: turns that failed while the agent images were rebuilt, woken again by tick() once the build is over. */
+  const buildWaiting = new Map<string, { agentId: string; conversationId: string; asked: boolean }>();
+  const lastAsked = new Map<string, boolean>(); // the `asked` of each agent and conversation's latest turn
   function limitState(agentId: string) {
     const c = d.control!;
     const lim = effectiveLimits(c.agentLimits(agentId));
@@ -327,6 +330,7 @@ export function createRouter(d: RouterDeps): Router {
 
   async function runTurn(agentId: string, conversationId: string, asked: boolean) {
     if (switching.has(agentId)) return; // D100: the messages stay unseen and are delivered when the switch ends
+    lastAsked.set(pkey(agentId, conversationId), asked); // #210: read by the scheduler's onError if this turn fails during a build
     entered.set(agentId, (entered.get(agentId) ?? 0) + 1);
     try { await turnOnce(agentId, conversationId, asked); }
     finally {
@@ -826,7 +830,13 @@ export function createRouter(d: RouterDeps): Router {
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
     if (e instanceof ProviderTurnError && e.code === "container_down") return notice(conversationId, ["turn.container_down", { agent: agent.name }], `${agent.name} could not answer: its container isn't running. Restart it, then send the message again.`, "agent-container-down", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, ["turn.provider_limit", { agent: agent.name }], `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
-    if (d.imagesBuilding?.()) return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.`, "agent-failed", true, agent.id);
+    // #210: a turn that fails while the images are rebuilt is queued, not dropped. Its messages are still unseen (only a successful
+    // turn claims them), so tick() wakes the agent there again once the build ends; nobody has to send anything again.
+    if (d.imagesBuilding?.()) {
+      const k = pkey(agentId, conversationId);
+      buildWaiting.set(k, { agentId, conversationId, asked: (buildWaiting.get(k)?.asked ?? false) || (lastAsked.get(k) ?? false) });
+      return notice(conversationId, ["turn.images_building", { agent: agent.name }], `${agent.name} will answer in a few minutes: Orcie is still building its agent images after an update. Your message is kept, and ${agent.name} answers it once the build is done.`, "agent-failed", true, agent.id);
+    }
     const why = failureReason(e);
     notice(conversationId, why ? [why.reason, { agent: agent.name, ...why.params }] : ["turn.failed", { agent: agent.name }], why ? `${agent.name} could not answer: ${why.text}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
   });
@@ -1058,6 +1068,13 @@ export function createRouter(d: RouterDeps): Router {
         if (b === "tokens" || b === "actions") continue;
         overBudget.delete(id);
         if (b === undefined) this.wakeAgent(id);
+      }
+      if (buildWaiting.size > 0 && !d.imagesBuilding?.()) {
+        const waiting = [...buildWaiting.values()];
+        buildWaiting.clear();
+        // Only where something is still unseen: a later message may already have woken a turn that answered it. A mirror is
+        // skipped like in wakeUnseen: only the host's room.msg wakes anyone there.
+        for (const w of waiting) if (d.wakesFromPeerOnly?.(w.conversationId) !== true && d.delivery.members(w.conversationId).some((m) => m.id === w.agentId) && d.delivery.unseen(w.agentId, w.conversationId, 1).length > 0) scheduler.wake(w.agentId, w.conversationId, w.asked);
       }
     },
     hold(agentId) {
