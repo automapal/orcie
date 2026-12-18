@@ -283,6 +283,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .stop { margin-left: auto; padding: 6px 14px; border: 1px solid var(--bad, #d64545); border-radius: 6px; background: var(--bg); color: var(--bad, #d64545); font: inherit; font-weight: 600; cursor: pointer; }
 .stop:hover { background: var(--bad, #d64545); color: #fff; }
 .stop:disabled { opacity: .6; cursor: default; }
+/* #208: one agent's Stop in the live activity row; small, at the line's end, and never squeezed. */
+.activity-stop { margin-left: auto; flex: none; padding: 2px 10px; border: 1px solid var(--bad, #d64545); border-radius: 6px; background: var(--bg); color: var(--bad, #d64545); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.activity-stop:hover:not(:disabled) { background: var(--bad, #d64545); color: #fff; }
+.activity-stop:disabled { opacity: .6; cursor: default; }
 .member-stack { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .member-stack .avatar .dot { border-color: var(--bg); }
 .member-count { margin-left: 6px; font-size: 12px; color: var(--muted); }

@@ -650,6 +650,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); }
     finally { setStopping(false); }
   }
+  // #208: the activity row's Stop, one agent only. A failed stop throws back to the row, which offers Stop again.
+  async function stopOne(agentId: string) {
+    try { await api.stopAgent(agentId); }
+    catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
+  }
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
@@ -1313,7 +1318,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               <div className="plan-bar" data-testid="plan-bar"><span>{hirePlan ? "HR's agent plan is ready." : "Your agent plan is open."}</span>
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>Open the plan</button></div>
             ) : null}
-            {workingAgents.length > 0 ? <ActivityRow working={workingAgents} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
+            {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
             {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
               hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}

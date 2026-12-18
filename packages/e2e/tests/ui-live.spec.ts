@@ -107,6 +107,42 @@ test("Stop in the header ends a held turn, and nothing from it is posted", async
   await clean();
 });
 
+// #208 [automapal-orcie-fe]: the live row's own Stop, one per working agent, no confirm; "Stopping…" until the turn ends.
+for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test(`${vp.name} ${vp.width}px: Stop on the agent's line in the live row ends a held turn`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    const clean = await watch(page);
+    page.on("dialog", (d) => { throw new Error(`no confirm expected, got: ${d.message()}`); });
+    await signInAsOwner(page.request);
+    await page.goto(`/c/${ECHO_DM}`);
+    await expect(page.getByTestId("message-list")).toBeVisible();
+    expect((await control("POST", "/api/test/block")).status).toBe(200);
+    const before = (await echoReplies(page)).length;
+    await page.getByTestId("composer-input").fill(`stop this line ${letters()}`);
+    await page.getByTestId("composer-send").click();
+    const row = page.getByTestId("activity-row");
+    const stop = row.getByTestId("activity-stop");
+    await expect(stop).toHaveCount(1, { timeout: 3000 });
+    await expect(stop).toHaveText("Stop");
+    // The button sits inside the row, on screen, with no sideways scroll.
+    const [r, b] = [await row.boundingBox(), await stop.boundingBox()];
+    expect(b!.x + b!.width, "Stop inside the live row").toBeLessThanOrEqual(r!.x + r!.width);
+    await noSideScroll(page, "live row with Stop");
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await row.screenshot({ path: test.info().outputPath(`activity-stop-${vp.width}-${scheme}.png`) });
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await stop.click();
+    await expect(page.getByTestId("conversation-status")).not.toContainText(/Working/i, { timeout: 3000 });
+    await expect(row).toHaveCount(0);
+    await control("POST", "/api/test/release");
+    await page.waitForTimeout(1500);
+    expect((await echoReplies(page)).length, "no reply from the stopped turn").toBe(before);
+    await clean();
+  });
+}
+
 test("unread agrees everywhere: bold row, badge, page title, then the New divider when opened", async ({ page }) => {
   const clean = await watch(page);
   const session = await signInAsOwner(page.request);
