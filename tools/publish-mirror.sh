@@ -57,10 +57,12 @@ cp "$installer" "$stage/install.sh"; printf '%s\n' "$ver" > "$stage/LATEST"
 
 # One rsync of the whole tree first (it makes node/v<x>/ itself: macOS's rsync has no --mkpath), then the two files that point
 # at it. Nothing is deleted on the mirror: older versions stay for --version and for a rollback.
+# The modes are set here and rsync -a keeps them: macOS's own rsync (openrsync) has no --chmod (first upload, 0.1.119).
 mv "$stage/install.sh" "$stage/LATEST" "$work/"
+find "$stage" -type d -exec chmod 755 {} +; find "$stage" -type f -exec chmod 644 {} +; chmod 644 "$work/install.sh" "$work/LATEST"
 case "$dest" in
-  *:*) rsync -a --chmod=D755,F644 "$stage/" "$dest/"
-       rsync -a --chmod=F644 "$work/install.sh" "$dest/install.sh"; rsync -a --chmod=F644 "$work/LATEST" "$dest/LATEST" ;;
+  *:*) rsync -a "$stage/" "$dest/"
+       rsync -a "$work/install.sh" "$dest/install.sh"; rsync -a "$work/LATEST" "$dest/LATEST" ;;
   *) mkdir -p "$dest"; cp -R "$stage/." "$dest/"; cp "$work/install.sh" "$dest/install.sh"; cp "$work/LATEST" "$dest/LATEST" ;;
 esac
 echo "orcie $ver is on the mirror (signed; Node v$node_version)."
