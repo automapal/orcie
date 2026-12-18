@@ -434,7 +434,7 @@ export function createRouter(d: RouterDeps): Router {
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair" | "member-dm", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true, rtAtStart: ReturnType<NonNullable<RouterDeps["restricted"]>> = d.restricted?.(conversationId, agentId)) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair" | "member-dm" | "peerdm", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true, rtAtStart: ReturnType<NonNullable<RouterDeps["restricted"]>> = d.restricted?.(conversationId, agentId)) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back

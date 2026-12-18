@@ -96,6 +96,7 @@ import { createPeerLink, type PeerLink } from "../peer-link.js";
 import { openSqliteNetRooms, ORG_REF } from "../sqlite-netrooms.js";
 import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
+import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
@@ -788,6 +789,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // C3 (D82): which own agents are shared with which pairing. A cut pairing loses its shares (onCut below).
   const sharedAgents = openSqliteSharedAgents(opts.dataDir, workspaceId);
   let sharedAgentLink: SharedAgentLink | undefined; // C3: set right after the peer link is built
+  let peerDms: PeerDmDesk | undefined; // C3 part 3: the owner side of a pairing's DMs with our shared agents
   const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
   const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
   const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
@@ -1742,21 +1744,22 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // D116: a member's DM turn is always a restricted turn, whatever the guest switch says (its tools come in a later slice: none now, tainted).
   /** D108: whether turns in this conversation run relaxed: the room's own setting, else the whole-Orcie switch. A member DM never does. */
   const relaxedFor = (cid: string, aid?: string): boolean => {
-    if (store.conversation(cid)?.kind === "member-dm") return false;
+    if (store.conversation(cid)?.kind === "member-dm" || store.conversation(cid)?.kind === "peerdm") return false; // C3: a peer DM never runs relaxed
     if (aid !== undefined && store.agent(aid)?.providerId === HOST_PROVIDER) return false; // a host agent runs as the owner with no container: never relaxed, whatever the chat says
     // The whole-Orcie switch is the master (commander, QA): while it is off nothing is relaxed, whatever a chat is set to. With it on, a chat set "off" stays guarded.
     return control.relaxedSince() !== undefined && store.relaxedMode(cid) !== "off";
   };
-  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
+  // C3 §11: a pairing's DM turn has only still_working, a fresh session, no memory block, and its taint stays with it (#199).
+  const restrictedFor = (cid: string, aid: string) => store.conversation(cid)?.kind === "peerdm" ? { tools: ["still_working"], tainted: true } : store.conversation(cid)?.kind === "member-dm" ? { tools: ["remember", "recall", "read_room"], tainted: true, member: true } : opts.restricted?.(cid, aid) ?? (GUEST_TURNS_FOLLOW_RELAXED && relaxedFor(cid) ? undefined : guestHook(cid, aid));
   // C4: in a mirror the router's members are the agents the owner added there (while it is active), and only the host wakes them.
   const routerDelivery: typeof delivery = Object.assign(Object.create(delivery) as typeof delivery, {
     members: (c: string) => (mirrors.byConversation(c) ? roomGuest.activeAgents(c).flatMap((id) => { const a = store.agents().find((x) => x.id === id); return a ? [{ id: a.id, name: a.name }] : []; }) : delivery.members(c)),
   });
-  const router = createRouter({ usage, review, restricted: restrictedFor, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined, selfOrgs: () => selfOrgs(),
+  const router = createRouter({ usage, review, restricted: restrictedFor, noneSignedIn: async () => !(await anySignedIn()), ownerWakesOnly: (id) => store.agent(id)?.providerId === HOST_PROVIDER, wakesFromPeerOnly: (c) => mirrors.byConversation(c) !== undefined || store.conversation(c)?.kind === "peerdm", selfOrgs: () => selfOrgs(),
     remoteAgents: (c) => netRooms.members(c).map((x) => ({ name: x.name, org: cleanPeerName(peerStore.peer(x.peerId)?.name ?? "").slice(0, 60) })),
     // A mirror turn's start and end, for which answers a host wake allows. The end is queued behind the turn's own reply sends (also microtasks).
     turnStarted: (a, c) => { if (mirrors.byConversation(c)) roomGuest.turnStarted(c, a); },
-    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
+    turnEnded: (a, c) => { if (mirrors.byConversation(c)) queueMicrotask(() => roomGuest.turnEnded(c, a)); if (peerDms?.busy(c)) queueMicrotask(() => peerDms?.turnEnded(c, a)); }, codeHost: (ctx, host) => codeHost.credential(ctx, host), roster: (cid) => rosterOf(cid), memberName: (pid) => { const p = people.get(pid); return p ? memberLabel(p) : "a member"; }, personLocale: (pid) => people.get(pid)?.locale, imageData, egress, store, delivery: routerDelivery, memory, sessions: sessionStore, providers, clock, containers: opts.containers, toolsFor, audit, browserAvailable, browserLease: opts.containers ? async (agentId) => {
     if (opts.containers!.hasBrowser?.(agentId) === false) return { ok: false, release: () => undefined };
     const l = await sidecars.lease(agentId);
     if (!l.ok || await syncBrowserHold(agentId)) return l;
@@ -4048,7 +4051,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const me = session!.person;
           // A member gets only granted rooms, with no unread count: that is the owner's own read state.
           ensureCoOwnerDms(me); ensureMemberDms(me);
-          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => !dmHiddenFrom(me, c.id)).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
+          return send(res, 200, { conversations: me.role === "owner" ? store.conversations().filter((c) => c.kind !== "peerdm" && !dmHiddenFrom(me, c.id)).map(withC4) : store.conversations().filter((c) => canSee(me, c.id)).map((c) => memberRoomView(me, c)) });
         }
         case "GET /api/conversations/:id": {
           const c = canSee(session!.person, id!) ? store.conversation(id!) : undefined;
@@ -4081,6 +4084,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "POST /api/conversations/:id/messages": {
           const me = session!.person, isOwner = me.role === "owner";
+          // C3: a pairing's DM with our agent is the owner's to read; only the other Orcie's owner writes in it, over the link.
+          if (store.conversation(id!)?.kind === "peerdm") { req.resume(); return send(res, 409, { error: "this conversation is read-only here", code: "read_only" }); }
           if (mirrors.byConversation(id!)) {
             // D105: the owner may speak in a room another Orcie shares with us; members never see a mirror.
             if (!isOwner) { req.resume(); return notFound(res); }
@@ -4680,6 +4685,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (sharedAgents.remove(peer.id, agent.id)) {
               audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
               sharedAgentLink?.changed(peer.id);
+              peerDms?.drop(peer.id, agent.id); // a turn running now sends no reply (C3 test 2)
             }
             return send(res, 204);
           }
@@ -6086,7 +6092,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); peerDms?.drop(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6101,6 +6107,20 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const role = (a.profile.role ?? "").trim();
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
+  });
+  peerDms = createPeerDmDesk({
+    register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
+    agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr" ? a.id : undefined; },
+    available: (agentId) => !control.paused() && control.agentPausedSince(agentId) === undefined,
+    deliver: (peerId, agentId, text) => {
+      const peer = peerStore.peer(peerId), cid = store.ensurePeerDm(agentId, peerId);
+      if (!peer || cid === undefined) return undefined;
+      const org = cleanPeerName(peer.name).slice(0, 60) || "Another Orcie"; // the label is the pairing's, never the frame's
+      store.append({ conversationId: cid, senderId: "remote", senderName: org, senderRole: "member", senderOrg: org, senderPeer: peerId, text, tainted: true });
+      router.wakeIn(cid, [agentId]);
+      return cid;
+    },
+    audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now().getTime(),
   });
   roomLink = createRoomLink({
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
@@ -6177,6 +6197,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     // C4 guest turns: our agent's post in a mirror goes back to the host as its room.reply (the host's own lines here are senderId "remote").
     // Deferred: this event fires inside the append's transaction, and sending audits through another connection.
     if (mirrors.byConversation(m.conversationId)) { if (m.senderRole === "agent") { const x = m; queueMicrotask(() => roomGuest.agentPosted(x.conversationId, x.senderId, x.text)); } return; }
+    // C3: our agent's post in a pairing's DM goes back as agent.reply (deferred out of the append's transaction, like the mirror's).
+    if (m.senderRole === "agent" && peerDms?.busy(m.conversationId)) { const x = m; queueMicrotask(() => peerDms?.agentPosted(x.conversationId, x.senderId, x.text)); return; }
     const c = store.conversation(m.conversationId);
     if (!c || c.kind !== "room") return;
     const fromPeer = appendingFromPeer;

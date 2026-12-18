@@ -161,6 +161,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
   if (!convCols.includes("owner_facing")) db.exec("ALTER TABLE conversations ADD COLUMN owner_facing TEXT"); // D106
   if (!convCols.includes("owner_person")) db.exec("ALTER TABLE conversations ADD COLUMN owner_person TEXT"); // D115: a co-owner's own DM
   if (!convCols.includes("member_person")) db.exec("ALTER TABLE conversations ADD COLUMN member_person TEXT"); // D116: a member's own DM with a granted agent
+  if (!convCols.includes("peer_id")) db.exec("ALTER TABLE conversations ADD COLUMN peer_id TEXT"); // C3: a pairing's DM with one of our shared agents
   if (!convCols.includes("relaxed")) db.exec("ALTER TABLE conversations ADD COLUMN relaxed TEXT NOT NULL DEFAULT 'default'"); // D108
   if (!convCols.includes("dm_agent")) db.exec("ALTER TABLE conversations ADD COLUMN dm_agent TEXT");
   if (!convCols.includes("purpose")) db.exec("ALTER TABLE conversations ADD COLUMN purpose TEXT NOT NULL DEFAULT ''"); // D106 room purpose line
@@ -459,6 +460,21 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       const id = `dm-${agentId}-m-${createHash("sha256").update(personId).digest("hex").slice(0, 12)}`; // not the person id: a member sees their own DM's id, and ids stay out of what members read
       q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title, member_person, dm_agent) VALUES (?,?,?,?,?,?)").run(workspaceId, id, "member-dm", a.name, personId, agentId);
       return id;
+    },
+    ensurePeerDm(agentId, peerId) {
+      const a = q("SELECT name FROM agents WHERE workspace_id=? AND id=? AND retired=0").get(workspaceId, agentId) as { name: string } | undefined;
+      if (!a) return undefined;
+      const id = `pdm-${agentId}-${createHash("sha256").update(peerId).digest("hex").slice(0, 12)}`;
+      q("INSERT OR IGNORE INTO conversations (workspace_id, id, kind, title, peer_id, dm_agent) VALUES (?,?,?,?,?,?)").run(workspaceId, id, "peerdm", a.name, peerId, agentId);
+      return id;
+    },
+    peerDmOf(cid) {
+      const c = q("SELECT peer_id, dm_agent FROM conversations WHERE workspace_id=? AND id=? AND kind='peerdm'").get(workspaceId, cid) as { peer_id: string; dm_agent: string } | undefined;
+      return c ? { peerId: c.peer_id, agentId: c.dm_agent } : undefined;
+    },
+    peerDmsOfAgent(agentId) {
+      return (q(`SELECT c.id, c.peer_id FROM conversations c WHERE c.workspace_id=? AND c.kind='peerdm' AND c.dm_agent=?
+        ORDER BY (SELECT MAX(m.created_at) FROM messages m WHERE m.workspace_id=c.workspace_id AND m.conversation_id=c.id) DESC, c.id`).all(workspaceId, agentId) as Array<{ id: string; peer_id: string }>).map((r) => ({ conversationId: r.id, peerId: r.peer_id }));
     },
     relaxedMode(cid) {
       const r = q("SELECT relaxed FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, cid) as { relaxed: string } | undefined;

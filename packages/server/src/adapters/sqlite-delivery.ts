@@ -79,7 +79,7 @@ export function openSqliteDelivery(dataDir: string, workspaceId: string): Delive
     members(c) { // retired agents (spec 02.4) are members of nothing: never woken, never posting
       const dm = q("SELECT id, name FROM agents WHERE workspace_id=? AND dm_id=? AND retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>;
       if (dm.length) return dm;
-      const co = q("SELECT a.id, a.name FROM conversations c JOIN agents a ON a.workspace_id=c.workspace_id AND a.id=c.dm_agent WHERE c.workspace_id=? AND c.id=? AND c.kind IN ('owner-dm','member-dm') AND a.retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>; // D115, D116: a co-owner's own DM
+      const co = q("SELECT a.id, a.name FROM conversations c JOIN agents a ON a.workspace_id=c.workspace_id AND a.id=c.dm_agent WHERE c.workspace_id=? AND c.id=? AND c.kind IN ('owner-dm','member-dm','peerdm') AND a.retired=0").all(workspaceId, c) as Array<{ id: string; name: string }>; // D115, D116: a co-owner's own DM
       if (co.length) return co;
       // An archived room (U2) wakes nobody and takes no agent posts. Member order is join order (sequential reply mode).
       return q(`SELECT a.id, a.name FROM room_members r JOIN agents a ON a.workspace_id=r.workspace_id AND a.id=r.agent_id
