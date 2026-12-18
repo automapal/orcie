@@ -3,7 +3,7 @@
 // Adapted under D38 from the earlier Orcie "Hire an agent" dialog (name, role, resources, web tools, notes): plain JSX.
 import { ModelSelect } from "./ModelSelect";
 import { orgOptions } from "./OrgTreeList";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ProviderModels } from "./api";
 import { inProviderOrder, signedInFirst } from "./providerOrder";
 import { modelLabel } from "./ResourcesDialog";
@@ -74,10 +74,13 @@ export { signedInFirst };
 /** The time of a plan, for "HR filled this in at 10:42". */
 const clock = (at: string) => formatDate(at, { hour: "2-digit", minute: "2-digit" });
 
-export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut }: {
+export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, onDone, onSkip, onCancel, side = false, proposal, onHireHost, onSignedOut, focusKey = 0 }: {
   /** D114: set for an owner while host agents are on. Hires straight away; resolves once the agent exists. */
   onHireHost?: ((h: HostHire) => Promise<void>) | undefined;
   onSignedOut?: (() => void) | undefined;
+  /** #463: bumped each time the owner opens the form (Hire), which then puts focus in the name field. Left alone when the
+   *  form opens by itself for HR's plan, so it never takes focus from someone typing to HR. */
+  focusKey?: number;
   /** HR's latest proposed plan (propose_plan). Each new one fills the fields HR gave; the owner can still edit them all. */
   proposal?: HirePlanView | undefined;
   /** The onboarding window (legacy parity): the plan sits beside HR's chat and Send posts it to HR straight away. */
@@ -96,6 +99,8 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
   const tr = useT();
   const [d, setD] = useState<HireDraft>({ name: "", role: "", purpose: "", team: "", managerName: "", size: "standard", notes: "" });
   const set = <K extends keyof HireDraft>(k: K, v: HireDraft[K]) => setD((o) => ({ ...o, [k]: v }));
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusKey > 0) nameRef.current?.focus(); }, [focusKey]);
   // undefined while loading or when the list couldn't be read (the request then names no provider, as before P0).
   const [providers, setProviders] = useState<ProviderModels[] | undefined>(undefined);
   // Every provider this Orcie knows, signed in or not, so the owner sees the choice (and how to unlock one) up front.
@@ -172,7 +177,7 @@ export function HireForm({ agents, takenNames, loadProviders, onOpenSettings, on
       {proposal?.plan.notes ? <div className="hire-plan-note" data-testid="hire-plan-note"><span className="label-text">{tr("hire.hrNote")}</span><p>{proposal.plan.notes}</p></div> : null}
       {proposal?.tainted ? <p className="notice warn" role="status" data-testid="hire-plan-tainted">{tr("hire.tainted")}</p> : null}
       <label><span className="label-text">{tr("hire.name")} <span className="req">{tr("hire.required")}</span></span>
-        <input data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder={tr("hire.namePh")} aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
+        <input ref={nameRef} data-testid="hire-name" value={d.name} maxLength={LIMITS.name} autoComplete="off" placeholder={tr("hire.namePh")} aria-invalid={nameBad || taken} onChange={(e) => set("name", e.target.value)} />
         {nameBad ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameBad")}</span> : null}
         {taken ? <span className="field-error" data-testid="hire-name-error">{tr("hire.nameTaken")}</span> : null}
       </label>
