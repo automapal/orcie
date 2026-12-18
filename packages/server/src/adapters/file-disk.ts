@@ -29,6 +29,8 @@ export interface FileDisk {
   /** The stored bytes, or undefined when the id is not a file id or nothing is stored under it. */
   open(id: string): { stream: ReadStream; size: number } | undefined;
   remove(id: string): void;
+  /** #85: the ids of committed files (temporary uploads excluded) whose bytes were last written before `before`. */
+  idsOlderThan(before: Date): string[];
 }
 
 export function openFileDisk(dataDir: string): FileDisk {
@@ -82,5 +84,13 @@ export function openFileDisk(dataDir: string): FileDisk {
       try { const st = statSync(p); if (!st.isFile()) return undefined; return { stream: createReadStream(p), size: st.size }; } catch { return undefined; }
     },
     remove(id) { const p = pathOf(id); if (p) rmSync(p, { force: true }); },
+    idsOlderThan(before) {
+      const out: string[] = [];
+      for (const n of readdirSync(dir)) {
+        if (!FILE_ID_PATTERN.test(n)) continue;
+        try { const st = statSync(join(dir, n)); if (st.isFile() && st.mtimeMs < before.getTime()) out.push(n); } catch { /* removed meanwhile */ }
+      }
+      return out;
+    },
   };
 }

@@ -614,6 +614,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return (q("SELECT id FROM files WHERE workspace_id=? AND message_seq IS NULL AND created_at<?").all(workspaceId, before.toISOString()) as Array<{ id: string }>).map((r) => r.id);
     },
     deleteFile(id) { q("DELETE FROM files WHERE workspace_id=? AND id=? AND message_seq IS NULL").run(workspaceId, id); },
+    fileRowExists(id) { return q("SELECT 1 FROM files WHERE id=? LIMIT 1").get(id) !== undefined; },
     fileOrigin(id) {
       const r = q(`SELECT m.sender_role, m.tainted FROM files f JOIN messages m ON m.workspace_id=f.workspace_id AND m.conversation_id=f.conversation_id AND m.seq=f.message_seq
                    WHERE f.workspace_id=? AND f.id=?`).get(workspaceId, id) as { sender_role: string; tainted: number } | undefined;
