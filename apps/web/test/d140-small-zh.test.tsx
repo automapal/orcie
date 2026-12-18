@@ -70,7 +70,7 @@ describe("D140 small screens in zh-CN", () => {
     act(() => setLocale("zh-CN"));
     render(<ActivityRow working={working} tickMs={60_000} />);
     expect(screen.getByTestId("activity-row")).toHaveTextContent("Ada 正在运行 WebSearch");
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^已运行 1m 0[45]s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^已运行 1分0[45]秒$/);
     expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^2 次工具调用 · 1 次失败/);
     expect(screen.getByTestId("activity-turn")).toHaveAttribute("title", "显示每次工具调用");
     expect(screen.getAllByTestId("activity-call")[0]).toHaveTextContent("Bash ls · 被拒绝：这个智能体不允许使用 · 2.0 秒");
