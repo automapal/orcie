@@ -1076,7 +1076,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   }
   // The agent's own provider's models, plus every provider it could move to (D100); an agent with no provider set is Claude.
   const loadResources = async (providerId: string | undefined) => {
-    const [host, providers] = await Promise.all([api.resourceHost(), api.modelsByProvider()]);
+    // The limits read needs Docker; when it fails the dialog still offers the model (owner), so it's caught here on its own.
+    const [host, providers] = await Promise.all([api.resourceHost().catch((e: unknown) => { if (e instanceof SignedOutError) throw e; return undefined; }), api.modelsByProvider()]);
     const own = providerId ?? "claude";
     const p = providers.find((x) => x.id === own);
     return { host, models: p ? [...p.models] : [], unsupported: p?.unsupported, providerName: p?.name, providerId: own, providers };

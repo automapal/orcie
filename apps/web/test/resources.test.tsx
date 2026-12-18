@@ -43,6 +43,19 @@ describe("Resources and model (R)", () => {
     render(<ResourcesDialog name="Ada" current={cur} load={async () => ({ host: undefined, models: [] })} onSave={async () => undefined} onClose={() => undefined} />);
     expect(await screen.findByTestId("resources-load-error")).toHaveTextContent("Check that Docker is running");
   });
+  it("without the limits (Docker read failed) the model can still be picked and saved, CPU and memory untouched (owner)", async () => {
+    const onSave = vi.fn(async () => undefined);
+    render(<ResourcesDialog name="HR" current={{ cpus: 2, memoryMb: 4096, model: "deepseek-chat" }} onSave={onSave} onClose={() => undefined}
+      load={async () => ({ host: undefined, models: ["deepseek-chat", "deepseek-reasoner"], providerName: "DeepSeek" })} />);
+    expect(await screen.findByTestId("resources-load-error")).toHaveTextContent("The model can still be changed here.");
+    expect(screen.queryByTestId("resources-cpus")).toBeNull();
+    expect(screen.queryByTestId("resources-invalid")).toBeNull();
+    const pick = screen.getByTestId("resources-model");
+    expect(screen.getByTestId("resources-save")).toBeDisabled();
+    fireEvent.change(pick, { target: { value: "deepseek-reasoner" } });
+    fireEvent.click(screen.getByTestId("resources-save"));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ model: "deepseek-reasoner" }));
+  });
   it("the Manage menu shows the current size and model, and the server's warning after saving", async () => {
     const onResources = vi.fn(async () => ({ warning: "Web access is on and Ada has under 4 GB, so the browser may run out of memory." }));
     render(<AgentMenu agent={{ id: "ada", name: "Ada", size: cur }} actions={{ onRestart: async () => undefined, onLayoff: async () => ({}), onResources, loadResources: load }} onLaidOff={() => undefined} />);

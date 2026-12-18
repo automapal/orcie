@@ -67,6 +67,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const [ownProvider, setOwnProvider] = useState<string | undefined>(undefined);
   const [provider, setProvider] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
+  // The models came back (owner: the model choice never depends on the container limits read, which needs Docker).
+  const [loaded, setLoaded] = useState(false);
   const [cpus, setCpus] = useState(Math.max(1, Math.round(current.cpus)));
   const [gb, setGb] = useState(Math.max(1, Math.round(current.memoryMb / 1024)));
   const [model, setModel] = useState(current.model);
@@ -82,9 +84,11 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     let live = true;
     load().then((r) => {
       if (!live) return;
-      if (!r.host) { setLoadError(true); return; }
-      setHost(r.host); setModels(r.models); setOwnUnsupported(r.unsupported ?? []); setProviderName(r.providerName);
+      setModels(r.models); setOwnUnsupported(r.unsupported ?? []); setProviderName(r.providerName);
       if (r.providers && r.providerId && r.providers.some((p) => p.id === r.providerId)) { setProviders(r.providers); setOwnProvider(r.providerId); setProvider(r.providerId); }
+      setLoaded(true);
+      if (!r.host) { setLoadError(true); return; }
+      setHost(r.host);
       setCpus((c) => Math.min(r.host!.cpusMax, Math.max(r.host!.cpusMin, c)));
       setGb((g) => Math.min(r.host!.memoryMaxMb / 1024, Math.max(r.host!.memoryMinMb / 1024, g)));
     }, () => { if (live) setLoadError(true); });
@@ -92,7 +96,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     // Read once when the dialog opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { if (host) first.current?.focus(); }, [host]);
+  useEffect(() => { if (loaded) first.current?.focus(); }, [loaded]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !anyBusy) onClose(); };
     document.addEventListener("keydown", esc);
@@ -100,7 +104,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   }, [anyBusy, onClose]);
 
   const minGb = host ? host.memoryMinMb / 1024 : 1, maxGb = host ? host.memoryMaxMb / 1024 : 1;
-  const valid = !!host && Number.isInteger(cpus) && Number.isInteger(gb) && cpus >= host.cpusMin && cpus <= host.cpusMax && gb >= minGb && gb <= maxGb;
+  // Without the limits only the model (or provider) can change; CPU and memory stay as they are.
+  const valid = !host ? loaded : Number.isInteger(cpus) && Number.isInteger(gb) && cpus >= host.cpusMin && cpus <= host.cpusMax && gb >= minGb && gb <= maxGb;
   // D100: another provider goes with one of its own models, together; the agent's memory and work carry over.
   const canMove = !switching && providers.some((p) => p.id !== ownProvider && p.signedIn);
   const moving = canMove && provider !== undefined && provider !== ownProvider;
@@ -112,8 +117,8 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   const change: SizeChange = moving
     ? (target?.signedIn && target.models.includes(model) ? { providerId: target.id, model } : {})
     : {
-      ...(cpus !== current.cpus ? { cpus } : {}),
-      ...(gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
+      ...(host && cpus !== current.cpus ? { cpus } : {}),
+      ...(host && gb * 1024 !== current.memoryMb ? { memoryMb: gb * 1024 } : {}),
       ...(model !== current.model && models.includes(model) ? { model } : {}),
     };
   function pickProvider(id: string) {
@@ -150,9 +155,11 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
         <p>CPU and memory change {name}'s container at once; its files and memory stay. A new model is used from its next reply.</p>
         {switching ? <p className="res-note" data-testid="resources-provider-switching">{name} is moving to {providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId}: {switching.stage === "waiting" ? "waiting for its current reply to finish" : "restarting"}. Memory and work carry over.</p> : null}
         {providerName && !canMove ? <p className="res-note" data-testid="resources-provider">AI provider: {providerName}.</p> : null}
-        {loadError ? <p className="error" role="alert" data-testid="resources-load-error">The limits could not be read. Check that Docker is running, then try again.</p> : null}
-        {!host && !loadError ? <p className="admin-note">Reading the limits…</p> : null}
-        {host ? (
+        {loadError ? <p className="error" role="alert" data-testid="resources-load-error">{loaded
+          ? "The CPU and memory limits could not be read. Check that Docker is running, then try again. The model can still be changed here."
+          : "The limits could not be read. Check that Docker is running, then try again."}</p> : null}
+        {!loaded && !loadError ? <p className="admin-note">Reading the limits…</p> : null}
+        {loaded ? (
           <>
             {canMove ? (
               <label className="res-row">
@@ -170,7 +177,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
               options={[...modelChoices.map((m) => ({ value: m, disabled: !shownModels.includes(m),
                 label: `${modelLabel(m)}${m === current.model && !moving ? " (now)" : ""}${!shownModels.includes(m) && shownUnsupported.includes(m) ? " (not supported yet)" : ""}` })),
                 ...shownUnsupported.filter((m) => !modelChoices.includes(m)).map((m) => ({ value: m, label: `${modelLabel(m)} (not supported yet)`, disabled: true }))]} />
-            {!moving ? (
+            {!moving && host ? (
               <>
             {host.presets.length > 0 ? (
               <div className="res-presets" role="group" aria-label="Sizes">
@@ -201,7 +208,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
             <p className="res-note" data-testid="resources-host">Docker has {host.cpus} CPU and {Math.round(host.memoryMb / 102.4) / 10} GB. One agent may use up to {maxGb} GB, so a single agent can't starve the others.</p>
               </>
             ) : null}
-            {!valid ? <p className="error" data-testid="resources-invalid">Use whole numbers inside the ranges shown.</p> : null}
+            {host && !valid ? <p className="error" data-testid="resources-invalid">Use whole numbers inside the ranges shown.</p> : null}
           </>
         ) : null}
         {current.diskGb !== undefined && disk !== undefined ? (
