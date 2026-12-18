@@ -19,6 +19,7 @@
     "status": "node --no-warnings packages/server/dist/cli/orcie.js status",
     "provider": "node --no-warnings packages/server/dist/cli/orcie.js provider",
     "ci": "sh tools/local-ci.sh",
+    "release:status": "node tools/release-status.mjs",
     "ci:docker": "bash tools/local-ci-docker.sh"
   },
   "devDependencies": {
