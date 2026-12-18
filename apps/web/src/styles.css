@@ -1585,6 +1585,8 @@ select:disabled { opacity: .55; cursor: default; }
 .link-made .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .link-made input[type="text"] { flex: 1 1 240px; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; min-height: 44px; }
 .link-made button, .invite-links .req-options button, .invite-links [data-testid="link-new"] { min-height: 44px; }
+/* Desktop sweep: People's two "new" buttons sit one above the other; "Invite someone…" was 32 px next to the 44 px link button. */
+.invites [data-testid="invite-new"] { min-height: 44px; }
 .link-count { width: 4.5em; min-height: 36px; }
 .link-days select { min-height: 44px; }
 .link-auto { display: block; margin-top: 6px; }
