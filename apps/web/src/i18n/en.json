@@ -2294,6 +2294,13 @@
   "other": "{count} tool calls"
  },
  "toolCalls.failed": "{count} failed or stopped",
+ "modelSelect.filter": "Filter {count} models",
+ "modelSelect.filterLabel": "Filter the {count} models",
+ "modelSelect.none": "No other model matches.",
+ "modelSelect.matches": {
+  "one": "{count} other model matches.",
+  "other": "{count} other models match."
+ },
  "secNotice.device.unknown": "unknown device",
  "secNotice.device.room_granted": "Access to {room} was given to {person} from a new device ({device}).",
  "secNotice.device.can_send_granted": "{person} was allowed to post in {room} from a new device ({device}).",

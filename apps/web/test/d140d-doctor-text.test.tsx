@@ -49,7 +49,7 @@ describe("D140d doctor rows in Chinese", () => {
   });
   it("the exact sentences, with names and numbers in place", () => {
     zh();
-    expect(doctorWords(ROWS["providers.agents_signed_out"])).toEqual({ name: "AI 服务", detail: "Claude 未登录，所以 echo和Lead 无法回复", fix: "请在“设置 → AI 服务”中登录。" });
+    expect(doctorWords(ROWS["providers.agents_signed_out"])).toEqual({ name: "AI 服务商", detail: "Claude 未登录，所以 echo和Lead 无法回复", fix: "请在“设置 → AI 服务商”中登录。" });
     expect(doctorWords(ROWS["agents.ok"]).detail).toBe("3 个智能体，都没有卡住");
     expect(doctorWords(ROWS["agents-localhost.problem"]).detail).toBe("设置主机屏蔽后，echo 仍能访问这台电脑，所以不会启动；正在等待主机屏蔽：Lead");
     expect(doctorWords(ROWS["agents-localhost.problem"]).fix).toContain("Docker Desktop");
@@ -69,7 +69,7 @@ describe("D140d doctor rows in Chinese", () => {
   });
   it("each row's exact Chinese name", () => {
     zh();
-    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机" };
+    const want: Record<string, string> = { providers: "AI 服务商", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志", vm: "Docker 虚拟机" };
     for (const code of DOCTOR_CODES) expect(doctorWords(ROWS[code]).name, code).toBe(want[ROWS[code].id]);
   });
   it("every code with params falls back to the server's words when they are missing", () => {
@@ -103,7 +103,7 @@ describe("D140d doctor rows in Chinese", () => {
     zh();
     const api = { doctor: async () => [ROWS["providers.none_signed_in"], ROWS["agents.ok"]], restartAgent: async () => undefined };
     render(<DoctorSection api={api as never} onSignedOut={() => undefined} />);
-    expect((await screen.findAllByTestId("doctor-detail"))[0]).toHaveTextContent("没有登录任何 AI 服务，所以没有智能体能回复");
-    expect(screen.getByTestId("doctor-fix")).toHaveTextContent("请在“设置 → AI 服务”中登录。");
+    expect((await screen.findAllByTestId("doctor-detail"))[0]).toHaveTextContent("没有登录任何 AI 服务商，所以没有智能体能回复");
+    expect(screen.getByTestId("doctor-fix")).toHaveTextContent("请在“设置 → AI 服务商”中登录。");
   });
 });

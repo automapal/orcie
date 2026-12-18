@@ -29,7 +29,7 @@ describe("D140 Audit log in zh-CN", () => {
     expect(screen.getByTestId("audit-tab-changes")).toHaveTextContent("更改");
     expect(screen.getByTestId("audit-tab-calls")).toHaveTextContent("工具调用");
     expect(screen.getByRole("group")).toHaveAttribute("aria-label", "显示");
-    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "群聊", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录"]);
+    expect(screen.getAllByTestId("audit-filter").map((b) => b.textContent)).toEqual(["全部", "智能体", "HR 与聘用", "房间", "被拒绝的工具", "成员", "登录会话", "两步验证", "Google 登录"]);
     const rows = await screen.findAllByTestId("audit-row");
     expect(rows[0]).toHaveTextContent("智能体已解雇 · Writer");
     expect(within(rows[1]!).getByText("已更改：职位、团队")).toBeInTheDocument();
