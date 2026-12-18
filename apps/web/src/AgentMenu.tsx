@@ -50,6 +50,8 @@ export interface AgentMenuActions {
   } | undefined;
   /** D119: `on` false switches "Don't add to shared rooms" on; `leave` once the owner confirmed the list (ApiError agent_in_shared_rooms). */
   readonly onSharedRooms?: ((agentId: string, on: boolean, leave: boolean) => Promise<void>) | undefined;
+  /** Opens Settings → AI providers (the Resources dialog's "Sign in first"). */
+  readonly onOpenProviders?: (() => void) | undefined;
   readonly onRestart: (agentId: string) => Promise<void>;
   readonly onLayoff: (agentId: string, confirm: string, archive: boolean) => Promise<{ archive?: string }>;
 }
@@ -256,7 +258,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {note && !toHeader ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
-        <ResourcesDialog name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
+        <ResourcesDialog onOpenProviders={actions.onOpenProviders} name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: t("agent.res.disk", { name: agent.name, gb: c.diskGb }), error: false }); return; }

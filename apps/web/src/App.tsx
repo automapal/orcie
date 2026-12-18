@@ -1096,7 +1096,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     const r = resourcesOf(a as AgentView);
     return r && a.model ? { cpus: r.cpus, memoryMb: r.memoryMb, model: a.model, diskGb: r.diskGb, diskUsedGb: r.diskUsedGb, browserDiskGb: r.browserDiskGb } : undefined;
   };
-  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent,
+  const menuActions = { onRestart: restartAgent, onLayoff: layoffAgent, onOpenProviders: ownerPages ? openProviders : undefined,
     // D119: the switch; after it, the agents (its flag) and the rooms (it may have left some) are fetched again.
     onSharedRooms: async (id: string, on: boolean, leave: boolean) => { await api.setAgentSharedRooms(id, on, leave); await loadAgentsRef.current(); await refreshConversations(); }, onReminders: (id: string) => openReminders(id), onAutonomy: setAutonomy, onResources: setResources, loadResources,
     external: {
@@ -1339,7 +1339,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       </RelaxedHere.Provider>
       {panel === "hire" ? <aside className="thread hire-plan" data-testid="hire-plan" aria-label={t("hire.titleSide")} hidden={planHidden}>
         <div className="hire-plan-top"><button type="button" className="link" data-testid="plan-back" onClick={() => setPlanHidden(true)}>‹ {t("hire.backToChat")}</button></div><HireForm side agents={allAgents.filter((a) => agentRole(a) !== "hr").map((a) => ({ id: a.id, name: a.name, org: a.org }))} takenNames={allAgents.map((a) => a.name)}
-          loadProviders={() => api.modelsByProvider()} onOpenSettings={() => openPage("settings")}
+          loadProviders={() => api.modelsByProvider()} onOpenSettings={openProviders}
           proposal={hirePlan} onDone={(t) => void sendPlan(t)} onHireHost={hostOn ? hireHost : undefined} onSignedOut={goSignedOut} onSkip={() => toHr(HIRE_PROMPT)} onCancel={() => setPanel("none")} /></aside> : null}
       {panel === "none" && selected && thread && messages.find((x) => x.seq === thread.seq) ? (
         <RelaxedHere.Provider value={relaxedHere}><ThreadPanel
