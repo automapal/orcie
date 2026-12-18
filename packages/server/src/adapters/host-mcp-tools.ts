@@ -47,7 +47,7 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
   },
   {
     "name": "read_room",
-    "description": "Read the most recent messages of a conversation you are part of, by conversationId, or of one of your rooms by its name with room. With before, the messages just before that message number (to read further back).",
+    "description": "Read the most recent messages of a conversation you are part of: by conversationId, one of your rooms by its name with room, or a direct message with to (\"owner\" or another agent's name). Give exactly one of the three. With before, the messages just before that message number (to read further back).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -60,6 +60,11 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
           "type": "string",
           "description": "A room's name, like #design (one of the rooms you are in).",
           "maxLength": 120
+        },
+        "to": {
+          "type": "string",
+          "description": "\"owner\" for your direct message with the owner, or another agent's name for your direct message with it.",
+          "maxLength": 80
         },
         "limit": {
           "type": "integer",
@@ -76,7 +81,7 @@ export const HOST_MCP_TOOLS: readonly HostMcpTool[] = [
   },
   {
     "name": "list_rooms",
-    "description": "List the rooms you are in: each room's name, id and the agents in it.",
+    "description": "List the rooms you are in (each room's name, id and the agents in it) and your direct messages (with the owner and with other agents).",
     "inputSchema": {
       "type": "object",
       "properties": {},

@@ -571,6 +571,8 @@ export interface MemoryStore {
    * (laid-off agents left out). The agent itself is in each. Empty for an unknown agent.
    */
   rooms(agentId: string, turnConversationId?: string): Array<{ id: string; title: string; purpose?: string; agents: string[] }>;
+  /** #gpt-issues: the agent's chats with other agents (agent-pair) in the same per-turn scope, oldest first, each with the other agent's name (laid-off agents left out). */
+  chats(agentId: string, turnConversationId?: string): Array<{ id: string; with: string }>;
   /** The agent's own DM with the owner, by its id (not by list position); undefined for an unknown agent. */
   dmOf(agentId: string, turnConversationId?: string): string | undefined;
   /** D116: in a turn in a member's own DM, the agent's home notes followed by that member's notes; otherwise the home notes. */

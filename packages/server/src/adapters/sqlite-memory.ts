@@ -73,6 +73,15 @@ export function openSqliteMemory(dataDir: string, workspaceId: string): MemorySt
       const who = q("SELECT a.name FROM room_members m JOIN agents a ON a.workspace_id=m.workspace_id AND a.id=m.agent_id WHERE m.workspace_id=? AND m.room_id=? AND a.retired=0 ORDER BY a.name");
       return rows.map((r) => ({ id: r.id, title: r.title, ...(r.purpose ? { purpose: r.purpose } : {}), agents: (who.all(workspaceId, r.id) as Array<{ name: string }>).map((a) => a.name) }));
     },
+    chats(agentId, turn) {
+      const ids = conversationIds(agentId, turn);
+      if (!ids.length) return [];
+      const rows = q(`SELECT c.id, a.name FROM conversations c
+        JOIN room_members m ON m.workspace_id=c.workspace_id AND m.room_id=c.id AND m.agent_id<>?
+        JOIN agents a ON a.workspace_id=m.workspace_id AND a.id=m.agent_id AND a.retired=0
+        WHERE c.workspace_id=? AND c.kind='agent-pair' AND c.id IN (${inList(ids)}) ORDER BY c.rowid`).all(agentId, workspaceId, ...ids) as Array<{ id: string; name: string }>;
+      return rows.map((r) => ({ id: r.id, with: r.name }));
+    },
     dmOf,
     notes(agentId, turn) {
       const home = (q("SELECT notes FROM agent_notes WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { notes: string } | undefined)?.notes ?? "";
