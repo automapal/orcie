@@ -157,6 +157,15 @@ describe("setup", () => {
     expect(ran).toContainEqual(["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "4", "--memory", "8", "--disk", "60", "--vm-type", "vz"]);
     expect(ran.flat().join(" ")).not.toMatch(/\bsudo\b/);
     expect(w.logs.join("\n")).toMatch(/Orcie's engine is running/);
+    // #193: the closing summary says the size the new VM got, after the address.
+    const running = w.logs.findIndex((l) => l.includes("Orcie is running:"));
+    expect(w.logs.findIndex((l) => l === "Docker VM: 4 CPUs, 8 GB memory, 60 GB disk (change it in Settings → Docker VM).")).toBeGreaterThan(running);
+  });
+  it("#193: no Docker VM line when setup made no VM (Docker already running)", async () => {
+    const w = world();
+    expect(await setup(w.deps)).toBe(0);
+    expect(w.logs.join("\n")).toMatch(/Orcie is running:/);
+    expect(w.logs.join("\n")).not.toMatch(/Docker VM:/);
   });
   it("stops with the fixes when a required tool is missing, before asking or building anything", async () => {
     const w = world({ run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "docker" ? 1 : 0, stdout: "", stderr: "" }; } });
