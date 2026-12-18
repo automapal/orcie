@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
@@ -247,7 +247,7 @@ describe("tool details for the owner's activity line", () => {
     expect(toolDetail("Read", { file_path: "/data/work/repo/src/app.ts" })).toBe("/data/work/repo/src/app.ts"); // shortened on the server, after redaction
     expect(toolDetail("Edit", { file_path: "notes.md", old_string: "secret", new_string: "x" })).toBe("notes.md");
     expect(toolDetail("Bash", { command: "curl -H 'Authorization: Bearer tok_123' x", description: "Fetch the status page" })).toBe("Fetch the status page");
-    expect(toolDetail("Bash", { command: "echo tok_123" })).toBe("");
+    expect(toolDetail("Bash", { command: "echo tok_123" })).toBe("echo"); // no description: the program only, never its arguments
     expect(toolDetail("Grep", { pattern: "TODO\n(.*)", path: "/x" })).toBe("TODO\n(.*)"); // cleaned on the server, after redaction
     expect(toolDetail("Task", { description: "Review the diff", prompt: "long private prompt" })).toBe("Review the diff");
     expect(toolDetail("WebSearch", { query: "x" })).toBe("");
@@ -257,5 +257,18 @@ describe("tool details for the owner's activity line", () => {
     expect([...toolDetail("Bash", { description: "y".repeat(5000) })].length).toBe(TOOL_DETAIL_MAX);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "rm -rf /tmp/x", description: "Clean up" } }] } })))
       .toEqual([{ type: "tool", name: "Bash", summary: "Clean up" }]);
+  });
+
+  it("a Bash call without a description shows its program name only (owner: \"Bash · done\" said nothing)", () => {
+    expect(toolDetail("Bash", { command: "git push https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/o/r" })).toBe("git");
+    expect(toolDetail("Bash", { command: "  npm run -s test", description: "   " })).toBe("npm");
+    expect(toolDetail("Bash", { command: "TOKEN=sk-secret DEBUG=1 node x.js" })).toBe("node");
+    expect(toolDetail("Bash", { command: "./tools/e2e.sh --all" })).toBe("e2e.sh");
+    expect(programName("/usr/bin/python3 -I a.py")).toBe("python3");
+    for (const odd of ["", "   ", "$(cat .env)", "'quoted' x", "`id`", "a=b", "x".repeat(41), "echo\u202e"]) expect(programName(odd), odd).toBe("");
+    expect(toolDetail("Bash", { description: "Run routing tests", command: "npx vitest run" })).toBe("Run routing tests");
+    expect(toolDetail("Bash", { command: 7 })).toBe("");
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git status --short" } }] } })))
+      .toEqual([{ type: "tool", name: "Bash", summary: "git" }]);
   });
 });

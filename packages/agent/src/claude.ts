@@ -46,7 +46,8 @@ const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /**
  * One safe detail for the owner's activity line, from an allow-list per built-in tool (the owner: tool calls showed no
  * details). A file tool shows its path (its last three parts), Bash shows the CLI's own one-line description and never the
- * command (a command can hold a token), Grep and Glob their pattern, a sub-agent its description. Anything else shows
+ * command (a command can hold a token; with no description, only the program name, see programName), Grep and Glob their
+ * pattern, a sub-agent its description. Anything else shows
  * nothing. Sent whole up to TOOL_DETAIL_MAX: the server runs the vault redactor on it first and only then shortens it (a path to
  * its last three parts, the rest to the line's width), so a secret is never cut in two before the redactor sees it (QA).
  */
@@ -55,8 +56,25 @@ const DETAIL_FIELD: Readonly<Record<string, string>> = {
   Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path",
   Bash: "description", Grep: "pattern", Glob: "pattern", Task: "description", Agent: "description",
 };
+/** A plain program name: letters, digits and . _ + -, at most 40 characters. Anything else (a quote, a $, a path) shows nothing. */
+const PROGRAM = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$/;
+/**
+ * Owner (activity visibility): a Bash call with no description shows the program it runs, the first word of the command
+ * (`git`, `npm`), never the rest. Leading `NAME=value` settings are skipped, and a path gives its last part (`./tools/x.sh` is
+ * `x.sh`). A first word that isn't a plain program name shows nothing.
+ */
+export function programName(command: string): string {
+  const words = command.trim().split(/\s+/);
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!)) i++;
+  const w = words[i] ?? "";
+  const base = w.includes("/") ? w.slice(w.lastIndexOf("/") + 1) : w;
+  return PROGRAM.test(base) ? base : "";
+}
 export function toolDetail(name: string, input: unknown): string {
   const field = Object.prototype.hasOwnProperty.call(DETAIL_FIELD, name) ? DETAIL_FIELD[name] : undefined;
+  if (name === "Bash" && isObj(input) && !(typeof input["description"] === "string" && input["description"].trim() !== ""))
+    return typeof input["command"] === "string" ? programName(input["command"].slice(0, TOOL_DETAIL_MAX)) : "";
   if (!field || !isObj(input) || typeof input[field] !== "string") return "";
   // Sent as written (QA on 98892fd): the server redacts first and only then strips control characters and collapses spaces, so
   // a password holding a tab, a newline or two spaces still matches the redactor.

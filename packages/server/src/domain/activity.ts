@@ -1,8 +1,11 @@
 /**
  * Live activity lines for the owner (web-ui design §6 and §8.3). The summary is built here, from the tool name and an explicit
  * allow-list of argument fields per platform tool. Tool output, message text, notes and anything from the vault are never used,
- * and a tool that is not listed shows its name only.
+ * and a tool that is not listed shows its name only. Every shown value also goes through the token scrubber (scrubTokens), a
+ * net for keys and tokens that are not vault entries (a `ghp_…` pasted into a Bash description).
  */
+import { scrubTokens } from "./scrub-tokens.js";
+
 export const ACTIVITY_SUMMARY_MAX = 120;
 
 /** The one argument field shown for each platform tool; the rest of the arguments are never read. */
@@ -59,7 +62,7 @@ export function activitySummary(name: string, args?: unknown): string {
   let shown = "";
   if (field && typeof args === "object" && args !== null && !Array.isArray(args)) {
     const v = (args as Record<string, unknown>)[field];
-    if (typeof v === "string") shown = clean(v.slice(0, 1000));
+    if (typeof v === "string") shown = clean(scrubTokens(v.slice(0, 1000)));
   }
   if (!shown) return cut(label, ACTIVITY_SUMMARY_MAX);
   const room = ACTIVITY_SUMMARY_MAX - [...label].length - 3; // space and two quotes
@@ -82,7 +85,7 @@ const lastParts = (v: string): string => {
 export function builtinSummary(name: string, detail: string): string {
   const label = toolLabel(name);
   // `detail` arrives whole (up to 1000) and already redacted, so shortening it here never splits a secret the redactor missed.
-  const cleaned = clean(detail.slice(0, 1000));
+  const cleaned = clean(scrubTokens(detail.slice(0, 1000)));
   const shown = cleaned && PATH_TOOLS.has(name) ? lastParts(cleaned) : cleaned;
   if (!shown) return cut(label, ACTIVITY_SUMMARY_MAX);
   const room = ACTIVITY_SUMMARY_MAX - [...label].length - 3;
