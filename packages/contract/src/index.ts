@@ -60,6 +60,7 @@ export * from "./peers.js";
 export * from "./room-frames.js";
 export * from "./cloud-connect.js";
 export * from "./room-views.js";
+export * from "./shared-agents.js";
 export * from "./browser.js";
 export * from "./delivery.js";
 export * from "./providers.js";
