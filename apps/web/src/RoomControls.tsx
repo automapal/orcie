@@ -6,6 +6,7 @@ import { purposeLength, purposeProblem, ROOM_PURPOSE_MAX } from "./roomPurpose";
 export { roomPurpose } from "./roomPurpose";
 import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
@@ -15,22 +16,23 @@ export const SEQUENTIAL_ROOMS = false;
 
 export function roomErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.status === 501) return "This server can't do that yet.";
-    if (e.status === 404) return "That agent or room no longer exists.";
-    if (e.status === 400) return "The server didn't accept that.";
+    if (e.status === 501) return t("room.err.notYet");
+    if (e.status === 404) return t("room.err.gone");
+    if (e.status === 400) return t("room.err.refused");
     if (e.status === 403) return forbiddenText(e);
   }
-  return "That didn't work. Try again.";
+  return t("common.tryAgain");
 }
 
-/** D93 Trust (#87): the room menu's words. "Trusted by you: …" is the owner-approved line shown under the room title. */
+/** D93 Trust (#87): the room menu's words. "Trusted by you: …" is the owner-approved line shown under the room title.
+ * D140: read in the current language each time (getters); the English is the same as before. */
 export const TRUST_TEXT = {
-  line: "Trusted by you: people's messages here won't limit your agents elsewhere.",
-  trust: "Trust this room",
-  untrust: "Stop trusting this room",
-  ask: "Your agents in other conversations will treat what people write here as checked by you. Web pages and other Orcies still count as unchecked. Adding anyone new to this room, or making it shareable, turns trust off.",
-  confirm: "Trust",
-} as const;
+  get line() { return t("room.trust.line"); },
+  get trust() { return t("room.trust.trust"); },
+  get untrust() { return t("room.trust.untrust"); },
+  get ask() { return t("room.trust.ask"); },
+  get confirm() { return t("room.trust.confirm"); },
+};
 
 /** A small popover that closes on outside click or Escape. */
 export function usePopover() {
@@ -62,6 +64,7 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
   trusted?: boolean;
   onTrust?: ((on: boolean) => Promise<void>) | undefined;
 }) {
+  const tr = useT();
   const people = usePopover();
   const menu = usePopover();
   const [busy, setBusy] = useState<string | undefined>(undefined);
@@ -98,22 +101,22 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
   return (
     <div className="room-controls">
       {!archived && (SEQUENTIAL_ROOMS || replyMode === "sequential") ? (
-        <div className="seg" role="radiogroup" aria-label="How agents reply" title="How agents reply when a message is posted">
+        <div className="seg" role="radiogroup" aria-label={tr("room.replyHow")} title={tr("room.replyHowTitle")}>
           {(["parallel", "sequential"] as const).map((m) => (
             <button key={m} type="button" role="radio" aria-checked={replyMode === m} data-testid={`reply-seg-${m}`} disabled={busy !== undefined}
-              title={m === "parallel" ? "All agents reply at the same time" : "Agents reply one at a time, each seeing the earlier replies"}
-              onClick={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }}>{m === "parallel" ? "Parallel" : "In turn"}</button>
+              title={tr(m === "parallel" ? "room.parallelTitle" : "room.sequentialTitle")}
+              onClick={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }}>{tr(m === "parallel" ? "room.parallel" : "room.sequential")}</button>
           ))}
         </div>
       ) : null}
       <div className="hdr-pop" ref={people.box}>
-        <button type="button" className="hdr-btn" data-testid="room-agents" aria-label="Add agents" title="Add or remove agents in this room" aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
-          <span aria-hidden="true" className="hdr-plus">+</span><span aria-hidden="true" className="hdr-word"> Add<span className="wide-only"> agents</span></span>
+        <button type="button" className="hdr-btn" data-testid="room-agents" aria-label={tr("room.agents.button")} title={tr("room.agents.title")} aria-expanded={people.open} onClick={() => { setError(undefined); people.setOpen((o) => !o); }}>
+          <span aria-hidden="true" className="hdr-plus">+</span><span aria-hidden="true" className="hdr-word"> {tr("room.agents.add")}<span className="wide-only">{tr("room.agents.addWide")}</span></span>
         </button>
         {people.open ? (
-          <div className="pop" role="dialog" aria-label="Agents in this room" data-testid="room-agents-menu">
-            <p className="pop-hint">Ticked agents are in the room. An agent you add sees messages from now on.</p>
-            {agents.length === 0 ? <p className="pop-hint">No agents yet.</p> : null}
+          <div className="pop" role="dialog" aria-label={tr("room.agents.dialog")} data-testid="room-agents-menu">
+            <p className="pop-hint">{tr("room.agents.hint")}</p>
+            {agents.length === 0 ? <p className="pop-hint">{tr("room.agents.none")}</p> : null}
             {hiddenNote ? <p className="pop-hint" data-testid="room-agents-hidden">{hiddenNote}</p> : null}
             <AgentPicker agents={agents} checked={(id) => intent[id] ?? memberIds.includes(id)} disabled={busy !== undefined} testId="room-agent-toggle" idPrefix="room-agents"
               onToggle={(id) => {
@@ -127,38 +130,38 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
       </div>
       {!archived && sharing ? sharing : null}
       <div className="hdr-pop" ref={menu.box}>
-        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label="Room settings" title="Room settings: rename, purpose, archive" aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
+        <button type="button" className="hdr-btn" data-testid="room-menu" aria-label={tr("room.menu.button")} title={tr("room.menu.title")} aria-expanded={menu.open} onClick={() => { setError(undefined); menu.setOpen((o) => !o); }}>⋯</button>
         {menu.open ? (
-          <div className="pop" role="dialog" aria-label="Room settings" data-testid="room-menu-panel">
+          <div className="pop" role="dialog" aria-label={tr("room.menu.button")} data-testid="room-menu-panel">
             <form className="pop-form" onSubmit={rename}>
-              <label className="pop-label">Name
+              <label className="pop-label">{tr("room.menu.name")}
                 <span className="pop-inline">
                   <input data-testid="room-rename" value={name} maxLength={ROOM_TITLE_MAX + 20} onChange={(e) => setName(e.target.value)} />
-                  <button type="submit" disabled={busy !== undefined || !name.trim() || name.trim() === title || name.trim().length > ROOM_TITLE_MAX}>Rename</button>
+                  <button type="submit" disabled={busy !== undefined || !name.trim() || name.trim() === title || name.trim().length > ROOM_TITLE_MAX}>{tr("room.menu.rename")}</button>
                 </span>
               </label>
             </form>
             {!archived ? (
               <form className="pop-form" onSubmit={savePurpose}>
-                <label className="pop-label">Purpose
+                <label className="pop-label">{tr("room.menu.purpose")}
                   <span className="pop-inline">
-                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder="e.g. Plan the spring launch" autoComplete="off"
+                    <input data-testid="room-purpose" value={aim} maxLength={ROOM_PURPOSE_MAX * 2 + 20} placeholder={tr("room.menu.purposePlaceholder")} autoComplete="off"
                       aria-invalid={aimProblem ? true : undefined} aria-describedby="room-purpose-hint" onChange={(e) => setAim(e.target.value)} />
-                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{aim.trim() === "" && purpose ? "Clear" : "Save"}</button>
+                    <button type="submit" data-testid="room-purpose-save" disabled={busy !== undefined || !!aimProblem || !aimChanged}>{tr(aim.trim() === "" && purpose ? "room.menu.clear" : "room.menu.save")}</button>
                   </span>
                 </label>
                 <p className="pop-hint" id="room-purpose-hint" data-testid="room-purpose-hint">{aimProblem
                   ? <span className="error">{aimProblem}</span>
-                  : <>One line under the room name. The agents here see it too. {purposeLength(aim)}/{ROOM_PURPOSE_MAX}</>}</p>
+                  : tr("room.menu.purposeHint", { count: purposeLength(aim), max: ROOM_PURPOSE_MAX })}</p>
               </form>
             ) : null}
             {SEQUENTIAL_ROOMS || replyMode === "sequential" ? <fieldset className="pop-label">
-              <legend>Replies</legend>
+              <legend>{tr("room.menu.replies")}</legend>
               {(["parallel", "sequential"] as const).map((m) => (
                 <label key={m} className="pop-row">
                   <input type="radio" name="reply-mode" data-testid={`reply-${m}`} checked={replyMode === m} disabled={busy !== undefined}
                     onChange={() => { if (m !== replyMode) void run("mode", () => onUpdate({ replyMode: m })); }} />
-                  <span>{m === "parallel" ? "All agents reply at once" : "One at a time, each sees the earlier replies"}</span>
+                  <span>{tr(m === "parallel" ? "room.menu.parallel" : "room.menu.sequential")}</span>
                 </label>
               ))}
             </fieldset> : null}
@@ -171,7 +174,7 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
                 <span className="pop-inline">
                   <button type="button" className="primary" data-testid="room-trust-confirm" disabled={busy !== undefined}
                     onClick={() => void run("trust", async () => { await onTrust(true); setAskTrust(false); })}>{TRUST_TEXT.confirm}</button>
-                  <button type="button" data-testid="room-trust-cancel" onClick={() => setAskTrust(false)}>Cancel</button>
+                  <button type="button" data-testid="room-trust-cancel" onClick={() => setAskTrust(false)}>{tr("common.cancel")}</button>
                 </span>
               </div>
             ) : (
@@ -179,9 +182,9 @@ export function RoomControls({ title, purpose, memberIds, agents, replyMode = "p
             )) : null}
             <button type="button" className={archived ? "pop-action" : "pop-action danger"} data-testid="room-archive" disabled={busy !== undefined}
               onClick={() => void run("archive", () => onUpdate({ archived: !archived }))}>
-              {archived ? "Unarchive this room" : "Archive this room"}
+              {tr(archived ? "room.menu.unarchive" : "room.menu.archive")}
             </button>
-            {!archived ? <p className="pop-hint">An archived room keeps its history and wakes no agent.</p> : null}
+            {!archived ? <p className="pop-hint">{tr("room.menu.archiveHint")}</p> : null}
             {error ? <p className="error" role="alert" data-testid="room-controls-error">{error}</p> : null}
           </div>
         ) : null}
