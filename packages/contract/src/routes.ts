@@ -192,6 +192,12 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/peers/:id/confirm", access: "owner" },
   { method: "POST", pattern: "/api/peers/:id/reject", access: "owner" },
   { method: "DELETE", pattern: "/api/peers/:id", access: "owner" },
+  /** C3 shared agents (shared-agents.ts): the owner's own share screen and each agent's total peer budget. */
+  { method: "GET", pattern: "/api/peers/:id/shared-agents", access: "owner" },
+  { method: "PUT", pattern: "/api/peers/:id/shared-agents/:agentId", access: "owner" },
+  { method: "DELETE", pattern: "/api/peers/:id/shared-agents/:agentId", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/peer-budget", access: "owner" },
+  { method: "PUT", pattern: "/api/agents/:id/peer-budget", access: "owner" },
   /** C4 release 1 (room-views.ts): owner only; the handler also needs 2FA turned on. */
   { method: "POST", pattern: "/api/conversations/:id/peers", access: "owner" },
   { method: "DELETE", pattern: "/api/conversations/:id/peers/:peerId", access: "owner" },
