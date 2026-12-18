@@ -906,6 +906,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .share-row .error { flex: 1 1 100%; margin: 0; }
 .peer-budget { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .peer-budget p { flex: 1 1 100%; margin: 0; }
+.remote-dm-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow-y: auto; }
+.remote-dm-msg { padding: 6px 8px; border-radius: 6px; border: 1px solid #eaeef2; max-width: 90%; }
+.remote-dm-msg.me { align-self: flex-end; }
+.remote-dm-who { font-size: 12px; }
+.remote-dm-text { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-dm-form textarea { width: 100%; box-sizing: border-box; }
 .pair-section .muted { color: var(--muted); }
 /* Settings → AI providers (P1): same look as the pairing section. */
 .provider-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }

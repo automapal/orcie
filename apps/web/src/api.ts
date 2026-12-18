@@ -21,7 +21,7 @@ import {
   type MessageView, type MessagesQuery, type TwoFactorConfirmBody, type UploadedFile, type SearchHit, FILE_LIMITS, FILE_NAME_HEADER, SEARCH_LIMITS, type TwoFactorRefusal, type PeopleRefusal, type PersonView, type SessionView, type AccessRequest, type AccessRequestsBody, type ApproveBody, type Invite, type InviteCreate, type InviteEdit, type AuthMethods, type TwoFactorEnrollBody, type TwoFactorStatus, type PostMessageBody, type SessionBody, type ThreadSummary,
 } from "./contract";
 import { PEER_LIMITS, type CodeStateView, type PairingCodeCreated, type PeerView, type PeersView, type PendingCodeView } from "./contract";
-import { SHARED_AGENT_LIMITS, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView } from "./contract";
+import { SHARED_AGENT_LIMITS, isDmId, type OwnSharedAgent, type OwnSharedAgentsView, type PeerBudgetView, type PeerConversation, type PeerConversationsView, type RemoteDmMessage, type RemoteDmView, type SharedAgentRef, type SharedAgentRefusal, type SharedAgentsView } from "./contract";
 import { normalizePauseEvent } from "./pause-state";
 import { BROWSER_LIMITS, type BrowserView } from "./contract";
 import { normalizeBrowserView } from "./browser/state";
@@ -291,7 +291,36 @@ function ownSharedAgentOf(v: unknown): OwnSharedAgent | undefined {
   if (!o || typeof o !== "object" || typeof o["agentId"] !== "string" || !isValidId(o["agentId"])) return undefined;
   if (typeof o["name"] !== "string" || o["name"] === "" || o["name"].length > 200 || typeof o["role"] !== "string" || o["role"].length > 200) return undefined;
   if (typeof o["shared"] !== "boolean" || !pctOk(o["budgetPct"], 100)) return undefined;
-  return { agentId: o["agentId"], name: o["name"], role: o["role"], shared: o["shared"], budgetPct: o["budgetPct"] };
+  const name = cleanText(o["name"], 200).trim();
+  if (name === "") return undefined;
+  return { agentId: o["agentId"], name, role: cleanText(o["role"], 200).trim(), shared: o["shared"], budgetPct: o["budgetPct"] };
+}
+const REF = /^[A-Za-z0-9_-]{1,64}$/;
+function refOk(ref: string): string { if (!REF.test(ref)) throw new Error("invalid ref"); return ref; }
+const plain = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+const isoOk = (v: unknown): v is string => typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v));
+const REFUSALS: readonly SharedAgentRefusal[] = ["not_shared", "unavailable", "slow_down", "too_big", "bad_frame"];
+/** C3: exactly the keys a peer may see of a shared agent (SHARED_AGENT_REF_KEYS); anything else is dropped. */
+function sharedAgentRefOf(v: unknown): SharedAgentRef | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || typeof o["ref"] !== "string" || !REF.test(o["ref"]) || !plain(o["name"], 200) || o["name"] === "" || !plain(o["role"], 200)) return undefined;
+  const name = cleanText(o["name"], 200).trim();
+  return name ? { ref: o["ref"], name, role: cleanText(o["role"], 200).trim() } : undefined;
+}
+function remoteDmMessageOf(v: unknown): RemoteDmMessage | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || !isDmId(o["dmId"]) || (o["from"] !== "me" && o["from"] !== "agent") || !plain(o["text"], SHARED_AGENT_LIMITS.replyMaxBytes) || !isoOk(o["at"])) return undefined;
+  if (o["state"] !== "sent" && o["state"] !== "answered" && o["state"] !== "refused") return undefined;
+  const reason = REFUSALS.find((r) => r === o["reason"]);
+  // Plain text with its line breaks; direction and zero-width controls are dropped, so a reply can't reorder what's shown.
+  const text = o["text"].replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+  return { dmId: o["dmId"], from: o["from"], text, at: o["at"], state: o["state"], ...(o["state"] === "refused" && reason ? { reason } : {}) };
+}
+function peerConversationOf(v: unknown): PeerConversation | undefined {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o !== "object" || !isValidId(o["conversationId"]) || !isValidId(o["peerId"]) || !plain(o["peerName"], 200) || o["peerName"] === "" || !isoOk(o["lastAt"])) return undefined;
+  const peerName = cleanText(o["peerName"], 200).trim();
+  return peerName ? { conversationId: o["conversationId"], peerId: o["peerId"], peerName, lastAt: o["lastAt"] } : undefined;
 }
 function peerBudgetOf(v: unknown): PeerBudgetView | undefined {
   const n = (v as { totalPct?: unknown } | null)?.totalPct;
@@ -1813,6 +1842,28 @@ export class Api {
   async setPeerBudget(agentId: string, totalPct: number): Promise<PeerBudgetView | undefined> {
     if (!pctOk(totalPct, SHARED_AGENT_LIMITS.peerBudgetTotalPctMax)) throw new Error("invalid budget");
     return peerBudgetOf(await this.call<unknown>("PUT", `/api/agents/${Api.id(agentId)}/peer-budget`, { totalPct }));
+  }
+  /** C3: what the peer shared with us (its cached list; `stale` while the peer can't be asked). */
+  async peerAgents(peerId: string): Promise<SharedAgentsView> {
+    const r = await this.call<{ agents?: unknown; stale?: unknown }>("GET", `/api/peers/${Api.id(peerId)}/agents`);
+    return { agents: (Array.isArray(r?.agents) ? r.agents : []).map(sharedAgentRefOf).filter((a): a is SharedAgentRef => a !== undefined), stale: r?.stale === true };
+  }
+  /** C3: my conversation with one of the peer's shared agents. */
+  async remoteDm(peerId: string, ref: string): Promise<RemoteDmView> {
+    const r = await this.call<{ messages?: unknown }>("GET", `/api/peers/${Api.id(peerId)}/agents/${refOk(ref)}/messages`);
+    return { messages: (Array.isArray(r?.messages) ? r.messages : []).map(remoteDmMessageOf).filter((m): m is RemoteDmMessage => m !== undefined) };
+  }
+  /** C3: send one message; the reply or refusal comes as a `remotedm.updated` event. */
+  async sendRemoteDm(peerId: string, ref: string, text: string): Promise<{ dmId?: string }> {
+    if (text.trim() === "" || new TextEncoder().encode(text).length > SHARED_AGENT_LIMITS.textMaxBytes) throw new Error("invalid text");
+    const r = await this.call<{ dmId?: unknown }>("POST", `/api/peers/${Api.id(peerId)}/agents/${refOk(ref)}/messages`, { text });
+    return isDmId(r?.dmId) ? { dmId: r.dmId } : {};
+  }
+  /** C3: the peer conversations of one of my agents ("From other orgs"), newest first. */
+  async peerConversations(agentId: string): Promise<PeerConversationsView> {
+    const r = await this.call<{ conversations?: unknown }>("GET", `/api/agents/${Api.id(agentId)}/peer-conversations`);
+    const list = (Array.isArray(r?.conversations) ? r.conversations : []).map(peerConversationOf).filter((c): c is PeerConversation => c !== undefined);
+    return { conversations: [...list].sort((a, b) => b.lastAt.localeCompare(a.lastAt)) };
   }
   /** C2 is hidden while the server answers 501 here. */
   async peersAvailable(): Promise<boolean> {

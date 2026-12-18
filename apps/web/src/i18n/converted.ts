@@ -64,6 +64,7 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/HostAgent.tsx": ["HostAgentBar"],
   "src/LimitsDialog.tsx": ["LimitsDialog"],
   "src/PeerShares.tsx": ["ShareRow", "PeerSharesPanel", "PeerBudgetField"],
+  "src/RemoteAgents.tsx": ["RemoteDmView", "PeerAgentsPanel", "PeerConversations"],
   "src/CallDetail.tsx": ["Block", "CallDetail"],
   "src/QuickSwitcher.tsx": ["Highlighted", "QuickSwitcher"],
   "src/RelaxedChat.tsx": ["RelaxedChatBar"],

@@ -20,7 +20,7 @@ export interface ProfileRoom { readonly id: string; readonly title: string; read
 export const MANAGER_FIELDS = { role: "profile.mf.role", description: "profile.mf.description", skills: "profile.mf.skills", startingMemory: "profile.mf.startingMemory", instructions: "profile.mf.instructions", team: "profile.mf.team" } as const;
 export type ManagerField = keyof typeof MANAGER_FIELDS;
 
-export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, onSave, onCancel }: {
+export function EditProfileForm({ name, profile, team = "", web = false, browser = false, browserAllowed = true, hostAgent = false, rooms, onOpenRoom, report, onClearReport, profileBy, personName, peerBudget, peerConversations, onSave, onCancel }: {
   /** D125, owner only: which fields a manager wrote (person ids). The agent treats them as a member's words until the owner saves them. */
   profileBy?: Partial<Record<ManagerField, string>> | undefined;
   /** D125: a person's name for the note; "a manager" when unknown. */
@@ -36,6 +36,8 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
   rooms?: readonly ProfileRoom[] | undefined; onOpenRoom?: ((id: string) => void) | undefined;
   /** C3 (D82): the agent's total peer budget field, saved on its own; given only with features.sharedAgents. */
   peerBudget?: ReactNode;
+  /** C3: "From other orgs", the agent's peer conversations; given only with features.sharedAgents. */
+  peerConversations?: ReactNode;
   onSave: (change: AgentChange) => Promise<void>; onCancel: () => void;
 }) {
   const tr = useT();
@@ -142,6 +144,7 @@ export function EditProfileForm({ name, profile, team = "", web = false, browser
           </>}
         </section>
       ) : null}
+      {peerConversations}
       <h2 className="form-section">{tr("profile.use")}</h2>
       {hostAgent ? <p className="hint" data-testid="profile-host-tools">{tr("profile.hostTools", { name })}</p> : <>
       <label className="check web-toggle">
