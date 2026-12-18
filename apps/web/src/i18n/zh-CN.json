@@ -1315,6 +1315,17 @@
  "doctor.fix.browser": "智能体仍会回复，只是浏览器已关闭。请在这台电脑上运行 `orcie doctor` 查看具体的修复方法。",
  "doctor.fix.disk": "请释放一些磁盘空间；智能体和它们的浏览器会写入数据文件夹。",
  "doctor.fix.log": "在 Orcie 停止时，可以放心清空数据文件夹中的服务器日志。",
+ "doctor.name.lanHttps": "家庭网络 HTTPS",
+ "doctor.detail.lan.ok": "正在提供服务，证书还可使用 {days} 天",
+ "doctor.detail.lan.okNoDays": "正在提供服务",
+ "doctor.detail.lan.queued": "证书正在排队（每周有数量限制）；同时可以使用普通 http 链接",
+ "doctor.detail.lan.waiting": "证书正在办理中；同时可以使用普通 http 链接",
+ "doctor.detail.lan.problem": "证书还没有准备好（{error}）；同时可以使用普通 http 链接",
+ "doctor.detail.lan.notLinked": "需要先把这台服务器连接到 Automapal 云；同时可以使用普通 http 链接",
+ "doctor.fix.lan.queued": "无需操作，它会自动继续。",
+ "doctor.fix.lan.waiting": "请稍等几分钟；`orcie lan status` 会显示进展。",
+ "doctor.fix.lan.problem": "它会自动重试；`orcie lan status` 会显示何时成功。",
+ "doctor.fix.lan.notLinked": "请在服务器上运行 `sudo orcie connect`。",
  "profile.field.role.label": "职位",
  "profile.field.description.label": "简短介绍",
  "profile.field.instructions.label": "长期指示",
@@ -1535,5 +1546,8 @@
  "res.changeDisk": "把磁盘改为 {gb} GB",
  "res.saving": "正在保存…",
  "res.save": "保存",
- "res.gb": "{gb} GB"
+ "res.gb": "{gb} GB",
+ "settings.providers.claude.install": "还没有 Claude Code？在任意一台电脑上安装，比如你的笔记本电脑（需要 Node.js 18 或更高版本）：{cmd}",
+ "settings.providers.claude.run": "在那台电脑上运行 {cmd}，并用你的 Claude 账号登录。",
+ "settings.providers.claude.paste": "复制它显示的令牌（以 {prefix} 开头），粘贴到这里。"
 }

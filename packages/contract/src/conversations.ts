@@ -105,6 +105,11 @@ export interface PostMessageBody {
   readonly parentSeq?: number;
   /** Owner only: up to 10 uploads of this same conversation, each attached once (see files.ts); otherwise 400 bad_attachment. */
   readonly attachmentIds?: readonly string[];
+  /**
+   * #207: true sends a text that looks like a credential (an API key, a token, a private key) anyway. Without it such a text is
+   * 400 `looks_like_secret` and nothing is stored: the client offers to save it in Passwords instead.
+   */
+  readonly allowSecret?: boolean;
 }
 
 /** 201/200 body of POST /api/conversations/:id/messages. */
@@ -114,7 +119,7 @@ export interface PostMessageResult {
 }
 
 /** Fields a post body may carry. Anything else is a 400. */
-export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq", "attachmentIds"];
+export const POST_MESSAGE_FIELDS: readonly string[] = ["text", "clientMessageId", "parentSeq", "attachmentIds", "allowSecret"];
 
 /** Names that must never appear in a post body, kept for clear error messages and tests. */
 export const FORBIDDEN_POST_FIELDS: readonly string[] = [

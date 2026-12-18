@@ -1347,6 +1347,17 @@
  "doctor.fix.browser": "Agents still answer, with their browser off. Run `orcie doctor` on this computer for the exact fix.",
  "doctor.fix.disk": "Free some disk space; agents and their browsers write under the data folder.",
  "doctor.fix.log": "It is safe to empty the server log in the data folder while Orcie is stopped.",
+ "doctor.name.lanHttps": "Home network HTTPS",
+ "doctor.detail.lan.ok": "serving, certificate good for {days} more days",
+ "doctor.detail.lan.okNoDays": "serving",
+ "doctor.detail.lan.queued": "the certificate is queued (a weekly limit); the plain http link works meanwhile",
+ "doctor.detail.lan.waiting": "the certificate is on its way; the plain http link works meanwhile",
+ "doctor.detail.lan.problem": "the certificate isn't ready ({error}); the plain http link works meanwhile",
+ "doctor.detail.lan.notLinked": "needs this server linked to the Automapal cloud; the plain http link works meanwhile",
+ "doctor.fix.lan.queued": "Nothing to do: it goes on by itself.",
+ "doctor.fix.lan.waiting": "Give it a few minutes; `orcie lan status` shows how it goes.",
+ "doctor.fix.lan.problem": "It retries by itself; `orcie lan status` shows when.",
+ "doctor.fix.lan.notLinked": "Run `sudo orcie connect` on the server.",
  "profile.field.role.label": "Role",
  "profile.field.description.label": "Short description",
  "profile.field.instructions.label": "Standing instructions",
@@ -1567,5 +1578,8 @@
  "res.changeDisk": "Change the disk to {gb} GB",
  "res.saving": "Saving…",
  "res.save": "Save",
- "res.gb": "{gb} GB"
+ "res.gb": "{gb} GB",
+ "settings.providers.claude.install": "No Claude Code yet? Install it on any computer, for example your laptop (it needs Node.js 18 or later): {cmd}",
+ "settings.providers.claude.run": "On that computer, run {cmd} and sign in with your Claude account.",
+ "settings.providers.claude.paste": "Copy the token it prints (it starts with {prefix}) and paste it here."
 }

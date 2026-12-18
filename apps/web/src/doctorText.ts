@@ -10,7 +10,7 @@ export interface DoctorWords { readonly name: string; readonly detail: string; r
 
 const NAMES: Readonly<Record<string, TKey>> = {
   providers: "doctor.name.providers", agents: "doctor.name.agents", "agents-localhost": "doctor.name.agentsLocalhost",
-  "browser-sandbox": "doctor.name.browserSandbox", disk: "doctor.name.disk", "server-log": "doctor.name.serverLog",
+  "browser-sandbox": "doctor.name.browserSandbox", disk: "doctor.name.disk", "server-log": "doctor.name.serverLog", "lan-https": "doctor.name.lanHttps",
 };
 
 const names = (p: DoctorCheck["params"], k: string): readonly string[] | undefined => {
@@ -69,6 +69,11 @@ function build(c: DoctorCheck): { detail: string; fix?: string } | undefined {
       const mb = num(p, "mb"); if (mb === undefined) return undefined;
       return { detail: t("doctor.detail.log", { mb: mb.toLocaleString(getLocale()) }), fix: t("doctor.fix.log") };
     }
+    case "lan-https.ok": { const d = num(p, "days"); return { detail: d === undefined ? t("doctor.detail.lan.okNoDays") : t("doctor.detail.lan.ok", { days: d }) }; }
+    case "lan-https.queued": return { detail: t("doctor.detail.lan.queued"), fix: t("doctor.fix.lan.queued") };
+    case "lan-https.waiting": return { detail: t("doctor.detail.lan.waiting"), fix: t("doctor.fix.lan.waiting") };
+    case "lan-https.not_linked": return { detail: t("doctor.detail.lan.notLinked"), fix: t("doctor.fix.lan.notLinked") };
+    case "lan-https.problem": { const e = names(p, "error")?.[0]; return e ? { detail: t("doctor.detail.lan.problem", { error: e }), fix: t("doctor.fix.lan.problem") } : undefined; }
     default: return undefined;
   }
 }

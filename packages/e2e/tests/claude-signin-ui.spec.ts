@@ -56,6 +56,8 @@ test.describe("Claude sign-in on the page (D59)", () => {
     await field.focus();
     await page.keyboard.insertText(`  ${TOKEN}  `); // the way a terminal copy often arrives
     expect(await leaks(page, lines)).toEqual(none);
+    await expect(page.getByTestId("claude-step-install")).toContainText("No Claude Code yet?");
+    await expect(page.getByTestId("claude-setup-token-cmd")).toHaveText("claude setup-token");
     await page.screenshot({ path: test.info().outputPath("claude-card-1280.png"), fullPage: true });
     await page.getByTestId("claude-token-save").click();
     await expect(page.getByTestId("provider-state-claude")).toHaveText("Signed in");
@@ -101,6 +103,15 @@ test.describe("Claude sign-in on the page (D59)", () => {
     await expect(field).toBeVisible();
     const box = (await field.boundingBox())!;
     expect(box.x >= 0 && box.x + box.width <= 390, "the field fits the phone").toBe(true);
+    // #178: step 1 installs Claude Code, each command with a Copy button a thumb can hit, inside the phone's width.
+    await expect(page.getByTestId("claude-install-cmd")).toHaveText("npm install -g @anthropic-ai/claude-code");
+    const cardBox = (await page.getByTestId("claude-signin-card").boundingBox())!;
+    for (const id of ["claude-install-copy", "claude-setup-token-copy"]) {
+      const b = (await page.getByTestId(id).boundingBox())!;
+      expect(b.height).toBeGreaterThanOrEqual(44);
+      expect(b.x >= cardBox.x && b.x + b.width <= cardBox.x + cardBox.width, `${id} sits inside the card`).toBe(true);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await field.focus();
     await page.keyboard.insertText(TOKEN);
     expect(await leaks(page, lines)).toEqual(none);
