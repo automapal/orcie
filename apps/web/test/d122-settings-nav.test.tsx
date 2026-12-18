@@ -66,3 +66,14 @@ describe("D122 Settings: the sub-nav", () => {
     expect(onSection).toHaveBeenCalledWith("providers");
   });
 });
+
+// #463: opening Settings moves focus to its title; picking a section afterwards leaves focus where it is (in the list).
+describe("Settings focus", () => {
+  it("focuses the title on open, once", () => {
+    const { rerender } = render(<SettingsPage api={api()} section="account" onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByTestId("settings-title"));
+    screen.getByTestId("settings-nav-system").focus();
+    rerender(<SettingsPage api={api()} section="system" onSignedOut={() => undefined} linkPending={false} onSection={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByTestId("settings-nav-system"));
+  });
+});
