@@ -9,7 +9,7 @@
 //   env: ORCIE_TEST_SSH (e.g. steven@10.0.0.46: the test server's version is read with `ssh … orcie version`; it listens on
 //        127.0.0.1 only, so HTTP can't reach it), ORCIE_TEST_SERVER (HTTP fallback when ORCIE_TEST_SSH is unset, default
 //        http://10.0.0.46:8088), ORCIE_AUTORELEASE_LOG (the autorelease log; its last lines are shown), GH_TOKEN or GITHUB_TOKEN
-//        (optional, raises GitHub's rate limit)
+//        (optional, raises GitHub's rate limit; without them `gh auth token` is used when gh is signed in)
 //
 // It answers: what is the newest release, which commits on main are not released yet, would the next autorelease run ship
 // them or hold them (a "do not release" line, or the Mac hook-run gate of scripts/release-brew.sh), what the release host and
@@ -94,7 +94,7 @@ export async function releaseList(token, fetchImpl = fetch) {
   try {
     const r = await fetchImpl(REL_API, { signal: AbortSignal.timeout(8000), headers });
     if (r.status === 304 && relCache) return relCache.list;
-    if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status}); set GH_TOKEN to raise it` : `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(r.status === 403 || r.status === 429 ? `GitHub rate limit (HTTP ${r.status}); set GH_TOKEN or run gh auth login to raise it` : `HTTP ${r.status}`);
     const list = await r.json();
     if (!Array.isArray(list)) throw new Error("unexpected answer from GitHub");
     relCache = { etag: r.headers.get("etag") ?? undefined, list };
@@ -103,6 +103,15 @@ export async function releaseList(token, fetchImpl = fetch) {
     if (relCache) return relCache.list; // keep showing the last good list
     throw e;
   }
+}
+
+/** GH_TOKEN, GITHUB_TOKEN, else `gh auth token` when gh is signed in (read once, never printed). */
+let ghToken;
+export function githubToken(env = process.env, gh = () => execFileSync("gh", ["auth", "token"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] })) {
+  const fromEnv = env.GH_TOKEN || env.GITHUB_TOKEN;
+  if (fromEnv) return fromEnv;
+  if (ghToken === undefined) { try { ghToken = gh().trim() || ""; } catch { ghToken = ""; } }
+  return ghToken || undefined;
 }
 
 async function getText(url, ms, headers = {}) {
@@ -117,7 +126,7 @@ export async function collect({ fetchGit = true } = {}) {
   const head = tryGit("rev-parse", "origin/main");
   const headLine = tryGit("log", "-1", "--format=%h %s (%cr)", "origin/main");
 
-  const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const token = githubToken();
   let releases = [];
   try {
     releases = (await releaseList(token)).map((r) => ({ version: r.tag_name.replace(/^v/, ""), at: r.published_at, from: builtFrom(r.body) }));
