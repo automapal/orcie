@@ -467,6 +467,9 @@ RULES = {
     "google": {
       "kind": "bool",
       "required": True
+    },
+    "lan": {
+      "kind": "bool"
     }
   },
   "orcie.v1.GoogleSettings": {
