@@ -58,8 +58,10 @@ export function normalizePeer(p: unknown): PeerView | undefined {
 // dropped }. Shown as plain text only: an address must be http:// with a private IPv4 or a bracketed IPv6 and a port, a
 // name a host name; anything else is dropped, and lists are capped.
 export interface LanStatus { readonly on: boolean; readonly port?: number; readonly addresses: readonly string[]; readonly names: readonly string[];
-  readonly skipped: readonly { readonly iface: string; readonly why: string }[]; readonly dropped: number }
-const LAN_ADDRESS = /^http:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:]{2,39}\]):\d{1,5}$/;
+  readonly skipped: readonly { readonly iface: string; readonly why: string }[]; readonly dropped: number;
+  /** #182: while the listener serves HTTPS, the link to use: `https://<certificate name>:<port>` (the name from `tls.name`). */
+  readonly httpsLink?: string }
+const LAN_ADDRESS = /^https?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:]{2,39}\]):\d{1,5}$/;
 const LAN_NAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const LAN_WORD = /^[A-Za-z0-9_.:-]{1,40}$/;
 export function normalizeLan(v: unknown): LanStatus {
@@ -77,7 +79,15 @@ export function normalizeLan(v: unknown): LanStatus {
       return typeof r["iface"] === "string" && LAN_WORD.test(r["iface"]) && typeof r["why"] === "string" && LAN_WORD.test(r["why"]) ? [{ iface: r["iface"], why: r["why"] }] : [];
     }).slice(0, 32),
     dropped: typeof dropped === "number" && Number.isInteger(dropped) && dropped >= 0 ? Math.min(dropped, 1e9) : 0,
+    ...lanHttpsLink(o, port),
   };
+}
+/** #182: `tls.name` is only sent while the listener serves HTTPS; it and the port must be well-formed, or there is no link. */
+function lanHttpsLink(o: Record<string, unknown>, port: unknown): { httpsLink?: string } {
+  const tls = o["tls"] && typeof o["tls"] === "object" ? (o["tls"] as Record<string, unknown>) : {};
+  const name = tls["name"];
+  const okPort = typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536;
+  return o["on"] === true && okPort && typeof name === "string" && name.includes(".") && LAN_NAME.test(name) ? { httpsLink: `https://${name.toLowerCase()}:${port}` } : {};
 }
 
 // D107: GET /api/tailscale (backend-dev's 30b819e7): { on: false } or { on: true, name, port, funnel, statusUnknown,
