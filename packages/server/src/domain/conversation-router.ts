@@ -233,6 +233,15 @@ export function createRouter(d: RouterDeps): Router {
   const entered = new Map<string, number>();
   const switchWaiters = new Map<string, Array<() => void>>();
   const agentTainted = (agentId: string) => (taintedInFlight.get(agentId) ?? 0) > 0;
+  /**
+   * #199 (GAPS: peer-turn taint scoped to the turn): a restricted peer or guest turn (not a member's DM turn, D116) whose only
+   * platform tool is `still_working` keeps its taint to itself. It has no shell, file or web tool to read another turn's token
+   * (the reason D30 is agent-wide), a fresh provider session that is never resumed, saved or written to disk, and its posts and
+   * conversation stay tainted, so its text reaches another turn only as tainted lines, which taint that turn. So it doesn't count
+   * in `taintedInFlight` or `orgsInFlight`, and the agent's owner turns keep their tools meanwhile.
+   */
+  const isolatedTurn = (rt: ReturnType<NonNullable<RouterDeps["restricted"]>>): boolean =>
+    rt !== undefined && rt.member !== true && rt.tools.every((t) => t === "still_working");
   // D91 narrow taint_orgs: the peer ids behind each in-flight tainted turn, per agent. Whatever the agent posts while any of them
   // runs carries their union (D30), so a peer's text can't be laundered through another turn or another conversation.
   const orgsInFlight = new Map<string, Map<object, ReadonlySet<string>>>();
@@ -395,31 +404,35 @@ export function createRouter(d: RouterDeps): Router {
     // D125 (lead): an agent with any profile field a member manager wrote is tainted from the start of every turn, the owner's own
     // included, until an owner saves the field: that text reaches the turn (quoted as data) and could steer it.
     const profileTainted = memberWrittenFields(agent).length > 0;
-    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || d.restricted?.(conversationId, agentId)?.tainted === true || profileTainted;
+    const rtAtStart = d.restricted?.(conversationId, agentId);
+    const tainted = batchTainted || (sessionTainted && !ownerClears) || retry?.tainted === true || rtAtStart?.tainted === true || profileTainted;
+    const agentWide = !isolatedTurn(rtAtStart); // #199: an isolated restricted turn's taint stays with it
     const orgs = new Set<string>(tainted ? [...(rv?.orgs ?? []), ...(sessionTainted && !ownerClears ? sessionOrgs : []), ...(retry?.taintOrgs ?? [])] : []);
     if (retry?.tainted) {
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
       if (saved?.ref && !saved.taintFresh) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...orgs]);
     }
     const token = {};
-    if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
+    if (tainted && agentWide) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
     // Registered even when empty: the block's sources can add orgs after the turn starts (the set is shared by reference).
-    if (!orgsInFlight.has(agentId)) orgsInFlight.set(agentId, new Map());
-    orgsInFlight.get(agentId)!.set(token, orgs);
+    if (agentWide) {
+      if (!orgsInFlight.has(agentId)) orgsInFlight.set(agentId, new Map());
+      orgsInFlight.get(agentId)!.set(token, orgs);
+    }
     try {
       // Trust: the turn's taint is "local" only if this room's own unreviewed member lines are all of it.
       const localOnly = tainted && batchTainted && (rv?.orgs.length ?? 0) === 0 && !(sessionTainted && !ownerClears) && retry?.tainted !== true;
       d.turnStarted?.(agentId, conversationId);
-      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly); }
+      try { await turnBody(agent, agentId, conversationId, kind, asked, unseen, tainted, ownerClears, retry, startPos, orgs, localOnly, omitted, leftOwnerOnly, rtAtStart); }
       finally { d.turnEnded?.(agentId, conversationId); }
     } finally {
-      if (tainted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
+      if (tainted && agentWide) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
       const m = orgsInFlight.get(agentId);
       if (m) { m.delete(token); if (m.size === 0) orgsInFlight.delete(agentId); }
     }
   }
 
-  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair" | "member-dm", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true) {
+  async function turnBody(agent: AgentRow, agentId: string, conversationId: string, kind: "owner-dm" | "room" | "agent-pair" | "member-dm", asked: boolean, unseen: ReturnType<DeliveryStore["unseen"]>, tainted: boolean, freshAfterTaint = false, retry?: TurnRow, startPos?: number, orgs: Set<string> = new Set(), localOnly = false, omitted = 0, leftOwnerOnly = true, rtAtStart: ReturnType<NonNullable<RouterDeps["restricted"]>> = d.restricted?.(conversationId, agentId)) {
     const found = await d.providers.resolve(agent.providerId);
     if (!found.ok) { // fail closed: no turn, no other provider; say so once (spec 09.1)
       if (retry) putPending(retry); // still owed a retry once the provider is back
@@ -441,7 +454,8 @@ export function createRouter(d: RouterDeps): Router {
     const here = running.get(agentId)!;
     here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
     if (here.get(conversationId) === 1) publishStatus(agentId); // working, or working in one more conversation
-    const rt = d.restricted?.(conversationId, agentId);
+    // Read once, at the turn's start: the taint accounting above (#199) and everything here follow the same answer.
+    const rt = rtAtStart;
     const allowed = (tool: string) => rt === undefined || rt.tools.includes(tool);
     const memberTurn = rt?.member === true;
     let rowKey: string | undefined; // the turn's in-flight row (G4), deleted however the turn ends in this process
@@ -590,11 +604,11 @@ export function createRouter(d: RouterDeps): Router {
       };
       // Web pages are untrusted text (agent-browser B1, spec 04.5): from the first web call the rest of the turn is tainted.
       // The stream is read in order and the next tool call comes after this event, so it is always judged tainted.
-      let lateTaint = false;
+      let lateTaint = false, lateCounted = false;
       const taintNow = () => {
         if (ctx.tainted) return;
-        ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true;
-        taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
+        ctx.tainted = true; ctx.ownerOnly = false; lateTaint = true; lateCounted = !isolatedTurn(rt);
+        if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 0) + 1);
         d.turns?.update(turnKey, { tainted: true }); // stored before the next tool call runs, so a kill now keeps it
       };
       ctx.taint = taintNow; // D63: fetch_file of a file the owner didn't upload
@@ -740,7 +754,7 @@ export function createRouter(d: RouterDeps): Router {
         const inC = inT + outT > 0 ? Math.round(inT * scale) : total;
         d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, inputTokens: inC, outputTokens: total - inC, estimated: !sawUsage, turn: true });
         d.usage?.ended(agentId, conversationId);
-        if (lateTaint) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
+        if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.
         if (!completed && ctx.tainted && saved?.ref && rt === undefined) d.sessions.put(agentId, conversationId, saved.ref, true, saved.profileHash, [...new Set([...(saved.taintFresh ? saved.taintOrgs ?? [] : []), ...orgs])]);
         // D37: held a secret, however the turn ended: the session is dropped (after the line above, which could re-save it).

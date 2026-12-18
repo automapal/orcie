@@ -24,6 +24,10 @@ describe("restricted turn: the real Claude argument list (C3, D81)", () => {
     expect(a.join(" ")).not.toMatch(/dangerously|skip-permissions|bypass/);
     expect(flag(a, "--mcp-config")).not.toMatch(/browser/);
   });
+  it("#199 writes no transcript to disk, so the agent's other turns can't read the peer's text from ~/.claude", () => {
+    expect(a).toContain("--no-session-persistence");
+    expect(claudeArgs({ prompt: "p", model: "claude-sonnet-4-5", tools })).not.toContain("--no-session-persistence"); // a normal turn is resumed later
+  });
   it("refuses a resumed restricted turn", () => {
     expect(() => claudeArgs({ prompt: "p", model: "claude-sonnet-4-5", tools, restricted: true, sessionId: "0b0e8f3a-5a4d-4e7b-9c1a-0d2e4f6a8b1c" })).toThrow(/never resumed/);
   });

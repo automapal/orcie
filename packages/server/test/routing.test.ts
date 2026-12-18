@@ -1088,6 +1088,56 @@ describe("taint (D30, spec 04.5)", () => {
     owner(ada.dmId, "Ada, clean again"); await router.idle();
     const m2 = openSqliteMemory(dir, "w"); expect(m2.notes(ada.id)).toContain("clean note"); m2.close();
   });
+  // #199 (GAPS: peer-turn taint scoped to the turn): an isolated restricted turn (a C4 guest or C3 peer turn: only `still_working`, a
+  // fresh session, nothing on disk) keeps its taint to itself; a member's DM turn (D116) or one with more tools stays agent-wide.
+  const heldRestricted = (hook: { readonly tools: readonly string[]; readonly member?: true }) => {
+    const { ada, room } = world();
+    buildRouter({ restricted: (c: string, a: string) => (c === room.id && a === ada.id ? { tools: hook.tools, tainted: true, ...(hook.member ? { member: true } : {}) } : undefined) });
+    let release!: () => void; const hold = new Promise<void>((r) => (release = r));
+    script = async ({ agentId, prompt }) => {
+      if (agentId !== "ada") return "NO_REPLY";
+      if (prompt.includes("Ada, peer question")) { await hold; return "PEER-REPLY-MARKER"; }
+      return { text: "clean done", tools: [["remember", { text: "clean note" }]] };
+    };
+    return { ada, room, release: () => release() };
+  };
+  const notesOf = (id: string) => { const m = openSqliteMemory(dir, "w"); try { return m.notes(id); } finally { m.close(); } };
+  it("#199 an isolated restricted turn in flight doesn't refuse the agent's clean owner turn; its own reply stays tainted, the owner turn's doesn't", async () => {
+    const { ada, room, release } = heldRestricted({ tools: ["still_working"] });
+    owner(room.id, "Ada, peer question");
+    await new Promise((r) => setTimeout(r, 30));            // the restricted turn is in flight and held
+    owner(ada.dmId, "Ada, clean question");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(deniedCount()).toBe(0);                           // remember ran in the owner turn
+    expect(notesOf(ada.id)).toContain("clean note");
+    const dmReply = (store.messages(ada.dmId, {}) ?? []).find((m) => m.text === "clean done")!;
+    expect(dmReply.tainted ?? false).toBe(false);
+    // The owner turn saw nothing of the restricted turn.
+    expect(calls.filter((c) => c.prompt.includes("Ada, clean question")).every((c) => !c.prompt.includes("PEER-REPLY-MARKER"))).toBe(true);
+    release(); await router.idle();
+    expect((store.messages(room.id, {}) ?? []).find((m) => m.text === "PEER-REPLY-MARKER")?.tainted).toBe(true);
+  });
+  it("#199 the isolated turn's reply reaches a later turn only as a tainted line, which taints that turn (the marker never leaks clean)", async () => {
+    const { ada, room, release } = heldRestricted({ tools: ["still_working"] });
+    owner(room.id, "Ada, peer question");
+    release(); await router.idle();
+    owner(ada.dmId, "Ada, after the peer turn"); await router.idle();
+    const later = calls.filter((c) => c.prompt.includes("Ada, after the peer turn")).at(-1)!;
+    if (later.prompt.includes("PEER-REPLY-MARKER")) expect(deniedCount()).toBe(1); // shown in its memory block: that turn is tainted
+    else expect(notesOf(ada.id)).toContain("clean note");
+  });
+  for (const [what, hook] of [["a member's DM turn (D116)", { tools: ["remember", "recall", "read_room"], member: true as const }], ["a restricted turn with another platform tool", { tools: ["still_working", "remember"] }]] as const) {
+    it(`#199 ${what} stays agent-wide (D30): the clean owner turn is refused while it runs`, async () => {
+      const { ada, room, release } = heldRestricted(hook);
+      owner(room.id, "Ada, peer question");
+      await new Promise((r) => setTimeout(r, 30));
+      owner(ada.dmId, "Ada, clean question");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(deniedCount()).toBe(1);
+      release(); await router.idle();
+      expect(notesOf(ada.id)).toBe("");
+    });
+  }
   it("the tool handler itself refuses gated tools for a tainted context (defence in depth)", async () => {
     const { ada } = world();
     for (const [name, args] of [["remember", { text: "x" }], ["recall", { query: "x" }], ["read_room", { conversationId: ada.dmId }]] as const)
