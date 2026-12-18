@@ -3,7 +3,7 @@
 // holds only the tools named per case. Author: automapal-backend-dev.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -369,15 +369,15 @@ describe("D139(b): publish-mirror.sh", { timeout: 60_000 }, () => {
     expect(bad.status).not.toBe(0); expect(bad.stderr).toContain("didn't match Node's checksum");
     expect(execFileSync("ls", ["-A", d2], { encoding: "utf8" })).toBe("");
   });
-  it("to a host:folder it uploads with rsync, which (as on macOS) makes no missing parent folder itself", () => {
+  it("to a host:folder it uploads with rsync, which (as on macOS) makes no missing parent folder itself and has no --chmod", () => {
     const k = keypair(tmp("orcie-k-"), "release"), sc = scripts(k.pub), r = release(sc), root = tmp("orcie-host-"), bin = tmp("orcie-bin-"), calls = join(bin, "calls");
     // A stand-in rsync: the last argument is host:path under $root; like rsync without --mkpath, the destination's parent must exist.
     writeFileSync(join(bin, "rsync"), `#!/bin/sh
-for a; do last="$a"; done; for a; do case "$a" in -*) ;; *) [ "$a" = "$last" ] || src="$a" ;; esac; done
+for a; do last="$a"; done; for a; do case "$a" in --chmod*) echo "rsync: unrecognized option '--chmod'" >&2; exit 1 ;; -*) ;; *) [ "$a" = "$last" ] || src="$a" ;; esac; done
 echo "$*" >> "${calls}"
 d="${root}/\${last#*:}"; case "$d" in */) d="\${d%/}" ;; esac
 [ -d "$(dirname "$d")" ] || { echo "mkdir failed: No such file or directory" >&2; exit 11; }
-case "$src" in */) mkdir -p "$d"; cp -R "$src." "$d/" ;; *) cp "$src" "$d" ;; esac
+case "$src" in */) mkdir -p "$d"; cp -Rp "$src." "$d/" ;; *) cp -p "$src" "$d" ;; esac # -p: rsync -a keeps the modes
 `); chmodSync(join(bin, "rsync"), 0o755);
     const p = spawnSync("sh", [join(sc, "tools/publish-mirror.sh"), V, r.assets, r.installer], { encoding: "utf8", env: { PATH: `${bin}:${process.env.PATH!}`, ORCIE_NODE_DIST: `file://${r.dist}`, ORCIE_RELEASE_KEY_FILE: k.key, ORCIE_MIRROR_DEST: "mirror-host:/srv/rel" } });
     mkdirSync(join(root, "srv"), { recursive: true }); // (the first run above had no /srv: it must fail, not half-publish LATEST)
@@ -389,6 +389,9 @@ case "$src" in */) mkdir -p "$d"; cp -R "$src." "$d/" ;; *) cp "$src" "$d" ;; es
     expect(readFileSync(join(root, "srv/rel/LATEST"), "utf8")).toBe(`${V}\n`);
     const lines = readFileSync(calls, "utf8").trim().split("\n");
     expect(lines.at(-1)).toContain("mirror-host:/srv/rel/LATEST"); // LATEST last
+    // The modes come from the staged tree (rsync -a keeps them): world-readable files and folders on the mirror.
+    expect(statSync(join(root, "srv/rel/LATEST")).mode & 0o777).toBe(0o644);
+    expect(statSync(join(root, "srv/rel/node", `v${NODE_VERSION}`)).mode & 0o777).toBe(0o755);
     const inst = install(sc, join(root, "srv/rel"), { tools: ["openssl"] });
     expect(inst.installed, inst.out).toBe(true);
   });
