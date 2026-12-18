@@ -1308,6 +1308,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         reachable: agents.filter((a) => starts.hostBlock(a.id) === "reachable").map((a) => a.name),
       } } : {}),
       diskFreeBytes, logBytes,
+      ...(lanManager ? (() => { const t = lanTlsOrderer?.state(); return { lanTls: { linked: !!cloud?.instanceId(), https: !!lanManager.status().tls, state: t?.state ?? "none", ...(t?.error ? { error: t.error } : {}), ...(t?.notAfter ? { notAfter: t.notAfter } : {}), ...(t?.readyBy !== undefined ? { readyBy: t.readyBy } : {}) } }; })() : {}),
     };
   };
   /** Ids a hire may name: every shipped provider (set up or not: the sign-in check refuses it) and every registered one. */
@@ -1662,7 +1663,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
-    containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error") });
+    containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),
+    imagesBuilding: () => { try { return Date.now() - Date.parse(readFileSync(join(opts.dataDir, "images-building"), "utf8").trim()) < 30 * 60_000; } catch { return false; } } });
   // Due reminders (spec 03.4): checked every 5 s against the server clock, and at once when a test moves the clock.
   const fireDue = () => { if (control.paused()) return; try { for (const r of reminders.due(clock.now())) router.remind(r); } catch (e) { console.error("reminders failed:", e instanceof Error ? e.message : "unknown error"); } };
   const reminderTimer = setInterval(() => { fireDue(); try { refreshRequests(); } catch (e) { console.error("requests check failed:", e instanceof Error ? e.message : "unknown error"); } try { router.tick(); } catch (e) { console.error("limits check failed:", e instanceof Error ? e.message : "unknown error"); } }, 5000);

@@ -92,6 +92,8 @@ export interface RouterDeps {
   turns?: TurnLog | undefined;
   toolLimits?: Partial<ToolLimits>;
   onError?: (e: unknown) => void;
+  /** #179: true while the install rebuilds its agent images after an update; a failed turn then says so instead of "could not answer". */
+  imagesBuilding?: () => boolean;
   /** True when the text holds a live external-agent token (QA on 13edcd8): such a post is refused, whoever the agent is. */
   containsLiveToken?: ((text: string) => boolean) | undefined;
   /** Whether agents may use their browser (B2, browser-flag.ts); off unless given, so a stored `browser: true` alone gives nothing. */
@@ -821,6 +823,7 @@ export function createRouter(d: RouterDeps): Router {
     // Commander item 3b: the cause, as a code the owner's client acts on (Restart for a container that is down), with the agent.
     if (e instanceof ProviderTurnError && e.code === "container_down") return notice(conversationId, `${agent.name} could not answer: its container isn't running. Restart it, then send the message again.`, "agent-container-down", true, agent.id);
     if (e instanceof ProviderTurnError && e.code === "provider_limit") return notice(conversationId, `${agent.name} could not answer: its AI provider's usage limit was reached. Try again later.`, "provider-limit", true, agent.id);
+    if (d.imagesBuilding?.()) return notice(conversationId, `${agent.name} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.`, "agent-failed", true, agent.id);
     const why = failureReason(e);
     notice(conversationId, why ? `${agent.name} could not answer: ${why}` : `${agent.name} could not answer. Send the message again or try later.`, "agent-failed", true, agent.id);
   });

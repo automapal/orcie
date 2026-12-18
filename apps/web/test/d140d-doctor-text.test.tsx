@@ -24,6 +24,11 @@ const ROWS: Record<(typeof DOCTOR_CODES)[number], DoctorCheck> = {
   "browser-sandbox.off": row({ id: "browser-sandbox", code: "browser-sandbox.off", level: "warn", params: { noBrowser: ["echo"], notStarted: [] } }),
   "disk.free": row({ id: "disk", code: "disk.free", level: "warn", params: { gb: 7.25 } }),
   "server-log.big": row({ id: "server-log", code: "server-log.big", level: "warn", params: { mb: 1200 } }),
+  "lan-https.ok": row({ id: "lan-https", code: "lan-https.ok", level: "ok", params: { days: 40 } }),
+  "lan-https.queued": row({ id: "lan-https", code: "lan-https.queued", level: "warn", params: { readyBy: 1_800_000_000 } }),
+  "lan-https.waiting": row({ id: "lan-https", code: "lan-https.waiting", level: "warn", params: { state: ["ordering"] } }),
+  "lan-https.problem": row({ id: "lan-https", code: "lan-https.problem", level: "warn", params: { error: ["http_404"] } }),
+  "lan-https.not_linked": row({ id: "lan-https", code: "lan-https.not_linked", level: "warn" }),
 };
 
 describe("D140d doctor rows in Chinese", () => {
@@ -49,13 +54,14 @@ describe("D140d doctor rows in Chinese", () => {
   });
   it("each row's exact Chinese name", () => {
     zh();
-    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "server-log": "服务器日志" };
+    const want: Record<string, string> = { providers: "AI 服务", agents: "智能体", "agents-localhost": "智能体与本机", "browser-sandbox": "浏览器沙箱", disk: "磁盘", "lan-https": "家庭网络 HTTPS", "server-log": "服务器日志" };
     for (const code of DOCTOR_CODES) expect(doctorWords(ROWS[code]).name, code).toBe(want[ROWS[code].id]);
   });
   it("every code with params falls back to the server's words when they are missing", () => {
     zh();
-    const needsParams = DOCTOR_CODES.filter((c) => ROWS[c].params !== undefined);
-    expect(needsParams.length).toBe(8);
+    // lan-https ok/queued/waiting say the same words without their params (the days or time are extras); problem needs the error code.
+    const needsParams = DOCTOR_CODES.filter((c) => ROWS[c].params !== undefined && !["lan-https.ok", "lan-https.queued", "lan-https.waiting"].includes(c));
+    expect(needsParams.length).toBe(9);
     for (const code of needsParams) {
       const w = doctorWords({ ...ROWS[code], params: {}, fix: "server fix" });
       expect(w, code).toEqual({ name: "Server name", detail: "server detail", fix: "server fix" });
