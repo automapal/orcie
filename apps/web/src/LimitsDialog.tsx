@@ -7,6 +7,7 @@ import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { formatDate } from "./i18n/dates";
+import { trapTab } from "./modalFocus";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -80,7 +81,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
 
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">
-      <form className="modal res-modal" role="dialog" aria-modal="true" aria-labelledby="lim-title" onSubmit={submit}>
+      <form className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="lim-title" onSubmit={submit}>
         <h2 id="lim-title">{tr("limits.title", { name })}</h2>
         {loadError ? <p className="error" role="alert" data-testid="limits-load-error">{tr("limits.loadError")}</p> : null}
         {!v && !loadError ? <p className="admin-note">{tr("limits.reading")}</p> : null}

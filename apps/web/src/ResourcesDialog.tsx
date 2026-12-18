@@ -9,6 +9,7 @@ import { forbiddenText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
 import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
+import { trapTab } from "./modalFocus";
 
 export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
@@ -152,7 +153,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
 
   return (
     <div className="modal-backdrop" data-testid="resources-dialog">
-      <form className="modal res-modal" role="dialog" aria-modal="true" aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
+      <form className="modal res-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="res-title" onSubmit={(e) => void submit(e)}>
         <h2 id="res-title">{tr("res.title", { name })}</h2>
         <p>{tr("res.intro", { name })}</p>
         {switching ? <p className="res-note" data-testid="resources-provider-switching">{tr("res.switching", { name, to: providers.find((p) => p.id === switching.providerId)?.name ?? switching.providerId, stage: tr(switching.stage === "waiting" ? "res.stage.waiting" : "res.stage.restarting") })}</p> : null}

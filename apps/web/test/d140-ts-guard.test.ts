@@ -14,6 +14,7 @@ const INTERNAL: Record<string, readonly string[]> = {
   "api.ts": ["orcie update"], // a command the owner types; commands are never translated
   "send.ts": ["signed out"], // the outbox's reason code; unsentReason() turns codes into catalog words
   "themes.ts": ["(prefers-color-scheme: dark)"], // a CSS media query
+  "modalFocus.ts": ["a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=true]"], // a CSS selector (Tab stops)
 };
 
 const LITERAL = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g;

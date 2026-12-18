@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, type SharedRoomRef } from "./api";
 import { t, useT } from "./i18n";
+import { trapTab } from "./modalFocus";
 
 /** D119's words, in the chosen language (read when used, so a language switch applies at once). */
 export const NO_SHARED_TEXT = {
@@ -63,7 +64,7 @@ export function LeaveSharedDialog({ name, rooms, onConfirm, onClose }: { name: s
   }
   return (
     <div className="modal-backdrop" data-testid="shared-leave-dialog">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="shared-leave-title">
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="shared-leave-title">
         <h2 id="shared-leave-title">{NO_SHARED_TEXT.confirmTitle(name)}</h2>
         <p>{NO_SHARED_TEXT.confirmBody(name, rooms.length)}</p>
         <ul className="shared-leave-rooms">

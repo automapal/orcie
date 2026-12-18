@@ -8,6 +8,7 @@ import { Avatar } from "./Avatar";
 import { AGENT_NAME_PATTERN, EXTERNAL_BASE } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { trapTab } from "./modalFocus";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
 
@@ -37,7 +38,7 @@ export function TokenPanel({ name, token, endpoint, onClose }: { name: string; t
   const base = endpoint ? (endpoint.endsWith(EXTERNAL_BASE) ? endpoint : `${endpoint.replace(/\/$/, "")}${EXTERNAL_BASE}`) : undefined;
   return (
     <div className="modal-backdrop" data-testid="external-token-panel">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-token-title">
+      <div className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-token-title">
         <h2 id="ext-token-title">{tr("ext.token.title", { name })}</h2>
         <p className="ext-warn"><b>{tr("ext.token.copyNow")}</b> {tr("ext.token.warn", { name })}</p>
         <div className="ext-token-row">
@@ -98,7 +99,7 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   const toggle = (id: string) => setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="modal-backdrop" data-testid="external-dialog">
-      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="ext-title" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="ext-title" onSubmit={(e) => void submit(e)}>
         <h2 id="ext-title">{tr("ext.add.title")}</h2>
         <p>{tr("ext.add.lead")}</p>
         <label>{tr("ext.add.name")}
@@ -161,7 +162,7 @@ export function DenyDialog({ name, agents, load, save, onClose }: {
   const toggle = (id: string) => { setSaved(false); setDeny((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
   return (
     <div className="modal-backdrop" data-testid="deny-dialog">
-      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="deny-title" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="deny-title" onSubmit={(e) => void submit(e)}>
         <h2 id="deny-title">{tr("ext.deny.title", { name })}</h2>
         <p className="muted">{tr("ext.deny.hint", { name })}</p>
         {deny === undefined && !error ? <p className="muted">{tr("common.loading")}</p> : null}
