@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { DISK_HEADROOM_GB, DISK_SIZES_GB, type ResourceHostView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
+import { rich } from "./i18n/rich";
 import { t, useT, type TKey } from "./i18n";
 
 export interface AgentSize {
@@ -42,8 +43,13 @@ const MODEL_WORDS: Record<string, string> = { "gpt-5.5": "GPT-5.5" };
 /** How a model is named in Hire and Resources alike. */
 export const modelLabel = (m: string): string => (Object.prototype.hasOwnProperty.call(MODEL_KEYS, m) ? t(MODEL_KEYS[m]!) : MODEL_WORDS[m] ?? m);
 
-export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false }: {
+/** The agent's own provider first, then the signed-in ones, then the rest (owner: "no need to default to claude"). */
+export const ownThenSignedIn = <T extends { readonly id: string; readonly signedIn: boolean }>(all: readonly T[], own: string | undefined): T[] =>
+  [...all.filter((p) => p.id === own), ...all.filter((p) => p.id !== own && p.signedIn), ...all.filter((p) => p.id !== own && !p.signedIn)];
+export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders }: {
   name: string;
+  /** Opens Settings → AI providers, for a provider that isn't signed in yet. */
+  onOpenProviders?: (() => void) | undefined;
   /** Its web browser is on. Only Claude agents get one (D62: the browser's vault guard is Claude Code hooks), so a move says it's lost. */
   browser?: boolean;
   /** D100: a move to another provider is running; no second one until it lands. */
@@ -80,7 +86,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
     load().then((r) => {
       if (!live) return;
       setModels(r.models); setOwnUnsupported(r.unsupported ?? []); setProviderName(r.providerName);
-      if (r.providers && r.providerId && r.providers.some((p) => p.id === r.providerId)) { setProviders(r.providers); setOwnProvider(r.providerId); setProvider(r.providerId); }
+      if (r.providers && r.providerId && r.providers.some((p) => p.id === r.providerId)) { setProviders(ownThenSignedIn(r.providers, r.providerId)); setOwnProvider(r.providerId); setProvider(r.providerId); }
       setLoaded(true);
       if (!r.host) { setLoadError(true); return; }
       setHost(r.host);
@@ -162,6 +168,10 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
                     {p.name}{p.id === ownProvider ? tr("res.now") : !p.signedIn ? tr("res.notSignedIn") : ""}</option>)}
                 </select>
               </label>
+            ) : null}
+            {canMove && providers.some((p) => !p.signedIn && p.id !== ownProvider) ? (
+              <p className="res-note" data-testid="resources-provider-signin">{rich(tr("res.signInFirst", { names: providers.filter((p) => !p.signedIn && p.id !== ownProvider).map((p) => p.name).join(tr("hire.or")) }),
+                { link: onOpenProviders ? <button type="button" className="link" data-testid="resources-provider-settings" onClick={() => { onClose(); onOpenProviders(); }}>{tr("res.signInLink")}</button> : tr("res.signInLink") })}</p>
             ) : null}
             {moving ? <p className="res-note" data-testid="resources-provider-move">{tr("res.move", { name, to: target?.name ?? provider ?? "" })}</p> : null}
             {moving && browser && provider !== "claude" ? <p className="res-note" data-testid="resources-provider-browser">{tr("res.moveBrowser", { name, to: target?.name ?? provider ?? "" })}</p> : null}

@@ -23,7 +23,7 @@ describe("D140 Hire in zh-CN", () => {
     expect(screen.getByTestId("hire-name")).toHaveAttribute("placeholder", "例如：小艾");
     expect(screen.getByTestId("hire-size")).toHaveTextContent("标准 · 2 核 CPU，4 GB");
     expect(await screen.findByTestId("hire-ai-signin")).toHaveTextContent("要使用 DeepSeek，请先在设置中登录。");
-    expect(screen.getByTestId("hire-ai-deepseek")).toHaveTextContent("未登录");
+    expect(screen.getByTestId("hire-ai-deepseek")).toHaveTextContent("请先登录");
     expect(screen.getByTestId("hire-ai-claude")).toHaveTextContent("2 个模型");
     expect(screen.getByTestId("hire-model")).toHaveTextContent("（推荐）");
     fireEvent.change(screen.getByTestId("hire-name"), { target: { value: "Ada" } });
