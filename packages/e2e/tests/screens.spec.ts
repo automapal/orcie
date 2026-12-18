@@ -39,6 +39,10 @@ async function inspect(page: Page, phone: boolean): Promise<Finding[]> {
       const clipsX = s.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1;
       const r = el.getBoundingClientRect();
       const offScreen = (r.right > vw + 1 || r.left < -1) && s.position !== "fixed";
+      // Text wider than a box that doesn't clip it spills past the box's edge (the Tasks details link at 390 px, #24): the page
+      // may not scroll and nothing is cut, yet the words run over the card's border. Inline boxes size to their text, so skip them.
+      const spills = s.overflowX === "visible" && s.display !== "inline" && el.scrollWidth > el.clientWidth + 1;
+      if (spills) out.push({ rule: "clip", detail: `${label(el)} text spills: scrollWidth ${el.scrollWidth} > ${el.clientWidth}` });
       if (clipsX || offScreen) out.push({ rule: "clip", detail: `${label(el)} ${clipsX ? `scrollWidth ${el.scrollWidth} > ${el.clientWidth}` : `spans ${Math.round(r.left)}..${Math.round(r.right)}px`}` });
     }
     const controls = Array.from(document.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab], [role=link]")).filter(shown);
@@ -97,6 +101,16 @@ for (const size of SIZES) {
     });
   }
 }
+
+// inspect() itself: text spilling out of a box that doesn't clip it is a "clip" finding; the same text wrapping is clean.
+test("inspect() reports text that spills out of its box", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const long = "https://example.org/" + "a".repeat(80);
+  await page.setContent(`<div style="width:200px;border:1px solid"><p id="t">${long}</p></div>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip").map((f) => f.detail)).toEqual([expect.stringContaining("text spills")]);
+  await page.setContent(`<div style="width:200px;border:1px solid"><p style="overflow-wrap:anywhere">${long}</p></div>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip")).toEqual([]);
+});
 
 // A route that is on but fails must still be seen: forced 500s reach the console (the browser's own line), not swallowed.
 test("a forced 500 on a served route still reaches the console", async ({ page }) => {
