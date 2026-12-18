@@ -1,11 +1,11 @@
 # Running Orcie locally
 
-Prerequisites: Node.js 22 or newer and git. For real agents also Docker (running) and the Claude command-line tool
-(`npm install -g @anthropic-ai/claude-code`). Setup checks all of this, tells you what is missing and never installs anything.
+Prerequisites: Node.js 22 or newer and git. For real agents also Docker (running). Setup checks this and tells you what is
+missing. It signs you in to no AI provider: do that on the page (Settings → AI providers) or with `./orcie provider signin <name>`.
 
 ```
 npm install
-npm run setup            # real agents: asks for a port, signs you in to Claude, builds the image, starts the server
+npm run setup            # real agents: picks a port, builds the image, starts the server
 npm run setup -- --fake  # no Docker, no AI account: a scripted echo provider, for trying it out and for CI
 ```
 

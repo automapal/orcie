@@ -26,7 +26,7 @@ import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
 import { doctor, logs, recreate, restart } from "./fleet.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
-import { serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
+import { rootDesktopSetupRefusal, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
@@ -221,7 +221,7 @@ const portFlag = rest.find((a) => a.startsWith("--port="));
 const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;
 if (portValue !== undefined && !validPort(portValue)) { console.error("--port must be 1024 to 65535"); process.exit(1); }
 
-/** D117: the system install's side effects, for `setup --headless --server` and `uninstall --server`. */
+/** D117: the system install's side effects, for `setup --server` and `uninstall --server`. */
 const serverIo = (): ServerIo => ({
   platform: process.platform, arch: process.arch, uid: process.getuid?.(), interactive: process.stdin.isTTY === true,
   launcher: launcherFrom(process.env, root), root,
@@ -265,7 +265,12 @@ const run = async (): Promise<number> => {
       }),
       writeCache: (c) => writeCache(dataDir, c), now: Date.now, log: (l) => console.log(l),
     }, { check: flag("--check") });
-    case "setup": if (flag("--server")) return serverSetup(serverIo(), serverFlags()); return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
+    case "setup": {
+      if (flag("--server")) return serverSetup(serverIo(), serverFlags());
+      const refusal = rootDesktopSetupRefusal(process.platform, process.getuid?.());
+      if (refusal) { console.log(refusal); return 1; }
+      return setup(deps, { ...(flag("--fake") ? { fake: true } : flag("--docker") ? { fake: false } : {}), yes: flag("--yes"), ...(portValue !== undefined ? { port: portValue } : {}) });
+    }
     case "up": return withNotice(up(deps));
     case "wait": return waitCommand(deps, rest);
     case "down": return down(deps);

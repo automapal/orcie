@@ -14,7 +14,7 @@ export const NOTICE_REASONS = [
   "turn.container_down", "turn.provider_limit", "turn.images_building", "turn.failed", "turn.no_answer",
   "turn.stopped_vault", "turn.restart_gave_up", "turn.model_reset",
   // Limits and wakes
-  "limit.daily_reached", "wake.cap_in_a_row", "wake.cap_today", "wake.missed_while_away", "room.replies_paused",
+  "limit.daily_reached", "wake.cap_in_a_row", "wake.cap_today", "wake.missed_while_away",
   // Shared rooms and the vault
   "guest.tools_refused", "vault.granted_secret_hidden", "vault.ungranted_secret_hidden",
   // The owner's DM with an agent

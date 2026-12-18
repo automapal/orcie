@@ -25,10 +25,8 @@ export const EXTERNAL_PROVIDER = "external";
 /** D114: the provider of host agents (adapters/host-provider.ts HOST_PROVIDER); they have no container. */
 const HOST_AGENT_PROVIDER = "host";
 
-/** Consecutive agent messages without a person before automatic fan-out pauses (spec 01.5). */
 /** Idle wake (QA rules): at most this many wakes in a row without an owner message, and this many a day per agent. */
 export const WAKE_LIMITS = { inARow: 3, perDay: 48, quietMs: 30 * 60_000 } as const;
-export const LOOP_LIMITS = { room: 12, "agent-pair": 10, "owner-dm": 25, "member-dm": 25 } as const;
 const BATCH = 50;
 
 /** D77: tools whose output is never stored as detail, only a fixed marker and its size. */
@@ -131,7 +129,7 @@ export interface Router {
    * (pause and limits still apply), at most twice; a turn interrupted on its third attempt is given up with a notice.
    */
   recover(): void;
-  /** Call for every stored message: decides who is woken, applies the loop guard. */
+  /** Call for every stored message: decides who is woken (no loop guard, D146). */
   onMessage(conversationId: string, m: { senderId: string; senderRole: "owner" | "member" | "agent" | "system"; text: string; addressable?: readonly string[]; parentSeq?: number; qualifiedOnly?: ReadonlySet<string> }): void;
   /** An agent posts into a conversation it takes part in (the send tool). */
   /** D63: `attachmentIds` are files the agent shared (share_file), stored for this conversation and not yet attached. */
@@ -292,7 +290,6 @@ export function createRouter(d: RouterDeps): Router {
       if (!capNoticed.has(agentId)) { capNoticed.add(agentId); notice(dm!, stats.sinceOwner >= WAKE_LIMITS.inARow ? ["wake.cap_in_a_row", { agent: agent.name, count: WAKE_LIMITS.inARow }] : ["wake.cap_today", { agent: agent.name }], `${agent.name} was woken ${stats.sinceOwner >= WAKE_LIMITS.inARow ? `${WAKE_LIMITS.inARow} times` : "the most it can today"} without a reply from you, so automatic wake-ups have stopped. Write to it to continue.`); }
       return false;
     }
-    if (d.delivery.trailingAgentRun(dm!) >= LOOP_LIMITS["owner-dm"] - 1) return false;
     // A wake never makes the work cleaner than it was; an owner message is what clears taint. D145: in relaxed mode it still wakes.
     if (stats.lastAgentTainted && d.relaxed?.(dm!, agentId) !== true) return false;
     if (d.delivery.unseen(agentId, dm!, 1).length > 0) return false; // something real is already waiting
@@ -869,18 +866,12 @@ export function createRouter(d: RouterDeps): Router {
     const kind = d.delivery.kind(conversationId);
     if (!kind || m.senderRole === "system" || d.control?.paused()) return;
     if (d.wakesFromPeerOnly?.(conversationId) === true) return; // C4 mirror: only the host's room.msg wakes anyone (wakeIn)
-    if (m.senderRole === "agent") {
-      const limit = LOOP_LIMITS[kind];
-      if (d.delivery.trailingAgentRun(conversationId) >= limit) {
-        notice(conversationId, ["room.replies_paused", { limit }], `Automatic replies are paused after ${limit} agent messages in a row. To continue, post a message here (for example "@name carry on"); agents reply again once a person posts.`);
-        return;
-      }
-    }
+    // No cap on agent messages in a row (owner decision, 2026-12-18): agents keep waking each other; the daily limits bound the cost.
     if ((m.senderRole === "owner" && kind === "owner-dm") || (m.senderRole === "member" && kind === "member-dm")) for (const x of d.delivery.members(conversationId)) { stillRunning.delete(x.id); d.delivery.clearWake?.(x.id); capNoticed.delete(x.id); }
     const members = d.delivery.members(conversationId);
     // An agent-pair chat is a DM between two agents: the other one is always woken, @name or not. A message sent on purpose with
     // send_message asks it, and the first answer to that asks the sender back (so it can pass the answer on). Any other answer
-    // wakes it unasked, so the exchange can end with NO_REPLY (LOOP_LIMITS is the backstop).
+    // wakes it unasked, so the exchange can end with NO_REPLY (the daily limits are the backstop).
     if (kind === "agent-pair" && m.senderRole === "agent") {
       const waiting = pairAsker.get(conversationId);
       if (m.direct === true) pairAsker.set(conversationId, m.senderId);
@@ -919,7 +910,7 @@ export function createRouter(d: RouterDeps): Router {
     }
     if (kind === "room" && m.senderRole === "agent") {
       // Reply-to-asker (Test Room bug): an agent's post in a room wakes the agent that last asked it there, @ or not. One hop only:
-      // the asker is not marked as asked back, so replies without @ never chain on their own (LOOP_LIMITS backstops @ chains).
+      // the asker is not marked as asked back, so replies without @ never chain on their own (the daily limits backstop @ chains).
       const byAsker = askedBy.get(conversationId) ?? new Map<string, string>();
       const asker = byAsker.get(m.senderId);
       byAsker.delete(m.senderId);

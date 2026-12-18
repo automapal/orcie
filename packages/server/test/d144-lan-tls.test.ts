@@ -94,6 +94,21 @@ describe("D144 the TLS listener", () => {
     expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toMatchObject({ google: false, lan: true });
     expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).not.toHaveProperty("lan");
   });
+  // #184: Google is offered on the home network only where it can finish: the https listener, through the cloud. Author: automapal-orcie-frontend.
+  it("#184: auth methods say google on the https home-network listener once the cloud is there, never on the plain one", async () => {
+    const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
+    const reg = await (await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { available: boolean };
+    expect(reg.available).toBe(true);
+    expect(JSON.parse((await send(true, "GET", "/api/auth/methods", [hostName()])).body)).toEqual({ google: true, lan: true });
+    expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).toEqual({ google: true });
+  });
+  it("#184: the plain home-network listener never says google, even with the cloud there", async () => {
+    await start(undefined);
+    const reg = await (await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).json() as { available: boolean };
+    expect(reg.available).toBe(true);
+    expect(JSON.parse((await send(false, "GET", "/api/auth/methods", [hostIp()])).body)).toEqual({ google: false, lan: true });
+    expect(await (await fetch(`${srv!.url}/api/auth/methods`)).json()).toEqual({ google: true });
+  });
   it("answers TLS on the LAN port, with the one-time link at the certificate's name, a Secure cookie of its own, HSTS, and via=public", async () => {
     const c = makeCert(NAME); await start({ keyFile: c.key, certFile: c.cert });
     const link = await mint();

@@ -1,4 +1,4 @@
-// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup --headless --server` makes the system
+// D117: a team Orcie on a Linux box with no desktop, as a system service. `sudo orcie setup --server` (#231: --server implies --headless) makes the system
 // user `orcie`, its data folder and env file, and a hardened systemd unit; `sudo orcie uninstall --server` takes them away again.
 // Every side effect goes through `ServerIo`, so the steps and the unit text are tested with fakes. Later commands (`sudo orcie
 // <cmd>`) re-run as `orcie` in the launcher script (`orcie`), which reads the same env file.
@@ -100,18 +100,26 @@ export function supportedOs(osRelease: string): boolean {
   return (id === "ubuntu" && (v === "22.04" || v === "24.04")) || (id === "debian" && v === "12");
 }
 
+/**
+ * #231: `orcie setup` (the desktop one) as root on Linux is almost always a server meant for `--server` (the owner's own try:
+ * `sudo orcie setup` gave a desktop setup as root). It stops with the hint and changes nothing. Undefined: go ahead.
+ */
+export function rootDesktopSetupRefusal(platform: string, uid: number | undefined): string | undefined {
+  return platform === "linux" && uid === 0 ? "On a server, run `sudo orcie setup --server`. Nothing changed." : undefined;
+}
+
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const say = io.log;
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform === "win32") { say("--server is for a Linux box (Ubuntu, Debian). On Windows, run `orcie setup`. Nothing changed."); return 1; }
   if (io.platform !== "linux") { say("--server works on Ubuntu 22.04/24.04 and Debian 12. Nothing changed."); return 1; }
-  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup --headless --server`. Nothing changed."); return 1; }
+  if (io.uid !== 0) { say("This installs a system service: run `sudo orcie setup --server`. Nothing changed."); return 1; }
   if (!supportedOs(io.read("/etc/os-release") ?? "") || !["x64", "arm64"].includes(io.arch)) { say("--server supports Ubuntu 22.04/24.04 and Debian 12 on x86_64 or arm64. Nothing changed."); return 1; }
   if (!io.interactive && flags.yes !== true) { say("There is no terminal to ask on: run it again with --yes to go ahead. Nothing changed."); return 1; }
   if (!io.exists("/run/systemd/system")) { say("This box does not run systemd, which the service needs. Nothing changed."); return 1; }
-  if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh install.sh. Nothing changed.`); return 1; }
+  if (/^\/(home|root)(\/|$)/.test(io.root) || /^\/(home|root)(\/|$)/.test(io.launcher)) { say(`Orcie is installed under ${io.root}, which the service can't read (it runs with home folders hidden). Install it system-wide and run setup again: sudo sh install.sh, which installs to /opt/orcie and /usr/local/bin as root. Nothing changed.`); return 1; }
   const prog = io.stat(io.root);
-  if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh install.sh). Nothing changed.`); return 1; }
+  if (prog === undefined || prog.uid !== 0 || (prog.mode & 0o022) !== 0) { say(`The program folder ${io.root} must be owned by root and not writable by anyone else, so the service user can't change the code it runs. Install it as root (sudo sh install.sh, which installs to /opt/orcie and /usr/local/bin as root). Nothing changed.`); return 1; }
   const bad = [io.launcher, io.path].find(unsafeForUnit);
   if (bad !== undefined) { say(`A path has a character a systemd unit can't hold safely (${JSON.stringify(bad)}). Nothing changed.`); return 1; }
   if (flags.port !== undefined && !(Number.isInteger(flags.port) && flags.port >= 1024 && flags.port <= 65535)) { say("--port must be 1024 to 65535. Nothing changed."); return 1; }
@@ -204,14 +212,16 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
       // network (2) then goes on: `lan on --wait` waits up to 90 s for the HTTPS name, and `lan link` prints the one https link (no two-step
       // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
       const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;
-      if (!linked) say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
+      // #180: option 2 still turns the home network on unlinked, so it doesn't say "this machine only"; it closes with the connect line.
+      if (!linked && pick === "3") say("Not linked. The server keeps running and answers on this machine only (127.0.0.1); run `sudo orcie connect` when you are ready.");
       if (pick === "2") {
         if ((await asUser(["lan", "on", "--wait"])).code !== 0) say("Home network access is not on. Run `sudo orcie lan on` when you are ready.");
-        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first
+        else await asUser(["lan", "link"]); // prints the one-time link, or says what is needed first (the two-step line, once)
+        if (!linked) say("Not linked: run `sudo orcie connect` to get the https link.");
       }
     }
   }
-  say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, \`sudo orcie provider signin claude --paste\`.`);
+  say(`\nOrcie runs as a system service on 127.0.0.1:${port} only. Next: \`sudo orcie status\`, \`sudo orcie signin\`, then sign in to an AI provider on the page (Settings → AI providers).`);
   say("Run later commands with `sudo orcie <command>`; they re-run as the orcie user.");
   return 0;
 }

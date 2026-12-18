@@ -327,8 +327,14 @@ describe("D143 setup ends by linking the account", () => {
   it("2 with a refused link: says not linked, still tries the home network (which names what is missing), setup exits 0", async () => {
     const w = world({ ask: async () => "2", fail: (c, a) => c === "runuser" && a.at(-1) === "connect" });
     expect(await serverSetup(w.io, {})).toBe(0);
-    expect(w.out.join("\n")).toMatch(/Not linked\..*sudo orcie connect/);
     expect(w.ran.some((c) => c.endsWith(" lan on --wait"))).toBe(true);
+    expect(w.ran.some((c) => c.endsWith(" lan link"))).toBe(true);
+    // #180: no "this machine only" (the home network is on), and it ends with the one line naming connect for the https link
+    const out = w.out.join("\n");
+    expect(out).not.toMatch(/this machine only \(127\.0\.0\.1\); run `sudo orcie connect`/);
+    const close = w.out.findIndex((l) => l === "Not linked: run `sudo orcie connect` to get the https link.");
+    expect(close).toBeGreaterThan(-1);
+    expect(w.out.slice(close + 1).filter((l) => !/^\n?(Orcie runs as a system service|Run later commands)/.test(l))).toEqual([]);
   });
   it("3 links the account and never turns the home network on", async () => {
     const w = world({ ask: async () => "3" });

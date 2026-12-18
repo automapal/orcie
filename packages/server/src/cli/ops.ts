@@ -259,12 +259,11 @@ export const readPid = (d: Deps): number | undefined => {
   try { const n = Number(readFileSync(pidFile(d), "utf8").trim()); return Number.isInteger(n) && n > 0 ? n : undefined; } catch { return undefined; }
 };
 
+/** #234: setup's one line about AI providers, at its end. */
+export const SETUP_PROVIDER_NEXT = "Next: sign in to an AI provider on the page (Settings → AI providers).";
 export const validPort = (n: number) => Number.isInteger(n) && n >= 1024 && n <= 65535;
 
 // ---------------------------------------------------------------- prerequisites
-
-/** #213: what setup says when the Claude CLI isn't on this computer. Nothing to install: the agent image has it. */
-export const CLAUDE_CLI_FIX = "Not needed: `orcie provider signin claude` (`sudo orcie provider signin claude` on a server install) uses the Claude command-line tool inside Orcie's agent image, or sign in later on the page.";
 
 export interface Check { readonly name: string; readonly ok: boolean; readonly detail: string; readonly fix: string; readonly required: boolean }
 
@@ -276,18 +275,13 @@ export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Prom
     out.push({ name, ok: r.code === 0, detail: r.code === 0 ? r.stdout.trim().split("\n")[0] ?? "" : "not found or not running", fix, required });
   };
   await probe("git", "git", ["--version"], "Install git (macOS: `xcode-select --install`; Linux: your package manager).", false);
-  if (mode === "docker") {
-    // Docker itself is not a check here: setup and up start Orcie's engine (engine.ts, D79).
-    // D59: only the terminal sign-in uses it; the page takes a pasted token instead, so its absence never stops setup.
-    // #213: and since 5493fa79 the terminal sign-in runs the CLI inside the agent image when it's missing, so the fix never
-    // sends anyone to npm: a server install's Node is Orcie's own, so `sudo npm …` fails with "command not found".
-    await probe("Claude command-line tool", "claude", ["--version"], CLAUDE_CLI_FIX, false);
-  }
+  // Docker itself is not a check here: setup and up start Orcie's engine (engine.ts, D79). No AI provider is checked or signed in
+  // here (owner 2026-12-18, #234): that is the page's Settings → AI providers, or `orcie provider signin`.
   return out;
 }
 
 /**
- * D79, a git clone only: offers Node.js 22 (Homebrew), git (Apple's command line tools) and the Claude command-line tool (npm),
+ * D79, a git clone only: offers Node.js 22 (Homebrew) and git (Apple's command line tools),
  * one yes each; no terminal and no --yes means no. A new Node needs a new terminal, so setup stops after installing it.
  * Returns an exit code to stop with, or undefined to go on.
  */
@@ -304,10 +298,6 @@ async function cloneOffers(d: Deps, checks: readonly Check[], mode: "docker" | "
   if (missing("git") && mac && await offer(io, "Install git (Apple's free command line tools) now? A window opens; follow it.")) {
     await d.run("xcode-select", ["--install"]);
     d.log("When that window has finished, git is ready. Setup carries on without it.");
-  }
-  if (mode === "docker" && missing("Claude command-line tool") && !missing("Node.js 22 or newer") && await offer(io, "Install the Claude command-line tool (free, with npm)? You can also sign in on the page instead.")) {
-    const r = await d.run("npm", ["install", "-g", "@anthropic-ai/claude-code"], { inherit: true });
-    if (r.code !== 0) d.log("The Claude command-line tool didn't install. Setup carries on; sign in to Claude on the page instead.");
   }
   return undefined;
 }
@@ -379,7 +369,7 @@ export async function printStatus(d: Deps): Promise<number> {
 // ---------------------------------------------------------------- up and down
 
 /** Starts the server in the background from this checkout and waits until it answers. Idempotent. */
-export async function up(d: Deps): Promise<number> {
+export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<number> {
   const s0 = readSettings(d);
   if (!s0) { d.log("Not set up yet. Run `./orcie setup` first."); return 1; }
   // Without a build id the image checks can't run (QA on 6c26b10): a release then refuses to start; a clone only warns.
@@ -408,7 +398,8 @@ export async function up(d: Deps): Promise<number> {
     if (stopped !== 0) return stopped;
   }
   // D59: Orcie starts without Claude; agents on it show "not signed in" and the owner's page asks for the sign-in.
-  if (s0.mode === "docker" && (await d.credentials.get("provider", "claude")) === undefined) d.log("Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or `./orcie provider signin claude`).");
+  // #234: setup ends with its own line about providers instead.
+  if (s0.mode === "docker" && !o.fromSetup && (await d.credentials.get("provider", "claude")) === undefined) d.log("Claude is not signed in: agents on Claude wait until you sign in (on the page under Settings → AI providers, or `./orcie provider signin claude`).");
   // D79: after a restart or a login (the watchdog runs this), Orcie's engine is started too. Never installs, never asks.
   if (s0.mode === "docker") {
     const e = await ensureEngine(engineIo(d, false), "up");
@@ -528,7 +519,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     d.log("Fake mode is for development and tests; this is a release install, so it isn't available. Run `orcie setup` without --fake. Nothing changed.");
     return 1;
   }
-  d.log(mode === "fake" ? "Setup (fake mode: no Docker, no AI account; for trying things out and CI)." : "Setup: this checks your machine, signs you in to your AI provider, builds the agent image and starts Orcie.");
+  d.log(mode === "fake" ? "Setup (fake mode: no Docker, no AI account; for trying things out and CI)." : "Setup: this checks your machine, builds the agent image and starts Orcie.");
   d.log("Nothing is installed with sudo and nothing is deleted.\n");
 
   let checks = await checkPrerequisites(d, mode);
@@ -555,7 +546,7 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   for (let tries = 0; ; tries++) {
     // --yes takes the earlier (or default) port without asking; asking again after a refusal would loop in a pipe, so it stops.
     if (flags.yes && tries > 0) { d.log("Run setup with --port=N to choose a free port."); return 1; }
-    // D79: no question unless the port is taken (the AI sign-in is setup's one question).
+    // D79: no question unless the port is taken.
     if (!flags.yes && tries > 0) port = Number(await d.ask("Local web port (the interface is only reachable from this machine)", String(port)));
     if (!validPort(port)) { d.log("Choose a port from 1024 to 65535."); }
     else if (!(current && port === prior?.port) && !(await d.portFree(port))) { d.log(`Port ${port} is already in use. Choose another.`); }
@@ -564,26 +555,6 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   }
 
   if (mode === "docker" && d.prebuilt && !d.buildId) { d.log("This Orcie install is damaged: its RELEASE file doesn't name a valid version and commit. Reinstall Orcie (brew reinstall --cask automapal/tap/orcie)."); return 1; }
-  if (mode === "docker") {
-    // D59 (owner, 2026-12-05): setup offers the Claude sign-in but never needs it. Without it Orcie still starts; HR and the
-    // other Claude agents show "not signed in" and the page asks for the sign-in. `--yes` skips the offer when not signed in.
-    const have = d.credentials.get("provider", "claude") !== undefined;
-    let claudeFailed = false;
-    const offer = have ? !flags.yes && await d.confirm("Claude is already signed in. Sign in again?", false)
-      : !flags.yes && await d.confirm("Sign in to Claude now? (You can also do it later on the page.)", true);
-    if (offer) {
-      d.log("\nSigning in to Claude. Follow the instructions of the Claude tool below (it uses your own subscription).");
-      try { await d.signInClaude(); } catch (e) { claudeFailed = true; d.log(`Sign-in failed: ${e instanceof Error ? e.message : "unknown error"}`); }
-    }
-    // D138c: where Claude can't be reached (China), setup still finishes with only a DeepSeek key. Offered when Claude isn't signed
-    // in and DeepSeek isn't either; the default is yes after a failed Claude sign-in. `--yes` never asks (the key is typed, never a flag).
-    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined && d.signInDeepSeek && !flags.yes
-      && await d.confirm("Use DeepSeek instead? You paste your own DeepSeek API key (it is not shown); agents then run on DeepSeek, which works where Claude can't be reached.", claudeFailed)) {
-      try { await d.signInDeepSeek(); d.log("DeepSeek is signed in. Agents can use it now."); } catch (e) { d.log(`DeepSeek sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Setup carries on; add it later with \`./orcie provider signin deepseek\`.`); }
-    }
-    if (d.credentials.get("provider", "claude") === undefined && d.credentials.get("provider", "deepseek") === undefined) d.log("Claude is not signed in yet. Setup carries on: HR waits until you sign in on the page (Settings → AI providers) or with `./orcie provider signin claude`.");
-  }
-
   d.log("\nBuilding (this can take a few minutes the first time)...");
   let codexBuilt = false;
   let geminiBuilt = false;
@@ -596,15 +567,6 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (!built.agent) return 1;
     codexBuilt = built.codex;
     geminiBuilt = built.gemini;
-    if (geminiBuilt && d.credentials.get("provider", "gemini") === undefined) d.log("Gemini agents are available. Sign in with your Google account in Settings → AI providers, or with `./orcie provider signin gemini`.");
-    // OpenAI signs in with the owner's ChatGPT account only (request #7), in a browser on this machine. It can also be done
-    // later in Settings → AI providers (needs two-step sign-in there); here, on the machine, it doesn't.
-    if (codexBuilt && d.signInOpenAI) {
-      const signedIn = d.credentials.get("provider", "openai") !== undefined;
-      const want = signedIn ? !flags.yes && await d.confirm("OpenAI is already signed in. Sign in with a different ChatGPT account?", false)
-        : !flags.yes && await d.confirm("Also use OpenAI (Codex) agents? You sign in with your ChatGPT account and a one-time code, in any browser; you can also do it later in Settings.", false);
-      if (want) { try { await d.signInOpenAI(); d.log("OpenAI is signed in with your ChatGPT account."); } catch (e) { d.log(`OpenAI sign-in failed: ${e instanceof Error ? e.message : "unknown error"}. Claude agents work; sign in later in Settings → AI providers.`); } }
-    }
   }
 
   const next: Settings = {
@@ -627,12 +589,14 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
     if (stopped !== 0) return stopped;
   }
   writeSettings(d, next);
-  const code = await up(d);
+  const code = await up(d, { fromSetup: true });
   if (code !== 0) return code;
   const link = await signInLink(d);
   d.log(`\nOrcie is running: ${url(port)}`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
   d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
+  if (mode === "docker") d.log(SETUP_PROVIDER_NEXT);
   return 0;
 }
 
@@ -1215,6 +1179,8 @@ export async function lanCommand(d: Deps, args: readonly string[]): Promise<numb
       d.log("It is plain http: anyone on your network can read what you see and type there, so passwords, tokens and owner-power actions are refused over it. Owners only.");
       // D144: `--wait` (setup uses it) then waits up to 90 s for the HTTPS name; the link it leads to needs no two-step. Never fails: without HTTPS the lines below stand.
       if (args.includes("--wait") && await ensureLanTls(d)) { d.log("Next, `orcie lan link` for an encrypted sign-in link."); return 0; }
+      // #180: setup (the only `--wait` caller) runs `lan link` next, which says the two-step line itself: said once there, not twice.
+      if (args.includes("--wait")) return 0;
       d.log(enrolled === true ? "Next, `orcie lan link` for a sign-in link." : `Two-step sign-in is needed over the home network: run sudo orcie 2fa enroll first. Then \`orcie lan link\` gives you the link.`);
       return 0;
     }

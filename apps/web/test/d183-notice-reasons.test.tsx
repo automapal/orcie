@@ -17,7 +17,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "turn.container_down": A, "turn.provider_limit": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
   "turn.stopped_vault": A, "turn.restart_gave_up": { ...A, count: 3 }, "turn.model_reset": { ...A, model: "m2" },
   "limit.daily_reached": { ...A, kind: "tokens", limit: 1000000, day: "2026-12-18" }, "wake.cap_in_a_row": { ...A, count: 5 },
-  "wake.cap_today": A, "wake.missed_while_away": A, "room.replies_paused": { limit: 6 }, "guest.tools_refused": A,
+  "wake.cap_today": A, "wake.missed_while_away": A, "guest.tools_refused": A,
   "vault.granted_secret_hidden": { ...A, service: "GitHub" }, "vault.ungranted_secret_hidden": A,
   "agent.model_reset": { ...A, from: "m1", model: "m2" }, "agent.model_retired": { ...A, from: "m1", model: "m2", provider: "openai" },
   "agent.model_other_provider": { ...A, from: "m1", model: "m2", provider: "openai" }, "agent.switched_provider": { ...A, provider: "openai", model: "m2" },

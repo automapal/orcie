@@ -11,7 +11,7 @@ These worked well and are worth keeping exactly:
 - **Broadcast words** (`@here`, `@channel`, `@all`, `@everyone`, "everyone", "all of you", "both of you") wake all members.
 - **Silence:** a reply that is exactly `NO_REPLY` (as a word) posts nothing.
 - **Acks don't wake:** a short acknowledgement ("thanks", "got it", "+1", "will do", optionally with a name) from an agent wakes nobody. This stops polite loops.
-- **Loop guard limits** on agent-only streaks before the room pauses: room 12, agent-to-agent DM 10, owner DM 25. The pause notice says replies resume when a person posts.
+- **No loop guard** (D146): agent-only streaks never pause; the daily limits bound the cost.
 
 ## N. Needs you: requests and approvals (spec 05)
 

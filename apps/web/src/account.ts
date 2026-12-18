@@ -83,26 +83,23 @@ export function maskAccount(a: string): string {
 // whose room or person is missing falls back to the last one, so a blank is never shown.
 export interface UnusualDevice { action: string; room?: string | undefined; person?: string | undefined; name?: string | undefined; device: string }
 
-const FALLBACK = (d: string) => `Something sensitive was done from a new device (${d}).`;
+// #189 (D140): the same sentences through t() in en and zh-CN; the English is word for word as approved. [automapal-orcie-fe-4]
+const FALLBACK = (device: string) => t("secNotice.device.fallback", { device });
+const DEVICE_ACTIONS = ["room_granted", "can_send_granted", "person_approved", "invite_created", "pairing_approved", "vault_used",
+  "room_shared", "peer_added", "room_trusted", "name_claimed", "cloud_unlinked"] as const;
+/** What each action's sentence needs; without it the sentence falls back. */
+const NEEDS: Readonly<Record<(typeof DEVICE_ACTIONS)[number], readonly ("room" | "person" | "name")[]>> = {
+  room_granted: ["room", "person"], can_send_granted: ["room", "person"], person_approved: ["person"], invite_created: [], pairing_approved: [],
+  vault_used: [], room_shared: ["room"], peer_added: ["room"], room_trusted: ["room"], name_claimed: ["name"], cloud_unlinked: [],
+};
 
 export function unusualDeviceText(i: UnusualDevice): string {
-  const d = text(i.device, 80) ?? "unknown device";
-  const room = text(i.room, 200);
-  const person = text(i.person, 200);
-  switch (i.action) {
-    case "room_granted": return room && person ? `Access to ${room} was given to ${person} from a new device (${d}).` : FALLBACK(d);
-    case "can_send_granted": return room && person ? `${person} was allowed to post in ${room} from a new device (${d}).` : FALLBACK(d);
-    case "person_approved": return person ? `${person} was approved from a new device (${d}).` : FALLBACK(d);
-    case "invite_created": return `An invite was created from a new device (${d}).`;
-    case "pairing_approved": return `A pairing was approved from a new device (${d}).`;
-    case "vault_used": return `The vault was opened from a new device (${d}).`;
-    case "room_shared": return room ? `${room} was made shareable from a new device (${d}).` : FALLBACK(d);
-    case "peer_added": return room ? `${room} was shared with another Orcie from a new device (${d}).` : FALLBACK(d);
-    // D93 Trust (#87, lead 2026-12-08): only turning trust on raises a notice; turning it off is audit-only.
-    case "room_trusted": return room ? `Trust was turned on for ${room} from a new device (${d}).` : FALLBACK(d);
-    // D99 (lead-approved 2026-12-08): the name carries the claimed cloud name.
-    case "name_claimed": { const name = text(i.name, 200); return name ? `The name ${name} was claimed from a new device (${d}).` : FALLBACK(d); }
-    case "cloud_unlinked": return `This Orcie was unlinked from its Automapal account from a new device (${d}).`;
-    default: return FALLBACK(d);
-  }
+  const device = text(i.device, 80) ?? t("secNotice.device.unknown");
+  const parts = { room: text(i.room, 200), person: text(i.person, 200), name: text(i.name, 200) };
+  const action = (DEVICE_ACTIONS as readonly string[]).includes(i.action) ? (i.action as (typeof DEVICE_ACTIONS)[number]) : undefined;
+  if (!action || NEEDS[action].some((k) => !parts[k])) return FALLBACK(device);
+  const vars: Record<string, string> = { device };
+  for (const k of NEEDS[action]) vars[k] = parts[k]!;
+  // D93 Trust (#87): only turning trust on raises a notice. D99: name_claimed carries the claimed cloud name.
+  return t(`secNotice.device.${action}`, vars);
 }

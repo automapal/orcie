@@ -1,12 +1,10 @@
 // D140 (owner, the China demo): the t() core, the catalogs, the language picker, and the guard against new hard-coded words in
 // converted components. Author: automapal-frontend-dev.
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogs, getLocale, guessLocale, LOCALES, setLocale, t, type TKey } from "../src/i18n";
 import { CONVERTED } from "../src/i18n/converted";
+import { wordsIn } from "./i18n-scan";
 import { SignedOut } from "../src/SignedOut";
 import { ApiError, type Api } from "../src/api";
 import { PASSWORD_TEXT, passwordErrorText } from "../src/Password";
@@ -78,24 +76,8 @@ describe("D140 catalogs", () => {
 });
 
 describe("D140 guard: no hard-coded words in converted components", () => {
-  const ATTRS = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
-  // Names that are the same in every language: the product, the company, HR (the agent's name), and keyboard keys.
-  const BRAND = new Set(["Orcie", "Automapal", "HR", "Ctrl", "K", "Shift", "Enter"]);
-  const wordy = (s: string) => /\p{L}/u.test(s) && !BRAND.has(s.trim());
-  const words = (file: string, fns: readonly string[]): string[] => {
-    const src = ts.createSourceFile(file, readFileSync(join(__dirname, "..", file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const found: string[] = [];
-    const visit = (n: ts.Node, inside: boolean) => {
-      const named = ts.isFunctionDeclaration(n) && n.name && fns.includes(n.name.text);
-      const on = inside || !!named;
-      if (on && ts.isJsxText(n) && wordy(n.text)) found.push(n.text.trim());
-      if (on && ts.isJsxAttribute(n) && ATTRS.has(n.name.getText(src)) && n.initializer && ts.isStringLiteral(n.initializer) && wordy(n.initializer.text)) found.push(`${n.name.getText(src)}="${n.initializer.text}"`);
-      if (on && ts.isJsxExpression(n) && n.expression && (ts.isStringLiteral(n.expression) || ts.isNoSubstitutionTemplateLiteral(n.expression)) && wordy(n.expression.text)) found.push(n.expression.text);
-      n.forEachChild((c) => visit(c, on));
-    };
-    visit(src, false);
-    return found;
-  };
+  // The rules for a hard-coded word live in i18n-scan.ts, shared with the new-files guard (d189-guard-new-files).
+  const words = wordsIn;
   for (const [file, fns] of Object.entries(CONVERTED)) it(`${file}: ${fns.join(", ")}`, () => { expect(words(file, fns)).toEqual([]); });
   it("catches a hard-coded word (the guard itself)", () => {
     // An unconverted component in the same file still has its English words: the guard sees them.
@@ -170,7 +152,7 @@ describe("D140 first-run setup and chat in Chinese", () => {
     render(<GetStarted state={state} actions={{ onOpenProviders: () => undefined, onOpenOrg: () => undefined, onNewRoom: () => undefined }} />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("欢迎使用 Orcie");
     expect(screen.getByTestId("gs-progress").textContent).toBe("已完成 2/7 步。你的智能体在这台电脑上运行，并保有自己的记忆。");
-    expect(screen.getByTestId("gs-provider").textContent).toBe("选择服务");
+    expect(screen.getByTestId("gs-provider").textContent).toBe("选择服务商");
     expect(screen.getByText("给 Ada 发第一条消息")).toBeTruthy();
     expect(screen.getByText("Ada 正在处理。回复会出现在你的聊天里，这一步也会在这里打勾。")).toBeTruthy();
     expect(screen.getByTestId("gs-org").textContent).toBe("组织结构图");

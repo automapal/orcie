@@ -38,15 +38,9 @@ describe("prerequisites", () => {
   it("reports each missing tool with a fix, and never installs anything; Docker is the engine step's, not a check (D79)", async () => {
     const w = world({ run: async (cmd) => ({ code: cmd === "docker" ? 1 : 0, stdout: "x", stderr: "" }) });
     const checks = await checkPrerequisites(w.deps, "docker");
-    expect(checks.map((c) => c.name)).toEqual(["Node.js 22 or newer", "git", "Claude command-line tool"]);
+    expect(checks.map((c) => c.name)).toEqual(["Node.js 22 or newer", "git"]); // #234: no Claude CLI probe
     expect(checks.find((c) => c.name === "git")!.ok).toBe(true);
-  });
-  it("#213: a missing Claude CLI is optional and its fix needs nothing installed: no npm, which a server install doesn't have", async () => {
-    const w = world({ run: async (cmd) => ({ code: cmd === "claude" ? 127 : 0, stdout: "x", stderr: "" }) });
-    const claude = (await checkPrerequisites(w.deps, "docker")).find((c) => c.name === "Claude command-line tool")!;
-    expect(claude).toMatchObject({ ok: false, required: false });
-    expect(claude.fix).not.toMatch(/\bnpm\b/);
-    expect(claude.fix).toContain("sudo orcie provider signin claude");
+    expect(w.ran.some((c) => c.startsWith("claude"))).toBe(false);
   });
   it("fake mode needs neither Docker nor the Claude tool, and an old Node is refused", async () => {
     const w = world({ nodeVersion: "v20.1.0" });
@@ -56,50 +50,30 @@ describe("prerequisites", () => {
   });
 });
 
-describe("setup: DeepSeek when Claude can't be reached (D138c)", () => {
-  const DS = "sk-" + "a".repeat(32);
-  const offerQ = (q: string) => q.startsWith("Use DeepSeek instead?");
-  it("a failed Claude sign-in offers DeepSeek (default yes); with a key saved, setup finishes and says nothing about a missing sign-in", async () => {
-    const defaults: boolean[] = [];
+describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () => {
+  const PROVIDER = /claude|deepseek|openai|chatgpt|codex|gemini|openrouter|sign in to|signin|api key|token/i;
+  it("docker mode: no provider question, no sign-in call, no Claude in its output; it ends with the one line pointing to the page", async () => {
+    const asked: string[] = []; const calls: string[] = [];
     const w = world({
-      confirm: async (q, f) => { if (offerQ(q)) defaults.push(f); return f; },
-      signInClaude: async () => { throw new Error("cannot reach claude.ai"); },
-      signInDeepSeek: async () => { w.deps.credentials.put("provider", "deepseek", DS); },
+      interactive: true,
+      confirm: async (q, f) => { asked.push(q); return f; }, ask: async (q, f) => { asked.push(q); return f; },
+      signInClaude: async () => { calls.push("claude"); }, signInDeepSeek: async () => { calls.push("deepseek"); },
+      signInOpenAI: async () => { calls.push("openai"); }, signInGemini: async () => { calls.push("gemini"); }, signInOpenRouter: async () => { calls.push("openrouter"); },
     });
+    expect(await setup(w.deps, { fake: false })).toBe(0);
+    expect(calls).toEqual([]);
+    expect(asked.filter((q) => PROVIDER.test(q))).toEqual([]);
+    expect(w.ran.some((c) => c.startsWith("claude") || c.includes("@anthropic-ai/claude-code"))).toBe(false);
+    expect(w.logs.join("\n")).not.toMatch(/claude/i);
+    expect(w.logs.at(-1)).toBe("Next: sign in to an AI provider on the page (Settings → AI providers).");
+    expect(w.spawned).toHaveLength(1); // and it still builds and starts Orcie
+  });
+  it("a clone missing the Claude CLI is not offered npm for it", async () => {
+    const asked: string[] = [];
+    const w = world({ interactive: true, run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "claude" ? 127 : 0, stdout: "1.0.0\n", stderr: "" }; }, confirm: async (q, f) => { asked.push(q); return f; } });
     expect(await setup(w.deps)).toBe(0);
-    expect(defaults).toEqual([true]);
-    expect(w.deps.credentials.get("provider", "deepseek")).toBe(DS);
-    const out = w.logs.join("\n");
-    expect(out).toMatch(/DeepSeek is signed in/);
-    expect(out).not.toMatch(/Claude is not signed in yet/);
-  });
-  it("declining Claude without a failure offers it with default no; a key that is refused doesn't stop setup", async () => {
-    const defaults: boolean[] = [];
-    const w = world({
-      confirm: async (q, f) => { if (offerQ(q)) { defaults.push(f); return true; } return q.startsWith("Sign in to Claude") ? false : f; },
-      signInDeepSeek: async () => { throw new Error("that is not a DeepSeek key; nothing was saved"); },
-    });
-    expect(await setup(w.deps)).toBe(0);
-    expect(defaults).toEqual([false]);
-    expect(w.logs.join("\n")).toMatch(/DeepSeek sign-in failed: that is not a DeepSeek key/);
-    expect(w.deps.credentials.get("provider", "deepseek")).toBeUndefined();
-  });
-  const never = (over: Partial<Deps> = {}) => { const o = { offered: 0 }; return { o, w: world({ confirm: async (q, f) => { if (offerQ(q)) o.offered++; return f; }, signInDeepSeek: async () => { o.offered += 10; }, ...over }) }; };
-  it("is not offered with --yes", async () => {
-    const { o, w } = never();
-    expect(await setup(w.deps, { yes: true })).toBe(0);
-    expect(o.offered).toBe(0);
-  });
-  it("is not offered when Claude gets signed in", async () => {
-    const { o, w } = never();
-    expect(await setup(w.deps)).toBe(0); // the default answer signs Claude in
-    expect(o.offered).toBe(0);
-  });
-  it("is not offered when DeepSeek already has a key", async () => {
-    const { o, w } = never({ confirm: async (q, f) => { if (offerQ(q)) o.offered++; return q.startsWith("Sign in to Claude") ? false : f; } });
-    w.deps.credentials.put("provider", "deepseek", DS);
-    expect(await setup(w.deps)).toBe(0);
-    expect(o.offered).toBe(0);
+    expect(asked.filter((q) => /claude/i.test(q))).toEqual([]);
+    expect(w.ran.some((c) => c.startsWith("npm install"))).toBe(false);
   });
 });
 
@@ -136,28 +110,15 @@ describe("setup", () => {
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
     expect(w.ran).toContain("docker build -f packages/browser/Dockerfile -t orcie-browser:0.0.38-abc1234 --label com.automapal.orcie.version=0.0.38+abc1234 .");
   });
-  it("docker mode: signs in, builds the agent image, starts with the image set; a failed or skipped Claude sign-in still finishes (D59)", async () => {
+  it("docker mode: builds the agent image and starts with the image set, signed in to nothing (D59, #234)", async () => {
     const w = world();
     expect(await setup(w.deps)).toBe(0);
-    expect(w.signIns).toBe(1);
+    expect(w.signIns).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile -t orcie-agent:1 .");
     expect(w.spawned[0]!["ORCIE_AGENT_IMAGE"]).toBe("orcie-agent:1");
     expect(w.spawned[0]!["ORCIE_HR"]).toBe("1");
-    w.deps.credentials.remove("provider", "claude");
-    rmSync(join(dataDir, "settings.json"));
-    const failing = world({}, { signInWorks: false });
-    expect(await setup(failing.deps)).toBe(0);
-    expect(failing.signIns).toBe(1);
-    expect(failing.logs.join("\n")).toMatch(/Claude is not signed in yet\. Setup carries on/);
-    expect(failing.spawned).toHaveLength(1);
-    expect(failing.spawned[0]!["ORCIE_HR"]).toBe("1");
-    rmSync(join(dataDir, "settings.json")); failing.deps.credentials.remove("provider", "claude");
-    const skipped = world({}, { signInWorks: false });
-    expect(await setup(skipped.deps, { yes: true })).toBe(0);
-    expect(skipped.signIns).toBe(0); // --yes skips the offer
-    expect(skipped.spawned).toHaveLength(1);
   });
-  it("D79: a brew install on a Mac with Docker stopped starts Orcie's engine itself; the Claude sign-in is the only question", async () => {
+  it("D79: a brew install on a Mac with Docker stopped starts Orcie's engine itself, and asks nothing (#234)", async () => {
     let dockerUp = false; const asked: string[] = []; const ran: string[][] = [];
     const w = world({
       prebuilt: true, buildId: "0.0.103+abc1234", interactive: true,
@@ -173,7 +134,7 @@ describe("setup", () => {
       ask: async (q, f) => { asked.push(q); return f; },
     });
     expect(await setup(w.deps)).toBe(0);
-    expect(asked).toEqual(["Sign in to Claude now? (You can also do it later on the page.)"]);
+    expect(asked).toEqual([]);
     expect(ran).toContainEqual(["/opt/homebrew/bin/colima", "start", "orcie", "--cpu", "4", "--memory", "8", "--disk", "60", "--vm-type", "vz"]);
     expect(ran.flat().join(" ")).not.toMatch(/\bsudo\b/);
     expect(w.logs.join("\n")).toMatch(/Orcie's engine is running/);
@@ -391,7 +352,6 @@ describe("setup and Gemini (D103)", () => {
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.gemini -t orcie-agent-gemini:1 .");
     expect(readSettings(w.deps)).toMatchObject({ geminiImage: "orcie-agent-gemini:1" });
     expect(w.spawned[0]!["ORCIE_GEMINI_IMAGE"]).toBe("orcie-agent-gemini:1");
-    expect(w.logs.join("\n")).toMatch(/provider signin gemini/);
     const bad = world({ run: async (cmd, args) => ({ code: cmd === "docker" && args.includes("packages/agent/Dockerfile.gemini") ? 1 : 0, stdout: "1.0.0\n", stderr: "" }), confirm: async () => false });
     expect(await setup(bad.deps)).toBe(0);
     expect(bad.logs.join("\n")).toMatch(/Gemini agent image failed/);
@@ -432,24 +392,14 @@ describe("setup and Gemini (D103)", () => {
 
 describe("setup and OpenAI (P1)", () => {
   const KEY = JSON.stringify({ kind: "chatgpt", accessToken: "eyJchatgpt-access-0123456789", accountId: "acct_1" });
-  it("builds the Codex image; asks for an OpenAI key only when wanted; starts with ORCIE_CODEX_IMAGE", async () => {
+  it("builds the Codex image and starts with ORCIE_CODEX_IMAGE; never asks for an OpenAI sign-in (#234)", async () => {
     let asked = 0;
-    const w = world({ confirm: async (q, f) => (q.startsWith("Also use OpenAI") ? true : f), signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });
+    const w = world({ confirm: async () => true, signInOpenAI: async () => { asked++; w.deps.credentials.put("provider", "openai", KEY); } });
     expect(await setup(w.deps)).toBe(0);
     expect(w.ran).toContain("docker build -f packages/agent/Dockerfile.codex -t orcie-agent-codex:1 .");
-    expect(asked).toBe(1);
+    expect(asked).toBe(0);
     expect(readSettings(w.deps)).toMatchObject({ codexImage: "orcie-agent-codex:1" });
     expect(w.spawned[0]!["ORCIE_CODEX_IMAGE"]).toBe("orcie-agent-codex:1");
-  });
-  it("--yes never asks for a key; a declined offer stores none; a failed key doesn't stop setup", async () => {
-    let asked = 0;
-    const yes = world({ confirm: async () => true, signInOpenAI: async () => { asked++; } });
-    expect(await setup(yes.deps, { yes: true })).toBe(0);
-    expect(asked).toBe(0);
-    const failing = world({ confirm: async (q, f) => (q.startsWith("Also use OpenAI") ? true : f), signInOpenAI: async () => { throw new Error("OpenAI did not accept that API key"); } });
-    expect(await setup(failing.deps)).toBe(0);
-    expect(failing.logs.join("\n")).toMatch(/OpenAI sign-in failed: OpenAI did not accept that API key\. Claude agents work/);
-    expect(failing.deps.credentials.get("provider", "openai")).toBeUndefined();
   });
   it("a failed Codex image build: setup still finishes, OpenAI isn't offered, no ORCIE_CODEX_IMAGE, no key asked", async () => {
     let asked = 0;

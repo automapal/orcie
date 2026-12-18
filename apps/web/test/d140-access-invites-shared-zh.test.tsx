@@ -80,15 +80,15 @@ describe("D140 Don't add to shared rooms in zh-CN", () => {
   it("the leave dialog and its words are in Chinese; room titles stay as sent", () => {
     act(() => setLocale("zh-CN"));
     render(<LeaveSharedDialog name="Ada" rooms={[{ id: "r1", title: "launch" }, { id: "r2", title: "ops" }]} onConfirm={async () => undefined} onClose={() => undefined} />);
-    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("要让 Ada 退出共享群聊吗？");
-    expect(screen.getByTestId("shared-leave-dialog")).toHaveTextContent("Ada 在 2 个与另一个 Orcie 共享的群聊中。");
+    expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("要让 Ada 退出共享房间吗？");
+    expect(screen.getByTestId("shared-leave-dialog")).toHaveTextContent("Ada 在 2 个与另一个 Orcie 共享的房间中。");
     expect(screen.getAllByTestId("shared-leave-room").map((r) => r.textContent)).toEqual(["#launch", "#ops"]);
     expect(screen.getByTestId("shared-leave-cancel")).toHaveTextContent("取消");
     expect(screen.getByTestId("shared-leave-confirm")).toHaveTextContent("让它退出并开启");
-    expect(NO_SHARED_TEXT.menu).toBe("不加入共享群聊");
-    expect(NO_SHARED_TEXT.pickerHidden(3)).toBe("有 3 个智能体设为“不加入共享群聊”，未列出。");
-    expect(NO_SHARED_TEXT.left("Ada", 1)).toBe("Ada 已退出 1 个共享群聊，并且不会再被加入共享群聊。");
-    expect(notShareableText(new ApiError(409, "agent_not_shareable"), "Ada", "share")).toBe("Ada 在这个群聊中，并设为“不加入共享群聊”。请先把它移出群聊，或在它的菜单中关闭这个设置。");
+    expect(NO_SHARED_TEXT.menu).toBe("不加入共享房间");
+    expect(NO_SHARED_TEXT.pickerHidden(3)).toBe("有 3 个智能体设为“不加入共享房间”，未列出。");
+    expect(NO_SHARED_TEXT.left("Ada", 1)).toBe("Ada 已退出 1 个共享房间，并且不会再被加入共享房间。");
+    expect(notShareableText(new ApiError(409, "agent_not_shareable"), "Ada", "share")).toBe("Ada 在这个房间中，并设为“不加入共享房间”。请先把它移出房间，或在它的菜单中关闭这个设置。");
   });
 });
 

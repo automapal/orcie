@@ -91,8 +91,16 @@ macOS and Linux; on Windows every agent runs in a container. Keep a custom data 
 
 For an Ubuntu 22.04 or 24.04 or Debian 12 box (x86_64 or arm64) with no desktop, as a system service. Docker comes from the
 distribution's packages. The program folder must be owned by root and not sit under `/home` or `/root`, and `sudo orcie upgrade` updates it with the
-installer, so install with the installer, not with npm. A server has no checkout, so get the release, check it, and run the
-`install.sh` inside it:
+installer, so install with the installer, not with npm. Two commands, over SSH:
+
+```sh
+curl -fsSL https://orcie.automapal.com/releases/install.sh | sudo sh
+sudo orcie setup --server --name=<name> --port=<port>
+```
+
+Run as root, the installer puts Orcie in `/opt/orcie` and the command in `/usr/local/bin`, and says so. `--server` is
+always headless. Plain `sudo orcie setup` on Linux stops and points you to `--server`. To check the release yourself
+before anything runs, get it, check it, and run the `install.sh` inside it instead:
 
 ```sh
 rel=https://github.com/automapal/orcie-releases/releases
@@ -102,8 +110,8 @@ curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz
 curl -fsSLO $rel/download/v$v/orcie-$v.tar.gz.sha256
 sha256sum -c orcie-$v.tar.gz.sha256        # must say: OK
 tar -xzf orcie-$v.tar.gz
-sudo env ORCIE_INSTALL_DIR=/opt/orcie ORCIE_BIN_DIR=/usr/local/bin sh orcie-$v/install.sh --version $v
-sudo orcie setup --headless --server --name=<name> --port=<port>
+sudo sh orcie-$v/install.sh --version $v
+sudo orcie setup --server --name=<name> --port=<port>
 ```
 
 The installer downloads that release again and checks it against the same sha256 before it writes anything. It uses your

@@ -19,6 +19,13 @@ describe("exec, the one-shot command tool (row P, ruling (c))", () => {
     expect(r.text).not.toContain("secret");
     expect(Object.keys(execEnv({ A: "1", OPENAI_API_KEY: "k" }, "/w")).sort()).toEqual(["HOME", "LANG", "PATH", "TERM"]);
   });
+  it("passes the turn's hook port and token, for git's credential helper (D66)", () => {
+    const tok = "abcdefghijklmnop1234";
+    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok, OPENAI_API_KEY: "k" }, "/w")).toMatchObject({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok });
+    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: tok }, "/w")).not.toHaveProperty("OPENAI_API_KEY");
+    expect(execEnv({ AGENT_PORT: "47x", ORCIE_HOOK_TOKEN: tok }, "/w")).not.toHaveProperty("ORCIE_HOOK_TOKEN");
+    expect(execEnv({ AGENT_PORT: "4711", ORCIE_HOOK_TOKEN: "short" }, "/w")).not.toHaveProperty("AGENT_PORT");
+  });
   it("closes stdin, so nothing can wait for input", async () => {
     const r = await run("cat; echo after", { timeoutSec: 5 });
     expect(r.text).toContain("after");

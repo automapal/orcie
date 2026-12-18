@@ -20,7 +20,7 @@ Read in order. This describes what the platform does, not how to build it. Choos
 1. Data store, conversations, messages, push stream, search (01, 03).
 2. Agent kinds and the container agent runtime with one turn per message (02).
 3. Sign-in, sessions, owner 2FA, default-deny authorization, audit (04).
-4. Rooms, addressing, loop guard, threads (01).
+4. Rooms, addressing, threads (01).
 5. Memory and tools (03), then taint and member sending (04).
 6. HR, resources, lay-off, fleet commands (02), requests and approvals (05).
 7. Web client (08), browser (07), operations and public mode (09).

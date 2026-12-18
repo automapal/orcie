@@ -2128,7 +2128,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   /** After an agent joins a room (the owner's add or a manager's, D125): the trust rule, the room line and D111's name clash hint. */
   const agentJoinedRoom = (roomId: string, agentId: string) => {
     // Trust: an external agent speaks for whoever runs it, not for the owner, so it is a new voice; the owner's own local agents are not.
-    if (store.agent(agentId)?.providerId === EXTERNAL_PROVIDER) clearTrust(roomId, "external_agent_added");
+    if (store.agent(agentId)?.providerId === EXTERNAL_PROVIDER) {
+      clearTrust(roomId, "external_agent_added");
+      // Spec scenario 43 (#203): only messages posted after it joined are sent to a connected agent's service, so its position in
+      // the room starts at the room's end (forward only: a re-add after a removal skips what was posted while it was out).
+      delivery.advance(agentId, roomId, store.conversation(roomId)?.lastSeq ?? 0);
+    }
     roomLine(roomId, `${store.agent(agentId)?.name ?? agentId} joined the room.`, ["room.agent_joined", { agent: store.agent(agentId)?.name ?? agentId }]);
     // D111: another Orcie's agent of the same name is already here: the hint names that Orcie (its text, so tainted).
     const nm = store.agent(agentId)?.name;
@@ -2974,7 +2979,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { ...(orcieName ? { orcieName } : {}), kind });
         }
         // D107: Google is hidden on the Tailscale name (the cloud accepts only its own callback); the one-time link signs in there.
-        case "GET /api/auth/methods": return send(res, 200, { google: !ts && googleConfigured(), ...(lan ? { lan: true } : {}) }); // `lan`: the home-network page shows only "sign in with a link from the server"
+        // `lan`: the home-network page. #184: there `google` is true only on its https listener with the cloud (whose callback comes
+        // back to that listener); the plain listener and a local Google client can't finish a sign-in there, so it shows only the link card.
+        case "GET /api/auth/methods": return send(res, 200, { google: !ts && (lan ? isLanTls(req) && viaCloud() : googleConfigured()), ...(lan ? { lan: true } : {}) });
         case "GET /api/auth/google/start":
         case "GET /api/auth/google/link": {
           req.resume();

@@ -73,11 +73,19 @@ export interface RfbLike {
 }
 export type RfbCtor = new (target: HTMLElement, channel: GatedChannel, options: { shared: boolean }) => RfbLike;
 
+/**
+ * Why the live view fell back to screenshots, as a fixed code (#189: the panel words it in the chosen language).
+ * load: noVNC couldn't load · connect: the socket couldn't open · start: noVNC couldn't start · noAnswer: no answer in
+ * 10 seconds · noPicture: no picture 8 seconds after connecting · refused: the view was refused · closed / dropped: the
+ * view closed cleanly / dropped. A stop by the page itself has no reason.
+ */
+export type LiveFallback = "load" | "connect" | "start" | "noAnswer" | "noPicture" | "refused" | "closed" | "dropped";
+
 export type LiveStatus =
   | { readonly kind: "connecting" }
   | { readonly kind: "waiting" } // connected, no picture yet
   | { readonly kind: "live" }
-  | { readonly kind: "shots"; readonly why: string } // fell back to screenshots
+  | { readonly kind: "shots"; readonly why?: LiveFallback } // fell back to screenshots (no why: the page stopped it)
   | { readonly kind: "replaced" }; // the same view opened somewhere newer (close code 4001)
 
 export interface LiveDeps {
@@ -116,12 +124,12 @@ export function startLive(target: HTMLElement, path: string, holding: boolean, o
   status({ kind: "connecting" });
   void (async () => {
     let Rfb: RfbCtor;
-    try { Rfb = await deps.loadRfb(); } catch { end({ kind: "shots", why: "the live view couldn't load" }); return; }
+    try { Rfb = await deps.loadRfb(); } catch { end({ kind: "shots", why: "load" }); return; }
     if (stopped || done) return;
     let connected = false, frames = 0;
     try {
       channel = new GatedChannel(deps.openSocket(path));
-    } catch { end({ kind: "shots", why: "the live view couldn't connect" }); return; }
+    } catch { end({ kind: "shots", why: "connect" }); return; }
     channel.setHolding(held);
     channel.onServerData = () => {
       if (!connected || done) return;
@@ -129,24 +137,24 @@ export function startLive(target: HTMLElement, path: string, holding: boolean, o
     };
     try {
       rfb = new Rfb(target, channel, { shared: true });
-    } catch { end({ kind: "shots", why: "the live view couldn't start" }); return; }
+    } catch { end({ kind: "shots", why: "start" }); return; }
     rfb.viewOnly = !held; rfb.scaleViewport = true; rfb.background = "transparent"; rfb.focusOnClick = true;
     if (light) { rfb.qualityLevel = LIGHT_STREAM.qualityLevel; rfb.compressionLevel = LIGHT_STREAM.compressionLevel; }
-    timer = setT(() => { if (!connected) end({ kind: "shots", why: "no answer in 10 seconds" }); }, LIVE_CONNECT_MS);
+    timer = setT(() => { if (!connected) end({ kind: "shots", why: "noAnswer" }); }, LIVE_CONNECT_MS);
     rfb.addEventListener("connect", () => {
       if (done) return;
       connected = true; clearT(timer); status({ kind: "waiting" });
-      timer = setT(() => { if (frames === 0) end({ kind: "shots", why: "no picture 8 seconds after connecting" }); }, LIVE_FIRST_FRAME_MS);
+      timer = setT(() => { if (frames === 0) end({ kind: "shots", why: "noPicture" }); }, LIVE_FIRST_FRAME_MS);
     });
-    rfb.addEventListener("securityfailure", () => end({ kind: "shots", why: "the live view was refused" }));
+    rfb.addEventListener("securityfailure", () => end({ kind: "shots", why: "refused" }));
     rfb.addEventListener("disconnect", (e) => {
       rfb = undefined; // already disconnected: calling disconnect() again only logs an error
       if (channel?.closeCode === BROWSER_LIVE_REPLACED) { end({ kind: "replaced" }); return; }
-      end({ kind: "shots", why: e.detail?.clean ? "the live view closed" : "the live view dropped" });
+      end({ kind: "shots", why: e.detail?.clean ? "closed" : "dropped" });
     });
   })();
   return {
     setHolding(h: boolean) { held = h; channel?.setHolding(h); if (rfb) rfb.viewOnly = !h; },
-    stop() { if (stopped) return; stopped = true; end({ kind: "shots", why: "" }); },
+    stop() { if (stopped) return; stopped = true; end({ kind: "shots" }); },
   };
 }

@@ -97,7 +97,7 @@ export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<
   const answers = () => probe(io, docker ?? "docker");
   if (await answers()) return { ok: true, how: "running" };
 
-  if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease) };
+  if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease, docker !== undefined) };
   if (env.platform === "win32") return windowsEngine(io, docker, answers);
   if (env.platform !== "darwin") return { ok: false, fix: "Install Docker and start it, then run `orcie setup` again." };
 
@@ -218,11 +218,12 @@ export function addPluginDir(home: string, dir: string): "present" | "added" | "
 }
 
 /** Linux: Docker needs an administrator, so Orcie prints the commands for this system and runs none of them. */
-export function linuxFix(osRelease = ""): string {
+export function linuxFix(osRelease = "", dockerInstalled = false): string {
   const id = (osRelease.match(/^ID="?([a-z0-9._-]+)"?$/m)?.[1] ?? "").toLowerCase();
   const like = (osRelease.match(/^ID_LIKE="?([^"\n]+)"?$/m)?.[1] ?? "").toLowerCase();
   const is = (x: string) => id === x || like.split(/\s+/).includes(x);
   const after = "Then log out and back in, and run `./orcie setup` again.";
+  if (dockerInstalled && (is("debian") || is("ubuntu"))) return `Docker is installed, but your user cannot access it. Add yourself to the docker group (sudo usermod -aG docker $USER), then log in again.`;
   if (is("debian") || is("ubuntu")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo apt-get update\n  sudo apt-get install -y docker.io\n  sudo usermod -aG docker "$USER"\n${after}`;
   if (is("fedora") || is("rhel") || is("centos")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo dnf install -y moby-engine\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;
   if (is("arch")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo pacman -S --needed docker\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;

@@ -9,7 +9,9 @@ import { spawn } from "node:child_process";
  * - under exec-reaper (reaper/reaper.c) in the container: a child subreaper, so whatever the command starts, after setsid or a
  *   double fork too, stays its descendant and is stopped and killed when sh exits, at the timeout or if this server dies.
  *   Without the reaper (a developer's machine) only the process group is killed, which a setsid child escapes;
- * - a minimal environment: PATH, HOME, LANG and TERM only. The provider's token never reaches the command;
+ * - a minimal environment: PATH, HOME, LANG and TERM, plus the turn's hook port and token (as Claude's Bash has them), so git's
+ *   credential helper (git-credential-orcie, D66) can ask for a granted code-host credential. The provider's token never
+ *   reaches the command;
  * - output capped, in the workspace folder.
  */
 export const EXEC_TOOL = {
@@ -25,9 +27,14 @@ export const EXEC_OUTPUT_MAX = 64 * 1024;
 export interface ExecResult { text: string; isError: boolean }
 const live = new Set<number>();
 
-/** The command's environment: never the parent's, so no token or key can leak into it. */
+/**
+ * The command's environment: never the parent's, so no provider token or key can leak into it. Only the turn's hook port and
+ * token pass, well formed: git-credential-orcie needs them, and the server answers it only for a host the owner granted.
+ */
 export function execEnv(src: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  return { PATH: agentPath(src["PATH"]) ?? "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: src["LANG"] ?? "C.UTF-8", TERM: "dumb", ...installEnv(src) };
+  const port = src["AGENT_PORT"] ?? "", token = src["ORCIE_HOOK_TOKEN"] ?? "";
+  const hook = /^\d{2,5}$/.test(port) && /^[A-Za-z0-9_-]{16,256}$/.test(token) ? { AGENT_PORT: port, ORCIE_HOOK_TOKEN: token } : {};
+  return { PATH: agentPath(src["PATH"]) ?? "/usr/local/bin:/usr/bin:/bin", HOME: home, LANG: src["LANG"] ?? "C.UTF-8", TERM: "dumb", ...installEnv(src), ...hook };
 }
 
 const killGroup = (pid: number) => { try { process.kill(-pid, "SIGKILL"); } catch { /* already gone */ } };
