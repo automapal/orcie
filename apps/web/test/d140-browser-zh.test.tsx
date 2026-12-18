@@ -64,12 +64,20 @@ describe("D140 browser panel in zh-CN", () => {
     expect(await screen.findByTestId("browser-help-hidden")).toHaveTextContent("它没有给出原因：它已经读过网页");
   });
 
-  it("live-view fallback reasons have Chinese words; an unknown one is shown as sent", () => {
+  it("a live view that can't load falls back with its reason in Chinese", async () => {
     act(() => setLocale("zh-CN"));
-    expect(whyWords("no answer in 10 seconds")).toBe("10 秒内没有响应");
-    expect(whyWords("the live view dropped")).toBe("实时画面已断开");
-    expect(whyWords("something new")).toBe("something new");
-    expect(whyWords("constructor")).toBe("constructor");
+    setup(view(), { liveDeps: { loadRfb: async () => { throw new Error("no novnc"); }, openSocket: () => { throw new Error("unused"); } } });
+    expect(await screen.findByTestId("browser-live-off")).toHaveTextContent("实时画面不可用（实时画面无法加载）。每 ");
+  });
+
+  it("every live-view fallback code has its own Chinese words", () => {
+    act(() => setLocale("zh-CN"));
+    expect(whyWords("noAnswer")).toBe("10 秒内没有响应");
+    expect(whyWords("dropped")).toBe("实时画面已断开");
+    const codes = ["load", "connect", "start", "noAnswer", "noPicture", "refused", "closed", "dropped"] as const;
+    const words = codes.map(whyWords);
+    expect(new Set(words).size).toBe(codes.length);
+    for (const w of words) expect(w).toMatch(/[一-鿿]/);
   });
 
   it("the help notice is in Chinese; the agent's reason stays as sent", () => {
@@ -87,7 +95,8 @@ describe("D140 browser panel in zh-CN", () => {
     expect(screen.getByTestId("browser-help").textContent).toBe("Ada asks for your help.It gave no reason: it had already read a web page, so the reason could have come from that page.");
     expect(screen.getByTestId("browser-close")).toHaveAttribute("title", "Close (Ada keeps its browser)");
     expect(screen.getByTestId("browser-take").textContent).toBe("Take control");
-    expect(whyWords("no answer in 10 seconds")).toBe("no answer in 10 seconds");
+    expect(whyWords("noAnswer")).toBe("no answer in 10 seconds");
+    expect(whyWords("noPicture")).toBe("no picture 8 seconds after connecting");
     render(<BrowserHelpNotice asks={[{ id: "a_2", name: "Bo" }]} onOpen={() => undefined} />);
     expect(screen.getByTestId("browser-help-open-a_2")).toHaveAttribute("aria-label", "Open Bo's browser to help");
     expect(screen.getByTestId("browser-help-ask-a_2")).toHaveTextContent("Bo needs your help in its browser.");
