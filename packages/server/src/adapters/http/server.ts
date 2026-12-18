@@ -1,6 +1,7 @@
 import { clashNotice, guestWake, nameKey } from "../../domain/addressing.js";
 import type { DeviceSignIns } from "../chatgpt-login.js";
 import { guarded } from "../../domain/taint-guard.js";
+import { findCredential } from "../../domain/scrub-tokens.js";
 import { createBrowserOffNotice } from "../../domain/browser-off.js";
 import { createBrowserSidecars } from "../../domain/browser-sidecars.js";
 import { BROWSER_AVAILABLE } from "../../browser-flag.js";
@@ -4186,6 +4187,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           if (key === "POST /api/requests/:id/answer") {
             const a = parseAnswer(body.value, r);
             if (typeof a === "string") return send(res, 400, { error: "bad_answer", detail: a });
+            // #207: an answer is posted into the agent's conversation for everyone in it to read and is stored there. One that
+            // holds a credential is refused and the request stays open: the owner saves it in Passwords and grants it instead.
+            const secret = "text" in a ? findCredential(a.text) : undefined;
+            if (secret) {
+              audit.record({ kind: "request.answer_refused", agentId: r.agentId, detail: `#${rid} looks like a secret (${secret})` }, now);
+              return send(res, 400, { error: "answer_is_secret", code: "answer_is_secret", detail: `this answer looks like a secret (${secret}); save it in Passwords and grant it to the agent instead` });
+            }
             const done = requests.answer(rid, a, now);
             if (done === "not_found") return notFound(res);
             if (done === "already_answered") return send(res, 409, { error: "already_answered", code: "already_answered", request: requests.get(rid) }); // D115: another owner answered first; show them how it was settled

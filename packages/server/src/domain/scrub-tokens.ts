@@ -17,6 +17,20 @@ const PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/\b(?:[0-9a-f]{64}|[0-9a-f]{48})\b/gi, "[token:hex]"],
 ];
 
+/**
+ * #207: the kind of credential a person's message or answer holds, or undefined. The same shapes as the scrubber, without the
+ * hex and the bare `token <word>` rules, which a person's ordinary text (a sha256, "token abc…") would trip.
+ */
+const CREDENTIAL: ReadonlyArray<[RegExp, string]> = PATTERNS
+  .filter(([, to]) => to !== "[token:hex]" && to !== "$1 [token]")
+  .map(([re, to]) => [new RegExp(re.source, re.flags.replace("g", "")), to.replace(/^\[(?:token:)?|\]$/g, "")] as [RegExp, string])
+  .concat([[/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{16,}/i, "bearer"]]);
+
+export function findCredential(text: string): string | undefined {
+  for (const [re, kind] of CREDENTIAL) if (re.test(text)) return kind;
+  return undefined;
+}
+
 export function scrubTokens(text: string): string {
   let out = text;
   for (const [re, to] of PATTERNS) out = out.replace(re, to);

@@ -1,5 +1,6 @@
 // Pure message rules. No I/O, no clock (docs/ARCHITECTURE.md section 11).
 import { FILE_ID_PATTERN, FILE_LIMITS, FORBIDDEN_POST_FIELDS, POST_MESSAGE_FIELDS, isValidId, isValidSeq, type PostMessageBody } from "@orcie/contract";
+import { findCredential } from "./scrub-tokens.js";
 
 /** `code` and `field`, when set, are stable for clients; `error` is for people and may change. */
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string; code?: string; field?: string };
@@ -22,6 +23,10 @@ export function parsePostBody(raw: unknown): Parsed<PostMessageBody> {
     || !attachmentIds.every((x) => typeof x === "string" && FILE_ID_PATTERN.test(x)))) {
     return { ok: false, error: `attachmentIds must be up to ${FILE_LIMITS.attachmentsPerMessage} file ids`, code: "bad_attachment" };
   }
+  // #207: a credential pasted into a chat would be stored and shown to everyone in it: refused unless the sender confirms.
+  if (body["allowSecret"] !== undefined && typeof body["allowSecret"] !== "boolean") return { ok: false, error: "allowSecret must be true or false" };
+  const kind = body["allowSecret"] === true ? undefined : findCredential(text);
+  if (kind) return { ok: false, error: `this looks like a secret (${kind}); save it in Passwords instead, or send it anyway`, code: "looks_like_secret" };
   const ids = (attachmentIds ?? []) as string[];
   return { ok: true, value: { text, clientMessageId, ...(parentSeq !== undefined ? { parentSeq } : {}), ...(ids.length ? { attachmentIds: ids } : {}) } };
 }
