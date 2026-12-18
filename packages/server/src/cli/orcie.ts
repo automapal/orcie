@@ -24,7 +24,8 @@ import { parseCloudProfile } from "../adapters/cloud-profile.js";
 import { COLIMA_PROFILE, findCommand } from "./engine.js";
 import { defaultKeyPath } from "../adapters/server-key.js";
 import { vaultLeaks } from "./vault-leaks.js";
-import { doctor, logs, recreate, restart } from "./fleet.js";
+import { disconnect, doctor, logs, recreate, restart } from "./fleet.js";
+import { leaveStartFolder } from "./safe-cwd.js";
 import { autostart, launcherFrom, watch } from "./autostart.js";
 import { rootDesktopSetupRefusal, serverSetup, serverStartRefusal, serverUninstall, type ServerIo } from "./server-install.js";
 import { chmodSync, rmSync as rmSyncFs, statSync, writeFileSync } from "node:fs";
@@ -267,6 +268,8 @@ const run = async (): Promise<number> => {
     }, { check: flag("--check") });
     case "setup": {
       if (flag("--help") || flag("-h") || rest[0] === "help") { console.log(SETUP_HELP); return 0; } // #187: never runs setup
+      // Before anything is spawned: a deleted start folder makes every child `sh` print `getcwd() failed` (owner's server run, 2026-12-18).
+      leaveStartFolder(flag("--server"), homedir());
       if (flag("--server")) return serverSetup(serverIo(), serverFlags());
       const refusal = rootDesktopSetupRefusal(process.platform, process.getuid?.());
       if (refusal) { console.log(refusal); return 1; }
@@ -310,6 +313,7 @@ const run = async (): Promise<number> => {
     case "provider": return providerCommand(deps, rest);
     case "public": return publicCommand(deps, rest);
     case "lan": return lanCommand(deps, rest);
+    case "disconnect": return disconnect(deps);
     case "owner-password": return ownerPasswordCommand(deps, rest);
     case "images": return imagesCommand(deps, rest);
     case "browser-profile": return browserProfileCommand(deps, rest);

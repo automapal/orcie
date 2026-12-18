@@ -112,6 +112,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/cloud/device/cancel", access: "local" },
   /** Before the code is spent: is the typed name free (the cloud's public answer, or unknown). */
   { method: "POST", pattern: "/api/cloud/device/name-check", access: "local" },
+  /** `orcie disconnect` (service token): Disconnect (C1) from the terminal, the same steps as DELETE /api/cloud. The fix for a wrong account after the link (owner, 2026-12-18). */
+  { method: "POST", pattern: "/api/cloud/device/disconnect", access: "local" },
   /** `orcie lan on`: whether two-step is set up (read-only, service token), so the CLI can say what the home network will ask. */
   { method: "POST", pattern: "/api/2fa/local-status", access: "local" },
   { method: "GET", pattern: "/api/events", access: "viewer" },

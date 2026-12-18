@@ -1044,10 +1044,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // account may own this Orcie; any failure deletes the registration at the cloud again (signed delete), binding nothing.
       const nonce = f.nonce; f.nonce = ""; // spent, whatever the outcome
       // D143: an email account's token is Identity Platform's, checked here by its own rules (no nonce in it: what ties it to this flow
-      // is the signed poll that fetched it, once, and the terminal question). Its owner is `idp:<uid>`, never matched by email.
+      // is the signed poll that fetched it, once, and the terminal's confirm). Its owner is `idp:<uid>`, never matched by email.
       let who: { sub: string; email: string };
       if (isIdpToken(out.idToken)) {
-        // An email token carries no nonce, so only the terminal flow (the owner's typed yes) may take one. The browser's Connect relies on
+        // An email token carries no nonce, so only the terminal flow (the code shown at the machine, approved on the page) may take one. The browser's Connect relies on
         // the nonce to know the sign-in is its own session's: it refuses an email token, whoever holds the approve link (QA-2, QA-1).
         if (!f.device) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email account on a browser Connect");
         if (!emailIdp) return await undoConnect(f, out.instanceId, "email_unavailable", "token: email accounts not set up");
@@ -1062,7 +1062,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const owner = people.get(OWNER_ID)!;
       // Bound once, by Google's sub (or `idp:<uid>`). A pairwise cloud sub from before D84 (`cloud:`) is replaced by the real one.
       if (owner.googleSub && owner.googleSub !== who.sub && !owner.googleSub.startsWith("cloud:")) return await undoConnect(f, out.instanceId, "owner_linked_elsewhere", "another account");
-      // D143 (D86): a flow from the terminal waits here for the owner's typed yes. The token is checked and spent; nothing is bound.
+      // D143 (D86): a flow from the terminal waits here for the terminal's confirm. The token is checked and spent; nothing is bound.
       if (f.device) { f.device.confirm = { sub: who.sub, email: who.email, instanceId: out.instanceId, name: out.name }; return; }
       await bindConnected(f, out.instanceId, out.name, who.sub, who.email);
     } finally { f.polling = false; }
@@ -3507,25 +3507,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         case "DELETE /api/cloud": {
           req.resume();
-          // Disconnect (C1). Steps 1 to 3 cut off outside access here and now; step 4 tells the cloud and never undoes them.
-          if (staticPublic) return send(res, 409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
-          const id = cloud?.instanceId();
-          if (!id && !cloudStore.pendingDelete()) return send(res, 409, { error: "this Orcie is not connected to the cloud", code: "not_registered" });
-          if (id) {
-            c1Reset();                                     // 1. the tunnel closes, and nothing reconnects it
-            c1CertForget();                                // the certificate and its key go with the name
-            cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
-            cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
-            cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
-            cloudPending = undefined;
-            publicHost = undefined;                        // the public listener answers nobody, and no public session matches
-            const ended = sessions.deletePublic();         // 3. public sign-ins end, local ones stay
-            cutStreams(ended);
-            audit.record({ kind: "cloud.disconnect", detail: `${ended.length} public sign-ins ended` }, clock.now());
-          }
-          const result = await c1Deregister();             // 4. the signed delete; "pending" is retried in the background
-          if (result === "pending") c1DeregisterLater();
-          return send(res, 200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
+          const r = await cloudDisconnect();
+          return send(res, r.status, r.body);
         }
         case "POST /api/cloud/name": {
           // D99 (lead, 2272562e): an owner who has set up the second factor must have passed it, on this computer too; an owner
@@ -3823,13 +3806,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         case "POST /api/cloud/device/poll":
         case "POST /api/cloud/device/confirm":
         case "POST /api/cloud/device/name-check":
-        case "POST /api/cloud/device/cancel": {
+        case "POST /api/cloud/device/cancel":
+        case "POST /api/cloud/device/disconnect": {
           // D143 (D86's instance side): `orcie connect` and `setup --server` link this server to the owner's Automapal account from the
           // terminal. A local request with the service token, never from a browser. The code is typed at the cloud's /link; the token
-          // that comes back is checked here and binds nothing until the terminal sends `confirm` (the owner's typed yes).
+          // that comes back is checked here and binds nothing until the terminal sends `confirm`, which it does once it sees the approval (owner, 2026-12-18: approving on the page is the confirmation).
           const auth = req.headers.authorization ?? "";
           const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
           if (!local || !given || !sameToken(given, serviceToken)) { req.resume(); return send(res, 401); }
+          // `orcie disconnect`: the same Disconnect as Settings (C1), for a link to the wrong account (owner, 2026-12-18).
+          if (key === "POST /api/cloud/device/disconnect") { req.resume(); const r = await cloudDisconnect(); return send(res, r.status, r.body); }
           if (!cloud) { req.resume(); return send(res, 409, { error: "cloud_unavailable", code: "cloud_unavailable" }); }
           const flow = connectFlow?.device ? connectFlow : undefined;
           if (key === "POST /api/cloud/device/name-check") {
@@ -3877,7 +3863,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (cf) return send(res, 200, { state: "confirm", email: plainText(cf.email), name: plainText(cf.name) });
             return send(res, 200, connectFlow === flow ? { state: "waiting" } : { state: "done" });
           }
-          // confirm: the owner typed yes at the terminal.
+          // confirm: sent by the terminal after the owner approved on the page.
           const cf = flow.device!.confirm;
           if (flow.failed || !cf) return send(res, 409, { error: "not_ready", code: "not_ready" });
           if (clock.now().getTime() - flow.created > CONNECT_MS) { await undoConnect(flow, cf.instanceId, "request_expired", "expired before confirm"); return send(res, 409, { error: "request_expired", code: "request_expired" }); }
@@ -5770,6 +5756,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const fresh = end.kind === "refused" && c1Why === "name_unknown" && clock.now().getTime() - c1ApprovedAt < C1_FRESH_CLAIM_MS;
     c1Again(fresh ? C1_FRESH_RETRY_MS : end.kind === "refused" || c1Why === "cap_reached" ? 5 * 60_000 : c1Backoff);
     c1Backoff = Math.min(c1Backoff * 2, 60_000);
+  };
+  /**
+   * Disconnect (C1): DELETE /api/cloud from Settings, and `orcie disconnect` from the terminal (POST /api/cloud/device/disconnect).
+   * Steps 1 to 3 cut off outside access here and now; step 4 tells the cloud and never undoes them.
+   */
+  const cloudDisconnect = async (): Promise<{ status: number; body: unknown }> => {
+    const reply = (status: number, body: unknown) => ({ status, body });
+    if (staticPublic) return reply(409, { error: "this Orcie has a fixed public address", code: "public_fixed" });
+    const id = cloud?.instanceId();
+    if (!id && !cloudStore.pendingDelete()) return reply(409, { error: "this Orcie is not connected to the cloud", code: "not_registered" });
+    if (id) {
+      c1Reset();                                     // 1. the tunnel closes, and nothing reconnects it
+      c1CertForget();                                // the certificate and its key go with the name
+      cloudStore.setPendingDelete(id);               // kept first, so a crash after step 2 still tells the cloud
+      cloudStore.setRegistration(undefined);         // 2. no instance id: every cloud sign-in token is refused, issued ones too
+      cloudStore.setNameState({}); cloudStore.setAccountEmail(undefined);
+      cloudPending = undefined;
+      publicHost = undefined;                        // the public listener answers nobody, and no public session matches
+      const ended = sessions.deletePublic();         // 3. public sign-ins end, local ones stay
+      cutStreams(ended);
+      audit.record({ kind: "cloud.disconnect", detail: `${ended.length} public sign-ins ended` }, clock.now());
+    }
+    const result = await c1Deregister();             // 4. the signed delete; "pending" is retried in the background
+    if (result === "pending") c1DeregisterLater();
+    return reply(200, { disconnected: true, cloud: result, ...(result === "pending" && c1DelReason ? { reason: c1DelReason } : {}) });
   };
   /** Disconnect step 4: the signed delete for the instance id kept in `pendingDelete`. Cleared once the cloud says deleted or unknown. */
   let c1DelReason: DisconnectReason | undefined;

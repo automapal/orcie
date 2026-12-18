@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
+import { disconnect, doctor, DOCKER_DESKTOP_ISOLATION_NOTE, logs, recreate, restart, WINDOWS_ISOLATION_NOTE } from "../src/cli/fleet.js";
 import type { Deps } from "../src/cli/ops.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -127,6 +127,35 @@ describe("orcie recreate", () => {
     w = world({ recreateAnswer: { status: 503, body: { recreated: ["A"], failed: ["B"] } } });
     expect(await recreate(w.deps, { all: true, now: true })).toBe(1);
     expect(w.out).toEqual(["Recreated on the same storage: A.", "Could not recreate: B. See `orcie logs`."]);
+  });
+});
+
+describe("orcie disconnect (owner, 2026-12-18: the way back from a link to the wrong account)", () => {
+  it("posts the local disconnect with the service token and says what changed, for each answer", async () => {
+    settings();
+    const said = async (answer: { status: number; body: unknown }) => {
+      const w = world({ recreateAnswer: answer });
+      const code = await disconnect(w.deps);
+      return { code, text: w.out.join("\n"), posts: w.posts };
+    };
+    const ok = await said({ status: 200, body: { disconnected: true, cloud: "deleted" } });
+    expect(ok.code).toBe(0);
+    expect(ok.posts).toEqual([{ url: "http://127.0.0.1:8090/api/cloud/device/disconnect", json: undefined, auth: "Bearer tok" }]);
+    expect(ok.text).toContain("Disconnected");
+    expect(ok.text).toContain("sudo orcie connect");
+    expect((await said({ status: 200, body: { disconnected: true, cloud: "pending" } })).text).toContain("in the background");
+    const none = await said({ status: 409, body: { code: "not_registered" } });
+    expect(none).toMatchObject({ code: 0 });
+    expect(none.text).toContain("isn't linked");
+    expect((await said({ status: 409, body: { code: "public_fixed" } })).code).toBe(1);
+    expect((await said({ status: 500, body: {} })).text).toContain("refused (500)");
+  });
+  it("a stopped server: says how to start it and posts nothing", async () => {
+    settings();
+    const w = world({ running: false });
+    expect(await disconnect(w.deps)).toBe(1);
+    expect(w.out.join("\n")).toContain("orcie up");
+    expect(w.posts).toEqual([]);
   });
 });
 

@@ -10,7 +10,7 @@ const saved = (() => { try { return String((JSON.parse(readFileSync(join(dataDir
 const port = process.env["ORCIE_PORT"] ?? (saved || "8088");
 const nameArg = process.argv.slice(2).find((a) => a.startsWith("--name="))?.slice(7);
 const unknown = process.argv.slice(2).find((a) => !a.startsWith("--name="));
-if (unknown !== undefined) { console.error(`orcie connect: unknown option '${unknown}' (only --name=NAME; nothing confirms the owner but your typed y)`); process.exit(2); }
+if (unknown !== undefined) { console.error(`orcie connect: unknown option '${unknown}' (only --name=NAME)`); process.exit(2); }
 
 let token: string;
 try { token = readFileSync(join(dataDir, "service-token"), "utf8").trim(); } catch {

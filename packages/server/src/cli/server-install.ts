@@ -194,7 +194,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
   if (!(await step("service enabled and started", async () => (await sh("systemctl", ["enable", "--now", "orcie.service"]))))) return 1;
 
   // D136 setup question, then D143: who should reach Orcie. Asked only with a terminal and no --yes (nothing but a person's typed
-  // answer widens access, and nothing but a typed y binds the owner). Without one: this machine only, and the later commands are named.
+  // answer widens access). Without one: this machine only, and the later commands are named.
   // A refusal or a skip never fails setup.
   if (flags.yes === true || !io.interactive) say("\nOrcie answers on this machine only for now. To reach it from your home network run `sudo orcie lan on`; to link it to your Automapal account run `sudo orcie connect`.");
   else {
@@ -208,7 +208,7 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     if (pick === "1") say("Orcie answers on this machine only (127.0.0.1). Later: `sudo orcie lan on` for your home network, or `sudo orcie connect` to link your account.");
     else {
       await asUser(["wait"]);
-      // Both 2 and 3 link the account first (connect asks the two-step y/N, the name, shows the code, and asks for a typed y). The home
+      // Both 2 and 3 link the account first (connect asks the two-step y/N and the name, shows the code, and links once it is approved on the page). The home
       // network (2) then goes on: `lan on --wait` waits up to 90 s for the HTTPS name, and `lan link` prints the one https link (no two-step
       // needed there). A failed or skipped link never fails setup; the home-network step then says what is missing.
       const linked = (await asUser(["connect", ...(flags.name !== undefined ? [`--name=${flags.name}`] : [])])).code === 0;

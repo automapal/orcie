@@ -1,6 +1,7 @@
 // D143 (D86's terminal side): `orcie connect` links this server to the owner's Automapal account. The code is typed at the cloud's /link on
-// a phone or laptop (never in a link); the token comes back to the server, and only a typed `y` here binds the owner. Two-step comes first
-// (the cloud address is on the internet). The logic lives here with its I/O passed in so a test can drive it; connect.ts is the script.
+// a phone or laptop (never in a link); the token comes back to the server, and approving on that page, after comparing the key prefix
+// printed here, is the confirmation: no second question here (owner, 2026-12-18: "why ask this???"). The line printed after the link
+// names the account and the way back (`orcie disconnect`). Two-step is offered first (the cloud address is on the internet). The logic lives here with its I/O passed in so a test can drive it; connect.ts is the script.
 import { qrText } from "./twofa-enroll-core.js";
 
 export interface ConnectIo {
@@ -11,7 +12,7 @@ export interface ConnectIo {
   log(line: string): void;
   sleep(ms: number): Promise<void>;
   now(): number;
-  /** Whether stdin and stdout are a real terminal. Nothing binds without one. */
+  /** Whether stdin and stdout are a real terminal. Without one nothing is asked: --name is needed, and two-step is skipped. */
   tty: boolean;
   /** The QR as terminal text (default: qrText); a test passes one that records what it was asked to encode. */
   qr?(text: string): string;
@@ -39,7 +40,6 @@ const POLL_MS = 5000, LIFE_MS = 10 * 60_000 + 15_000;
 
 /** Returns the process exit code. */
 export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise<number> {
-  if (!io.tty) { io.log("orcie connect asks you to confirm the account, so run it in a terminal. Nothing was changed."); return 1; }
   // Two-step first: the cloud address is on the internet, so it never serves an owner who has only a cloud account.
   const st = await io.post("/api/2fa/local-status");
   if (st.status !== 200) { io.log(`The server refused (${st.status}). Is it running, and is it the one for this data folder?`); return 1; }
@@ -72,7 +72,7 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
     const j = r.json as Record<string, unknown> | undefined;
     if (r.status === 200 && typeof j?.["userCode"] === "string" && typeof j["linkUrl"] === "string") { started = { userCode: plain(j["userCode"]), linkUrl: plain(j["linkUrl"]), keyPrefix: plain(j["keyPrefix"]) }; break; }
     const code = plain(j?.["code"] ?? j?.["error"]);
-    if (r.status === 409 && code === "already_registered") { io.log("This Orcie is already linked to the cloud. Disconnect it in Settings first, then run this again."); return 1; }
+    if (r.status === 409 && code === "already_registered") { io.log("This Orcie is already linked to the cloud. Disconnect it first (Settings, or `sudo orcie disconnect`), then run this again."); return 1; }
     if (r.status === 400) { io.log(code === "name_reserved" ? "That name is reserved. Pick another." : "Names are 3 to 32 characters: a-z, 0-9 and inner -. Pick another."); name = opts.name !== undefined ? undefined : undefined; if (opts.name !== undefined) return 1; continue; }
     io.log(r.status === 502 ? "The cloud can't be reached. Check the network and run `orcie connect` again; this Orcie works on your home network meanwhile." : r.status === 429 ? "Too many tries; wait a minute and run `orcie connect` again." : `Could not start the link (${r.status}${code ? `: ${code}` : ""}).`);
     return 1;
@@ -92,13 +92,13 @@ export async function runConnect(io: ConnectIo, opts: ConnectOpts = {}): Promise
     if (pj?.state === "failed") { io.log(WHY[plain(pj.code)] ?? `Not linked (${plain(pj.code)}).`); return 1; }
     if (pj?.state === "none" || pj?.state === "done") { io.log("No link is in progress."); return 1; }
     if (pj?.state === "confirm") {
+      // The owner approved on the page after comparing the key prefix: that is the confirmation, so it binds now (D86 (3), D143 (3)).
       const who = plain(pj.email), as = plain(pj.name);
-      const a = ((await io.ask(`\nLink ${who} as the owner of "${as}"? [y/N] `)) ?? "").trim().toLowerCase();
-      if (a !== "y" && a !== "yes") { await io.post("/api/cloud/device/cancel"); io.log("Not linked. Nothing was kept."); return 1; }
       const c = await io.post("/api/cloud/device/confirm", skippedTwoStep ? { twoStep: "skip" } : undefined);
       const cj = c.json as { state?: string; code?: unknown } | undefined;
       if (c.status !== 200 || cj?.state !== "done") { io.log(WHY[plain(cj?.code)] ?? `Not linked (${c.status}).`); return 1; }
-      io.log(`\nLinked. ${who} is the owner, and this Orcie is named "${as}". Sign in at its cloud address with the same account.`);
+      io.log(`\nLinked to ${who} as owner of "${as}". Wrong account? Run sudo orcie disconnect.`);
+      io.log("Sign in at its cloud address with the same account.");
       return 0;
     }
     await io.sleep(POLL_MS);

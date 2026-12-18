@@ -1,4 +1,5 @@
-// D143: `orcie connect` end to end against a real server and the in-process cloud: two-step first, the code, the typed y.
+// D143: `orcie connect` end to end against a real server and the in-process cloud: two-step first, the code, approval on the page.
+// Owner, 2026-12-18 ("why ask this???"): approving on the page is the confirmation, so no second y/N; the line after names the way back.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 async function world(o: { enrolled?: boolean; tty?: boolean; answers?: Array<string | undefined>; approve?: Parameters<NonNullable<RunningServer["testCloudNames"]>["approveConnect"]>[0] | null; enrollCode?: number } = {}) {
   srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock: { now: () => new Date(nowMs) } });
   const calls: string[] = [], out: string[] = [], questions: string[] = [];
-  const answers = [...(o.answers ?? ["alice", "y"])];
+  const answers = [...(o.answers ?? ["alice"])];
   let approved = false;
   const qrs: string[] = [];
   const io: ConnectIo = {
@@ -41,15 +42,17 @@ async function world(o: { enrolled?: boolean; tty?: boolean; answers?: Array<str
 const text = (w: { out: string[] }) => w.out.join("\n");
 
 describe("orcie connect", () => {
-  it("two-step first, then the name, the code on the screen, the typed y: the owner is linked", async () => {
-    const w = await world({ enrolled: false, answers: ["y", "alice", "y"] });
+  it("two-step first, then the name, the code on the screen, approval on the page: the owner is linked with no second question", async () => {
+    const w = await world({ enrolled: false, answers: ["y", "alice"] });
     expect(await runConnect(w.io)).toBe(0);
     expect(w.calls.indexOf("enroll")).toBeGreaterThanOrEqual(0);
     expect(w.calls.indexOf("enroll")).toBeLessThan(w.calls.indexOf("/api/cloud/device/start")); // before the link, as D86 says
     expect(text(w)).toMatch(/\b[BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4}\b/);
     expect(text(w)).toMatch(/\/link\b/);
-    expect(w.questions.some((q) => /Link owner@example\.com as the owner of "alice"\? \[y\/N\]/.test(q))).toBe(true);
-    expect(text(w)).toContain("Linked.");
+    expect(w.questions.some((q) => /Link .* as the owner/.test(q))).toBe(false);
+    expect(w.questions).toHaveLength(2); // the two-step offer and the name, nothing after the approval
+    expect(w.calls).toContain("/api/cloud/device/confirm");
+    expect(w.out).toContain('\nLinked to owner@example.com as owner of "alice". Wrong account? Run sudo orcie disconnect.');
     expect((await w.get("/api/session"))["owner"]).toEqual({ email: "owner@example.com" });
   });
   it("two-step already set up: it is not asked again", async () => {
@@ -67,21 +70,34 @@ describe("orcie connect", () => {
     const code = /\b([BCDFGHJKMNPQRSTVWXZ]{4}-[BCDFGHJKMNPQRSTVWXZ]{4})\b/.exec(text(w))![1]!;
     for (const l of w.out) if (/https?:\/\//.test(l)) expect(l).not.toContain(code);
   });
-  for (const [what, ans] of [["n", "n"], ["an empty line", ""], ["closed stdin", undefined], ["anything but y or yes", "sure"]] as const) {
-    it(`${what} at the question: nothing is linked and the registration is deleted at the cloud`, async () => {
-      const w = await world({ enrolled: true, answers: ["alice", ans] });
-      expect(await runConnect(w.io)).toBe(1);
-      expect(text(w)).toContain("Not linked.");
-      expect(w.calls).toContain("/api/cloud/device/cancel");
-      expect(w.calls).not.toContain("/api/cloud/device/confirm");
-      expect(w.names.registered("inst_test")).toBe(false);
-      expect((await w.get("/api/session"))["owner"]).toBeUndefined();
-    });
-  }
-  it("no terminal: nothing is called, nothing binds (no flag confirms)", async () => {
-    const w = await world({ tty: false });
-    expect(await runConnect(w.io, { name: "alice" })).toBe(1);
-    expect(w.calls).toEqual([]);
+  it("no terminal: with --name it links too, since the owner approved on the page; two-step is skipped, not asked", async () => {
+    const w = await world({ tty: false, enrolled: false, answers: [] });
+    expect(await runConnect(w.io, { name: "alice" })).toBe(0);
+    expect(w.calls).not.toContain("enroll");
+    expect(text(w)).toContain('Linked to owner@example.com as owner of "alice".');
+    expect((await w.get("/api/session"))["owner"]).toEqual({ email: "owner@example.com" });
+  });
+  it("no terminal and no --name: nothing is started", async () => {
+    const w = await world({ tty: false, enrolled: true, answers: [] });
+    expect(await runConnect(w.io)).toBe(1);
+    expect(text(w)).toContain("No name given");
+    expect(w.calls).not.toContain("/api/cloud/device/start");
+  });
+  it("`orcie disconnect` (POST /api/cloud/device/disconnect, service token) undoes a link to the wrong account; then connect works again", async () => {
+    const w = await world({ enrolled: true });
+    expect(await runConnect(w.io)).toBe(0);
+    expect(w.names.registered("inst_test")).toBe(true);
+    const call = (auth: boolean) => fetch(`${srv!.url}/api/cloud/device/disconnect`, { method: "POST", headers: auth ? { authorization: `Bearer ${token()}` } : {} });
+    expect((await call(false)).status).toBe(401);
+    const r = await call(true);
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ disconnected: true, cloud: "deleted" });
+    expect(w.names.registered("inst_test")).toBe(false);
+    expect((await w.get("/api/cloud"))["instanceId"]).toBeUndefined();
+    // A second time: nothing is linked.
+    const again = await call(true);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ code: "not_registered" });
   });
   it("two-step that is not finished stops before any link is started", async () => {
     const w = await world({ enrolled: false, enrollCode: 1, answers: ["y", "alice", "y"] });
