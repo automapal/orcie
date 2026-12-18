@@ -194,6 +194,7 @@
  "typing.two": "{a} and {b} are typing…",
  "typing.many": "{count} agents are typing…",
  "pane.messages": "Messages",
+ "pane.said": "{name}: {text}",
  "pane.newAria": "New messages",
  "pane.new": "New",
  "pane.jump": "Jump to latest",

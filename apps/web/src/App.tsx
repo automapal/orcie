@@ -1320,7 +1320,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
             {selected.kind === "member-dm" ? <p className="notice member-dm-note" role="note" data-testid="member-dm-note">{isOwner
               ? (memberNameOf(selected) ? tr("app.memberDm.named", { title: selected.title, member: memberNameOf(selected)! }) : tr("app.memberDm", { title: selected.title }))
               : memberDmOwnersLine((selected as { owners?: unknown }).owners, (selected as { coOwners?: unknown }).coOwners)}</p> : null}
-            <MessagePane key={selected.id} conversationId={selected.id} messages={messages} isOwner={isOwner}
+            <MessagePane key={selected.id} conversationId={selected.id} messages={messages} historyLoaded={state.messages[selected.id] !== undefined} isOwner={isOwner}
               pending={outbox.current.pending(selected.id).filter((p) => p.parentSeq === undefined)}
               highlightSeq={location.kind === "conversation" ? location.seq : undefined} onOpenThread={(seq) => void openThread(seq)}
               newFromSeq={newFromSeq} onLoadOlder={() => loadOlder(selected.id)} onRetry={retryPending} onDiscard={discardPending}

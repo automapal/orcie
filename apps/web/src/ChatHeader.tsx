@@ -126,7 +126,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           {meta.map((m, i) => <span key={m.k}>{i > 0 ? <span className="sep" aria-hidden="true"> · </span> : null}<span className={`agent-${m.k}`} data-testid={`agent-${m.k}`}>{m.v}</span></span>)}
         </p> : null}
         {isRoom && purposeLine ? <PurposeLine key={purposeLine} text={purposeLine} /> : null}
-        {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
+        {!isRoom && browserNote ? <p className="chat-status browser-note" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
       {isRoom && roster && rosterCount > 0 ? (
         <details className="members" data-testid="member-menu">

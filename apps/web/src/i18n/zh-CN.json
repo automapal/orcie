@@ -189,6 +189,7 @@
  "typing.two": "{a} 和 {b} 正在输入…",
  "typing.many": "{count} 个智能体正在输入…",
  "pane.messages": "消息",
+ "pane.said": "{name}：{text}",
  "pane.newAria": "新消息",
  "pane.new": "新消息",
  "pane.jump": "跳到最新",
