@@ -438,6 +438,9 @@ button.link { border: 0; background: none; color: var(--accent); padding: 0; fon
 .org ul ul ul ul ul > li::before { left: -12px; width: 10px; }
 .org ul ul ul ul ul > li::after { left: -12px; }
 .onode-card:hover, .onode-card:focus-within { border-color: var(--accent); }
+/* Every card is one width, so a row of siblings lines up whatever its names and roles (lead: the cards were ragged). Wider than
+   most names with Edit and ⋯; a deep level narrower than that shrinks every card in its row alike. */
+.onode-card, .onode-you { width: 400px; max-width: 100%; box-sizing: border-box; }
 .onode-card > .onode { border-color: transparent; }
 .onode-card > .onode:hover, .onode-card > .onode:focus-visible { border-color: transparent; }
 .onode-card > .onode:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
@@ -1041,7 +1044,8 @@ input.switch:disabled { opacity: .55; cursor: default; }
   .edit-profile { display: inline-flex; align-items: center; justify-content: center; }
   /* Org chart on a phone: the card takes its row; name and role get the card's full width, and Edit and ⋯ sit on a second
      line under them, so nothing is cut or squeezed to a word per line. Each level indents less than on a desktop. */
-  .onode-card { display: flex; flex-wrap: wrap; max-width: 100%; min-width: 0; padding: 4px 8px 8px 0; }
+  .onode-card { display: flex; flex-wrap: wrap; width: auto; max-width: 100%; min-width: 0; padding: 4px 8px 8px 0; }
+  .onode-you { display: flex; width: auto; }
   .onode { flex: 1 1 100%; min-width: 0; max-width: none; }
   .onode-card > .onode-actions { margin-left: 44px; }
   .org ul ul { margin-left: 8px; padding-left: 14px; }
