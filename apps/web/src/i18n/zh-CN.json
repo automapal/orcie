@@ -2352,6 +2352,7 @@
  "app.laidOff.archive": "{name} 已被解雇。它的文件副本在 Orcie 数据文件夹的 {path} 下。",
  "app.laidOff.plain": "{name} 已被解雇。",
  "app.dismiss": "关闭",
+ "app.skipToComposer": "跳到消息框",
  "app.recovery.none": "你已经没有恢复码了。",
  "app.recovery.one": "只剩 {count} 个恢复码。",
  "app.recovery.few": "只剩 {count} 个恢复码。",
