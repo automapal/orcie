@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError } from "./api";
 import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "./contract";
 import { forbiddenText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -75,7 +76,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
     if (!tOk || !aOk || !changed || busy) return;
     void run(() => onSave(change), tr("limits.saved"));
   }
-  const reset = v ? new Date(v.resetsAt).toLocaleString(getLocale(), { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
+  const reset = v ? formatDate(v.resetsAt, { weekday: "short", hour: "numeric", minute: "2-digit" }) : "";
 
   return (
     <div className="modal-backdrop" data-testid="limits-dialog">

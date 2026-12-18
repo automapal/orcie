@@ -12,9 +12,10 @@ import { maskAccount } from "./account";
 import { checkName, NAME_DOMAIN, NAME_MAX, NAME_MIN } from "./contract";
 import { connectErrorLine } from "./connectError";
 import { suggestCloudName } from "./cloudName";
-import { getLocale, t, useT, type TKey } from "./i18n";
+import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes } from "./commands";
+import { formatDate } from "./i18n/dates";
 
 // D97 (b), lead-approved wording, the same in Settings, `orcie connect` and the docs: until TLS passthrough lands, say plainly the cloud could read or change traffic to the public address. Removed with (a).
 // D99 (lead, e9c0f4bf): step 1 links this Orcie to a Google account; the name comes after, from the linked Orcie.
@@ -33,7 +34,7 @@ export const ENCRYPTED_TRUST_LINE = t("settings.cloud.encryptedTrust", undefined
 const STATUS_CMD = "orcie status";
 
 // English keeps its "20 December 2026" (en-GB); other languages use their own.
-const day = (iso: string) => new Date(iso).toLocaleDateString(getLocale() === "en" ? "en-GB" : getLocale(), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const day = (iso: string) => formatDate(iso, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }, { en: "en-GB" });
 /** D97(a): whether the certificate makes the address encrypted to this Orcie now (active or renewing, and not past its end). */
 export function certCovers(c: CloudCert | undefined, now = Date.now()): boolean {
   return !!c && (c.state === "active" || c.state === "renewing") && !!c.notAfter && Date.parse(c.notAfter) > now;

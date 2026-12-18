@@ -5,7 +5,8 @@ import { ApiError } from "./api";
 import type { PauseState } from "./contract";
 import { Icon } from "./Icons";
 import { forbiddenText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
 export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   if (e instanceof ApiError) {
@@ -15,7 +16,7 @@ export function pauseErrorText(e: unknown, what: "pause" | "resume"): string {
   return what === "pause" ? t("pause.err.pause") : t("pause.err.resume");
 }
 
-const since = (iso: string | undefined) => (iso ? new Date(iso).toLocaleString(getLocale(), { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }) : undefined);
+const since = (iso: string | undefined) => (iso ? formatDate(iso, { hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }) : undefined);
 
 export function PauseBanner({ state, onResume }: { state: PauseState; onResume: () => Promise<void> }) {
   const tr = useT();

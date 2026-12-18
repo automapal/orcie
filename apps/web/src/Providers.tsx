@@ -12,9 +12,10 @@ import { PROVIDERS, isClaudeToken, normalizeClaudeToken } from "./contract";
 import { SecretInput, clearSecret } from "./SecretInput";
 import { forbiddenText } from "./notEncrypted";
 import { DeepSeekKey } from "./DeepSeekKey";
-import { getLocale, t, useT, type TKey } from "./i18n";
+import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes, bothText } from "./commands";
+import { formatDate } from "./i18n/dates";
 
 const NAMES: Record<string, string> = { claude: "Claude", openai: "OpenAI" };
 /** Providers that sign in with a ChatGPT account from this page (D49). */
@@ -44,7 +45,7 @@ export function providerSignInErrorText(e: unknown, name: string, id?: string): 
   return t("settings.providers.err.generic");
 }
 
-const timeOf = (ms: number) => new Date(ms).toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
+const timeOf = (ms: number) => formatDate(ms, { hour: "2-digit", minute: "2-digit" });
 
 function ChatGPTSignIn({ api, provider, onSignedIn, onSignedOut }: { api: Api; provider: ProviderInfo; onSignedIn: () => void; onSignedOut: () => void }) {
   const tr = useT();

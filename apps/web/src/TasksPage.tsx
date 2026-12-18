@@ -6,9 +6,10 @@ import { TASK_LIMITS, type TaskState, type TaskView } from "./contract";
 import { when, type PlanAgent } from "./RemindersPage";
 import { orgOptions } from "./OrgTreeList";
 import { forbiddenText } from "./notEncrypted";
-import { getLocale, t, useT, type TKey } from "./i18n";
+import { t, useT, type TKey } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
-const at = (iso: string) => new Date(iso).toLocaleString(getLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const at = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.status === 404) return t("tasks.err.gone");

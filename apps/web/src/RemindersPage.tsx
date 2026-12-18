@@ -6,7 +6,8 @@ import { ApiError, SignedOutError, type Api } from "./api";
 import type { PromiseView, ReminderView } from "./contract";
 import { orgOptions } from "./OrgTreeList";
 import { forbiddenText } from "./notEncrypted";
-import { getLocale, t, useT } from "./i18n";
+import { t, useT } from "./i18n";
+import { formatDate } from "./i18n/dates";
 
 /** `org` (the manager) puts the agent filter in the org chart's order, indented. */
 export interface PlanAgent { readonly id: string; readonly name: string; readonly org?: { readonly manager?: unknown } | undefined }
@@ -21,7 +22,7 @@ export function when(iso: string, now: number = Date.now()): string {
   return d >= 0 ? t("reminders.in", { span }) : t("reminders.ago", { span });
 }
 
-const at = (iso: string) => new Date(iso).toLocaleString(getLocale(), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const at = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 function cancelErrorText(e: unknown): string {
   if (e instanceof ApiError && e.status === 404) return t("reminders.err.gone");

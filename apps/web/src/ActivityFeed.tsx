@@ -9,6 +9,7 @@ import { ago } from "./relativeTime";
 import { CallDetail } from "./CallDetail";
 import { orgOptions } from "./OrgTreeList";
 import { t, useT, type TKey } from "./i18n";
+import { formatDate, FULL } from "./i18n/dates";
 
 const PAGE = 100;
 
@@ -100,7 +101,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
           const took = duration(e.startedAt, e.endedAt);
           return (
             <li key={e.id} className={st === "failed" || st === "interrupted" ? "audit-row warn" : "audit-row"} data-testid="activity-row" data-state={st} data-tool={e.tool}>
-              <time dateTime={e.startedAt} title={new Date(e.startedAt).toLocaleString()}>{ago(e.startedAt)}</time>
+              <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}</time>
               <span className="audit-what">
                 <b>{e.tool}</b>
                 <span className="audit-agent"> · {name(e.agentId)}</span>
