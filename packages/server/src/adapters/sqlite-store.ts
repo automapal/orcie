@@ -406,6 +406,30 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       q("INSERT OR IGNORE INTO room_members (workspace_id, room_id, agent_id) VALUES (?,?,?)").run(workspaceId, roomId, agentId);
       return "ok";
     },
+    deleteRoom(roomId) {
+      const c = q("SELECT archived FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId) as { archived: number } | undefined;
+      if (!c) return undefined;
+      if (c.archived !== 1) return "not-archived";
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const fileIds = (q("SELECT id FROM files WHERE workspace_id=? AND conversation_id=?").all(workspaceId, roomId) as Array<{ id: string }>).map((r) => r.id);
+        q("DELETE FROM files WHERE workspace_id=? AND conversation_id=?").run(workspaceId, roomId);
+        q("DELETE FROM messages_fts WHERE workspace_id=? AND conversation_id=?").run(workspaceId, roomId);
+        const messages = Number(q("DELETE FROM messages WHERE workspace_id=? AND conversation_id=?").run(workspaceId, roomId).changes);
+        q("DELETE FROM room_members WHERE workspace_id=? AND room_id=?").run(workspaceId, roomId);
+        // The room's per-agent state in the other adapters' tables of this database (delivery positions, trust, memory cursors), when
+        // those tables exist: nothing may point at a room that is gone. Approval requests stay, as the owner's history.
+        for (const t of ["delivery_positions", "trusted_rooms", "agent_cursors"]) {
+          if (q("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t)) q(`DELETE FROM ${t} WHERE workspace_id=? AND conversation_id=?`).run(workspaceId, roomId);
+        }
+        q("DELETE FROM conversations WHERE workspace_id=? AND id=?").run(workspaceId, roomId);
+        db.exec("COMMIT");
+        return { fileIds, messages };
+      } catch (e) {
+        try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
+        throw e;
+      }
+    },
     updateRoom(roomId, patch) {
       if (!q("SELECT 1 FROM conversations WHERE workspace_id=? AND id=? AND kind='room'").get(workspaceId, roomId)) return undefined;
       // D106: only a current, unretired agent member; checked before anything in the patch is written.

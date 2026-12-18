@@ -132,6 +132,12 @@ export interface Store {
   ensurePair(agentId: string, otherId: string): ConversationView | "no-agent" | "self";
   /** PATCH /api/rooms/:id (U2). Undefined when there is no such room (DMs are not rooms). */
   /** `not-member`: ownerFacing names an agent that isn't a current agent member of the room (nothing is changed). */
+  /**
+   * #85 (b): deletes an archived room outright: the room, its messages (and their search rows), its members and its file rows, in
+   * one transaction. Returns the ids of the files whose rows went (the caller removes their bytes); "not-archived" when it isn't
+   * archived; undefined when there is no such room.
+   */
+  deleteRoom?(roomId: string): { fileIds: string[]; messages: number } | "not-archived" | undefined;
   updateRoom(roomId: string, patch: { title?: string; purpose?: string; replyMode?: ReplyMode; archived?: boolean; ownerFacing?: string | null }): ConversationView | "not-member" | undefined;
   /** The agent leaves the room; its messages stay. */
   removeRoomMember(roomId: string, agentId: string): "ok" | "no-room" | "not-member";
