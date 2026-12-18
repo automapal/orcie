@@ -1099,7 +1099,7 @@ input.switch:disabled { opacity: .55; cursor: default; }
 .sidebar .nav-row.alert .title { font-weight: 700; color: var(--side-title); }
 .sidebar .nav-row.attention .title { color: var(--side-title); }
 .sidebar .nav-row.attention::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e01e5a; flex: none; }
-.sidebar .badge.alert { background: #e01e5a; }
+.sidebar .badge.alert { background: #e01e5a; color: #fff; } /* #463: white, 4.66:1; dark mode's --on-accent navy was 3.89:1 */
 .sidebar .section-add { opacity: 1; color: var(--side-muted); } /* #463: muted by colour, not 70% opacity */
 .side-section .section-head:hover .section-add { opacity: 1; color: var(--side-fg); }
 .section-empty { margin: 0 0 6px; padding: 2px 8px 4px 22px; font-size: 12px; line-height: 1.4; color: var(--side-muted); }
