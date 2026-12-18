@@ -10,6 +10,7 @@ main() { # Everything is in main(), called on the very last line: a download cut
 #   1. Node.js 22.13 or newer: uses yours, or puts the official build in Orcie's own folder (never system-wide).
 #   2. Docker: uses yours; on Debian or Ubuntu it can install the distro's docker.io (it asks first, and prints the command).
 #   3. The release: unpacks it into DIR/releases/X.Y.Z, links ~/.local/bin/orcie.
+#   Run as root (#231), it installs system-wide by default: DIR /opt/orcie and the command in /usr/local/bin, as a server needs.
 # Your data lives in ~/.local/share/automapal-orcie (Linux) and is never touched here. Uninstall: `orcie uninstall`.
 
 RELEASES="${ORCIE_RELEASES:-https://github.com/automapal/orcie-releases/releases}"   # see step 3 for the layout
@@ -27,8 +28,18 @@ RELEASE_KEY_FP="SHA256:vYbibmD9o+3NTl1ZX0Hpi2PJNlYHL7R/XyOGpYx3mj0"
 # install back to a version with known holes (QA-2 on 23204e73). Empty in the source tree.
 RELEASE_FLOOR=""
 VERSION="${ORCIE_VERSION_WANTED:-}"
-DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
-BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
+# #231: as root the defaults are system-wide, the layout `orcie setup --server` needs (root-owned, outside /home and /root);
+# a folder given with ORCIE_INSTALL_DIR, ORCIE_BIN_DIR or --dir still wins. Anyone else: their own home, as before.
+ROOT=""; [ "$(id -u)" -eq 0 ] && ROOT=1
+if [ -n "$ROOT" ]; then
+  umask 022 # the service user must be able to read the program, and nobody but root write it
+  DIR="${ORCIE_INSTALL_DIR:-/opt/orcie}"
+  BIN="${ORCIE_BIN_DIR:-/usr/local/bin}"
+else
+  DIR="${ORCIE_INSTALL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/automapal-orcie/install}"
+  BIN="${ORCIE_BIN_DIR:-$HOME/.local/bin}"
+fi
+DIR_GIVEN="${ORCIE_INSTALL_DIR:+1}"; BIN_GIVEN="${ORCIE_BIN_DIR:+1}"
 NODE_VERSION="${ORCIE_NODE_VERSION:-26.14.0}"
 YES=""
 ALLOW_DOWNGRADE=""
@@ -36,11 +47,11 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
     --version=*) VERSION="${1#*=}"; shift ;;
-    --dir) DIR="$2"; shift 2 ;;
-    --dir=*) DIR="${1#*=}"; shift ;;
+    --dir) DIR="$2"; DIR_GIVEN=1; shift 2 ;;
+    --dir=*) DIR="${1#*=}"; DIR_GIVEN=1; shift ;;
     --yes|-y) YES=1; shift ;;
     --allow-downgrade) ALLOW_DOWNGRADE=1; shift ;;
-    -h|--help) sed -n '4,14p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '4,15p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "orcie install: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -48,6 +59,7 @@ done
 say() { printf '%s\n' "$*"; }
 die() { printf 'orcie install: %s\n' "$*" >&2; exit 1; }
 say "Orcie installer${RELEASE_FLOOR:+ $RELEASE_FLOOR}, release key ${RELEASE_KEY_FP:-not pinned (no installs from the mirror)}"
+[ -z "$ROOT" ] || [ -n "$DIR_GIVEN$BIN_GIVEN" ] || say "Running as root: installing system-wide to $DIR, with the command in $BIN."
 # DIR and BIN are written into the launcher below: refuse anything a shell would read differently (QA).
 for v in "$DIR" "$BIN"; do
   case "$v" in *'"'*|*'$'*|*'`'*|*'\'*) die "the folder '$v' has a character the launcher can't hold safely (\" \$ \` or a backslash); pick another with --dir." ;; esac
@@ -220,7 +232,7 @@ chmod +x "$BIN/orcie.new"; mv "$BIN/orcie.new" "$BIN/orcie"
 say ""
 say "Orcie $VERSION is installed: $BIN/orcie"
 case ":$PATH:" in *":$BIN:"*) ;; *) say "Add it to your PATH:  export PATH=\"$BIN:\$PATH\"   (and put that line in ~/.profile)" ;; esac
-say "Next:  orcie setup"
+if [ -n "$ROOT" ] && [ "$plat" = linux ]; then say "Next:  orcie setup --server"; else say "Next:  orcie setup"; fi
 }
 
 main "$@"
