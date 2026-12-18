@@ -25,6 +25,8 @@ export const LAN_TEXT = {
   get skipped() { return t("settings.lan.skipped"); },
   dropped: (n: number) => t("settings.lan.dropped", { count: n, n: n.toLocaleString("en") }),
   get how() { return t("settings.lan.how", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
+  /** While HTTPS is serving, the "Not encrypted" line would be wrong for the https link. */
+  get howHttps() { return t("settings.lan.howHttps", { on: LAN_ON_CMD, off: LAN_OFF_CMD }); },
   get failed() { return t("settings.lan.failed"); },
   https: (detail: string) => t("settings.lan.https", { detail }),
   get httpsLink() { return t("settings.lan.httpsLink"); },
@@ -84,7 +86,7 @@ export function LanSection({ api, onSignedOut }: { api: Api; onSignedOut: () => 
         {lan.on && lan.skipped.length > 0 ? <p className="admin-sub" data-testid="lan-skipped">{LAN_TEXT.skipped} {lan.skipped.map((k) => `${k.iface} (${k.why})`).join(", ")}</p> : null}
         {lan.on && https ? <LanHttps check={https} /> : null}
         {lan.dropped > 0 ? <p className="admin-sub" data-testid="lan-dropped">{LAN_TEXT.dropped(lan.dropped)}</p> : null}
-        <p className="admin-sub" data-testid="lan-how">{LAN_TEXT.how}</p>
+        <p className="admin-sub" data-testid="lan-how">{lan.on && lan.httpsLink ? LAN_TEXT.howHttps : LAN_TEXT.how}</p>
       </div>}
   </section>;
 }

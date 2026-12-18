@@ -19,7 +19,7 @@ describe("#182 home-network HTTPS on Connections", () => {
     const api = mkApi(ON, async () => [row("lan-https.ok", "ok", "serving, certificate good for 60 more days", { params: { days: 60 } })]);
     render(<LanSection api={api} onSignedOut={() => undefined} />);
     const el = await screen.findByTestId("lan-https");
-    expect(el).toHaveTextContent("HTTPS: serving, certificate good for 60 more days");
+    expect(el).toHaveTextContent("HTTPS: serving, certificate good for 60 more days.");
     expect(el).toHaveAttribute("data-level", "ok");
     expect(screen.queryByTestId("lan-https-fix")).toBeNull();
   });
@@ -29,7 +29,7 @@ describe("#182 home-network HTTPS on Connections", () => {
     render(<LanSection api={api} onSignedOut={() => undefined} />);
     const el = await screen.findByTestId("lan-https");
     expect(el).toHaveAttribute("data-level", "warn");
-    expect(el).toHaveTextContent("needs this server linked");
+    expect(el.querySelector("p")).toHaveTextContent(/^HTTPS: needs this server linked .* works meanwhile\.$/);
     expect(screen.getByTestId("lan-https-fix").querySelector("code")).toHaveTextContent("sudo orcie connect");
   });
   it("zh-CN: the code's words in Chinese", async () => {
@@ -68,6 +68,7 @@ describe("#182 home-network HTTPS on Connections", () => {
     expect(list).toHaveTextContent("https://192.168.1.20:7900");
     expect(link.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(link.querySelector("a")).toBeNull(); // D136: plain text, never a link element
+    expect(screen.getByTestId("lan-how")).toHaveTextContent(/^The https address is encrypted; the http one isn't\./);
   });
   it("not serving, or a bad name or port: no https link", async () => {
     for (const lan of [ON, { ...ON, on: false, tls: { name: "a.lan.orcie.automapal.com" } }, { ...ON, tls: { name: "evil.com/x" } }, { ...ON, tls: { name: "localhost" } }, { ...ON, port: 0, tls: { name: "a.lan.orcie.automapal.com" } }]) {
@@ -77,11 +78,13 @@ describe("#182 home-network HTTPS on Connections", () => {
     render(<LanSection api={api} onSignedOut={() => undefined} />);
     await screen.findByTestId("lan-addresses");
     expect(screen.queryByTestId("lan-https-link")).toBeNull();
+    expect(screen.getByTestId("lan-how")).toHaveTextContent(/^Not encrypted\./);
   });
   it("zh-CN: the https link line in Chinese", async () => {
     setLocale("zh-CN");
     const api = mkApi({ ...ON, tls: { name: "a.lan.orcie.automapal.com" } }, async () => []);
     render(<LanSection api={api} onSignedOut={() => undefined} />);
     expect(await screen.findByTestId("lan-https-link")).toHaveTextContent("在家庭网络中请使用这个链接");
+    expect(screen.getByTestId("lan-how")).toHaveTextContent("https 地址是加密的");
   });
 });

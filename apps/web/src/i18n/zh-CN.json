@@ -902,7 +902,8 @@
   "other": "已拒绝 {n} 个来自家庭网络之外的请求。"
  },
  "settings.lan.how": "未加密。要开启或关闭，请在这台电脑上运行 {on} 或 {off}。",
- "settings.lan.https": "HTTPS：{detail}",
+ "settings.lan.howHttps": "https 地址是加密的；http 地址没有加密。要开启或关闭，请在这台电脑上运行 {on} 或 {off}。",
+ "settings.lan.https": "HTTPS：{detail}。",
  "settings.lan.httpsLink": "已加密（HTTPS）。在家庭网络中请使用这个链接：",
  "settings.lan.otherAddresses": "也可以用地址打开同一个 Orcie（这些地址与证书不符，浏览器会发出警告）：",
  "settings.lan.failed": "无法读取家庭网络设置。请稍后再试。",
