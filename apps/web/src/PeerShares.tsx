@@ -130,14 +130,15 @@ export function PeerBudgetField({ api, agentId, onSignedOut }: { api: Api; agent
   if (saved === undefined && !error) return null;
   return (
     <div className="peer-budget" data-testid="peer-budget">
-      <label>{tr("peerBudget.label")}
-        <input type="text" inputMode="numeric" data-testid="peer-budget-input" value={draft} maxLength={2} size={3} disabled={busy || saved === undefined}
+      <label htmlFor={`peer-budget-${agentId}`}>{tr("peerBudget.label")}</label>
+      <div className="peer-budget-row">
+        <input id={`peer-budget-${agentId}`} type="text" inputMode="numeric" data-testid="peer-budget-input" value={draft} maxLength={2} size={3} disabled={busy || saved === undefined}
           aria-invalid={pct === undefined} onChange={(e) => { setDraft(e.target.value); setNote(false); }}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
-        %
-      </label>
-      <button type="button" data-testid="peer-budget-save" onClick={() => void save()} disabled={busy || pct === undefined || pct === saved}>{tr("peerShare.save")}</button>
-      <p className="muted">{tr("peerBudget.hint")}</p>
+        <span aria-hidden="true">%</span>
+        <button type="button" data-testid="peer-budget-save" onClick={() => void save()} disabled={busy || pct === undefined || pct === saved}>{tr("peerShare.save")}</button>
+      </div>
+      <p className="hint">{tr("peerBudget.hint")}</p>
       {pct === undefined && saved !== undefined ? <p className="error" data-testid="peer-budget-bad">{tr("peerShare.err.pct", { max: String(max) })}</p> : null}
       {note ? <p className="admin-ok" role="status" data-testid="peer-budget-saved">{tr("peerBudget.saved")}</p> : null}
       {error ? <p className="error" role="alert" data-testid="peer-budget-error">{error}</p> : null}
