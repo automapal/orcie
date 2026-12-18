@@ -3,8 +3,9 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Api, ApiError, isResetUrl } from "../src/api";
 import { ChangePassword, PasswordJoinForm, PasswordSignIn, passwordErrorText, ResetPage, resetTokenOf } from "../src/Password";
+import { setLocale } from "../src/i18n";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); setLocale("en"); });
 const TOKEN = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
 const GOOD = "correct horse battery";
 const type = (id: string, v: string) => fireEvent.change(screen.getByTestId(id), { target: { value: v } });
@@ -138,6 +139,19 @@ describe("ChangePassword", () => {
     type("change-password-current", "x".repeat(12)); type("change-password-next", GOOD);
     fireEvent.click(screen.getByTestId("change-password-submit"));
     expect((await screen.findByTestId("change-password-done")).textContent).toContain("other sign-ins have ended");
+  });
+});
+
+describe("ChangePassword in zh-CN", () => {
+  it("renders and completes in Chinese", async () => {
+    setLocale("zh-CN");
+    render(<ChangePassword api={{ changePassword: vi.fn().mockResolvedValue(undefined) }} />);
+    expect(screen.getByLabelText("当前密码")).toBeTruthy();
+    expect(screen.getByLabelText("新密码")).toBeTruthy();
+    expect(screen.getByTestId("change-password-submit").textContent).toBe("更改密码");
+    type("change-password-current", "x".repeat(12)); type("change-password-next", GOOD);
+    fireEvent.click(screen.getByTestId("change-password-submit"));
+    expect(await screen.findByTestId("change-password-done")).toHaveTextContent("密码已更改。你在其他地方的登录都已结束。");
   });
 });
 

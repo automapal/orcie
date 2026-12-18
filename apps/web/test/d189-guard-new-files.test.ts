@@ -7,9 +7,7 @@ import { CONVERTED } from "../src/i18n/converted";
 import { WEB_ROOT, wordsWithOwners } from "./i18n-scan";
 
 /** Components still in hard-coded English on 2026-12-18 (main 4766f22a+), by file. "(file)" = words outside any function. */
-const NOT_YET: Readonly<Record<string, readonly string[]>> = {
-  "src/Password.tsx": ["ChangePassword"],
-};
+const NOT_YET: Readonly<Record<string, readonly string[]>> = {};
 
 type Listed = Readonly<Record<string, readonly string[]>>;
 /** Words in `files` that sit in no CONVERTED or NOT_YET function, as "file › function: word". */
