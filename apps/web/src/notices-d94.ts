@@ -3,6 +3,7 @@
 // (404 for everyone else); POST /api/notices/:id/dismiss answers 204, or 404 when it is unknown or already dismissed.
 // `deviceId` is the acting session's id in GET /api/sessions, for "Sign out that device". Every field is rebuilt here, so
 // an odd answer can only drop a notice or a button, never show a raw value.
+import { t } from "./i18n";
 import { isValidId } from "./contract";
 
 export interface NoticeView { id: number; action: string; room?: string; roomId?: string; person?: string; name?: string; device: string; deviceId?: string; createdAt: string }
@@ -26,7 +27,7 @@ function one(v: unknown): NoticeView | undefined {
   const action = typeof o["action"] === "string" && ACTION.test(o["action"]) ? o["action"] : undefined;
   const createdAt = typeof o["createdAt"] === "string" && !Number.isNaN(Date.parse(o["createdAt"])) ? o["createdAt"] : undefined;
   if (!action || !createdAt) return undefined;
-  const out: NoticeView = { id, action, device: plain(o["device"], 80) ?? "unknown device", createdAt };
+  const out: NoticeView = { id, action, device: plain(o["device"], 80) ?? t("secNotice.device.unknown"), createdAt };
   const room = plain(o["room"], 80);
   if (room) out.room = room;
   if (typeof o["roomId"] === "string" && isValidId(o["roomId"])) out.roomId = o["roomId"];
