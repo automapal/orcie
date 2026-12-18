@@ -2,6 +2,7 @@ import { ApiError } from "./api";
 import { browserProblem } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
 import { useState, type ReactNode } from "react";
+import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
 import { externalPresence, uiStatus } from "./status";
@@ -93,7 +94,13 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
+  // The agent menu's note (a new size, a restart, a failure), as a slim banner under the header; it belongs to this chat only.
+  const [banner, setBanner] = useState<HeaderNote | undefined>(undefined);
+  const [bannerFor, setBannerFor] = useState(conversation.id);
+  if (bannerFor !== conversation.id) { setBannerFor(conversation.id); setBanner(undefined); } // another chat: its note isn't this one's
+  const meta = [role ? { k: "role", v: role } : undefined, model ? { k: "model", v: model } : undefined, resources ? { k: "resources", v: resources } : undefined].filter((x): x is { k: string; v: string } => !!x);
   return (
+    <>
     <header className={trustedLine ? "chat-header has-trusted" : "chat-header"}>
       {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
       {isRoom ? null : isPair && pair.length >= 2
@@ -110,10 +117,11 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
         <p className="chat-status" data-testid="conversation-status">
           {line ? <>{(isPair && !working) || noDot ? null : <><StatusDot status={dot} /> </>}<span className="subtitle-line" data-testid={signedOut ? "provider-signed-out" : isPair ? "pair-subtitle" : undefined}>{line}</span></> : null}
           {signedOut && onOpenSettings ? <> <button type="button" className="link" data-testid="provider-signed-out-settings" onClick={onOpenSettings}>{providerOff ? tr("header.signInTo", { name: providerOff }) : tr("notice.action.settings")}</button></> : null}
-          {role ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-role" data-testid="agent-role">{role}</span></> : null}
-          {model ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-model" data-testid="agent-model">{model}</span></> : null}
-          {resources ? <><span className="sep" aria-hidden="true"> · </span><span className="agent-resources" data-testid="agent-resources">{resources}</span></> : null}
         </p>
+        {/* The owner's report: the status gets its own line, in full; role, model and size go on the line under it. */}
+        {meta.length > 0 ? <p className="chat-status chat-meta" data-testid="agent-meta">
+          {meta.map((m, i) => <span key={m.k}>{i > 0 ? <span className="sep" aria-hidden="true"> · </span> : null}<span className={`agent-${m.k}`} data-testid={`agent-${m.k}`}>{m.v}</span></span>)}
+        </p> : null}
         {isRoom && purposeLine ? <PurposeLine key={purposeLine} text={purposeLine} /> : null}
         {!isRoom && browserNote ? <p className="chat-status browser-note" role="status" data-testid="browser-status-note">{browserNote}</p> : null}
       </div>
@@ -169,12 +177,19 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
           <span className="edit-profile-word">{tr("header.profile")}</span><Icon name="person" />
         </button>
       ) : null}
-      {!isRoom && agent && agentMenu ? agentMenu : null}
+      {!isRoom && agent && agentMenu ? <HeaderNoteContext.Provider value={setBanner}>{agentMenu}</HeaderNoteContext.Provider> : null}
       {working && onStop ? (
         <button type="button" className="stop" data-testid="stop" onClick={onStop} disabled={stopping}>{stopping ? tr("header.stopping") : tr("header.stop")}</button>
       ) : null}
       {trustedLine ? <p className="chat-status room-trusted" data-testid="room-trusted">{TRUST_TEXT.line}</p> : null}
     </header>
+    {banner ? (
+      <div className={banner.error ? "header-banner error" : "header-banner"} role="status" data-testid="agent-menu-note">
+        <span className="header-banner-text">{banner.text}</span>
+        <button type="button" className="header-banner-close" data-testid="header-banner-close" aria-label={tr("app.dismiss")} onClick={() => setBanner(undefined)}>×</button>
+      </div>
+    ) : null}
+    </>
   );
 }
 

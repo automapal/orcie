@@ -166,7 +166,9 @@ describe("ChatHeader", () => {
   });
   it("DM: shows Idle and the model otherwise", () => {
     render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "idle")} working={false} />);
-    expect(screen.getByTestId("conversation-status")).toHaveTextContent("Idle · sonnet");
+    // The status has its own line; the model is on the line under it (owner's report on HR's DM).
+    expect(screen.getByTestId("conversation-status")).toHaveTextContent(/^Idle$/);
+    expect(screen.getByTestId("agent-meta")).toHaveTextContent("sonnet");
   });
   it("DM: shows Stopped and Unavailable", () => {
     const { rerender } = render(<ChatHeader conversation={conv("dm-ada", "owner-dm", 0, "ada")} agent={agent("ada", "ada", "stopped")} working={false} />);
