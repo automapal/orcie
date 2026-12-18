@@ -322,6 +322,8 @@ export interface ServerOptions {
   readonly external?: { readonly host: string; readonly port: number };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
   readonly browserAvailable?: boolean;
+  /** Tests only: vault_fill on or off, whatever VAULT_FILL_ENABLED says (it stays off in the build until QA's four rules are in). */
+  readonly vaultFill?: boolean;
   /** D62: at most this many browser sidecars at once (default 10; free memory may allow fewer). */
   readonly browserMax?: number;
   /** D62: a sidecar idle this long is removed (default 10 minutes; `ORCIE_BROWSER_IDLE_MIN`). */
@@ -1434,7 +1436,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS). D122: vault_request too.
   const vaultProviderOk = (agentId: string) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
-  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
+  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: opts.vaultFill ?? VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: vaultProviderOk,
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
@@ -1442,6 +1444,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
       // A sidecar not running now gets the hold at its next lease (a start in progress too: its lease syncs after the start).
       if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
+    },
+    // D67 rule 3: a fill holds the browser and its proxy to the entry's host first, as a get does, until the turn ends (egress.end
+    // at turn end lifts it, the same way). The fill goes to the running sidecar only, so its hold must be in place now, not at the
+    // next lease. D102: none in relaxed mode, as for a get.
+    onFill: async (ctx, held) => {
+      if (ctx.relaxed === true) return;
+      if (!ctx.turnKey) throw new Error("no turn to hold");
+      egress.hold(ctx.agentId, ctx.turnKey, held);
+      if (!sidecars.running().includes(ctx.agentId) || !(await syncBrowserHold(ctx.agentId))) throw new Error("not held");
     },
     // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
     ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000),

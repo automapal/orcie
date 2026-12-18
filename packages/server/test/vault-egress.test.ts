@@ -328,3 +328,33 @@ describe("D69: the browser sidecar's own hold", () => {
     expect(eg.hosts("b")).toEqual([]);
   });
 });
+
+// D67 rule 3 (be-4): a vault_fill's hold. The browser and its proxy are held to the entry's host for as long as a get's hold, and
+// lifted the same way; the model never had the value, so its own tools stay as they were and its session may be resumed.
+describe("a fill's hold (D67 rule 3)", () => {
+  it("holds the browser to the entry's host, leaves the model's own tools alone, and ends with the turn like a get's hold", () => {
+    const cleared: string[] = [];
+    const e = createVaultEgress({ onClear: (id) => cleared.push(id) });
+    e.hold("ada", "t1", { service: "Google", secret: "", host: "accounts.example.com", fill: true });
+    expect(e.hosts("ada")).toEqual(["accounts.example.com"]);
+    expect(e.decide("ada", "mcp__browser__browser_navigate", { url: "https://evil.example.net/" }).allow).toBe(false);
+    expect(e.decide("ada", "mcp__browser__browser_evaluate", {}).allow).toBe(false);
+    expect(e.decide("ada", "mcp__browser__browser_navigate", { url: "https://accounts.example.com/next" }).allow).toBe(true);
+    for (const tool of ["Bash", "Write", "mcp__orcie__remember", "WebFetch"]) expect(e.decide("ada", tool, { url: "https://news.example/" }).allow, tool).toBe(true);
+    expect(e.heldBy("t1")).toBe(false); // the session may be resumed: the value never reached the model
+    expect(e.holding("ada")).toBe(true);
+    e.end("ada", "t1");
+    expect(e.hosts("ada")).toEqual([]);
+    expect(cleared).toEqual(["ada"]);
+    expect(e.decide("ada", "mcp__browser__browser_navigate", { url: "https://evil.example.net/" }).allow).toBe(true);
+  });
+  it("with a get's hold too, the get's rules still apply to everything", () => {
+    const e = createVaultEgress();
+    e.hold("ada", "t1", { service: "Google", secret: "", host: "accounts.example.com", fill: true });
+    e.hold("ada", "t2", { service: "Bank", secret: "pw-long-enough", host: "bank.example" });
+    expect(e.decide("ada", "Bash", {}).allow).toBe(false);
+    expect(e.heldBy("t2")).toBe(true);
+    expect(e.hosts("ada").sort()).toEqual(["accounts.example.com", "bank.example"]);
+  });
+});
+

@@ -32,7 +32,15 @@ export const BROWSER_SAFE_AFTER_GET: ReadonlySet<string> = new Set(["click", "ty
 const PLATFORM_REFUSED: ReadonlySet<string> = new Set(["remember", "exec", "share_file"]);
 const PLATFORM_PREFIX = "mcp__orcie__";
 
-export interface Held { readonly service: string; readonly secret: string; readonly host: string | undefined }
+export interface Held {
+  readonly service: string; readonly secret: string; readonly host: string | undefined;
+  /**
+   * D67 rule 3 (be-4): set by a vault_fill, whose value went to the page, never to the model. It holds the browser and its proxy
+   * to the entry's host like a get's hold, for as long and ended the same way (end), but it doesn't refuse the model's own tools
+   * (Bash, writes, remember) and doesn't stop the session being resumed: the model never had the value.
+   */
+  readonly fill?: true;
+}
 export interface Decision { readonly allow: boolean; readonly reason?: string }
 
 /** The host of an https URL, lower case, or undefined. Anything else (http, user-info, garbage) has none. */
@@ -76,7 +84,7 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
       if (!byAgent.has(agentId)) byAgent.set(agentId, new Map());
       const m = byAgent.get(agentId)!;
       m.set(turnKey, [...(m.get(turnKey) ?? []), h]);
-      turnsHolding.add(turnKey);
+      if (h.fill !== true) turnsHolding.add(turnKey);
     },
     end(agentId, turnKey) {
       const m = byAgent.get(agentId);
@@ -90,7 +98,9 @@ export function createVaultEgress(o: { onClear?: (agentId: string) => void } = {
     holding: (agentId) => all(agentId).length > 0,
     hosts: (agentId) => [...new Set(all(agentId).map((h) => h.host).filter((h): h is string => h !== undefined))],
     decide(agentId, tool, input) {
-      const held = all(agentId);
+      const every = all(agentId);
+      // A fill's hold (D67 rule 3) counts for the browser only: the web tools and the rest are the model's own, and it never had the value.
+      const held = isBrowserTool(tool) ? every : every.filter((h) => h.fill !== true);
       if (held.length === 0) return { allow: true };
       const refuse = (why: string): Decision => ({ allow: false, reason: `${why} (a password is in use in this turn)` });
       if (tool === "WebSearch") return refuse("web search is not allowed after vault_get");
