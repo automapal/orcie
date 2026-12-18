@@ -262,6 +262,9 @@ export const validPort = (n: number) => Number.isInteger(n) && n >= 1024 && n <=
 
 // ---------------------------------------------------------------- prerequisites
 
+/** #213: what setup says when the Claude CLI isn't on this computer. Nothing to install: the agent image has it. */
+export const CLAUDE_CLI_FIX = "Not needed: `orcie provider signin claude` (`sudo orcie provider signin claude` on a server install) uses the Claude command-line tool inside Orcie's agent image, or sign in later on the page.";
+
 export interface Check { readonly name: string; readonly ok: boolean; readonly detail: string; readonly fix: string; readonly required: boolean }
 
 export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Promise<Check[]> {
@@ -275,7 +278,9 @@ export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Prom
   if (mode === "docker") {
     // Docker itself is not a check here: setup and up start Orcie's engine (engine.ts, D79).
     // D59: only the terminal sign-in uses it; the page takes a pasted token instead, so its absence never stops setup.
-    await probe("Claude command-line tool", "claude", ["--version"], "Optional: install it with `npm install -g @anthropic-ai/claude-code` to sign in to Claude from this terminal, or sign in later on the page.", false);
+    // #213: and since 5493fa79 the terminal sign-in runs the CLI inside the agent image when it's missing, so the fix never
+    // sends anyone to npm: a server install's Node is Orcie's own, so `sudo npm …` fails with "command not found".
+    await probe("Claude command-line tool", "claude", ["--version"], CLAUDE_CLI_FIX, false);
   }
   return out;
 }
