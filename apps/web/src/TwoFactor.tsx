@@ -5,6 +5,7 @@ import { QrCode } from "./QrCode";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 import { bothNodes } from "./commands";
+import { trapTab } from "./modalFocus";
 
 // Owner two-factor screens (spec 04 section 2): the code screen, enrolment with a QR code and recovery codes shown once.
 // Every message is written here; the server's text is never shown. Words in en.json / zh-CN.json under twofa.* (D140, #189).
@@ -223,6 +224,6 @@ function Frame({ embedded, cover, children }: { embedded: boolean; cover: boolea
   // stray click can't take the owner away before they are saved.
   return embedded
     ? <section className={cover ? "twofa embedded cover" : "twofa embedded"} data-testid="twofa-enroll" aria-label={tr("twofa.enroll.heading")}
-        {...(cover ? { role: "dialog", "aria-modal": true } : {})}>{children}</section>
+        {...(cover ? { role: "dialog", "aria-modal": true, onKeyDown: trapTab } : {})}>{children}</section>
     : <main className="twofa" data-testid="twofa-enroll">{children}</main>;
 }

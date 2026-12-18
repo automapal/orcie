@@ -9,6 +9,7 @@ import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
 import { uiStatus } from "./status";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
+import { trapTab } from "./modalFocus";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -132,7 +133,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
   const titleId = `org-title-${agent.id}`;
   return (
     <div className="modal-backdrop" data-testid="org-dialog" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onDone(); }}>
-      <form className="modal org-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} data-testid="org-form" onSubmit={(e) => void submit(e)}>
+      <form className="modal org-modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby={titleId} data-testid="org-form" onSubmit={(e) => void submit(e)}>
         <div className="org-modal-head">
           <Avatar name={agent.name} />
           <div>

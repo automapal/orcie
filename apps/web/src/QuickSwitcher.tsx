@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
 import { Avatar } from "./Avatar";
 import { useT, type TKey } from "./i18n";
+import { trapTab } from "./modalFocus";
 
 /** One thing the switcher can jump to. `run` does the jump; the switcher closes afterwards. */
 export interface SwitchItem {
@@ -85,7 +86,7 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   const listId = "quick-switch-list";
   return (
     <div className="qs-backdrop" data-testid="quick-switch" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="qs" role="dialog" aria-modal="true" aria-label={tr("qs.label")}>
+      <div className="qs" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-label={tr("qs.label")}>
         <input ref={input} className="qs-input" data-testid="quick-switch-input" type="search" placeholder={tr("qs.placeholder")}
           role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={shown[active] ? `qs-${shown[active].key}` : undefined}
           value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={onKey} autoComplete="off" spellCheck={false} />

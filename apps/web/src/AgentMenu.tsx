@@ -14,6 +14,7 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 import { Icon } from "./Icons";
+import { trapTab } from "./modalFocus";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -98,7 +99,7 @@ export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
   }
   return (
     <div className="modal-backdrop" data-testid="layoff-dialog">
-      <form className="modal" role="dialog" aria-modal="true" aria-labelledby="layoff-title" onSubmit={(e) => void submit(e)}>
+      <form className="modal" role="dialog" aria-modal="true" onKeyDown={trapTab} aria-labelledby="layoff-title" onSubmit={(e) => void submit(e)}>
         <h2 id="layoff-title">{tr("agent.layoff.title", { name: agent.name })}</h2>
         {external ? (
           <p>{tr("agent.layoff.external", { name: agent.name })}</p>
