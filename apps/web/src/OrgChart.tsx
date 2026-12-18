@@ -8,6 +8,7 @@ import { ORG_LIMITS, type AgentOrg } from "./contract";
 import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
 import { uiStatus } from "./status";
 import { forbiddenText } from "./notEncrypted";
+import { t, useT } from "./i18n";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -36,13 +37,13 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** Text for a refused save, written here; the server's words are never shown. */
 export function orgErrorText(e: unknown): string {
   if (e instanceof ApiError) {
-    if (e.code === "bad_manager") return "That manager can't be used. Pick another agent, and not one that reports to this agent.";
-    if (e.code === "bad_manager_person") return "That person can't manage this agent. Only an approved member can, and not of HR, an agent on this Mac, an external agent or one kept out of shared rooms.";
-    if (e.status === 400) return "The server did not accept that. Team can be up to 60 characters and responsibilities 1,000.";
-    if (e.status === 404) return "That agent was not found.";
+    if (e.code === "bad_manager") return t("org.err.badManager");
+    if (e.code === "bad_manager_person") return t("org.err.badManagerPerson");
+    if (e.status === 400) return t("org.err.bad", { team: ORG_LIMITS.team, responsibilities: ORG_LIMITS.responsibilities.toLocaleString("en") });
+    if (e.status === 404) return t("org.err.notFound");
     if (e.status === 403 || e.status === 401) return forbiddenText(e);
   }
-  return "Could not save. Try again.";
+  return t("org.err.save");
 }
 
 /** Everyone under `id`, so the manager list never offers a choice the server would refuse as a loop. */
@@ -57,23 +58,27 @@ function reportsOf(agents: readonly OrgChartAgent[], id: string): Set<string> {
 function ConfirmManagers({ confirm, people, busy, onConfirm, onCancel }: {
   confirm: ManagerConfirmView; people: readonly OrgPerson[]; busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
-  const nameOf = (pid: string) => people.find((p) => p.id === pid)?.name ?? "A person";
-  const agentName = (id: string) => confirm.agents.find((a) => a.id === id)?.name ?? "an agent";
+  const tr = useT();
+  const nameOf = (pid: string) => people.find((p) => p.id === pid)?.name ?? tr("org.confirm.aPerson");
+  const agentName = (id: string) => confirm.agents.find((a) => a.id === id)?.name ?? tr("org.confirm.anAgent");
+  const count = confirm.agents.length;
   const who = confirm.gains.length > 0 ? confirm.gains.map((g) => nameOf(g.personId)) : [];
   return (
     <div className="confirm-card" role="alert" data-testid="org-confirm">
-      <p>{who.length > 0 ? `${who.join(", ")} will manage` : "This change lets a person manage"} {confirm.agents.length === 1 ? "this agent" : `these ${confirm.agents.length} agents`}. A manager can message them and add them to rooms they're in, and each of these agents knows what you've told it in your direct messages.</p>
+      <p>{who.length > 0 ? tr(count === 1 ? "org.confirm.namedOne" : "org.confirm.namedMany", { count, names: who.join(tr("org.listSep")) })
+        : tr(count === 1 ? "org.confirm.anyoneOne" : "org.confirm.anyoneMany", { count })} {tr("org.confirm.why")}</p>
       <ul className="org-confirm-list" data-testid="org-confirm-agents">{confirm.agents.map((a) => <li key={a.id}>{a.name}</li>)}</ul>
-      {confirm.moves.length > 0 ? <p data-testid="org-confirm-moves">{confirm.moves.map((m) => `${agentName(m.id)} stops being managed by ${nameOf(m.from)}`).join("; ")}.</p> : null}
+      {confirm.moves.length > 0 ? <p data-testid="org-confirm-moves">{tr("org.confirm.moves", { list: confirm.moves.map((m) => tr("org.confirm.move", { agent: agentName(m.id), person: nameOf(m.from) })).join(tr("org.moveSep")) })}</p> : null}
       <div className="modal-actions">
-        <button type="button" data-testid="org-confirm-no" onClick={onCancel} disabled={busy}>Cancel</button>
-        <button type="button" className="primary" data-testid="org-confirm-yes" onClick={onConfirm} disabled={busy}>{busy ? "Saving…" : "Confirm and save"}</button>
+        <button type="button" data-testid="org-confirm-no" onClick={onCancel} disabled={busy}>{tr("common.cancel")}</button>
+        <button type="button" className="primary" data-testid="org-confirm-yes" onClick={onConfirm} disabled={busy}>{busy ? tr("org.saving") : tr("org.confirm.yes")}</button>
       </div>
     </div>
   );
 }
 
 function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAgent; agents: readonly OrgChartAgent[]; people: readonly OrgPerson[]; onSave: SaveOrg; onDone: () => void }) {
+  const tr = useT();
   const mp = str(agent.org?.managerPerson);
   const was = { team: str(agent.org?.team), manager: mp ? `${PERSON}${mp}` : str(agent.org?.manager), responsibilities: str(agent.org?.responsibilities) };
   const [confirm, setConfirm] = useState<{ view: ManagerConfirmView; change: Partial<AgentOrg> } | undefined>(undefined);
@@ -132,34 +137,34 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
           <Avatar name={agent.name} />
           <div>
             <h2 id={titleId}>{agent.name}</h2>
-            <p>Where it sits in your organisation. All optional.</p>
+            <p>{tr("org.form.lead")}</p>
           </div>
         </div>
-        <label>Reports to
+        <label>{tr("org.form.reportsTo")}
           <select ref={first} data-testid="org-manager" value={manager} onChange={(e) => setManager(e.target.value)}>
-            <option value="">You</option>
+            <option value="">{tr("org.you")}</option>
             {offerPeople ? (
-              <optgroup label="People">{people.map((p) => <option key={p.id} value={`${PERSON}${p.id}`}>{p.name}</option>)}</optgroup>
+              <optgroup label={tr("org.form.people")}>{people.map((p) => <option key={p.id} value={`${PERSON}${p.id}`}>{p.name}</option>)}</optgroup>
             ) : null}
-            {offerPeople ? <optgroup label="Agents">{choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
+            {offerPeople ? <optgroup label={tr("org.form.agents")}>{choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</optgroup>
               : choices.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-          <span className="field-hint">{manager.startsWith(PERSON) ? "That person manages this agent and every agent under it." : "Its card moves under this agent on the chart."}</span>
+          <span className="field-hint">{manager.startsWith(PERSON) ? tr("org.form.personHint") : tr("org.form.agentHint")}</span>
         </label>
-        <label>Team
-          <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} placeholder="e.g. Engineering" list={teams.length > 0 ? `${titleId}-teams` : undefined} autoComplete="off" />
+        <label>{tr("org.form.team")}
+          <input data-testid="org-team" value={team} onChange={(e) => setTeam(e.target.value)} placeholder={tr("org.form.teamPh")} list={teams.length > 0 ? `${titleId}-teams` : undefined} autoComplete="off" />
           {teams.length > 0 ? <datalist id={`${titleId}-teams`}>{teams.map((t) => <option key={t} value={t} />)}</datalist> : null}
           {count(chars(team), ORG_LIMITS.team)}
         </label>
-        <label>Responsibilities
-          <textarea data-testid="org-responsibilities" rows={3} value={resp} onChange={(e) => setResp(e.target.value)} placeholder="e.g. Owns the website and its releases." />
+        <label>{tr("org.form.responsibilities")}
+          <textarea data-testid="org-responsibilities" rows={3} value={resp} onChange={(e) => setResp(e.target.value)} placeholder={tr("org.form.responsibilitiesPh")} />
           {count(chars(resp), ORG_LIMITS.responsibilities)}
         </label>
         {error ? <p className="error" role="alert" data-testid="org-error">{error}</p> : null}
         {confirm ? <ConfirmManagers confirm={confirm.view} people={people} busy={saving} onConfirm={() => void confirmed()} onCancel={() => setConfirm(undefined)} /> : null}
         {confirm ? null : <div className="modal-actions">
-          <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>Cancel</button>
-          <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? "Nothing changed yet" : undefined}>{saving ? "Saving…" : "Save"}</button>
+          <button type="button" data-testid="org-cancel" onClick={onDone} disabled={saving}>{tr("common.cancel")}</button>
+          <button type="submit" className="primary" data-testid="org-save" disabled={tooLong || saving || !changed} title={!changed ? tr("org.form.unchanged") : undefined}>{saving ? tr("org.saving") : tr("org.save")}</button>
         </div>}
       </form>
     </div>
@@ -169,6 +174,7 @@ function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAge
 type MenuFor = (a: OrgChartAgent) => ReactNode;
 
 function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>; onOpen: (dmId: string) => void; onEdit?: ((id: string) => void) | undefined; menuFor?: MenuFor | undefined }) {
+  const tr = useT();
   const a = node.agent;
   if (a.person) {
     const size = (n: OrgNode<OrgChartAgent>): number => n.children.reduce((t, k) => t + 1 + size(k), 0);
@@ -179,7 +185,7 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
         <span className="onode-card">
           <span className="onode onode-person" data-testid="org-person" data-id={a.id.slice(PERSON.length)}>
             <Avatar name={a.name} size="sm" />
-            <span className="onode-text"><b>{a.name}</b><small>person · manages {all === 1 ? "1 agent" : `${all} agents`}</small></span>
+            <span className="onode-text"><b>{a.name}</b><small>{tr("org.person.manages", { count: all })}</small></span>
           </span>
         </span>
         {node.children.length > 0 ? <ul>{node.children.map((c) => <Node key={c.agent.id} node={c} onOpen={onOpen} onEdit={onEdit} menuFor={menuFor} />)}</ul> : null}
@@ -187,23 +193,23 @@ function Node({ node, onOpen, onEdit, menuFor }: { node: OrgNode<OrgChartAgent>;
     );
   }
   const status = a.workingIn && a.workingIn.length > 0 ? "working" : uiStatus(a.status);
-  const sub = [a.profile?.role, node.team ? `team ${node.team}` : undefined].filter(Boolean).join(" · ");
+  const sub = [a.profile?.role, node.team ? tr("org.teamOf", { team: node.team }) : undefined].filter(Boolean).join(" · ");
   const resp = str(a.org?.responsibilities);
   return (
     <li>
       <span className="onode-card">
         <button type="button" className="onode" data-testid="org-node" data-id={a.id} onClick={() => onOpen(a.dmId)}
-          title={resp || `Open your direct message with ${a.name}`}>
+          title={resp || tr("org.openDm", { name: a.name })}>
           <Avatar name={a.name} size="sm" status={status} />
           <span className="onode-text">
             <b>{a.name}</b>
             {sub ? <small>{sub}</small> : null}
-            {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">HR</span> : null}
+            {a.role === "hr" ? <span className="onode-tag" data-testid="org-tag">{tr("org.hr")}</span> : null}
           </span>
         </button>
         {onEdit || menuFor ? (
           <span className="onode-actions">
-            {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={`Edit ${a.name}'s team and manager`} onClick={() => onEdit(a.id)}>Edit</button> : null}
+            {onEdit ? <button type="button" className="onode-edit" data-testid="org-edit" aria-label={tr("org.editLabel", { name: a.name })} onClick={() => onEdit(a.id)}>{tr("org.edit")}</button> : null}
             {menuFor ? menuFor(a) : null}
           </span>
         ) : null}
@@ -224,6 +230,7 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
   /** Owner only: the agent menu (U4) on each card. */
   menuFor?: MenuFor | undefined;
 }) {
+  const tr = useT();
   const [editing, setEditing] = useState<string | undefined>(undefined);
   // HR first, like the sidebar; everyone else keeps the server's order.
   // D125: an agent that reports to a person hangs under that person's node; a person nobody reports to isn't drawn.
@@ -235,25 +242,25 @@ export function OrgChart({ agents, people = [], onOpen, onBack, onSave, menuFor 
   const roots = buildOrgTree([...placed.filter((a) => a.role === "hr"), ...managers, ...placed.filter((a) => a.role !== "hr")]);
   const target = editing ? agents.find((a) => a.id === editing) : undefined;
   return (
-    <section className="admin org-page" data-testid="org-chart" aria-label="Org chart">
+    <section className="admin org-page" data-testid="org-chart" aria-label={tr("org.title")}>
       <h1 className="org-title">
-        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label="Back to conversations">‹</button> : null}
-        Org chart
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("org.back")}>‹</button> : null}
+        {tr("org.title")}
       </h1>
       <p className={agents.length === 0 ? "admin-note" : "admin-sub page-lead"} data-testid="org-sub">
         {agents.length === 0
-          ? "No agents yet."
+          ? tr("org.none")
           : onSave
-            ? "Who reports to whom. Use Edit on a card to set its team, manager and responsibilities. Click an agent to open its direct message."
-            : "Who reports to whom. Click an agent to open its direct message."}
+            ? tr("org.leadOwner")
+            : tr("org.lead")}
       </p>
       {target && onSave ? <OrgForm key={target.id} agent={target} agents={agents} people={people} onSave={onSave} onDone={() => setEditing(undefined)} /> : null}
       <div className="org">
         <ul>
           <li>
             <div className="onode onode-you" data-testid="org-you">
-              <Avatar name="You" size="sm" />
-              <span className="onode-text"><b>You</b><small>{agents.length} {agents.length === 1 ? "agent" : "agents"}</small></span>
+              <Avatar name={tr("org.you")} size="sm" />
+              <span className="onode-text"><b>{tr("org.you")}</b><small>{tr("common.agents", { count: agents.length })}</small></span>
             </div>
             {roots.length > 0 ? <ul>{roots.map((n) => <Node key={n.agent.id} node={n} onOpen={onOpen} onEdit={onSave ? setEditing : undefined} menuFor={menuFor} />)}</ul> : null}
           </li>
