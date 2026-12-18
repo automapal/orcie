@@ -94,10 +94,11 @@ export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<
   let docker = findCommand(env, "docker", env.platform === "win32" ? winDockerDirs(env) : appCliDirs(env));
   // Not found on disk, `docker` is still tried by name (the shell may know a place this list doesn't).
   // At most PROBE_MS each: the login watchdog runs `up`, which must never hang on a Docker that doesn't answer.
+  const initialProbe = await probeResult(io, docker ?? "docker");
   const answers = () => probe(io, docker ?? "docker");
-  if (await answers()) return { ok: true, how: "running" };
+  if (initialProbe.ok) return { ok: true, how: "running" };
 
-  if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease, docker !== undefined) };
+  if (env.platform === "linux") return { ok: false, fix: linuxFix(env.osRelease, docker !== undefined, initialProbe.stderr) };
   if (env.platform === "win32") return windowsEngine(io, docker, answers);
   if (env.platform !== "darwin") return { ok: false, fix: "Install Docker and start it, then run `orcie setup` again." };
 
@@ -156,10 +157,14 @@ export async function ensureEngine(io: EngineIo, mode: "setup" | "up"): Promise<
 
 /** Does Docker answer within PROBE_MS? The command is killed at the limit; a runner that never returns counts as no too. */
 async function probe(io: EngineIo, docker: string): Promise<boolean> {
+  return (await probeResult(io, docker)).ok;
+}
+
+async function probeResult(io: EngineIo, docker: string): Promise<{ ok: boolean; stderr: string }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<false>((res) => { timer = setTimeout(() => res(false), PROBE_MS + 1_000); timer.unref?.(); });
+  const late = new Promise<{ ok: false; stderr: string }>((res) => { timer = setTimeout(() => res({ ok: false, stderr: "" }), PROBE_MS + 1_000); timer.unref?.(); });
   try {
-    return await Promise.race([io.run(docker, ["version", "--format", "{{.Server.Version}}"], { timeoutMs: PROBE_MS }).then((r) => r.code === 0, () => false), late]);
+    return await Promise.race([io.run(docker, ["version", "--format", "{{.Server.Version}}"], { timeoutMs: PROBE_MS }).then((r) => ({ ok: r.code === 0, stderr: r.stderr }), () => ({ ok: false, stderr: "" })), late]);
   } finally { clearTimeout(timer); }
 }
 
@@ -218,12 +223,15 @@ export function addPluginDir(home: string, dir: string): "present" | "added" | "
 }
 
 /** Linux: Docker needs an administrator, so Orcie prints the commands for this system and runs none of them. */
-export function linuxFix(osRelease = "", dockerInstalled = false): string {
+export function linuxFix(osRelease = "", dockerInstalled = false, dockerError = ""): string {
   const id = (osRelease.match(/^ID="?([a-z0-9._-]+)"?$/m)?.[1] ?? "").toLowerCase();
   const like = (osRelease.match(/^ID_LIKE="?([^"\n]+)"?$/m)?.[1] ?? "").toLowerCase();
   const is = (x: string) => id === x || like.split(/\s+/).includes(x);
   const after = "Then log out and back in, and run `./orcie setup` again.";
-  if (dockerInstalled && (is("debian") || is("ubuntu"))) return `Docker is installed, but your user cannot access it. Add yourself to the docker group (sudo usermod -aG docker $USER), then log in again.`;
+  if (dockerInstalled && (is("debian") || is("ubuntu"))) {
+    if (/permission denied|access is denied/i.test(dockerError)) return `Docker is installed, but your user cannot access it. Add yourself to the docker group (sudo usermod -aG docker $USER), then log in again.`;
+    return "Docker is installed but not running. Start Docker, then run `orcie setup` again.";
+  }
   if (is("debian") || is("ubuntu")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo apt-get update\n  sudo apt-get install -y docker.io\n  sudo usermod -aG docker "$USER"\n${after}`;
   if (is("fedora") || is("rhel") || is("centos")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo dnf install -y moby-engine\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;
   if (is("arch")) return `Orcie needs Docker. Run these yourself (they need your password):\n  sudo pacman -S --needed docker\n  sudo systemctl enable --now docker\n  sudo usermod -aG docker "$USER"\n${after}`;
