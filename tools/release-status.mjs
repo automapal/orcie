@@ -2,9 +2,9 @@
 // Release status for local development (owner, 2026-12-18: "how do we see release status? ... build it for local development").
 // [automapal-orcie-lead]
 //
-//   npm run release:status                 a page on http://127.0.0.1:7790 that refreshes itself every 30 s
+//   npm run release:status                 a page on http://127.0.0.1:7795 that refreshes itself every 30 s
 //   npm run release:status -- --once       the same, once, as text in the terminal
-//   options: --port=N, --no-fetch (don't `git fetch` first), --json (with --once)
+//   options: --port=N (default 7795; 7790 is Orcie's external-agent port), --no-fetch (don't `git fetch` first), --json (with --once)
 //   env: ORCIE_TEST_SERVER (default http://10.0.0.46:8088), GH_TOKEN or GITHUB_TOKEN (optional, raises GitHub's rate limit)
 //
 // It answers: what is the newest release, which commits on main are not released yet, would the next autorelease run ship
@@ -174,7 +174,7 @@ async function main() {
     console.log(argv.includes("--json") ? JSON.stringify(s, null, 2) : text(s));
     return;
   }
-  const port = Number(argv.find((a) => a.startsWith("--port="))?.slice(7) ?? 7790);
+  const port = Number(argv.find((a) => a.startsWith("--port="))?.slice(7) ?? 7795);
   let cache; let cacheAt = 0;
   const server = createServer(async (req, res) => {
     try {

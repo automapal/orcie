@@ -16,7 +16,7 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
    A failing test is never "just a timeout": rerun it once alone; if it still fails, fix it or stop and ask. Flaky
    tests get fixed when found, not rerun around. Then `bash tools/check-content.sh origin/main HEAD`.
    Full CI (`bash tools/local-ci.sh`) runs once, on the release commit, in `release-brew.sh`, which refuses to release if it fails.
-   To see where releases stand, run `npm run release:status`. It serves a page on http://127.0.0.1:7790 showing the newest
+   To see where releases stand, run `npm run release:status`. It serves a page on http://127.0.0.1:7795 showing the newest
    release, main's unreleased commits, whether the next autorelease would ship or hold them (a "do not release" line, or
    the Mac hook-run gate), the release host's LATEST and the test server's version (`-- --once` prints it as text).
    Run tests in your own worktree on your own ports (`ORCIE_PORT` / `ORCIE_EXTERNAL_PORT` / `ORCIE_PEER_PORT`):
