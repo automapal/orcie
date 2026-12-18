@@ -129,6 +129,23 @@ function dmByName(memory: MemoryStore, ctx: ToolContext, raw: unknown): string |
 }
 
 /**
+ * #gpt-issues: GPT agents pass a name as conversationId ("owner", "automapal-orcie-lead", "#design"). An id the agent is part of is
+ * used as given; otherwise "owner", one of its chats by the other agent's name, or one of its rooms by name; else the id as given
+ * (and the usual one answer for unknown and not yours). Same membership rules as the named forms.
+ */
+function guessedId(memory: MemoryStore, ctx: ToolContext, raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  if (memory.conversationIds(ctx.agentId, ctx.conversationId).includes(raw)) return raw;
+  const want = raw.trim().replace(/^[@#]/, "").trim().toLowerCase();
+  if (!want) return raw;
+  if (want === "owner") return memory.dmOf(ctx.agentId, ctx.conversationId) ?? raw;
+  const chat = memory.chats(ctx.agentId, ctx.conversationId).find((c) => c.with.toLowerCase() === want);
+  if (chat) return chat.id;
+  const rooms = memory.rooms(ctx.agentId, ctx.conversationId).filter((r) => r.title.trim().toLowerCase() === want);
+  return rooms.length === 1 ? rooms[0]!.id : raw;
+}
+
+/**
  * Executes the agent's tool calls (D29 allowlist, default deny). The caller is fixed by the running turn, never by an argument,
  * so an agent can only reach its own notes and its own conversations. Unknown tools and extra arguments are refused.
  */
@@ -172,7 +189,7 @@ export function createToolHandlers(memory: MemoryStore, clock: Clock, send?: (ag
         const a = obj(args, ["conversationId", "room", "to", "limit", "before"]);
         // D106: a room by name, from any conversation the agent is in; #gpt-issues: or a direct message by who it is with. Exactly one.
         if ([a["conversationId"], a["room"], a["to"]].filter((v) => v !== undefined).length !== 1) throw new Error("give exactly one of conversationId, room or to");
-        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["to"] !== undefined ? dmByName(memory, ctx, a["to"]) : a["conversationId"];
+        const id = a["room"] !== undefined ? roomByName(memory, ctx, a["room"]) : a["to"] !== undefined ? dmByName(memory, ctx, a["to"]) : guessedId(memory, ctx, a["conversationId"]);
         // Wake cap: `before` pages back from a message number, so what a capped wake left out stays readable.
         const before = a["before"];
         if (before !== undefined && !(typeof before === "number" && Number.isSafeInteger(before) && before >= 1)) throw new Error("before must be a message number");

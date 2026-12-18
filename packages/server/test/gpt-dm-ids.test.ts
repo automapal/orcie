@@ -49,4 +49,17 @@ describe("DM ids for agents (#gpt-issues)", () => {
     await expect(asAda()("read_room", { to: "owner", room: "x" })).rejects.toThrow("exactly one of conversationId, room or to");
     await expect(asAda(true)("read_room", { to: "owner" })).rejects.toThrow("untrusted input");
   });
+
+  it("a name given as conversationId (be-3 passed \"automapal-orcie-lead\") reads that DM or room; unknown and not-yours keep one answer", async () => {
+    const { store, ada, adaBo, boCy, asAda } = world();
+    const room = store.createRoom({ title: "Design", agentIds: [ada.id] }); if (room === "no-agent") throw new Error("room");
+    store.append({ conversationId: ada.dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "owner says hi" });
+    store.append({ conversationId: adaBo.id, senderId: "x", senderName: "Bo", senderRole: "agent", text: "bo says hi" });
+    store.append({ conversationId: room.id, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "design at noon" });
+    expect(await asAda()("read_room", { conversationId: "owner" })).toContain("owner says hi");
+    expect(await asAda()("read_room", { conversationId: "Bo" })).toContain("bo says hi");
+    expect(await asAda()("read_room", { conversationId: "#design" })).toContain("design at noon");
+    expect(await asAda()("read_room", { conversationId: adaBo.id })).toContain("bo says hi");
+    for (const id of ["Cy", "nobody", boCy.id, ""]) await expect(asAda()("read_room", { conversationId: id })).rejects.toThrow("not a conversation you are part of");
+  });
 });
