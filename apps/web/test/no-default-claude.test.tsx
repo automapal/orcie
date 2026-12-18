@@ -2,6 +2,8 @@
 // never picked because of its name. A provider that isn't signed in says "Sign in first" and leads to Settings → AI providers.
 // The Resources dialog keeps the agent's own provider, then the signed-in ones, then the rest. Author: automapal-orcie-frontend.
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProviderModels } from "../src/api";
 import { HireForm } from "../src/HireForm";
@@ -37,6 +39,21 @@ describe("Hire: no default to Claude", () => {
     expect(screen.getByTestId("hire-ai-claude").querySelector("input")).toBeDisabled();
     fireEvent.click(screen.getByTestId("hire-ai-signin-claude"));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+  it("the Sign in first link is at full opacity; only the card's name and radio are dimmed", async () => {
+    // The real stylesheet: opacity on the card or any box around the link would dim the link with it.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(join(__dirname, "..", "src", "styles.css"), "utf8");
+    document.head.append(style);
+    try {
+      hire();
+      await screen.findByTestId("hire-model");
+      const card = screen.getByTestId("hire-ai-claude");
+      const op = (e: Element) => Number(getComputedStyle(e).opacity || "1");
+      for (let e: Element | null = screen.getByTestId("hire-ai-signin-claude"); e && e !== card.parentElement; e = e.parentElement) expect(op(e), e.className || e.tagName).toBe(1);
+      expect(op(card.querySelector(".ai-card-name")!)).toBeLessThan(1);
+      expect(op(card.querySelector("input")!)).toBeLessThan(1);
+    } finally { style.remove(); }
   });
   it("Claude is preselected only when it is signed in and first", async () => {
     hire(PROVIDERS.map((p) => ({ ...p, signedIn: true })));
