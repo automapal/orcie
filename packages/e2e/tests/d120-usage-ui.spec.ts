@@ -44,6 +44,11 @@ for (const w of [1280, 390]) {
         expect(card.x).toBeGreaterThanOrEqual(0);
         expect(card.x + card.width).toBeLessThanOrEqual(390);
       }
+      if (w === 1280) {
+        // Desktop sweep: By person and By agent are two tables; their Turns, Tokens and Cost columns line up.
+        const lefts = (id: string) => sec.getByTestId(id).locator("thead th").evaluateAll((ths) => ths.map((t) => Math.round(t.getBoundingClientRect().left)));
+        expect(await lefts("usage-agents")).toEqual(await lefts("usage-people"));
+      }
       expect(await noOverflow(page)).toBe(0);
       await sec.screenshot({ path: test.info().outputPath(`usage-${w}.png`) });
       for (const r of ["7d", "30d"] as const) {

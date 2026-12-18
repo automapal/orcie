@@ -1614,6 +1614,11 @@ select:disabled { opacity: .55; cursor: default; }
 .usage-range { margin: 4px 0 8px; }
 .usage-block h3 { font-size: 14px; margin: 16px 0 6px; }
 .usage-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 14px; }
+/* By person and By agent are two tables: fixed columns line their Turns, Tokens and Cost up with each other (desktop sweep). */
+.usage-table { table-layout: fixed; }
+.usage-table thead th:nth-child(1) { width: 34%; } .usage-table thead th:nth-child(2) { width: 12%; }
+.usage-table thead th:nth-child(3) { width: 30%; } .usage-table thead th:nth-child(4) { width: 24%; }
+.usage-table th, .usage-table td { overflow-wrap: anywhere; }
 .usage-table th, .usage-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .usage-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
 .usage-table td:nth-child(2), .usage-table thead th:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
