@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode, type Ref } from "react";
+import { useT } from "./i18n";
 
 /** One model in a picker: its id, the words shown, and whether it can be picked. */
 export interface ModelOption { value: string; label: string; disabled?: boolean }
@@ -21,6 +22,7 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
   testId: string; value: string; options: readonly ModelOption[]; onChange: (v: string) => void;
   selectRef?: Ref<HTMLSelectElement>; disabled?: boolean; caption: ReactNode; className: string;
 }) {
+  const tr = useT();
   const [filter, setFilter] = useState("");
   const id = useId();
   const long = options.length >= LONG_MODEL_LIST;
@@ -32,7 +34,7 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
       <label htmlFor={`${id}-s`}>{caption}</label>
       {long ? (
         <input type="search" className="model-filter" data-testid={`${testId}-filter`} value={filter} disabled={disabled}
-          placeholder={`Filter ${options.length} models`} aria-label={`Filter the ${options.length} models`} aria-controls={`${id}-s`}
+          placeholder={tr("modelSelect.filter", { count: options.length })} aria-label={tr("modelSelect.filterLabel", { count: options.length })} aria-controls={`${id}-s`}
           autoComplete="off" spellCheck={false} onChange={(e) => setFilter(e.target.value)} />
       ) : null}
       <select ref={selectRef} id={`${id}-s`} data-testid={testId} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
@@ -40,7 +42,7 @@ export function ModelSelect({ testId, value, options, onChange, selectRef, disab
       </select>
       {q ? (
         <span className="hint" data-testid={`${testId}-matches`} role="status">
-          {others === 0 ? "No other model matches." : `${others} other ${others === 1 ? "model matches" : "models match"}.`}
+          {others === 0 ? tr("modelSelect.none") : tr("modelSelect.matches", { count: others })}
         </span>
       ) : null}
     </div>

@@ -2254,5 +2254,11 @@
  "toolCalls.count": {
   "other": "{count} 次工具调用"
  },
- "toolCalls.failed": "{count} 次失败或已停止"
+ "toolCalls.failed": "{count} 次失败或已停止",
+ "modelSelect.filter": "筛选 {count} 个模型",
+ "modelSelect.filterLabel": "筛选这 {count} 个模型",
+ "modelSelect.none": "没有其他匹配的模型。",
+ "modelSelect.matches": {
+  "other": "还有 {count} 个模型匹配。"
+ }
 }

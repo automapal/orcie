@@ -2293,5 +2293,12 @@
   "one": "{count} tool call",
   "other": "{count} tool calls"
  },
- "toolCalls.failed": "{count} failed or stopped"
+ "toolCalls.failed": "{count} failed or stopped",
+ "modelSelect.filter": "Filter {count} models",
+ "modelSelect.filterLabel": "Filter the {count} models",
+ "modelSelect.none": "No other model matches.",
+ "modelSelect.matches": {
+  "one": "{count} other model matches.",
+  "other": "{count} other models match."
+ }
 }
