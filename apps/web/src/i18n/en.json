@@ -1721,6 +1721,8 @@
  "signin.lan.title": "Sign in with a link from the server",
  "signin.lan.lead": "On this address Orcie signs you in with a one-time link, not a password or Google. On the computer Orcie runs on, run this command and open the link it prints in this browser. The link works once, within 10 minutes.",
  "signin.lan.cmd": "Run on the server:",
+ "signin.lan.card": "Are you the owner? Use a link from the server",
+ "signin.lan.cardLead": "On the computer Orcie runs on, run this command and open the link it prints in this browser. The link works once, within 10 minutes.",
  "res.err.limits_failed": "The container refused that size. It may be using more memory than that right now. Nothing was changed.",
  "res.err.model_not_supported": "Orcie can't run that model yet. Pick another one. Nothing was changed.",
  "res.err.model_not_for_provider": "That model isn't one of this agent's provider's models. Nothing was changed.",

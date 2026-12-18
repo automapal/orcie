@@ -272,8 +272,9 @@ describe("Root", () => {
     const called = f.mock.calls.map(([u, i]) => `${(i as RequestInit | undefined)?.method ?? "GET"} ${String(u)}`);
     expect(called.some((c) => c.includes("/api/conversations"))).toBe(false);
   });
-  it("authMethods: on the home-network listener (lan: true) Google is never offered, even if the server says google", async () => {
-    for (const [wire, want] of [[{ google: true }, { google: true, lan: false }], [{ google: true, lan: true }, { google: false, lan: true }], [{ lan: "yes" }, { google: false, lan: false }]] as const) {
+  // #184: the server decides where Google works on the home network (its https listener, through the cloud); the web follows it.
+  it("authMethods: on the home-network listener (lan: true) Google is offered exactly when the server says google", async () => {
+    for (const [wire, want] of [[{ google: true }, { google: true, lan: false }], [{ google: true, lan: true }, { google: true, lan: true }], [{ google: false, lan: true }, { google: false, lan: true }], [{ lan: "yes" }, { google: false, lan: false }]] as const) {
       const f = routedFetch({ "GET /api/auth/methods": () => json(wire) });
       expect(await new Api({ fetch: f as unknown as typeof fetch }).authMethods()).toEqual(want);
     }

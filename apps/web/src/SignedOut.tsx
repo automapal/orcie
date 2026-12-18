@@ -60,7 +60,9 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
   useEffect(() => { Promise.resolve().then(() => api.authMethods()).then((m) => { setGoogle(m.google); setLan(m.lan === true); }).catch(() => undefined); }, [api]);
   const copy = (which: "brew" | "folder" | "lan") => { void copyText(which === "brew" ? SIGNIN_COMMAND : which === "lan" ? LAN_LINK_COMMAND : SIGNIN_COMMAND_FOLDER).then(() => { setCopied(which); setTimeout(() => setCopied(""), 2000); }).catch(() => undefined); };
   // Owner, 2026-12-17: on the home-network address only a link from the server signs you in, so say that and nothing else.
-  if (lan) return (
+  // #184: unless the server offers Google there (its https listener, through the cloud): then the usual page, with this link as
+  // the owner's way in instead of `orcie signin` (whose link opens on that computer only).
+  if (lan && !google) return (
     <main className="signed-out" data-testid="signed-out">
       <div className="so-top"><p className="so-brand"><Logo />Orcie</p><LanguagePicker /></div>
       <div className="so-card" data-testid="signin-lan-card">
@@ -79,7 +81,11 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
         : <p className="so-lead">{tr(kind === "first" ? "signin.lead.first" : kind === "by-hand" ? "signin.lead.byHand" : "signin.lead.ended")}</p>}
       {google ? <p><a className="google-signin" data-testid="google-signin" href="/api/auth/google/start">{tr("signin.google")}</a></p> : null}
       {onSignedIn ? <PasswordSignIn api={api} onSignedIn={onSignedIn} /> : null}
-      <div className="so-card">
+      {lan ? <div className="so-card" data-testid="signin-lan-card">
+        <h2>{tr("signin.lan.card")}</h2>
+        <p>{tr("signin.lan.cardLead")}</p>
+        <span className="so-cmd"><code>{LAN_LINK_COMMAND}</code><button type="button" className="so-copy" data-testid="signin-lan-copy" onClick={() => copy("lan")}>{tr(copied === "lan" ? "common.copied" : "common.copy")}</button></span>
+      </div> : <div className="so-card">
         <h2>{tr(google ? "signin.card.owner" : "signin.card")}</h2>
         <ol className="so-steps">
           <li>{tr("signin.step.terminal")}</li>
@@ -87,7 +93,7 @@ export function SignedOut({ api, outcome, onSignedIn }: { api: Api; outcome?: Ou
             <span className="so-alt" data-testid="signin-alt">{tr("signin.step.alt")} <span className="so-cmd"><code>{SIGNIN_COMMAND_FOLDER}</code><button type="button" className="so-copy" data-testid="signin-copy-folder" onClick={() => copy("folder")}>{tr(copied === "folder" ? "common.copied" : "common.copy")}</button></span></span></li>
           <li>{tr("signin.step.open")}</li>
         </ol>
-      </div>
+      </div>}
     </main>
   );
 }
