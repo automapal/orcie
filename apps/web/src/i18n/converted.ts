@@ -51,4 +51,6 @@ export const CONVERTED: Readonly<Record<string, readonly string[]>> = {
   "src/VmSection.tsx": ["VmWarnings", "Stepper", "VmSection", "VmHomeBanner"],
   "src/UpdateNotice.tsx": ["UpdateNotice"],
   "src/ThreadPanel.tsx": ["ThreadPanel"],
+  "src/browser/BrowserPanel.tsx": ["BrowserPanel"],
+  "src/browser/HelpNotice.tsx": ["BrowserHelpNotice"],
 };
