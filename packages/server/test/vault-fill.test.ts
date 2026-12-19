@@ -82,16 +82,17 @@ describe("D67 switch (VAULT_FILL_ENABLED)", () => {
 
 describe("vault_fill on the server", () => {
   const entry = (url: string | undefined) => ({ id: "v1", service: "Google", account: "me@example.com", short: false, ...(url ? { url } : {}) });
-  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean; providerBrowser?: boolean; claude?: boolean } = {}) {
-    const audits: AuditEvent[] = []; const sent: unknown[] = [];
+  function tools(o: { url?: string; answer?: Record<string, unknown> | undefined; withBrowser?: boolean; providerBrowser?: boolean; claude?: boolean; onFill?: (ctx: ToolContext, h: unknown) => void | Promise<void> } = {}) {
+    const audits: AuditEvent[] = []; const sent: unknown[] = []; const order: string[] = [];
     const vault = { grantedEntry: (_a: string, s: string) => (s === "Google" ? entry("url" in o ? o.url : "https://accounts.example.com/signin") : undefined), secretFor: () => "s3cret-pw", grantedTo: () => [] };
     const t = createVaultTools({
       enabled: true, vault: () => vault as never, audit: { record: (e: AuditEvent) => { audits.push(e); }, recent: () => [] } as never, clock: { now: () => new Date() },
       serverDecides: () => o.claude !== false, // a Claude agent unless said otherwise
-      ...(o.withBrowser === false ? {} : { fill: async (_id: string, cmd: unknown) => { sent.push(cmd); return "answer" in o ? o.answer : { filled: true, password: true, account: true }; } }),
+      ...(o.withBrowser === false ? {} : { fill: async (_id: string, cmd: unknown) => { sent.push(cmd); order.push("fill"); return "answer" in o ? o.answer : { filled: true, password: true, account: true }; } }),
       ...(o.providerBrowser !== undefined ? { hasBrowser: () => o.providerBrowser! } : {}),
+      ...(o.onFill ? { onFill: async (ctx: ToolContext, h: unknown) => { order.push("hold"); await o.onFill!(ctx, h); } } : {}),
     });
-    return { t, audits, sent };
+    return { t, audits, sent, order };
   }
   const ctx = (tainted: boolean): ToolContext => ({ agentId: "ada", conversationId: "dm-ada", tainted });
   it("an agent off Claude (Codex) is refused before the vault is read, with an audit row, whatever its tool list says", async () => {
@@ -129,6 +130,29 @@ describe("vault_fill on the server", () => {
       expect(w.audits.at(-1)!.detail).toBe(`v1 Google https://accounts.example.com ${code}`);
     }
     await expect(tools({ answer: { error: "weird secret text" } }).t.call(ctx(false), "vault_fill", { service: "Google" })).rejects.toThrow(/^failed$/);
+  });
+  // D67 rule 3 (be-4): the network held to the entry's host. The hold comes first; no hold, nothing is sent.
+  it("rule 3: holds the browser to the entry's host before the value is sent to the sidecar", async () => {
+    const holds: unknown[] = [];
+    const w = tools({ onFill: (_ctx, h) => { holds.push(h); } });
+    await w.t.call(ctx(true), "vault_fill", { service: "Google" });
+    expect(holds).toEqual([{ service: "Google", secret: "", host: "accounts.example.com", fill: true }]);
+    expect(w.order).toEqual(["hold", "fill"]);
+    expect(JSON.stringify(holds)).not.toContain("s3cret");
+  });
+  it("rule 3: a hold that throws or rejects refuses the fill hold_failed, audited, and nothing reaches the sidecar", async () => {
+    for (const onFill of [() => { throw new Error("proxy down"); }, () => Promise.reject(new Error("sidecar didn't answer"))]) {
+      const w = tools({ onFill });
+      await expect(w.t.call(ctx(false), "vault_fill", { service: "Google" })).rejects.toThrow(/^hold_failed/);
+      expect(w.sent).toEqual([]);
+      expect(w.order).toEqual(["hold"]);
+      expect(w.audits.map((a) => a.detail)).toEqual(["v1 Google https://accounts.example.com hold_failed"]);
+    }
+  });
+  it("rule 3: an http entry is held to its host name too", async () => {
+    const holds: Array<{ host?: string }> = [];
+    await tools({ url: "http://Router.local/login", onFill: (_c, h) => { holds.push(h as { host?: string }); } }).t.call(ctx(false), "vault_fill", { service: "Google" });
+    expect(holds.map((h) => h.host)).toEqual(["router.local"]);
   });
   it("an http entry fills only an http page of the same host: the origin carries the scheme", async () => {
     const w = tools({ url: "http://router.local/login" });
