@@ -81,8 +81,10 @@ export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; 
   const shown = new Set(meanwhile.map((m) => `${m.conversationId}:${m.seq}`));
 
   // Related older messages: not those the digest shows and, for a session with a cursor, only ones from before it (newer ones are the digest's).
+  // Only on a fresh session: a resumed session already holds its earlier memory blocks in its own transcript, so re-scoring and
+  // re-injecting the same older cross-conversation lines every turn is redundant input. `recall` still reaches them on demand.
   const pool = others.filter((m) => !shown.has(`${m.conversationId}:${m.seq}`) && (after === undefined || m.createdAt <= after));
-  const related = rankRelated(pool, input.prompt).sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0));
+  const related = input.sessionIsNew ? rankRelated(pool, input.prompt).sort((x, y) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : 0)) : [];
   for (const m of [...related, ...meanwhile]) input.sources?.push({ conversationId: m.conversationId, seq: m.seq });
   if (related.length) parts.push(`Possibly related, from earlier in your other conversations (found automatically; use recall for more):\n${related.map(digestLine).join("\n")}`);
   if (meanwhile.length) parts.push(`Meanwhile, in your other conversations ("you" = messages you sent):${omitted ? ` ${omitted} earlier message(s) omitted - use recall/read_room for more.` : ""}\n${kept.reverse().join("\n")}`);

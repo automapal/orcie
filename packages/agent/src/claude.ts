@@ -128,7 +128,13 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
-    if (isObj(j["usage"])) out.push({ type: "usage", inputTokens: num(j["usage"]["input_tokens"]), outputTokens: num(j["usage"]["output_tokens"]) });
+    if (isObj(j["usage"])) {
+      // Anthropic reports cache tokens apart from `input_tokens`; the CLI's `input_tokens` alone under-counts the re-sent system
+      // prompt and transcript (the cached context is the real recurring cost, and it still counts against the subscription's
+      // rate limits). The cache fields are read defensively: a CLI that doesn't surface them leaves the total unchanged.
+      const u = j["usage"];
+      out.push({ type: "usage", inputTokens: num(u["input_tokens"]) + num(u["cache_creation_input_tokens"]) + num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
+    }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }
   return out;
@@ -284,6 +290,13 @@ export function restrictedClaudeArgs(input: RunInput): string[] {
     "--mcp-config", JSON.stringify({ mcpServers: {} })];
 }
 
+/**
+ * The token window at which Claude Code auto-compacts a resumed session (the CLI's minimum). Bounding it caps the cached
+ * transcript that is re-sent on every model call — the dominant, previously-invisible Claude input cost. Only Anthropic's own
+ * models use it; `limited` providers (DeepSeek, OpenRouter) keep their own larger windows and default compaction.
+ */
+export const CLAUDE_AUTOCOMPACT_TOKENS = 100_000;
+
 export function claudeArgs(input: RunInput): string[] {
   if (input.restricted === true) return restrictedClaudeArgs(input);
   if (!validModel(input.model)) throw new Error("invalid model");
@@ -297,7 +310,11 @@ export function claudeArgs(input: RunInput): string[] {
     ...(input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
     ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
   };
-  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--allowedTools", [...ALLOWED_TOOLS.filter((t) => !(held && VAULT_TOOL_NAMES.includes(t))), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
+  return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "",
+    // Bound the re-sent cached transcript: only Anthropic's own models compact here (DeepSeek/OpenRouter, `limited`, keep their
+    // own larger windows and default compaction). The CLI's minimum is 100k tokens.
+    ...(input.limited !== true ? ["--autocompact", String(CLAUDE_AUTOCOMPACT_TOKENS)] : []),
+    "--allowedTools", [...ALLOWED_TOOLS.filter((t) => !(held && VAULT_TOOL_NAMES.includes(t))), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.

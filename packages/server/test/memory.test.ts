@@ -138,6 +138,18 @@ describe("memory block", () => {
     expect(block).toContain("Marguerite");
     expect(block.split("Meanwhile")[0]).toContain("Marguerite"); // listed under "Possibly related", before the digest
   });
+  it("ranks 'related' lines on a fresh session only; a resumed session gets the digest, not the re-scored older lines", () => {
+    const { ada, room } = setup();
+    say(ada.dmId, "my sister's name is Marguerite");
+    for (let i = 0; i < 30; i++) say(ada.dmId, `unrelated chatter about weather number ${i}`, "agent", "Ada");
+    const fresh = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "what is my sister called? name?", sessionIsNew: true });
+    expect(fresh).toContain("Possibly related");
+    expect(fresh).toContain("Marguerite");
+    const resumed = buildMemoryBlock(mem, { agentId: ada.id, conversationId: room.id, prompt: "what is my sister called? name?", sessionIsNew: false });
+    expect(resumed).not.toContain("Possibly related");
+    expect(resumed).not.toContain("Marguerite");
+    expect(resumed).toContain("Meanwhile"); // the cursor-less digest still shows the newest cross-conversation lines
+  });
   it("a new conversation, with no cursor, starts with the newest messages of the agent's others (legacy Meanwhile with no cursor)", () => {
     const { ada, room } = setup();
     for (let i = 0; i < 30; i++) say(ada.dmId, `earlier thing ${i}`);
