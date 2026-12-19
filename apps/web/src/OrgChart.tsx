@@ -10,7 +10,7 @@ import { buildOrgTree, type OrgAgent, type OrgNode } from "./orgTree";
 import { uiStatus } from "./status";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus } from "./modalFocus";
 
 export interface OrgChartAgent extends OrgAgent {
   readonly status: string;
@@ -81,6 +81,7 @@ function ConfirmManagers({ confirm, people, busy, onConfirm, onCancel }: {
 
 function OrgForm({ agent, agents, people, onSave, onDone }: { agent: OrgChartAgent; agents: readonly OrgChartAgent[]; people: readonly OrgPerson[]; onSave: SaveOrg; onDone: () => void }) {
   const tr = useT();
+  useReturnFocus();
   const mp = str(agent.org?.managerPerson);
   const was = { team: str(agent.org?.team), manager: mp ? `${PERSON}${mp}` : str(agent.org?.manager), responsibilities: str(agent.org?.responsibilities) };
   const [confirm, setConfirm] = useState<{ view: ManagerConfirmView; change: Partial<AgentOrg> } | undefined>(undefined);

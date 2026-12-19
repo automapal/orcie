@@ -9,7 +9,7 @@ import { forbiddenText } from "./notEncrypted";
 import { rich } from "./i18n/rich";
 import { signedInFirst } from "./providerOrder";
 import { t, useT, type TKey } from "./i18n";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 export interface AgentSize {
   readonly cpus: number; readonly memoryMb: number; readonly model: string;
@@ -48,8 +48,10 @@ export const modelLabel = (m: string): string => (Object.prototype.hasOwnPropert
 /** The agent's own provider first, then the signed-in ones, then the rest (owner: "no need to default to claude"). */
 export const ownThenSignedIn = <T extends { readonly id: string; readonly signedIn: boolean }>(all: readonly T[], own: string | undefined): T[] =>
   [...all.filter((p) => p.id === own), ...signedInFirst(all.filter((p) => p.id !== own))];
-export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders }: {
+export function ResourcesDialog({ name, current, load, onSave, onClose, switching, browser = false, onOpenProviders, returnFocusTo }: {
   name: string;
+  /** Put focus here when it closes and the control that opened it is gone (the agent menu's item). */
+  returnFocusTo?: ReturnFocusTo | undefined;
   /** Opens Settings → AI providers, for a provider that isn't signed in yet. */
   onOpenProviders?: (() => void) | undefined;
   /** Its web browser is on. Only Claude agents get one (D62: the browser's vault guard is Claude Code hooks), so a move says it's lost. */
@@ -62,6 +64,7 @@ export function ResourcesDialog({ name, current, load, onSave, onClose, switchin
   onClose: () => void;
 }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [host, setHost] = useState<ResourceHostView | undefined>(undefined);
   const [models, setModels] = useState<string[]>([]);
   const [ownUnsupported, setOwnUnsupported] = useState<readonly string[]>([]);
