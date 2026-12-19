@@ -16,6 +16,9 @@ const SHORT_TITLE = 5;
 
 export interface HeaderAgent { readonly name: string; readonly status: AgentStatus | string; readonly model: string; readonly profile?: { readonly role: string }; readonly web?: boolean }
 
+/** Claude's family names resolve to the current 5.x version, so the header shows a clear version number (owner: "opus 5.5"). */
+const CLAUDE_MODEL_VERSION: Readonly<Record<string, string>> = { sonnet: "sonnet-5-5", opus: "opus-5-5", haiku: "haiku-5-5" };
+
 // Conversation header (design §3): title, then a status line that says what the agents are doing.
 /** The one thing a member needs from the subtitle: who answers them. */
 function answerLine(agents: readonly { name: string; answersYou: boolean }[]): string {
@@ -92,7 +95,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   else if (dot === "unhealthy") line = tr("header.unavailable");
   else line = tr("header.idle");
   // As the earlier Orcie header: "Idle · Backend engineer · opus-5-5" on one line under the name (L2).
-  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? agent.model.replace(/^claude-/, "") : "";
+  const model = !isRoom && agent && (agent as { kind?: string }).kind !== "external" && dot !== "stopped" && dot !== "unhealthy" && dot !== "browsing" && !working ? (CLAUDE_MODEL_VERSION[agent.model] ?? agent.model.replace(/^claude-/, "")) : "";
   // D93 Trust: on its own full-width row under the header, so a phone header does not squeeze it beside the buttons.
   const trustedLine = isRoom && isOwner && (conversation as { trusted?: boolean }).trusted === true;
   const purposeLine = isRoom ? roomPurpose(conversation) : undefined;
