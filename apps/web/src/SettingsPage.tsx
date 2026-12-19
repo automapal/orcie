@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
+import { reducedMotion } from "./motion";
 import { UpdateNotice } from "./UpdateNotice";
 import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
 import { PairingSection } from "./Pairing";
@@ -98,7 +99,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     let tries = 0;
     const go = () => {
       const el = find();
-      if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); focus(el); }
+      if (el) { el.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth", block: "start" }); focus(el); }
       else if (++tries < 20) requestAnimationFrame(go);
     };
     requestAnimationFrame(go);
