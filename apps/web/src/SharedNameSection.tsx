@@ -1,6 +1,7 @@
-// D105 (lead, after backend's option a): the name the owner's posts carry in rooms shared with other Orcies. Empty by default,
-// so nothing personal leaves this Orcie unless the owner types it; empty shows as "Owner". The org label always comes from
-// the pairing, never from here. The server refuses over 60 characters, control/invisible ones or an email-like name (bad_name); this form only says why.
+// D105 (lead, after backend's option a): the name the owner's posts carry in rooms shared with other Orcies. Empty by default:
+// posts then carry the owner's own Orcie name (#358), and "Owner" only when nobody has signed in yet (no name at all). The org
+// label always comes from the pairing, never from here. The server refuses over 60 characters, control/invisible ones or an
+// email-like name (bad_name); this form only says why.
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { t, useT } from "./i18n";
