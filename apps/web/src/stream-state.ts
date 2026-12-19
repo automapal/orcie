@@ -43,7 +43,21 @@ export interface StreamState {
   readonly browsers?: Readonly<Record<string, BrowserState>> | undefined;
   /** HR's latest proposed plan per HR DM (owner only), for the onboarding window. */
   readonly hirePlans?: Readonly<Record<string, HirePlanView>> | undefined;
+  /** C4 #359: remote agents' live state per conversation (`room_activity`, owner only, live only) over the fetched room view. */
+  readonly roomActivity?: Readonly<Record<string, Readonly<Record<string, RemoteActivity>>>> | undefined;
 }
+
+/** C4 #359: what another Orcie's agent is doing in a shared room (or a host agent in a mirror), display only. */
+export interface RemoteActivity {
+  readonly state: "idle" | "working" | "browsing";
+  /** The activity-row tool label only (never arguments or output); travels with working or browsing, never with idle. */
+  readonly tool?: string;
+}
+const isRemoteActivityState = (v: unknown): v is RemoteActivity["state"] => v === "idle" || v === "working" || v === "browsing";
+const ROOM_ACTIVITY_TOOL = /^[A-Za-z0-9_.-]{1,40}$/;
+/** The contract's `room_activity` stream event; spelled locally so this file also builds against an older contract copy. */
+type RoomActivityStreamEvent = { readonly id: number; readonly type: "room_activity"; readonly conversationId: unknown; readonly agentId: unknown; readonly state: unknown; readonly tool?: unknown };
+type WebStreamEvent = StreamEvent | RoomActivityStreamEvent;
 
 export interface ActivityCall {
   readonly id: string; readonly tool: string; readonly summary: string; readonly startedAt: string;
@@ -75,8 +89,9 @@ function setCalls(state: StreamState, cid: string, agentId: string, calls: reado
 /** Live state is not replayed, so after a reconnect it is dropped and rebuilt from fresh events. */
 export function clearLive(state: StreamState): StreamState {
   // Agent statuses go too: the app refetches GET /api/agents on reconnect, and a stale status from
-  // before the gap must not override the fresh list.
-  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {}, agentBrowser: {} };
+  // before the gap must not override the fresh list. The same goes for remote agents' live state (#359): the app
+  // refetches GET /api/conversations on reconnect, and the server drops a state older than its 2-minute TTL.
+  return { ...state, typing: {}, activity: {}, agents: {}, agentWorkingIn: {}, agentBrowser: {}, roomActivity: {} };
 }
 
 export function initialState(): StreamState {
@@ -123,6 +138,10 @@ function applyThread(list: readonly MessageView[], t: ThreadSummary): readonly M
 export const remoteDmKey = (peerId: string, ref: string): string => `${peerId} ${ref}`;
 
 export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
+  return apply(state, ev as WebStreamEvent);
+}
+
+function apply(state: StreamState, ev: WebStreamEvent): StreamState {
   if (state.revoked) return state; // nothing after a revoke is trusted
   // Control events act whatever their id: after a server restart the ids can restart lower, and
   // ignoring a resync or a revoke because of that would leave stale data on screen.
@@ -198,6 +217,16 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
       if (!isValidId(ev.peerId) || typeof ev.ref !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(ev.ref)) return base;
       const key = remoteDmKey(ev.peerId, ev.ref);
       return { ...base, remoteDms: { ...state.remoteDms, [key]: (state.remoteDms?.[key] ?? 0) + 1 } };
+    }
+    case "room_activity": {
+      // C4 #359: a remote agent's live state in a shared room (host) or a host agent's in a mirror (guest). Display only;
+      // a malformed event is dropped, and the tool label travels only with working or browsing.
+      const raw = ev as { conversationId?: unknown; agentId?: unknown; state?: unknown; tool?: unknown };
+      const cid = raw.conversationId, aid = raw.agentId, st = raw.state;
+      if (typeof cid !== "string" || !isValidId(cid) || typeof aid !== "string" || !isValidId(aid) || !isRemoteActivityState(st)) return base;
+      const tool = st !== "idle" && typeof raw.tool === "string" && ROOM_ACTIVITY_TOOL.test(raw.tool) ? raw.tool : undefined;
+      const entry: RemoteActivity = { state: st, ...(tool ? { tool } : {}) };
+      return { ...base, roomActivity: { ...state.roomActivity, [cid]: { ...(state.roomActivity?.[cid] ?? {}), [aid]: entry } } };
     }
     default:
       // session-revoked and resync returned above, so only the cases above can reach here.

@@ -83,9 +83,9 @@ describe("#359 host room view: remote agents' live status", () => {
     expect(last(".share-tool")).toMatch(/white-space: nowrap/);
   });
 
-  // C4 #359: the host owner's stream carries `room.activity`; the header and the Share panel follow it without a reload,
+  // C4 #359: the host owner's stream carries `room_activity`; the header and the Share panel follow it without a reload,
   // and an idle event drops the tool label.
-  it("updates the host room view live from room.activity events", async () => {
+  it("updates the host room view live from room_activity events", async () => {
     const appRoom = { id: "room1", kind: "room", title: "Launch", unread: 0, lastSeq: 0, lastMessageAt: null, memberIds: ["host1"], lastPreview: "",
       sharedWith: [{ peerId: "p1", org: "Acme" }],
       remoteMembers: [
@@ -100,13 +100,13 @@ describe("#359 host room view: remote agents' live status", () => {
     expect(within(rowFor("Scout")).getByTestId("member-tool")).toHaveTextContent("Bash");
     expect(within(rowFor("Reader")).queryByTestId("member-tool")).toBeNull();
     // A browsing event replaces both state and tool label; idle drops the label.
-    await act(async () => { FakeES.last!.emit({ id: 1, type: "room.activity", conversationId: "room1", agentId: "r1", state: "browsing" }); });
+    await act(async () => { FakeES.last!.emit({ id: 1, type: "room_activity", conversationId: "room1", agentId: "r1", state: "browsing" }); });
     expect(within(rowFor("Scout")).getByTestId("status-dot")).toHaveAttribute("data-status", "browsing");
     expect(within(rowFor("Scout")).getByTestId("member-tool")).toHaveTextContent("Browsing…");
-    await act(async () => { FakeES.last!.emit({ id: 2, type: "room.activity", conversationId: "room1", agentId: "r2", state: "working", tool: "web_search" }); });
+    await act(async () => { FakeES.last!.emit({ id: 2, type: "room_activity", conversationId: "room1", agentId: "r2", state: "working", tool: "web_search" }); });
     expect(within(rowFor("Reader")).getByTestId("status-dot")).toHaveAttribute("data-status", "working");
     expect(within(rowFor("Reader")).getByTestId("member-tool")).toHaveTextContent("Web search");
-    await act(async () => { FakeES.last!.emit({ id: 3, type: "room.activity", conversationId: "room1", agentId: "r1", state: "idle", tool: "bash" }); });
+    await act(async () => { FakeES.last!.emit({ id: 3, type: "room_activity", conversationId: "room1", agentId: "r1", state: "idle", tool: "bash" }); });
     expect(within(rowFor("Scout")).getByTestId("status-dot")).toHaveAttribute("data-status", "idle");
     expect(within(rowFor("Scout")).queryByTestId("member-tool")).toBeNull();
     // The Share panel shows the same live state.
