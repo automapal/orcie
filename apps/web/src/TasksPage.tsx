@@ -1,6 +1,6 @@
 // The task queue (spec 06.3), owner only: what each agent has queued, running or finished. The owner can add a task, approve a
 // held one (made while the agent handled member or web input), cancel, or retry. Task text is data: shown as text, never run here.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
 import { TASK_LIMITS, type TaskState, type TaskView } from "./contract";
 import { when, type PlanAgent } from "./RemindersPage";
@@ -8,6 +8,7 @@ import { orgOptions } from "./OrgTreeList";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate } from "./i18n/dates";
+import { useReturnFocus } from "./modalFocus";
 
 const at = (iso: string) => formatDate(iso, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -43,6 +44,8 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
   const [text, setText] = useState("");
   /** The add form is closed behind an "Add a task" button, as on the Passwords page. */
   const [adding, setAdding] = useState(false);
+  const addOpen = useRef<HTMLButtonElement>(null);
+  useReturnFocus({ active: adding, fallback: () => addOpen.current });
   const name = (id: string) => agents.find((a) => a.id === id)?.name ?? id;
 
   const load = useCallback(async () => {
@@ -111,7 +114,7 @@ export function TasksPage({ api, agents, onSignedOut, onBack }: {
         </form>
       ) : (
         <div className="row tasks-add-row">
-          <button type="button" className="gs-action primary" data-testid="task-add-open" onClick={() => setAdding(true)}>{tr("tasks.add.open")}</button>
+          <button type="button" className="gs-action primary" data-testid="task-add-open" ref={addOpen} onClick={() => setAdding(true)}>{tr("tasks.add.open")}</button>
         </div>
       )}
 

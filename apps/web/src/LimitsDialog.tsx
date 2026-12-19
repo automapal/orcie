@@ -7,7 +7,7 @@ import { AGENT_LIMIT_BOUNDS, AGENT_LIMIT_DEFAULTS, type AgentLimitsView } from "
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { formatDate } from "./i18n/dates";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 export function limitsErrorText(e: unknown): string {
   if (e instanceof ApiError) {
@@ -27,14 +27,17 @@ function parse(s: string): number | null | "bad" {
   return Number(t);
 }
 
-export function LimitsDialog({ name, load, onSave, onPause, onClose }: {
+export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocusTo }: {
   name: string;
+  /** Put focus here when it closes and the control that opened it is gone (the agent menu's item). */
+  returnFocusTo?: ReturnFocusTo | undefined;
   load: () => Promise<AgentLimitsView>;
   onSave: (l: { dailyTokens?: number | null; dailyActions?: number | null }) => Promise<AgentLimitsView>;
   onPause: (on: boolean) => Promise<AgentLimitsView>;
   onClose: () => void;
 }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [v, setV] = useState<AgentLimitsView | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
   const [tokens, setTokens] = useState("");

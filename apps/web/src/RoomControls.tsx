@@ -8,6 +8,7 @@ import { ROOM_TITLE_MAX, type AgentStatus } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { Icon } from "./Icons";
+import { useReturnFocus } from "./modalFocus";
 
 export interface RoomAgent { readonly id: string; readonly name: string; readonly status: AgentStatus | string; readonly role?: string | undefined }
 export type ReplyMode = "parallel" | "sequential";
@@ -39,6 +40,7 @@ export const TRUST_TEXT = {
 export function usePopover() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  useReturnFocus({ active: open });
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };

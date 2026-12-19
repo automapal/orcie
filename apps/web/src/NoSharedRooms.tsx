@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, type SharedRoomRef } from "./api";
 import { t, useT } from "./i18n";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 /** D119's words, in the chosen language (read when used, so a language switch applies at once). */
 export const NO_SHARED_TEXT = {
@@ -29,7 +29,7 @@ export function notShareableText(e: unknown, agentName?: string, what: "add" | "
 }
 
 /** The menu's switch. `onSet(on, leave)` throws ApiError 409 agent_in_shared_rooms (with rooms) while it is in shared rooms. */
-export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean, leave: boolean) => Promise<void>, note: (n: { text: string; error: boolean }) => void) {
+export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean, leave: boolean) => Promise<void>, note: (n: { text: string; error: boolean }) => void, returnFocusTo?: ReturnFocusTo) {
   const [ask, setAsk] = useState<readonly SharedRoomRef[] | undefined>(undefined);
   async function toggle() {
     try {
@@ -41,14 +41,15 @@ export function useNoSharedRooms(name: string, off: boolean, onSet: (on: boolean
     }
   }
   const dialog = ask ? (
-    <LeaveSharedDialog name={name} rooms={ask} onClose={() => setAsk(undefined)}
+    <LeaveSharedDialog name={name} rooms={ask} returnFocusTo={returnFocusTo} onClose={() => setAsk(undefined)}
       onConfirm={async () => { await onSet(false, true); const n = ask.length; setAsk(undefined); note({ text: NO_SHARED_TEXT.left(name, n), error: false }); }} />
   ) : null;
   return { toggle, dialog };
 }
 
-export function LeaveSharedDialog({ name, rooms, onConfirm, onClose }: { name: string; rooms: readonly SharedRoomRef[]; onConfirm: () => Promise<void>; onClose: () => void }) {
+export function LeaveSharedDialog({ name, rooms, onConfirm, onClose, returnFocusTo }: { name: string; rooms: readonly SharedRoomRef[]; onConfirm: () => Promise<void>; onClose: () => void; returnFocusTo?: ReturnFocusTo | undefined }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const cancel = useRef<HTMLButtonElement>(null);

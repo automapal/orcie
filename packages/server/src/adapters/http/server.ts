@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
-import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView } from "@orcie/contract";
+import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -322,6 +322,8 @@ export interface ServerOptions {
   readonly external?: { readonly host: string; readonly port: number };
   /** Whether agents may have a browser (B2). Defaults to BROWSER_AVAILABLE in browser-flag.ts (on); tests pass it to turn it off or on. */
   readonly browserAvailable?: boolean;
+  /** Tests only: vault_fill on or off, whatever VAULT_FILL_ENABLED says (it stays off in the build until QA's four rules are in). */
+  readonly vaultFill?: boolean;
   /** D62: at most this many browser sidecars at once (default 10; free memory may allow fewer). */
   readonly browserMax?: number;
   /** D62: a sidecar idle this long is removed (default 10 minutes; `ORCIE_BROWSER_IDLE_MIN`). */
@@ -341,7 +343,7 @@ export interface RunningServer {
   /** Test login only: the in-process cloud's C1 names (hold claims, look a name up as the relay does, revoke). */
   /** Test login only: drive the peer link directly. */
   /** Tests only: share a room with a pairing as the owner's route will, read what a pairing has in a room, reach the room link and set the guest side. */
-  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void> } };
+  readonly roomsForTest?: { share(roomId: string, peerId: string, ttlMs?: number): void; shareExpiry(roomId: string, peerId: string): string | undefined; members(roomId: string): Array<{ peerId: string; agentRef: string; name: string }>; link(): RoomLink; restricted(conversationId: string, agentId: string): ReturnType<NonNullable<Parameters<typeof createRouter>[0]["restricted"]>>; tainting(conversationId: string, agentId: string): { tainted: boolean; orgs: string[] }; guest: { isMirror(roomId: string, peerId: string): boolean; invited(r: any): void | Promise<void>; msg(r: any): void | Promise<void>; ended(r: any): void | Promise<void>; orgs(r: any): void | Promise<void>; roster(r: any): void | Promise<void> } };
   readonly peersForTest?: { reconnectNow(): Promise<void>; dropSessions(): Promise<void>; openGate(): Promise<void>; markCutInStore(id: string): void };
   readonly testCloudNames?: { hold(on: boolean): void; failDelete(on: boolean): void; oldCloud(on: boolean): void; lookup(name: string): { instanceId: string; publicKey: string; revoked: boolean } | undefined; registered(instanceId: string): boolean; revoke(name: string): void; take(name: string): void; lastRegister(): Record<string, unknown> | undefined; approveConnect(p: { sub: string; email: string; verified?: boolean; over?: Record<string, unknown>; taken?: boolean; idp?: true; authAgeS?: number }): boolean };
   readonly store: Store;
@@ -851,6 +853,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     sessionStore.end(agentId, cid); // it loses that room's session; a turn still running there cannot post (router checks membership)
     audit.record({ kind: "room.member_removed", agentId, detail: cid }, clock.now());
     roomLine(cid, `${store.agent(agentId)?.name ?? agentId} left the room.`, ["room.agent_left", { agent: store.agent(agentId)?.name ?? agentId }]);
+    pushRoster(cid); // #357: the room's roster changed for every Orcie it is shared with
     return "ok";
   };
   /** C4: the owner's view of a room gains its shares (host) or its mirror (guest); members never get either. */
@@ -1166,6 +1169,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return n > 0 ? `${base.slice(0, 34)} #${n + 1}` : base;
   };
   const ownerName = (p: { id: string; displayName: string; email?: string | null }) => { const l = ownerLabel(p); return l === "Owner" ? l : `${l} (owner)`; };
+  /** #358: an owner's name on a shared-room frame: their own Orcie name (ownerLabel), never an email address or its local part;
+   *  "Owner" only for an install where nobody has signed in yet (no name at all). */
+  const ownerRoomLabel = (p: { id: string; displayName: string; email?: string | null }) => {
+    const l = ownerLabel(p);
+    const key = l.normalize("NFKC").trim().toLowerCase();
+    const local = (p.email ?? "").split("@")[0]?.split("+")[0]?.trim().toLowerCase() ?? "";
+    return l === "Owner" || /[@＠]/.test(l) || (local !== "" && key === local) ? "Owner" : roomLabel(l, "Owner");
+  };
   /** The id an owner's lines carry: the first owner's stays "owner"; a co-owner's is their own, so an agent can tell them apart. */
   const ownerSenderId = (p: { id: string }) => p.id === OWNER_ID ? "owner" : p.id;
   const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
@@ -1437,7 +1448,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS). D122: vault_request too.
   const vaultProviderOk = (agentId: string) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
-  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
+  const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: opts.vaultFill ?? VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: vaultProviderOk,
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
     onGet: async (ctx, held) => {
@@ -1445,6 +1456,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (ctx.turnKey) egress.hold(ctx.agentId, ctx.turnKey, held);
       // A sidecar not running now gets the hold at its next lease (a start in progress too: its lease syncs after the start).
       if (sidecars.running().includes(ctx.agentId) && !(await syncBrowserHold(ctx.agentId))) throw new Error("refused: your browser could not be held to the login's site; try again");
+    },
+    // D67 rule 3: a fill holds the browser and its proxy to the entry's host first, as a get does, until the turn ends (egress.end
+    // at turn end lifts it, the same way). The fill goes to the running sidecar only, so its hold must be in place now, not at the
+    // next lease. D102: none in relaxed mode, as for a get.
+    onFill: async (ctx, held) => {
+      if (ctx.relaxed === true) return;
+      if (!ctx.turnKey) throw new Error("no turn to hold");
+      egress.hold(ctx.agentId, ctx.turnKey, held);
+      if (!sidecars.running().includes(ctx.agentId) || !(await syncBrowserHold(ctx.agentId))) throw new Error("not held");
     },
     // D67: only to the agent's own running sidecar, over docker exec stdin; nothing of it is logged.
     ...(opts.containers ? { fill: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => opts.containers!.browserControl(agentId, cmd, 15_000),
@@ -2195,6 +2215,27 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const o = people.get(m.senderId);
     return o && o.role === "owner" ? ownerName(o) : m.senderName;
   };
+  /** #358: the name a shared-room line from an owner goes out with (room.msg sender.displayName): the owner's own Orcie name,
+   *  not the stored "Owner" placeholder, and never an email address or its local part. */
+  const ownerRoomDisplay = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner") return m.senderName;
+    const o = people.get(m.senderId);
+    return o && o.role === "owner" ? ownerRoomLabel(o) : m.senderName;
+  };
+  /** #357: the host's roster of a room: its owner (kind "person") and its own agents in the room (kind "agent"), all under this
+   *  Orcie's org label. Bounded to ROOM_LIMITS.agentsPerFrame agents so the strict parse always takes it. */
+  const roomRosterOf = (roomId: string): RoomRosterEntry[] => {
+    const org = selfOrgLabel();
+    const owner = people.get(OWNER_ID);
+    const out: RoomRosterEntry[] = owner ? [{ org, kind: "person", name: ownerRoomLabel(owner) }] : [];
+    for (const a of localAgentsOf(roomId).slice(0, ROOM_LIMITS.agentsPerFrame)) out.push({ org, kind: "agent", name: roomLabel(a.name, "Agent") });
+    return out;
+  };
+  /** #357: sends the host's roster of a room to every Orcie it is shared with (on invite/accept and room changes). */
+  const pushRoster = (roomId: string) => {
+    const roster = roomRosterOf(roomId);
+    for (const peerId of netRooms.sharedWith(roomId, clock.now())) roomLink?.sendRoster(peerId, { roomId, roster });
+  };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
     if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
@@ -2226,6 +2267,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const nm = store.agent(agentId)?.name;
     const twin = nm !== undefined ? netRooms.members(roomId).find((x) => nameKey(x.name) === nameKey(nm)) : undefined;
     if (twin && nm !== undefined) { const org = cleanPeerName(peerStore.peer(twin.peerId)?.name ?? "").slice(0, 60); roomLine(roomId, clashNotice(nm, org), ["room.name_clash", { name: nm, org }], true); }
+    pushRoster(roomId); // #357: the room's roster changed for every Orcie it is shared with
   };
   /**
    * What a member sees of a room: no unread count (the owner's own read state), and the people and agents by name. D88a: every agent
@@ -4127,16 +4169,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const last = lastRetry.get(`${id}\u0000${same.seq}`) ?? 0;
                 if (clock.now().getTime() - last < DELIVERY_LIMITS.retryEveryMs) return send(res, 429, { error: "retry_too_soon", code: "retry_too_soon" });
                 lastRetry.set(`${id}\u0000${same.seq}`, clock.now().getTime());
-                const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() });
+                const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() ?? ownerRoomLabel(me) });
                 if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
               }
               return send(res, 200, { message: messageForViewer(reqViewer(), store.messageByClientId!(id!, "owner", parsed.value.clientMessageId)!) });
             }
             if ((store.pendingCount?.(id!) ?? 0) >= DELIVERY_LIMITS.pendingMax) return send(res, 429, { error: "too_many_pending", code: "too_many_pending" });
             let stored: ReturnType<typeof store.append> | undefined;
-            // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
-            // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
-            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); return stored.status === "created" ? stored.message.seq : undefined; }, postId, control.roomName());
+            // D105 + #358: the owner's own "Your name in shared rooms" goes with the post when set; unset, their own Orcie name
+            // (ownerLabel) goes (the host cleans it again and keeps the org label beside it). Never an email or its local part;
+            // "Owner" only when the install has no name at all.
+            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); return stored.status === "created" ? stored.message.seq : undefined; }, postId, control.roomName() ?? ownerRoomLabel(me));
             if (!g.ok) {
               // A refused post (no mirror, mirror ended) leaves nothing stored: the line was written only after those checks passed.
               return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
@@ -5391,7 +5434,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const sc = own?.kind === "room" && !mirrors.byConversation(id!) ? shareable(own.memberIds) : undefined;
               if (sc && !sc.ok) return send(res, 409, NOT_SHAREABLE(sc.agent));
               r = roomHost.share(id!, b.peerId);
-              if (r.ok) recordSensitive(session!, "peer_added", { roomId: id! });
+              if (r.ok) { recordSensitive(session!, "peer_added", { roomId: id! }); pushRoster(id!); }
             } else if (key.endsWith("/mirror/agents")) {
               const b = parseMirrorAddAgentBody(body.value); if (!b) return send(res, 400, { error: "send {agentId}", code: "bad_body" });
               const sc = mirrors.byConversation(id!) ? shareable([b.agentId]) : undefined; // D119; an unknown mirror stays the same 404
@@ -5403,6 +5446,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             }
           }
           if (!r.ok) return r.status === 404 ? notFound(res) : send(res, r.status, { error: r.code, code: r.code });
+          if (key.startsWith("DELETE /api/conversations/:id/peers/")) pushRoster(id!);
           const c = store.conversation(id!);
           return c ? send(res, 200, withC4(c)) : send(res, 204);
         }
@@ -6156,9 +6200,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       if (clash) roomLine(j.roomId, clashNotice(cleanPeerName(j.name).slice(0, 60), cleanPeerName(j.org).slice(0, 60)), ["room.name_clash", { name: cleanPeerName(j.name).slice(0, 60), org: cleanPeerName(j.org).slice(0, 60) }], true);
       // The guest's first add is its acceptance: the share no longer lapses with the invite's 7 days, so later adds are not refused.
       netRooms.addInvite({ roomId: j.roomId, peerId: j.peerId, agentRef: ORG_REF, delivery: "all", createdAt: clock.now().toISOString(), expiresAt: new Date(clock.now().getTime() + 365 * 86_400_000).toISOString() });
+      roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
       roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, ["room.guest_left", { name: l.name, org: l.org }], true);
+      // #357: a room.agents change; the peer still in the room gets the host's roster again (a whole Orcie leaving is not in it).
+      if (netRooms.sharedWith(l.roomId, clock.now()).includes(l.peerId)) roomLink!.sendRoster(l.peerId, { roomId: l.roomId, roster: roomRosterOf(l.roomId) });
     }, reply: (r) => {
       // A remote agent's answer shows in the room as a peer line: stored tainted with the org and pairing from the pairing record
       // (never from the frame), by `store.append` only. It never goes through the router, so it wakes nobody (no loop between Orcies).
@@ -6200,7 +6247,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [], ...(qualifiedOnly.size > 0 ? { qualifiedOnly } : {}) });
       return true;
     } },
-    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), postResult: (r) => guestTap.postResult(r) },
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r) },
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
@@ -6226,7 +6273,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }

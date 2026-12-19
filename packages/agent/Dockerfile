@@ -50,7 +50,7 @@ RUN sh /tmp/docker-mirrors.sh && cd /opt/dsh && npm ci --omit=dev --no-audit --n
 # #217, Author: automapal-orcie-be-3. Playwright `npx playwright install-deps chromium` dependencies for Debian 12. The direct packages add 83.1 MiB
 # Installed-Size before dependencies (Debian bookworm metadata; image layers are compressed).
 RUN sh /tmp/docker-mirrors.sh && apt-get update \
- && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq iptables \
+ && apt-get install -y --no-install-recommends sudo git gh build-essential python3 python3-pip python3-venv ca-certificates openssh-client curl unzip jq ripgrep procps iptables \
     xvfb \
     fonts-noto-color-emoji \
     fonts-unifont \

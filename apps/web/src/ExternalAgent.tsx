@@ -8,7 +8,7 @@ import { Avatar } from "./Avatar";
 import { AGENT_NAME_PATTERN, EXTERNAL_BASE } from "./contract";
 import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 export interface DenyChoice { readonly id: string; readonly name: string }
 
@@ -27,8 +27,9 @@ export function externalErrorText(e: unknown): string {
 const NAME = AGENT_NAME_PATTERN;
 
 /** The token, once, with Copy and how to connect. Closing it forgets the token. */
-export function TokenPanel({ name, token, endpoint, onClose }: { name: string; token: string; endpoint: string | null; onClose: () => void }) {
+export function TokenPanel({ name, token, endpoint, onClose, returnFocusTo }: { name: string; token: string; endpoint: string | null; onClose: () => void; returnFocusTo?: ReturnFocusTo | undefined }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [copied, setCopied] = useState<"yes" | "no" | undefined>(undefined);
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { done.current?.focus(); }, []);
@@ -73,6 +74,7 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
   onCreated?: (dmId: string | undefined) => void;
 }) {
   const tr = useT();
+  useReturnFocus();
   const [name, setName] = useState("");
   const [deny, setDeny] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -132,11 +134,14 @@ export function AddExternalDialog({ agents, onCreate, onClose, onCreated }: {
 }
 
 /** Manage: edit the agents an external agent can never see. Starts from the stored list; Save sends the whole list. */
-export function DenyDialog({ name, agents, load, save, onClose }: {
+export function DenyDialog({ name, agents, load, save, onClose, returnFocusTo }: {
   name: string; agents: readonly DenyChoice[];
   load: () => Promise<readonly string[]>; save: (ids: readonly string[]) => Promise<readonly string[]>; onClose: () => void;
+  /** Put focus here when it closes and the control that opened it is gone (the agent menu's item). */
+  returnFocusTo?: ReturnFocusTo | undefined;
 }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [deny, setDeny] = useState<ReadonlySet<string> | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);

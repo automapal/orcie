@@ -75,6 +75,33 @@ describe("HR hiring", () => {
     expect(audit.recent(10).some((e) => e.kind === "hr.hired" && e.agentId === "hr")).toBe(true);
   });
 
+  it("audits hires and created rooms by name, never by raw id", async () => {
+    const hr = store.ensureHr("fake");
+    script = () => ({ tools: [
+      ["hire_agent", { name: "Nova Spark" }],
+      ["create_room", { title: "Design Room", agentIds: ["nova-spark", "hr"] }],
+    ], text: "ok" });
+    say(hr.dmId, "hire Nova Spark and make a room"); await router.idle();
+    expect(results.map((r) => r.ok)).toEqual([true, true]);
+    const hire = audit.recent(20).find((e) => e.kind === "hr.hired");
+    const created = audit.recent(20).find((e) => e.kind === "hr.room_created");
+    expect(hire?.detail).toBe("hired Nova Spark");
+    expect(hire?.detail).not.toContain("nova-spark");
+    const room = store.conversations().find((c) => c.title === "Design Room")!;
+    expect(created?.detail).toBe("created Design Room");
+    expect(created?.detail).not.toContain(room.id);
+  });
+
+  it("audits an org change by the agent's name, never its raw id", async () => {
+    const hr = store.ensureHr("fake");
+    const target = store.createAgent({ name: "Nova Spark", providerId: "fake", model: "m" });
+    const hiring = createHiring({ store, providerIds: () => ["fake"], signedIn: async () => true, host: HOST, audit, clock, setOrg: () => undefined });
+    await hiring.call({ agentId: hr.id, conversationId: hr.dmId, tainted: false, ownerOnly: true }, "set_agent_org", { agent: "Nova Spark", team: "Core" });
+    const org = audit.recent(10).find((e) => e.kind === "hr.org_set");
+    expect(org?.detail).toBe("Nova Spark: team");
+    expect(org?.detail).not.toContain(target.id);
+  });
+
   it("publishes agent and conversation events for a hire, and a conversation event for a room, so the sidebar updates live", async () => {
     const hr = store.ensureHr("fake");
     const seen: Array<Record<string, unknown>> = [];

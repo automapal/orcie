@@ -238,7 +238,7 @@ export interface ControlStore {
   /** D114: a host agent's folder (absolute, resolved at hire); undefined for every other agent. */
   hostFolder?(agentId: string): string | undefined;
   setHostFolder?(agentId: string, folder: string): void;
-  /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: "Owner". */
+  /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: the owner's own Orcie name (#358), or "Owner" only when the install has no name at all. */
   roomName(): string | undefined;
   setRoomName(name: string | undefined): void;
   /** Usage on one UTC day ("YYYY-MM-DD"). */

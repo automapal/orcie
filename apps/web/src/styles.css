@@ -5,7 +5,9 @@
 :where(button) { font: inherit; font-size: 14px; line-height: 1.3; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; transition: background-color .12s, border-color .12s; }
 :where(button):hover:not(:disabled) { background-color: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 :where(button):disabled { opacity: .5; cursor: default; }
-:where(button):focus-visible, :where(select):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+/* #463 a11y: a focus ring must read at 3:1 or more against what it sits on (WCAG 1.4.11/2.4.11). The accent is checked at
+   4.5:1 or more as text, so the solid accent does; a 55% fade of it did not (2.5:1 on white, 2.9:1 on the dark background). */
+:where(button):focus-visible, :where(select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :where(button.primary) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 :where(button.primary):hover:not(:disabled) { background-color: color-mix(in srgb, var(--accent) 88%, #000); }
 :where(button.danger) { border-color: var(--bad); color: var(--bad); }
@@ -19,7 +21,10 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .sidebar ul { list-style: none; margin: 0; padding: 0; }
 .sidebar button { display: flex; justify-content: space-between; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sidebar button[aria-current="page"] { background: var(--accent); color: var(--side-title); }
-.sidebar button:focus-visible, .composer button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* #463 a11y: in the sidebar the accent ring was 1.3:1 (monument), 2.0:1 (forest) and 2.5:1 (default) on the dark side bar in the light
+   scheme. The side bar's title colour is 4.5:1 or more on every theme's side bar (a11y-theme-contrast.spec.ts), so it rings too. */
+.sidebar button:focus-visible, .sidebar a:focus-visible, .sidebar input:focus-visible, .sidebar select:focus-visible, .sidebar summary:focus-visible { outline: 2px solid var(--side-title, #fff); outline-offset: 2px; }
+.composer button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .badge { background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 0 7px; font-size: 12px; }
 .total { color: var(--muted); font-size: 13px; margin: 0 0 4px; }
 .chat { display: flex; flex-direction: column; min-width: 0; height: 100%; }
@@ -49,7 +54,7 @@ body { font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(
 .create-form h1 { font-size: 16px; margin: 0; }
 .create-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .create-form input[type="text"], .create-form input[type="password"], .create-form input:not([type]), .create-form select { padding: 8px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-.create-form fieldset { border: 1px solid var(--line); border-radius: 6px; }
+.create-form fieldset { border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
 .create-form .check { flex-direction: row; align-items: center; gap: 8px; }
 .create-form .actions { display: flex; gap: 8px; }
 .create-form .actions button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; cursor: pointer; }
@@ -130,7 +135,6 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .dot-stopped { background: var(--off); }
 .dot-unhealthy { background: var(--bad); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .dot-working, .dot-browsing, .live, .busy i { animation: none; } }
 .hue-0 { background: #c0392b; } .hue-1 { background: #d35400; } .hue-2 { background: #b7950b; } .hue-3 { background: #27ae60; }
 .hue-4 { background: #16a085; } .hue-5 { background: #2980b9; } .hue-6 { background: #3b5bdb; } .hue-7 { background: #8e44ad; }
 .hue-8 { background: #c2185b; } .hue-9 { background: #6d4c41; } .hue-10 { background: #546e7a; } .hue-11 { background: #00897b; }
@@ -356,7 +360,8 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .sidebar .twofa-setup { margin: 0 12px 10px; padding: 4px 8px; font-size: 12px; background: none; border: 1px solid var(--side-soft); color: inherit; border-radius: 6px; cursor: pointer; }
 .notice.warn { margin: 8px 16px; padding: 8px 10px; border: 1px solid #e0a800; background: rgba(224,168,0,.08); border-radius: 6px; font-size: 13px; }
 .notice.flash { margin: 8px 16px; padding: 8px 10px; border: 1px solid var(--border, #d0d7de); background: rgba(9,105,218,.06); border-radius: 6px; font-size: 13px; font-style: normal; color: inherit; }
-.mbox-input:focus-visible { outline: none; }
+/* #463 a11y: the message box had no focus mark of its own (its border alone turned accent); a ring inside it now shows. */
+.mbox-input:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 .sidebar .twofa-setup { width: auto; align-self: flex-start; }
 
 /* People, Settings, sign-in with Google, waiting for approval (spec 04 section 1, L2.2). */
@@ -970,7 +975,6 @@ input.switch:checked { background: var(--accent); }
 input.switch:checked::before { transform: translateX(18px); }
 input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input.switch:disabled { opacity: .55; cursor: default; }
-@media (prefers-reduced-motion: reduce) { input.switch, input.switch::before { transition: none; } }
 
 /* Phones: every control is at least 44×44 px (QA screen check, rule "tap"). Sizes grow with min-*, so text and icons stay put
    and only the hit area and spacing change. Inline text buttons (.link) keep their line and get a taller hit area instead. */
@@ -1307,7 +1311,6 @@ a.vault-site { color: var(--accent); }
 .vault-chevron { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 13px; font-weight: 500; }
 .vault-chevron .ic { width: 20px; height: 20px; transform: rotate(180deg); transition: transform .12s; }
 .vault-row.open .vault-chevron .ic { transform: none; }
-@media (prefers-reduced-motion: reduce) { .vault-chevron .ic { transition: none; } }
 .vault-panel { display: grid; gap: 10px; padding: 4px 12px 12px; border-top: 1px solid var(--line); }
 .vault-panel > p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .vault-agent input.switch { width: 44px; height: 26px; } /* the switch, not the 18px checkbox above */
@@ -1392,7 +1395,7 @@ a.vault-site { color: var(--accent); }
 .org-modal label { font-weight: 600; font-size: 13px; }
 .modal.org-modal select, .modal.org-modal textarea, .modal.org-modal input:not([type="checkbox"]) { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); min-height: 40px; box-sizing: border-box; width: 100%; }
 .org-modal textarea { resize: vertical; min-height: 76px; line-height: 1.45; }
-.org-modal select:focus, .org-modal textarea:focus, .org-modal input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; border-color: var(--accent); }
+.org-modal select:focus, .org-modal textarea:focus, .org-modal input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 .org-modal .field-hint { font-weight: 400; font-size: 12px; color: var(--muted); }
 .org-modal .count { align-self: flex-end; font-weight: 400; font-size: 11px; color: var(--muted); }
 .org-modal .count.over { color: var(--bad); }
@@ -1477,7 +1480,6 @@ select:disabled { opacity: .55; cursor: default; }
 .activity .elapsed { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .activity .count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .shimmer { animation: pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .shimmer { animation: none; } }
 @media (max-width: 700px) {
   .activity-agent summary { flex-wrap: wrap; row-gap: 2px; }
   .activity .what { flex-basis: calc(100% - 120px); }
@@ -1870,3 +1872,10 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .skip-link { position: fixed; top: 8px; left: 8px; z-index: 1000; display: inline-flex; align-items: center; box-sizing: border-box; min-height: 44px; padding: 8px 14px; border-radius: 6px; background: var(--bg); color: var(--fg);
   border: 2px solid var(--accent); font-weight: 600; text-decoration: none; transform: translateY(-200%); }
 .skip-link:focus { transform: none; outline: 2px solid var(--accent); outline-offset: 2px; }
+/* #463: Reduce motion (the system setting) stops every animation and fade in the app: the working and browsing pulses, the
+   busy row's dots, the shimmer, row and button fades, switches and chevrons. One rule for all, so a new one is covered too.
+   The things they show stay: a still dot, a still "working" ring colour. Smooth scrolling is off too (scroll-behavior here,
+   and SettingsPage's scrollIntoView checks the same setting). */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}

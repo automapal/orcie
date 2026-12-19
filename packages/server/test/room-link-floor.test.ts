@@ -31,7 +31,7 @@ beforeEach(() => {
     audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
     isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
     host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
-    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, roster: (r) => { guest.push(["roster", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
   });
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
@@ -56,6 +56,15 @@ describe("C4 floor: a mirror answers only to its own host", () => {
     expect(refusals().length).toBe(2);
     await call("room.leave", "pA", fr("room.leave", { roomId: "r1" })); // the host ending it does
     expect(guest).toEqual([["ended", { peerId: "pA", org: "Alpha Org", roomId: "r1" }]]);
+  });
+  it("#357: a room.roster for a mirror of pairing A on another active pairing B is dropped and audited", async () => {
+    mirrors.add("pA/r1");
+    const frame = fr("room.roster", { roomId: "r1", roster: [{ org: "Alpha Org", kind: "person", name: "Dana" }] });
+    await call("room.roster", "pB", frame);
+    expect(guest).toEqual([]);
+    expect(refusals()).toEqual(["room.refused: pairing pB: room.roster refused: not_a_mirror"]);
+    await call("room.roster", "pA", fr("room.roster", { roomId: "r1", roster: [{ org: "Alpha Org", kind: "person", name: "Dana" }] }));
+    expect(guest).toEqual([["roster", { peerId: "pA", org: "Alpha Org", roomId: "r1", roster: [{ org: "Alpha Org", kind: "person", name: "Dana" }] }]]);
   });
 });
 

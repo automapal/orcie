@@ -11,6 +11,7 @@ const good: Record<string, Record<string, unknown>> = {
   "room.post_result": { t: "room.post_result", ...base, roomId: "room_ab12", postId: "p_1", result: "accepted" },
   "room.ack": { t: "room.ack", ...base, roomId: "room_ab12", upTo: 7 },
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
+  "room.roster": { t: "room.roster", ...base, roomId: "room_ab12", roster: [{ org: "Acme", kind: "person", name: "Dana" }, { org: "Acme", kind: "agent", name: "Scout" }] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
 };
 
@@ -78,6 +79,18 @@ describe("room frames (C4)", () => {
     expect(parseRoomFrame({ ...good["room.orgs"], orgs: Array.from({ length: ROOM_LIMITS.orgsMax }, (_, i) => `Org ${i}`) })).toBeDefined();
     expect(parseRoomFrame({ ...good["room.orgs"], orgs: [""] })).toBeUndefined();
     expect(parseRoomFrame({ ...good["room.orgs"], orgs: [" Acme"] })).toBeUndefined();
+    // #357: roster entries are strict labels and bounded (orgsMax orgs; one person plus agentsPerFrame agents per org).
+    const roster = (entries: unknown[]) => ({ ...good["room.roster"], roster: entries });
+    expect(parseRoomFrame(roster([]))).toBeDefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "person", name: "Dana", extra: 1 }]))).toBeUndefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "owner", name: "Dana" }]))).toBeUndefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "person", name: "Dana", x: 1 }]))).toBeUndefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "agent", name: " D" }]))).toBeUndefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "person", name: "Dana" }, { org: "Acme", kind: "person", name: "Ben" }]))).toBeUndefined();
+    expect(parseRoomFrame(roster(Array.from({ length: ROOM_LIMITS.agentsPerFrame }, (_, i) => ({ org: "Acme", kind: "agent", name: `A${i}` }))))).toBeDefined();
+    expect(parseRoomFrame(roster(Array.from({ length: ROOM_LIMITS.agentsPerFrame + 1 }, (_, i) => ({ org: "Acme", kind: "agent", name: `A${i}` }))))).toBeUndefined();
+    expect(parseRoomFrame(roster([{ org: "Acme", kind: "person", name: "Dana" }, ...Array.from({ length: ROOM_LIMITS.agentsPerFrame }, (_, i) => ({ org: "Acme", kind: "agent", name: `A${i}` }))]))).toBeDefined();
+    expect(parseRoomFrame(roster(Array.from({ length: ROOM_LIMITS.orgsMax + 1 }, (_, i) => ({ org: `Org ${i}`, kind: "person", name: "Dana" }))))).toBeUndefined();
   });
 
   it("refuses control characters, bidi overrides and over-long names and text; text may hold newlines", () => {

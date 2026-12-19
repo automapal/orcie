@@ -38,6 +38,11 @@ export function createVaultTools(o: {
    * sidecar is held. A throw or a rejection refuses the get: the secret is not returned.
    */
   onGet?: (ctx: ToolContext, held: Held) => void | Promise<void>;
+  /**
+   * D67 rule 3: called before vault_fill sends the value to the sidecar, with the entry's host. The agent's browser and its proxy
+   * are held there (D69), as after a get. A throw or a rejection refuses the fill (`hold_failed`): nothing is sent.
+   */
+  onFill?: (ctx: ToolContext, held: Held & { readonly fill: true }) => void | Promise<void>;
   /** D67: the agent's browser sidecar puts a login into its open page (`fill` control command); undefined: no browser. */
   fill?: (agentId: string, cmd: { cmd: "fill"; origin: string; account: string; secret: string }) => Promise<Record<string, unknown> | undefined>;
   /**
@@ -70,6 +75,9 @@ export function createVaultTools(o: {
     const done = (result: string) => record(ctx, "vault.fill", `${e.id} ${e.service} ${origin || "-"} ${result}`); // never the value
     if (!origin) { done("no_site"); throw new Error("no_site: this entry has no sign-in site saved; ask the owner to add it"); }
     if (!o.fill || o.hasBrowser?.(ctx.agentId) === false) { done("no_browser"); throw new Error("no_browser: you have no browser"); }
+    // D67 rule 3: the browser is held to the entry's host before the value goes anywhere; no hold, no fill.
+    try { await o.onFill?.(ctx, { service: e.service, secret: "", host: new URL(origin).hostname.toLowerCase(), fill: true }); }
+    catch { done("hold_failed"); throw new Error("hold_failed: your browser could not be held to the login's site; try again"); }
     const r = await o.fill(ctx.agentId, { cmd: "fill", origin, account: e.account, secret: v.secretFor(e.id) }).catch(() => undefined);
     if (r && r["filled"] === true) {
       done("filled");
