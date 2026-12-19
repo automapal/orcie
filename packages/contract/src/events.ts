@@ -6,6 +6,7 @@ import type { BrowserState } from "./browser.js";
 import type { AgentBrowserStatus, HirePlanView } from "./agents.js";
 import type { UploadResponse } from "./index.js";
 import type { REMOTE_DM_EVENT, RemoteDmUpdated } from "./shared-agents.js";
+import type { RoomActivityState } from "./room-frames.js";
 
 // Push stream (SSE). Spec 08 section 1 and 04 section 1. Every event carries an integer id that
 // only grows, also across server restarts: the server keeps a durable high-water mark and starts
@@ -183,6 +184,12 @@ export type StreamEvent =
   /** C3 (D82): a reply or refusal arrived for the owner's own remote DM to a peer's shared agent (REMOTE_DM_EVENT). The page
    *  refetches GET /api/peers/:peerId/agents/:ref/messages; no polling. Owner only. */
   | (Base & { readonly type: typeof REMOTE_DM_EVENT } & RemoteDmUpdated)
+  /**
+   * C4 #359: a remote agent's live status in a shared room changed (owner stream only). `conversationId` is the room on
+   * the host, the mirror on the guest. `name` is the agent's display name; state and at most a tool label: never its work.
+   * Live only, never replayed.
+   */
+  | (Base & { readonly type: "room_activity"; readonly conversationId: string; readonly agentId: string; readonly name: string; readonly state: RoomActivityState; readonly tool?: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -226,7 +233,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated", "room_activity"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

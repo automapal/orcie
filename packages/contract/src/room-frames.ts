@@ -22,6 +22,12 @@ export const ROOM_LIMITS = {
   repliesPerMinute: 20,
   /** D105: `room.post` frames (the guest owner's own posts) per peer per minute, a cap of their own; the 21st is refused. */
   postsPerMinute: 20,
+  /** C3 #359: `room.activity` frames per peer per minute; the 61st is refused. */
+  activityPerMinute: 60,
+  /** C3 #359: a tool label in `room.activity`, in characters (the local activity label's own alphabet). */
+  activityToolMax: 40,
+  /** C3 #359: a remote agent's live state falls back to idle this long after its last `room.activity`. */
+  activityTtlMs: 2 * 60_000,
   /** What the host keeps for a peer that has not acked, and for how long. */
   resendMaxBytes: 5 * 1024 * 1024,
   resendMaxMs: 24 * 60 * 60_000,
@@ -34,6 +40,8 @@ export type RoomAgent = { readonly agentId: string; readonly displayName: string
 export type RoomSender = { readonly org: string; readonly displayName: string; readonly kind: "person" | "agent" };
 /** #357: one entry of the host's roster of a room: its owner (kind "person") and its agents in the room (kind "agent"). */
 export type RoomRosterEntry = { readonly org: string; readonly kind: "person" | "agent"; readonly name: string };
+export type RoomActivityState = "working" | "browsing" | "idle";
+export const ROOM_ACTIVITY_STATES: readonly RoomActivityState[] = ["working", "browsing", "idle"];
 
 export type RoomFrame =
   | (Base & { readonly t: "room.invite"; readonly roomId: string; readonly roomName: string; readonly orgs: readonly string[] })
@@ -48,15 +56,23 @@ export type RoomFrame =
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
   /** #357: the host's roster of the room (host -> guest): its owner and its agents, so the guest can list and @-mention them. */
   | (Base & { readonly t: "room.roster"; readonly roomId: string; readonly roster: readonly RoomRosterEntry[] })
-  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string });
+  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string })
+  /**
+   * C3 #359: an agent's live status in a shared room, both directions. Never its work: a state and at most a tool label.
+   * `displayName` is the agent's own display name (from its side's records), so the guest can name a host agent it otherwise
+   * only knows by id; it is display text only and never authorises anything.
+   */
+  | (Base & { readonly t: "room.activity"; readonly roomId: string; readonly agentId: string; readonly state: RoomActivityState; readonly tool?: string; readonly displayName?: string });
 
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
+/** #359: the activity row's tool label: letters, digits, `_`, `.`, `-`, at most 40 characters; never arguments or text. */
+const TOOL_LABEL = /^[A-Za-z0-9_.-]{1,40}$/;
 // Names are what a person reads to decide who is talking, so they take no invisible or format characters at all: no control
 // characters, no \p{Cf} (zero-width, direction marks, bidi controls, BOM, tag characters), no line or paragraph separators, and
 // only NFC text, so two labels that look alike are the same string. Message text is freer: it keeps the direction marks and the
@@ -164,6 +180,11 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
     }
     case "room.leave":
       if (!exactly(o, [...base, "roomId"], ["agentId"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.activity":
+      if (!exactly(o, [...base, "roomId", "agentId", "state"], ["tool", "displayName"]) || !id(o["roomId"]) || !id(o["agentId"]) || !(ROOM_ACTIVITY_STATES as readonly string[]).includes(o["state"] as string)) return undefined;
+      if (o["tool"] !== undefined && (typeof o["tool"] !== "string" || o["tool"].length > ROOM_LIMITS.activityToolMax || !TOOL_LABEL.test(o["tool"]) || o["state"] === "idle")) return undefined;
+      if (o["displayName"] !== undefined && !label(o["displayName"], ROOM_LIMITS.labelMax)) return undefined;
       return o as unknown as RoomFrame;
     default:
       return undefined;

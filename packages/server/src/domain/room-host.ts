@@ -4,6 +4,7 @@
 // agent exists is the same 404.
 import { ROOM_LIMITS, type RemoteMemberView, type RoomRouteRefusal, type SharedWithView } from "@orcie/contract";
 import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
+import type { RoomActivityStore } from "./room-activity.js";
 
 /** Long enough that a share the other owner has answered never lapses (the 7-day TTL is for one nobody answered). */
 const ACCEPTED_MS = 100 * 365 * 24 * 60 * 60_000;
@@ -16,6 +17,8 @@ export interface RoomHostDeps {
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
   now(): Date;
+  /** C3 #359: received live states of the remote agents (in memory; expired or absent reads idle). */
+  activity?: RoomActivityStore;
 }
 
 export type HostResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
@@ -67,6 +70,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       if (!shared) return NOT_FOUND;
       // Final here at once, whether or not the other Orcie hears it now: every later frame of it for this room is refused.
       d.store.leaveOrg(conversationId, peerId, now);
+      d.activity?.forget("host", peerId, conversationId);
       d.send(peerId, "room.leave", { roomId: conversationId });
       d.audit("room.peer_removed", `room ${conversationId}: pairing ${peerId} removed`);
       return { ok: true };
@@ -74,6 +78,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
     removeAgent(conversationId, peerId, agentId) {
       if (!d.room(conversationId) || !d.store.member(conversationId, peerId, agentId)) return NOT_FOUND;
       d.store.leave(conversationId, peerId, agentId, d.now());
+      d.activity?.forget("host", peerId, conversationId, agentId);
       d.send(peerId, "room.leave", { roomId: conversationId, agentId });
       d.audit("room.agent_removed", `room ${conversationId}: an agent of pairing ${peerId} removed`);
       return { ok: true };
@@ -88,7 +93,10 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       const org = (id: string) => d.peer(id)?.name ?? "Unnamed instance";
       return {
         sharedWith: d.store.sharedWith(conversationId, now).map((peerId) => ({ peerId, org: org(peerId) })),
-        remoteMembers: d.store.members(conversationId).map((m) => ({ peerId: m.peerId, agentId: m.agentRef, name: m.name, org: org(m.peerId) })),
+        remoteMembers: d.store.members(conversationId).map((m) => {
+          const p = d.activity?.get("host", m.peerId, conversationId, m.agentRef);
+          return { peerId: m.peerId, agentId: m.agentRef, name: m.name, org: org(m.peerId), state: p?.state ?? "idle" as const, ...(p?.tool !== undefined ? { tool: p.tool } : {}) };
+        }),
       };
     },
   };

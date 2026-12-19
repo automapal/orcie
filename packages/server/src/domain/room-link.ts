@@ -6,6 +6,7 @@ import { labelKey, parseRoomFrame, type RoomFrame, type RoomPostResult, type Roo
 import type { PeerFrameContext, PeerLink } from "../adapters/peer-link.js";
 import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiver, type RoomReceiverDeps } from "./room-receiver.js";
+import type { RoomActivityStore } from "./room-activity.js";
 
 /** What this instance does as the guest of a room another Orcie hosts. All of them get frames that passed the strict parse on an active pairing. */
 export interface GuestHooks {
@@ -21,6 +22,8 @@ export interface GuestHooks {
   orgs(r: { peerId: string; org: string; roomId: string; orgs: readonly string[] }): void | Promise<void>;
   /** #357: the host's roster of the room: its owner (kind "person") and its agents in the room (kind "agent"). */
   roster(r: { peerId: string; org: string; roomId: string; roster: readonly RoomRosterEntry[] }): void | Promise<void>;
+  /** C3 #359: the host's own agents' live status in a mirror (refused if the mirror is not active or the agent is ours). */
+  activity(r: { peerId: string; org: string; roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): void;
 }
 
 export interface RoomLinkDeps {
@@ -31,6 +34,8 @@ export interface RoomLinkDeps {
   /** The pairing as this instance's own record has it. */
   peer: RoomReceiverDeps["peer"];
   audit: RoomReceiverDeps["audit"];
+  /** C3 #359: the host receiver's store of the guest's agents' live states (shared with the host's room view). */
+  activity?: RoomActivityStore;
   now: () => Date;
   /** This instance's own name as the others see it: a `room.msg` that claims it as the sender is refused. */
   selfOrg(): string;
@@ -50,6 +55,7 @@ export interface RoomLink {
   sendLeave(peerId: string, roomId: string, agentId?: string): boolean;
   sendReply(peerId: string, r: { roomId: string; agentId: string; text: string; inReplyTo: number; parentSeq?: number }): boolean;
   sendMsg(peerId: string, r: { roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): boolean;
+  sendActivity(peerId: string, r: { roomId: string; agentId: string; state: "working" | "browsing" | "idle"; tool?: string; displayName?: string }): boolean;
   /** A pairing was cut: the host side forgets its memberships and shares; the guest side marks every mirror ended (the caller does that). */
   peerCut(peerId: string): void;
 }
@@ -63,7 +69,7 @@ export const roomLabel = (raw: string, fallback = "Someone"): string => {
 export const roomText = (raw: string): string => raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu, "").slice(0, 8000);
 
 export function createRoomLink(d: RoomLinkDeps): RoomLink {
-  const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host,
+  const receiver = createRoomReceiver({ store: d.store, peer: d.peer, audit: d.audit, now: d.now, hooks: d.host, ...(d.activity ? { activity: d.activity } : {}),
     answer: (peerId, r) => {
       const send = () => { d.peers.sendFrame(peerId, "room.post_result", { roomId: r.roomId, postId: r.postId, result: r.result }); };
       if (d.answerDelayMs) setTimeout(send, d.answerDelayMs).unref(); else send();
@@ -120,6 +126,17 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (labelKey(f.sender.org) === labelKey(d.selfOrg())) return refuse(ctx, "room.msg", "own_org");
     await d.guest.msg({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, roomSeq: f.roomSeq, sender: f.sender, text: f.text, ...(f.parentSeq !== undefined ? { parentSeq: f.parentSeq } : {}), wake: f.wake });
   });
+  // `room.activity` travels both ways like `room.leave`: for a mirror here it is the host's own agents (the guest hook), for a
+  // room hosted here it is the guest's agents (the receiver).
+  d.peers.register("room.activity", async (ctx) => {
+    const got = take(ctx, "room.activity"); if (!got) return;
+    const f = got.frame;
+    if (d.isMirror(f.roomId, ctx.peerId)) {
+      d.guest.activity({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentId: f.agentId, state: f.state, ...(f.tool !== undefined ? { tool: f.tool } : {}), ...(f.displayName !== undefined ? { displayName: f.displayName } : {}) });
+      return;
+    }
+    await receiver.handlers["room.activity"](ctx);
+  });
 
   return {
     receiver,
@@ -130,6 +147,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     sendLeave: (peerId, roomId, agentId) => send(peerId, "room.leave", { roomId, ...(agentId !== undefined ? { agentId } : {}) }),
     sendReply: (peerId, r) => send(peerId, "room.reply", { ...r }),
     sendMsg: (peerId, r) => send(peerId, "room.msg", { roomId: r.roomId, roomSeq: r.roomSeq, sender: { org: roomLabel(r.sender.org, "Orcie"), displayName: roomLabel(r.sender.displayName), kind: r.sender.kind }, text: roomText(r.text) || "(empty)", wake: [...r.wake], ...(r.parentSeq !== undefined ? { parentSeq: r.parentSeq } : {}) }),
+    sendActivity: (peerId, r) => send(peerId, "room.activity", { roomId: r.roomId, agentId: r.agentId, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}), ...(r.displayName !== undefined ? { displayName: roomLabel(r.displayName) } : {}) }),
     peerCut: (peerId) => receiver.peerCut(peerId),
   };
 }
