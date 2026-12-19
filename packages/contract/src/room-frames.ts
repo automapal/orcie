@@ -32,6 +32,8 @@ export const ROOM_LIMITS = {
 type Base = { readonly seq: number; readonly ts: number };
 export type RoomAgent = { readonly agentId: string; readonly displayName: string };
 export type RoomSender = { readonly org: string; readonly displayName: string; readonly kind: "person" | "agent" };
+/** #357: one entry of the host's roster of a room: its owner (kind "person") and its agents in the room (kind "agent"). */
+export type RoomRosterEntry = { readonly org: string; readonly kind: "person" | "agent"; readonly name: string };
 
 export type RoomFrame =
   | (Base & { readonly t: "room.invite"; readonly roomId: string; readonly roomName: string; readonly orgs: readonly string[] })
@@ -44,12 +46,14 @@ export type RoomFrame =
   | (Base & { readonly t: "room.post_result"; readonly roomId: string; readonly postId: string; readonly result: RoomPostResult })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
+  /** #357: the host's roster of the room (host -> guest): its owner and its agents, so the guest can list and @-mention them. */
+  | (Base & { readonly t: "room.roster"; readonly roomId: string; readonly roster: readonly RoomRosterEntry[] })
   | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string });
 
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.leave"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -134,6 +138,30 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
     case "room.orgs":
       if (!exactly(o, [...base, "roomId", "orgs"]) || !id(o["roomId"]) || !orgs(o["orgs"])) return undefined;
       return o as unknown as RoomFrame;
+    case "room.roster": {
+      if (!exactly(o, [...base, "roomId", "roster"]) || !id(o["roomId"]) || !Array.isArray(o["roster"])) return undefined;
+      const roster = o["roster"];
+      // Bounded: at most orgsMax orgs, and per org at most one owner (kind "person") plus agentsPerFrame agents.
+      if (roster.length > ROOM_LIMITS.orgsMax * (ROOM_LIMITS.agentsPerFrame + 1)) return undefined;
+      const seenOrgs = new Set<string>(), agents = new Map<string, number>(), persons = new Set<string>();
+      for (const e of roster) {
+        if (!isObj(e) || !exactly(e, ["org", "kind", "name"])) return undefined;
+        const org = e["org"], kind = e["kind"], name = e["name"];
+        if (!isRoomLabel(org) || !isRoomLabel(name) || (kind !== "person" && kind !== "agent")) return undefined;
+        const k = labelKey(org);
+        seenOrgs.add(k);
+        if (seenOrgs.size > ROOM_LIMITS.orgsMax) return undefined;
+        if (kind === "person") {
+          if (persons.has(k)) return undefined;
+          persons.add(k);
+        } else {
+          const n = (agents.get(k) ?? 0) + 1;
+          if (n > ROOM_LIMITS.agentsPerFrame) return undefined;
+          agents.set(k, n);
+        }
+      }
+      return o as unknown as RoomFrame;
+    }
     case "room.leave":
       if (!exactly(o, [...base, "roomId"], ["agentId"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
       return o as unknown as RoomFrame;

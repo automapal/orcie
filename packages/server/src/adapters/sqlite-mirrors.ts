@@ -4,7 +4,7 @@
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { MirrorEnd, MirrorState } from "@orcie/contract";
+import type { MirrorEnd, MirrorState, RoomRosterEntry } from "@orcie/contract";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
 
@@ -42,6 +42,9 @@ export interface MirrorStore {
   /** The other orgs the host says are in the room (replaced by each `room.orgs`). */
   orgs(conversationId: string): string[];
   setOrgs(conversationId: string, orgs: readonly string[]): void;
+  /** #357: the host's roster of the room (replaced by each `room.roster`); empty until one arrives. */
+  roster(conversationId: string): RoomRosterEntry[];
+  setRoster(conversationId: string, roster: readonly RoomRosterEntry[]): void;
 }
 
 export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorStore & { close(): void } {
@@ -58,6 +61,7 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL,
     PRIMARY KEY (workspace_id, conversation_id, agent_id));`);
   try { db.exec("ALTER TABLE net_mirrors ADD COLUMN orgs TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already there */ }
+  try { db.exec("ALTER TABLE net_mirrors ADD COLUMN roster TEXT NOT NULL DEFAULT '[]'"); } catch { /* column already there */ }
   type Raw = { conversation_id: string; peer_id: string; room_id: string; room_name: string; host_org: string; state: string; ended: string | null; created_at: string };
   const row = (r: Raw | undefined): MirrorRow | undefined => r === undefined ? undefined : {
     conversationId: r.conversation_id, peerId: r.peer_id, roomId: r.room_id, roomName: r.room_name, hostOrg: r.host_org,
@@ -87,6 +91,17 @@ export function openSqliteMirrors(dataDir: string, workspaceId: string): MirrorS
     count: (peerId) => (db.prepare("SELECT COUNT(*) AS n FROM net_mirrors WHERE workspace_id = ? AND peer_id = ? AND state = 'active'").get(w, peerId) as { n: number }).n,
     orgs: (id) => { const r = db.prepare("SELECT orgs FROM net_mirrors WHERE workspace_id = ? AND conversation_id = ?").get(w, id) as { orgs: string } | undefined; try { const v = JSON.parse(r?.orgs ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
     setOrgs: (id, orgs) => { db.prepare("UPDATE net_mirrors SET orgs = ? WHERE workspace_id = ? AND conversation_id = ?").run(JSON.stringify([...orgs]), w, id); },
+    roster: (id) => {
+      const r = db.prepare("SELECT roster FROM net_mirrors WHERE workspace_id = ? AND conversation_id = ?").get(w, id) as { roster: string } | undefined;
+      try {
+        const v: unknown = JSON.parse(r?.roster ?? "[]");
+        return Array.isArray(v) ? v.filter((e): e is RoomRosterEntry => typeof e === "object" && e !== null
+          && typeof (e as RoomRosterEntry).org === "string" && typeof (e as RoomRosterEntry).name === "string"
+          && ((e as RoomRosterEntry).kind === "person" || (e as RoomRosterEntry).kind === "agent"))
+          .map((e) => ({ org: e.org, kind: e.kind, name: e.name })) : [];
+      } catch { return []; }
+    },
+    setRoster: (id, roster) => { db.prepare("UPDATE net_mirrors SET roster = ? WHERE workspace_id = ? AND conversation_id = ?").run(JSON.stringify(roster.map((e) => ({ org: e.org, kind: e.kind, name: e.name }))), w, id); },
     close: () => db.close(),
   };
 }

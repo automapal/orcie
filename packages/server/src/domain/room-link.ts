@@ -2,7 +2,7 @@
 // `room.leave` travels both ways: a leave for a room hosted here is a guest leaving (the receiver), a leave for a mirror here is the host
 // removing an agent or this Orcie (the guest hook). Everything a frame says about who sent it is ignored: the pairing it arrived on is the
 // sender and the org label is that pairing's own record.
-import { labelKey, parseRoomFrame, type RoomFrame, type RoomPostResult, type RoomSender } from "@orcie/contract";
+import { labelKey, parseRoomFrame, type RoomFrame, type RoomPostResult, type RoomRosterEntry, type RoomSender } from "@orcie/contract";
 import type { PeerFrameContext, PeerLink } from "../adapters/peer-link.js";
 import type { NetRoomStore } from "../adapters/sqlite-netrooms.js";
 import { createRoomReceiver, type RoomReceiver, type RoomReceiverDeps } from "./room-receiver.js";
@@ -19,6 +19,8 @@ export interface GuestHooks {
   postResult(r: { peerId: string; roomId: string; postId: string; result: RoomPostResult }): void;
   /** The host shared the room with one more Orcie (step 33): the full list of the other orgs in it, in the host's words. */
   orgs(r: { peerId: string; org: string; roomId: string; orgs: readonly string[] }): void | Promise<void>;
+  /** #357: the host's roster of the room: its owner (kind "person") and its agents in the room (kind "agent"). */
+  roster(r: { peerId: string; org: string; roomId: string; roster: readonly RoomRosterEntry[] }): void | Promise<void>;
 }
 
 export interface RoomLinkDeps {
@@ -41,6 +43,8 @@ export interface RoomLinkDeps {
 export interface RoomLink {
   readonly receiver: RoomReceiver;
   sendOrgs(peerId: string, r: { roomId: string; orgs: readonly string[] }): boolean;
+  /** #357: the host's roster of a room, so the guest lists and can @-mention the host owner and agents. */
+  sendRoster(peerId: string, r: { roomId: string; roster: readonly RoomRosterEntry[] }): boolean;
   sendInvite(peerId: string, r: { roomId: string; roomName: string; orgs: readonly string[] }): boolean;
   sendAgents(peerId: string, roomId: string, r: { add?: readonly { agentId: string; displayName: string }[]; remove?: readonly string[] }): boolean;
   sendLeave(peerId: string, roomId: string, agentId?: string): boolean;
@@ -103,6 +107,11 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
     if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.orgs", "not_a_mirror");
     await d.guest.orgs({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, orgs: got.frame.orgs });
   });
+  d.peers.register("room.roster", async (ctx) => {
+    const got = take(ctx, "room.roster"); if (!got) return;
+    if (!d.isMirror(got.frame.roomId, ctx.peerId)) return refuse(ctx, "room.roster", "not_a_mirror");
+    await d.guest.roster({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, roster: got.frame.roster });
+  });
   d.peers.register("room.msg", async (ctx) => {
     const got = take(ctx, "room.msg"); if (!got) return;
     const f = got.frame;
@@ -115,6 +124,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   return {
     receiver,
     sendOrgs: (peerId, r) => send(peerId, "room.orgs", { roomId: r.roomId, orgs: [...r.orgs] }),
+    sendRoster: (peerId, r) => send(peerId, "room.roster", { roomId: r.roomId, roster: r.roster.map((e) => ({ org: roomLabel(e.org, "Orcie"), kind: e.kind, name: roomLabel(e.name, "Agent") })) }),
     sendInvite: (peerId, r) => send(peerId, "room.invite", { roomId: r.roomId, roomName: r.roomName, orgs: [...r.orgs] }),
     sendAgents: (peerId, roomId, r) => send(peerId, "room.agents", { roomId, ...(r.add ? { add: [...r.add] } : {}), ...(r.remove ? { remove: [...r.remove] } : {}) }),
     sendLeave: (peerId, roomId, agentId) => send(peerId, "room.leave", { roomId, ...(agentId !== undefined ? { agentId } : {}) }),

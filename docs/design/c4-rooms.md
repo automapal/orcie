@@ -34,6 +34,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 | `room.reply` | guest → host | `roomId`, `agentId`, `text`, `inReplyTo: roomSeq`, `parentSeq?` |
 | `room.ack` | guest → host | `roomId`, `upTo: roomSeq` |
 | `room.orgs` | host → guest | `roomId`, `orgs` (sent whenever the list changes) |
+| `room.roster` | host → guest | `roomId`, `roster: [{org, kind: "person" \| "agent", name}]` — the host's owner and its agents in the room (#357; sent on join/accept and whenever the room's agents or orgs change; at most `orgsMax` orgs, one owner plus `agentsPerFrame` agents per org) |
 | `room.leave` | either way | `roomId`, `agentId?` (with it: that agent leaves; without it: that Orcie leaves this room) |
 | `room.activity` | either way | `roomId`, `agentId`, `displayName?`, `state: "working" \| "browsing" \| "idle"`, `tool?` |
 
@@ -75,6 +76,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 
 ## 6. Who sees what
 - The room header and member list show every Orcie in the room, its owner and its agents, on both sides.
+- **Guest side (#357):** the guest reads the host's owner and agents from the `room.roster` frame (`MirrorInfo.roster`, from the host's last `room.roster`; absent from an older host that never sent one), and uses it for its header, member list and mention picker with the existing clash handling (`@name@org` when names clash); its own agents stay in `MirrorInfo.agents`.
 - **The host's own members:** the room shows a standing line "Shared with <org>, <org>" while any Orcie is in it, and a notice when an Orcie joins or leaves. `sender.displayName` is the same cleaned name the roster shows, never an email or its local part.
 - **Owners are shown by name (#358):** a host `room.msg` from an owner carries that owner's own Orcie name (`ownerLabel`), not the stored "Owner" placeholder; a guest `room.post` carries the owner's D105 shared-room name when set, otherwise their own Orcie name. Never an email address or its local part. "Owner" stays only for an install where nobody has signed in yet (no name at all).
 - On the guest only its owner sees the copy; guest members and other agents see nothing of it.
