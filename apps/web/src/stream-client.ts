@@ -3,15 +3,10 @@ import type { StreamEvent } from "./contract";
 
 // Every event type in the contract, checked by the compiler: a type added there and missing here fails the build, so the
 // page never drops a real event (pause, request and browser were dropped this way until B3).
-<<<<<<< HEAD
 // C4 #359: `room_activity` (remote agents' live state in a shared room) is listed here ahead of the contract's #359 event, so
 // the page accepts it as soon as the server sends it and the compiler still checks every other event type.
 const KNOWN_TYPES: Readonly<Record<StreamEvent["type"] | "room_activity", true>> = {
   message: true, conversation: true, agent: true, typing: true, activity: true, "session-revoked": true, resync: true,
-=======
-const KNOWN_TYPES: Readonly<Record<StreamEvent["type"], true>> = {
-  message: true, conversation: true, agent: true, typing: true, activity: true, room_activity: true, "session-revoked": true, resync: true,
->>>>>>> 1f78a3983a ([automapal-orcie-be-4] #359 server: room.activity both directions, TTL state, owner stream)
   pause: true, request: true, browser: true, hire_plan: true, access: true, notices: true, invites: true, "remotedm.updated": true,
   room_activity: true,
 };
