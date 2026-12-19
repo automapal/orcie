@@ -105,7 +105,7 @@ describe("D140 Settings sections in Chinese", () => {
     } as unknown as Api;
     render(<><SharedNameSection api={api} onSignedOut={noop} /><LanSection api={api} onSignedOut={noop} /><TailscaleSection api={api} onSignedOut={noop} /></>);
     expect(await screen.findByTestId("shared-name-save")).toHaveTextContent("保存");
-    expect(screen.getByTestId("shared-name-input")).toHaveAttribute("placeholder", "所有者");
+    expect(screen.getByTestId("shared-name-input")).toHaveAttribute("placeholder", "你自己的名字");
     expect(await screen.findByTestId("lan-on")).toHaveTextContent("开启，端口 7900。你家庭网络中的设备可以通过以下地址打开 Orcie：");
     expect(screen.getByTestId("lan-how")).toHaveTextContent("未加密。要关闭，请在这台电脑上运行 orcie lan off（服务器安装：sudo orcie lan off）。");
     expect(await screen.findByTestId("tailscale-off")).toHaveTextContent("关闭。要通过 Tailscale 从你自己的设备访问 Orcie，请在这台电脑上运行 orcie public tailscale on（服务器安装：sudo orcie public tailscale on）。");

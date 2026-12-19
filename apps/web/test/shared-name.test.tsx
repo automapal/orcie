@@ -7,10 +7,10 @@ import { Api, ApiError } from "../src/api";
 const fake = (over: Partial<Record<"sharedName" | "setSharedName", unknown>>) => ({ sharedName: vi.fn().mockResolvedValue(""), setSharedName: vi.fn(), ...over }) as unknown as Api;
 
 describe("Your name in shared rooms (D105)", () => {
-  it("is empty by default, shows Owner as the placeholder, and Save is off until something changes", async () => {
+  it("is empty by default, shows the own-name placeholder, and Save is off until something changes", async () => {
     render(<SharedNameSection api={fake({})} onSignedOut={vi.fn()} />);
     const input = await screen.findByTestId("shared-name-input") as HTMLInputElement;
-    expect(input.value).toBe(""); expect(input.placeholder).toBe("Owner");
+    expect(input.value).toBe(""); expect(input.placeholder).toBe("Your own name");
     expect((screen.getByTestId("shared-name-save") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTestId("shared-name-clear")).toBeNull();
     expect(screen.getByText(SHARED_NAME_TEXT.help)).toBeTruthy();
@@ -24,7 +24,7 @@ describe("Your name in shared rooms (D105)", () => {
     expect((await screen.findByTestId("shared-name-note")).textContent).toBe(SHARED_NAME_TEXT.saved);
     expect(screen.getByTestId("shared-name-clear")).toBeTruthy();
   });
-  it("Clear sends an empty name and says it shows as Owner", async () => {
+  it("Clear sends an empty name and says posts use the owner's own name", async () => {
     const set = vi.fn().mockResolvedValue("");
     render(<SharedNameSection api={fake({ sharedName: vi.fn().mockResolvedValue("Sam"), setSharedName: set })} onSignedOut={vi.fn()} />);
     fireEvent.click(await screen.findByTestId("shared-name-clear"));

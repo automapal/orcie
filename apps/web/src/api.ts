@@ -1564,8 +1564,8 @@ export class Api {
     try { const v = await this.call<{ checks?: unknown }>("GET", "/api/doctor"); return parseDoctorChecks(v?.checks); }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
   }
-  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; the host
-   *  shows "Owner"). `undefined` when not served. */
+  /** D105 (backend d105-owner-name): the owner's name in rooms shared with other Orcies; "" when unset (null on the wire; #358:
+   *  posts then carry the owner's own Orcie name, and "Owner" only when nobody has signed in yet). `undefined` when not served. */
   async sharedName(): Promise<string | undefined> {
     try { const v = await this.call<{ name?: unknown }>("GET", "/api/settings/room-name"); return typeof v?.name === "string" ? v.name : ""; }
     catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 501)) return undefined; throw e; }
