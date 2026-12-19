@@ -20,7 +20,7 @@ for (const w of [1280, 390]) {
       if (r.request().method() !== "GET") return r.fallback();
       const res = await r.fetch();
       const body = await res.json() as { conversations: { id: string }[] };
-      await r.fulfill({ response: res, json: { ...body, conversations: body.conversations.map((c) => (c.id === id ? { ...c, mirror: { hostOrg: "Acme", state: "active", agents: [] } } : c)) } });
+      await r.fulfill({ response: res, json: { ...body, conversations: body.conversations.map((c) => (c.id === id ? { ...c, mirror: { hostOrg: "Acme", hostActivity: [], state: "active", agents: [] } } : c)) } });
     });
     const at = "2026-12-16T10:00:00.000Z";
     const line = (seq: number, text: string, cmid: string, extra: Partial<Line>): Line =>

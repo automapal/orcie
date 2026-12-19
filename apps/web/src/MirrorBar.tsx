@@ -1,12 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { AgentPicker, type PickableAgent } from "./AgentPicker";
+import { StatusDot } from "./Avatar";
 import type { MirrorEnd, MirrorInfo } from "./contract";
 import { ApiError } from "./api";
 import { notShareableText } from "./NoSharedRooms";
+import type { HostAgentActivity, MirrorHostActivityView } from "./roomActivity";
+import { remoteActivityText, uiStatus } from "./status";
 import { useT, type TKey } from "./i18n";
 import { Icon } from "./Icons";
 
-export type MirrorView = MirrorInfo;
+export type MirrorView = MirrorInfo & MirrorHostActivityView;
 
 const ENDED: Readonly<Record<MirrorEnd, TKey>> = {
   left: "mirror.ended.left", removed: "mirror.ended.removed",
@@ -18,8 +21,10 @@ const ENDED: Readonly<Record<MirrorEnd, TKey>> = {
  * an active mirror has a message box (text only: no threads, no files); an ended one has none. "Add my agent" doubles as
  * accepting the share. The UI is not the security boundary: the host stamps the sender and caps the rate.
  */
-export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer, hiddenNote }: {
+export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLeave, composer, hiddenNote }: {
   mirror: MirrorView; myAgents: readonly PickableAgent[];
+  /** C4 #359: the host's own agents in this room with their live state and tool label; absent or idle shows no words. */
+  hostAgents?: readonly HostAgentActivity[] | undefined;
   /** D119: why some of my agents aren't listed (set to "Don't add to shared rooms"). */
   hiddenNote?: string | undefined;
   onAdd: (agentId: string) => Promise<void>; onRemove: (agentId: string) => Promise<void>; onLeave: () => Promise<void>;
@@ -41,6 +46,20 @@ export function MirrorBar({ mirror, myAgents, onAdd, onRemove, onLeave, composer
   };
   return (
     <div className="mirror-bar" data-testid="mirror-bar">
+      {hostAgents && hostAgents.length > 0 ? (
+        <ul className="mirror-host" data-testid="mirror-host-activity" aria-label={tr("mirror.hostAgentsLabel", { org: mirror.hostOrg })}>
+          {hostAgents.map((h) => {
+            const text = remoteActivityText(h.activity.state, h.activity.tool);
+            return (
+              <li key={h.agentId} data-testid="mirror-host-agent" data-agent={h.agentId} data-state={h.activity.state}>
+                <StatusDot status={uiStatus(h.activity.state)} />
+                <span className="mirror-host-name">{h.name ?? tr("mirror.hostAgent", { org: mirror.hostOrg })}</span>
+                {text ? <span className="mirror-host-tool" data-testid="mirror-host-tool">{text}</span> : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
       {folded ? (
         <div className="mirror-fold">
           <p className="mirror-line grow" data-testid="mirror-line" role="status">{tr("mirror.yours", { names: mirror.agents.map((a) => a.name).join(tr("mirror.listSep")) })}</p>

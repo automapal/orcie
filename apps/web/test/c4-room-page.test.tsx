@@ -33,7 +33,7 @@ const mount = (room: Record<string, unknown>, later?: Record<string, unknown>) =
 
 describe("C4 on the room page", () => {
   it("a guest's mirror shows no Add, Share or room menu, its own empty text, and counts the guest's added agents", async () => {
-    mount({ ...base, mirror: { hostOrg: "Acme", state: "active", agents: [{ agentId: "a1", name: "Mina" }] } });
+    mount({ ...base, mirror: { hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Mina" }] } });
     expect(await screen.findByText("Nothing has been posted in this shared room yet.")).toBeInTheDocument();
     expect(screen.queryByTestId("room-agents")).toBeNull();
     expect(screen.queryByTestId("room-share")).toBeNull();

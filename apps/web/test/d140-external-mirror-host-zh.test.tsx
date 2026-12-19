@@ -62,7 +62,7 @@ describe("D140 external agents in zh-CN", () => {
 describe("D140 mirror bar and host agent in zh-CN", () => {
   it("an active mirror: the line, the buttons and the host's org name as sent", () => {
     act(() => setLocale("zh-CN"));
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("来自 Acme 的共享房间。");
     expect(screen.getByTestId("mirror-add")).toHaveTextContent("添加我的智能体");
     expect(screen.getByTestId("mirror-leave")).toHaveTextContent("离开");
@@ -70,7 +70,7 @@ describe("D140 mirror bar and host agent in zh-CN", () => {
 
   it("a folded mirror joins names the Chinese way; an ended one says why; a failed leave says so", async () => {
     act(() => setLocale("zh-CN"));
-    const { unmount } = render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [{ agentId: "a1", name: "Scout" }, { agentId: "a2", name: "Mina" }] }} myAgents={mine}
+    const { unmount } = render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Scout" }, { agentId: "a2", name: "Mina" }] }} myAgents={mine}
       onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn(async () => { throw new Error("x"); })} />);
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("你在这里的智能体：Scout、Mina");
     expect(screen.getByTestId("mirror-more")).toHaveAttribute("aria-label", "共享房间控制");
@@ -79,7 +79,7 @@ describe("D140 mirror bar and host agent in zh-CN", () => {
     fireEvent.click(screen.getByTestId("mirror-leave"));
     expect(await screen.findByTestId("mirror-error")).toHaveTextContent("无法离开。请再试一次。");
     unmount();
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended", ended: "pairing_cut", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "ended", ended: "pairing_cut", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("与主办方的配对已断开。 你可以阅读之前的内容；不会再有新消息。（房间来自 Acme。）");
   });
 
@@ -95,7 +95,7 @@ describe("D140 mirror bar and host agent in zh-CN", () => {
   });
 
   it("English is unchanged, word for word", () => {
-    render(<MirrorBar mirror={{ hostOrg: "Acme", state: "ended", ended: "left", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+    render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "ended", ended: "left", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
     expect(screen.getByTestId("mirror-line").textContent).toBe("You left this shared room. You can read what was said; nothing more arrives. (Room from Acme.)");
     render(<TokenPanel name="laptop" token={TOKEN} endpoint={null} onClose={() => undefined} />);
     expect(screen.getByTestId("external-no-listener").textContent).toBe("The external listener isn't running, so laptop can't connect yet. Check ORCIE_EXTERNAL_HOST and ORCIE_EXTERNAL_PORT, then restart Orcie.");

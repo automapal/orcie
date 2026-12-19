@@ -83,7 +83,7 @@ for (const w of [1280, 390]) {
         const body = await res.json() as { conversations: Conv[] };
         await r.fulfill({ response: res, json: { ...body, conversations: body.conversations.map((c) =>
           c.id === shared.id ? { ...c, sharedWith: [{ peerId: "peer_beta", org: "Beta" }] }
-          : c.id === mirror.id ? { ...c, mirror: { hostOrg: "Beta", state: "active", agents: [] } } : c) } });
+          : c.id === mirror.id ? { ...c, mirror: { hostOrg: "Beta", hostActivity: [], state: "active", agents: [] } } : c) } });
       });
       await page.route("**/api/peers", (r) => r.request().method() === "GET" ? r.fulfill({ json: { peers: [{ id: "peer_gamma", name: "Gamma", state: "active", connected: true, fingerprint: "0a1b 2c3d 4e5f 6a7b 8c9d 0e1f" }] } }) : r.fallback());
       await page.route(`**/api/conversations/${withBea.id}/peers`, (r) => r.fulfill({ status: 409, json: { error: "x", code: "agent_not_shareable", agent: "Bea" } }));
