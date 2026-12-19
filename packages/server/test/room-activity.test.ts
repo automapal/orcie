@@ -272,18 +272,16 @@ describe("#359 guest mirror activity", () => {
     expect(refusals()).toContain("room.refused: pairing pH: room.activity refused: no_mirror");
   });
 
-  it("refuses an agent of our own, a wrong pairing and the 61st frame a minute, each audited", () => {
+  it("takes a host agent whose id matches one of ours, refuses a wrong pairing and the 61st frame a minute, each audited", () => {
     const g = guest();
+    // Agent ids are slugs per Orcie, so the host's agent can share an id with one of ours; it stays in hostActivity only.
     g.hooks.activity(act({ agentId: "me1" }));
+    expect(g.view("conv_1")!.hostActivity).toEqual([{ agentId: "me1", name: "Host One", state: "working" }]);
     g.hooks.activity(act({ peerId: "pX", org: "Other Org", roomId: "room1" })); // no mirror of pX
-    expect(g.view("conv_1")!.hostActivity).toEqual([]);
-    expect(refusals()).toEqual([
-      "room.refused: pairing pH: room.activity refused: own_agent",
-      "room.refused: pairing pX: room.activity refused: no_mirror",
-    ]);
+    expect(refusals()).toEqual(["room.refused: pairing pX: room.activity refused: no_mirror"]);
     for (let i = 0; i < ROOM_LIMITS.activityPerMinute; i++) g.hooks.activity(act({ state: i % 2 ? "working" : "idle" }));
     g.hooks.activity(act({ state: "working" }));
-    expect(refusals()).toHaveLength(3);
+    expect(refusals()).toHaveLength(3); // one before the loop, then the 60th and 61st in this minute of 60
     expect(refusals().at(-1)).toBe("room.refused: pairing pH: room.activity refused: rate");
     t += 60_000;
     g.hooks.activity(act({ state: "working" }));

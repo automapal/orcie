@@ -234,8 +234,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       activity(f) {
         const m = d.store.byRoom(f.peerId, f.roomId);
         if (!m || m.state !== "active") return refuse(f.peerId, "room.activity", "no_mirror");
-        // Only the host's own agents: a frame naming one of ours is refused (the host never reports our agents back to us).
-        if (d.ownAgent(f.agentId) || d.store.hasAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.activity", "own_agent");
+        // Agent ids are per-instance slugs, so a host agent may share an id with one of ours (both Orcies often have an "echo").
+        // The frame is display-only and this side keeps it apart in `hostActivity`, never mixed into our own agents' list.
         if (!(d.activity?.rateOk(f.peerId) ?? true)) return refuse(f.peerId, "room.activity", "rate");
         d.activity?.set({ side: "guest", peerId: f.peerId, roomId: f.roomId, agentId: f.agentId, state: f.state, ...(f.tool !== undefined ? { tool: f.tool } : {}), ...(f.displayName !== undefined ? { name: f.displayName } : {}) });
       },
