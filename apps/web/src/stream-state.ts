@@ -186,6 +186,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
         ...(ev.update.ok === false ? { ...callOutcome((ev.update as { exitCode?: unknown }).exitCode, (ev.update as { signal?: unknown }).signal), ...errorSummaryText((ev.update as { errorSummary?: unknown }).errorSummary) } : {}) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
+    case "room_activity":
+      // C4 #359: a remote agent's live state in a shared room; the remote-activity view reads it from the room/mirror fields.
+      return base;
     case "pause":
       return { ...base, pause: normalizePauseEvent(ev) };
     case "request":

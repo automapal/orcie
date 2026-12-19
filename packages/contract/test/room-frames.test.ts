@@ -16,7 +16,7 @@ const good: Record<string, Record<string, unknown>> = {
   "room.activity": { t: "room.activity", ...base, roomId: "room_ab12", agentId: "agent_x", state: "working", tool: "shell_exec" },
 };
 
-const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"], "room.activity": ["tool"] };
+const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"], "room.activity": ["tool", "displayName"] };
 
 describe("room frames (C4)", () => {
   it("accepts exactly the frames of the design, each returned unchanged", () => {
@@ -198,5 +198,12 @@ describe("room.activity (C4 #359 live status)", () => {
     expect(act({ summary: "ls -la" })).toBeUndefined(); // extra field
     expect(act({ text: "hello" })).toBeUndefined();
     expect(parseRoomFrame({ ...act({}), t: "room.activity", args: {} })).toBeUndefined();
+  });
+  it("carries the agent's display name as a plain label, so the guest can name a host agent it only knows by id", () => {
+    expect(act({ displayName: "Scout" })).toMatchObject({ displayName: "Scout" });
+    expect(act({ displayName: "Zoë" })).toMatchObject({ displayName: "Zoë" });
+    for (const displayName of ["", " Scout", "Sc\u200bout", "Sco\nut", "x".repeat(ROOM_LIMITS.labelMax + 1), 3, null]) {
+      expect(act({ displayName }), JSON.stringify(displayName)).toBeUndefined();
+    }
   });
 });

@@ -9,6 +9,7 @@ import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type Delive
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
+import type { RoomActivityStore } from "./room-activity.js";
 
 export interface RoomGuestDeps {
   store: MirrorStore;
@@ -42,6 +43,8 @@ export interface RoomGuestDeps {
   resendAfterMs?: readonly number[];
   /** D128: the stored state of the owner's posts. `get` is "deleted" when the line is gone (the owner deleted it). */
   delivery?: { get(conversationId: string, seq: number): DeliveryState | "deleted"; set(conversationId: string, seq: number, st: DeliveryState): void };
+  /** C3 #359: the host's own agents' live status in our mirrors (in memory, 2-minute TTL). */
+  activity?: RoomActivityStore;
 }
 
 export type GuestResult = { ok: true } | { ok: false; status: 404 | 409; code: "not_found" | RoomRouteRefusal };
@@ -217,6 +220,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         if (!m || m.state !== "active") return refuse(f.peerId, "room.leave", "no_mirror");
         if (f.agentId === undefined) {
           d.store.end(m.conversationId, "removed");
+          d.activity?.forget("guest", f.peerId, f.roomId);
           endPosts(m.conversationId);
           d.notice(m.conversationId, `Removed by ${m.hostOrg}`, ["room.removed_by_host", { host: m.hostOrg }]);
           return;
@@ -226,6 +230,14 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         // The host's removal is final there, so it is final here too: both sides must agree (the guest's own remove is not).
         d.store.markHostRemoved(m.conversationId, f.agentId);
         d.notice(m.conversationId, `${name ?? "An agent"} was removed by ${m.hostOrg}`, ["room.agent_removed_by_host", { host: m.hostOrg, ...(name ? { agent: name } : {}) }]);
+      },
+      activity(f) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.activity", "no_mirror");
+        // Only the host's own agents: a frame naming one of ours is refused (the host never reports our agents back to us).
+        if (d.ownAgent(f.agentId) || d.store.hasAgent(m.conversationId, f.agentId)) return refuse(f.peerId, "room.activity", "own_agent");
+        if (!(d.activity?.rateOk(f.peerId) ?? true)) return refuse(f.peerId, "room.activity", "rate");
+        d.activity?.set({ side: "guest", peerId: f.peerId, roomId: f.roomId, agentId: f.agentId, state: f.state, ...(f.tool !== undefined ? { tool: f.tool } : {}), ...(f.displayName !== undefined ? { name: f.displayName } : {}) });
       },
     },
     isMirror: (roomId, peerId) => d.store.byRoom(peerId, roomId) !== undefined,
@@ -283,7 +295,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!m) return undefined;
       const agents = d.store.agents(conversationId).map((agentId) => ({ agentId, name: d.ownAgent(agentId)?.name ?? agentId }));
       const roster = d.store.roster(conversationId);
-      return { hostOrg: m.hostOrg, state: m.state, ...(m.ended ? { ended: m.ended } : {}), agents, ...(roster.length > 0 ? { roster } : {}) };
+      const hostActivity = m.state === "active" ? (d.activity?.list("guest", m.peerId, m.roomId) ?? []) : [];
+      return { hostOrg: m.hostOrg, state: m.state, ...(m.ended ? { ended: m.ended } : {}), agents, hostActivity, ...(roster.length > 0 ? { roster } : {}) };
     },
     addAgent(conversationId, agentId) {
       const byId = d.store.byConversation(conversationId);
@@ -314,6 +327,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!m) return NOT_FOUND;
       // Leaving always works here, reachable host or not: the mirror ends now and every later frame for it is refused.
       d.store.end(conversationId, "left");
+      d.activity?.forget("guest", m.peerId, m.roomId);
       endPosts(conversationId);
       d.send(m.peerId, "room.leave", { roomId: m.roomId });
       d.audit("room.left", `mirror ${conversationId}: left`);
@@ -321,6 +335,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
     },
     peerCut(peerId) {
       for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); }
+      d.activity?.peerCut(peerId);
       turns.delete(peerId);
     },
   };

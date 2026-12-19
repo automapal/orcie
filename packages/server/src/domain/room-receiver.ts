@@ -6,6 +6,7 @@
 import { parseRoomFrame, ROOM_LIMITS, type RoomFrame, type RoomPostResult } from "@orcie/contract";
 import type { PeerFrameContext, PeerFrameHandler } from "../adapters/peer-link.js";
 import { ORG_REF, type NetRoomStore } from "../adapters/sqlite-netrooms.js";
+import type { RoomActivityStore } from "./room-activity.js";
 
 export interface RoomReceiverDeps {
   store: NetRoomStore;
@@ -15,6 +16,8 @@ export interface RoomReceiverDeps {
   now(): Date;
   /** D105: the host's answer to a `room.post` (room.post_result), sent on the pairing it came on. */
   answer?(peerId: string, r: { roomId: string; postId: string; result: RoomPostResult }): void;
+  /** C3 #359: the other Orcie's agents' live status in this Orcie's shared rooms (in memory, 2-minute TTL). */
+  activity?: RoomActivityStore;
   hooks?: {
     /** A reply from an agent that is in the room. `org` is the pairing's name. Delivery (posting) is the next part. */
     reply?(r: { peerId: string; org: string; roomId: string; agentRef: string; text: string; inReplyTo: number; parentSeq?: number }): void | Promise<void>;
@@ -29,7 +32,7 @@ export interface RoomReceiverDeps {
 
 export interface RoomReceiver {
   /** One handler per frame type a guest may send. */
-  readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack", PeerFrameHandler>>;
+  readonly handlers: Readonly<Record<"room.reply" | "room.post" | "room.leave" | "room.agents" | "room.ack" | "room.activity", PeerFrameHandler>>;
   /** A pairing was cut: its memberships and pending invites go, and its reply count is forgotten. */
   peerCut(peerId: string): void;
 }
@@ -116,6 +119,7 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
           if (!m) { refuse(ctx, "room.agents", "not_in_room"); continue; }
           // The guest owner took out their own agent: not final, they may add it back (only the host's removal is final).
           d.store.drop(f.roomId, ctx.peerId, id);
+          d.activity?.forget("host", ctx.peerId, f.roomId, id);
           d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: id, name: m.name });
         }
       },
@@ -128,6 +132,7 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
           const mine = d.store.members(f.roomId).filter((m) => m.peerId === ctx.peerId);
           if (mine.length === 0 && !d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.leave", "not_in_room");
           d.store.leaveOrg(f.roomId, ctx.peerId, d.now());
+          d.activity?.forget("host", ctx.peerId, f.roomId);
           for (const m of mine) d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: m.agentRef, name: m.name });
           return;
         }
@@ -135,7 +140,20 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         const one = d.store.member(f.roomId, ctx.peerId, f.agentId);
         if (!one) return refuse(ctx, "room.leave", "not_in_room");
         d.store.leave(f.roomId, ctx.peerId, f.agentId, d.now());
+        d.activity?.forget("host", ctx.peerId, f.roomId, f.agentId);
         d.hooks?.left?.({ peerId: ctx.peerId, org: got.org, roomId: f.roomId, agentRef: f.agentId, name: one.name });
+      },
+      "room.activity": (ctx) => {
+        const got = take(ctx, "room.activity"); if (!got) return;
+        const f = got.frame;
+        // A live status only for this Orcie's own agent that is in a room shared with it (design test 23).
+        if (d.store.hasLeft(f.roomId, ctx.peerId, ORG_REF)) return refuse(ctx, "room.activity", "left");
+        if (!d.store.invite(f.roomId, ctx.peerId, ORG_REF, d.now())) return refuse(ctx, "room.activity", "not_shared");
+        const member = d.store.member(f.roomId, ctx.peerId, f.agentId);
+        if (!member) return refuse(ctx, "room.activity", "not_in_room");
+        if (!(d.activity?.rateOk(ctx.peerId) ?? true)) return refuse(ctx, "room.activity", "rate");
+        // The name is this Orcie's own membership record, never the frame's `displayName`.
+        d.activity?.set({ side: "host", peerId: ctx.peerId, roomId: f.roomId, agentId: f.agentId, name: member.name, state: f.state, ...(f.tool !== undefined ? { tool: f.tool } : {}) });
       },
       "room.ack": (ctx) => {
         const got = take(ctx, "room.ack"); if (!got) return;
@@ -146,6 +164,6 @@ export function createRoomReceiver(d: RoomReceiverDeps): RoomReceiver {
         for (const m of mine) d.store.ack(f.roomId, ctx.peerId, m.agentRef, f.upTo);
       },
     },
-    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); changes.delete(peerId); },
+    peerCut(peerId) { d.store.removePeer(peerId); replies.delete(peerId); posts.delete(peerId); changes.delete(peerId); d.activity?.peerCut(peerId); },
   };
 }

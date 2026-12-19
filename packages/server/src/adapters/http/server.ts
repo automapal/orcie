@@ -98,6 +98,8 @@ import { openSqliteSharedAgents } from "../sqlite-shared-agents.js";
 import { createSharedAgentLink, type SharedAgentLink } from "../../domain/shared-agent-link.js";
 import { createPeerDmDesk, type PeerDmDesk } from "../../domain/shared-agent-dm.js";
 import { createRoomLink, roomLabel, type RoomLink } from "../../domain/room-link.js";
+import { createOwnActivity, createRoomActivity } from "../../domain/room-activity.js";
+import { isWebTool } from "../../domain/activity.js";
 import { allowedExternalHost, startExternalApi, type ExternalApi } from "./external-api.js";
 import { checkLimitsBody, effectiveLimits, nextReset, overLimit, utcDay } from "../../domain/budget.js";
 import { codeHostSudoScopeOk } from "@orcie/contract";
@@ -795,18 +797,31 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const sharedAgents = openSqliteSharedAgents(opts.dataDir, workspaceId);
   let sharedAgentLink: SharedAgentLink | undefined; // C3: set right after the peer link is built
   let peerDms: PeerDmDesk | undefined; // C3 part 3: the owner side of a pairing's DMs with our shared agents
+  // C3 #359: the other Orcie's agents' live states in shared rooms and mirrors (memory only, 2-minute TTL). A change tells the
+  // owner's pages, and nobody else's (room_activity is an owner-only event).
+  const roomActivity = createRoomActivity({
+    now: () => clock.now(),
+    changed: (r) => {
+      const conversationId = r.side === "host" ? r.roomId : mirrors.byRoom(r.peerId, r.roomId)?.conversationId;
+      if (!conversationId) return;
+      store.publishEvent({ type: "room_activity", conversationId, agentId: r.agentId, name: r.name, state: r.state, ...(r.tool !== undefined ? { tool: r.tool } : {}) });
+    },
+  });
+  // C3 #359: a state that stops arriving turns idle at the TTL, and the owner's pages are told (same event as any change).
+  const activitySweep = setInterval(() => roomActivity.sweep(), 5_000);
+  activitySweep.unref?.();
   const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
   const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
   const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
   const roomHost = createRoomHost({
-    store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(),
+    store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity,
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
   const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
   /** D128: the id of one room.post, derived from the owner's client message id (so a Retry and every resend are the same post). */
   const mirrorPostId = (conversationId: string, clientMessageId: string) => `p${createHash("sha256").update(`${conversationId}\u0000${clientMessageId}`).digest("base64url").slice(0, 32)}`;
   const roomGuest = createRoomGuest({
-    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
+    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
     // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
     delivery: { get: (cid, seq) => { const m = store.messageBySeq?.(cid, seq); return m ? (m.delivery ? { delivery: m.delivery, ...(m.deliveryFailure ? { failure: m.deliveryFailure } : {}) } : { delivery: "delivered" as const }) : "deleted"; }, set: (cid, seq, st) => { store.setDelivery?.(cid, seq, st); } },
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
@@ -6186,7 +6201,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   });
   roomLink = createRoomLink({
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
-    peers: peers, store: netRooms, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
+    peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now(), selfOrg: () => selfOrgLabel(),
     isMirror: (roomId, peerId) => guestTap.isMirror(roomId, peerId),
     host: { joined: (j) => {
@@ -6247,9 +6262,39 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       router.onMessage(r.roomId, { senderId: "remote", senderRole: "member", text: r.text, ...(res.thread ? { parentSeq: res.thread.parentSeq } : {}), addressable: c ? [...c.memberIds] : [], ...(qualifiedOnly.size > 0 ? { qualifiedOnly } : {}) });
       return true;
     } },
+<<<<<<< HEAD
     guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), roster: (r) => guestTap.roster(r), postResult: (r) => guestTap.postResult(r) },
+=======
+    guest: { invited: (r) => guestTap.invited(r), msg: (r) => guestTap.msg(r), ended: (r) => guestTap.ended(r), orgs: (r) => guestTap.orgs(r), postResult: (r) => guestTap.postResult(r), activity: (r) => guestTap.activity(r) },
+>>>>>>> 1f78a3983a ([automapal-orcie-be-4] #359 server: room.activity both directions, TTL state, owner stream)
   });
   let appendingFromPeer: string | undefined; // C4: set only while the host's reply hook stores a pairing's room.reply
+  // C3 #359: this Orcie's own agents' live state in every shared room (as host) and mirror (as guest), from the same events the
+  // owner's live activity row uses: turn start/end, tool-call start/end and whether the call is a web or browser tool.
+  const ownActivity = createOwnActivity({
+    targets: (conversationId, agentId) => {
+      const m = mirrors.byConversation(conversationId);
+      if (m) return m.state === "active" && mirrors.hasAgent(conversationId, agentId) ? [{ peerId: m.peerId, roomId: m.roomId }] : [];
+      const c = store.conversation(conversationId);
+      if (!c || c.kind !== "room" || !c.memberIds.includes(agentId)) return [];
+      const now = clock.now();
+      return netRooms.sharedWith(conversationId, now).filter((peerId) => !netRooms.hasLeft(conversationId, peerId, ORG_REF) && netRooms.invite(conversationId, peerId, ORG_REF, now) !== undefined).map((peerId) => ({ peerId, roomId: conversationId }));
+    },
+    send: (peerId, r) => {
+      const agent = store.agent(r.agentId);
+      roomLink?.sendActivity(peerId, { ...r, ...(agent ? { displayName: agent.name } : {}) });
+    },
+  });
+  const offOwnActivity = store.onEvent((_id, json) => {
+    let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string } };
+    try { ev = JSON.parse(json); } catch { return; }
+    if (typeof ev.conversationId !== "string" || typeof ev.agentId !== "string") return;
+    if (ev.type === "typing") ownActivity.typing(ev.conversationId, ev.agentId, ev.on === true);
+    else if (ev.type === "activity") {
+      if (typeof ev.item?.id === "string" && typeof ev.item.tool === "string") ownActivity.toolStarted(ev.conversationId, ev.agentId, ev.item.id, ev.item.tool, isWebTool(ev.item.tool));
+      else if (typeof ev.update?.id === "string") ownActivity.toolEnded(ev.conversationId, ev.agentId, ev.update.id);
+    }
+  });
   // D98: every added invite or state change tells the owner's pages (owner-only event); they refetch GET /api/peers/invites.
   const offInvites = pairingStore?.onChange(() => store.publishEvent({ type: "invites", waiting: invitesWaiting(pairingStore.list()) })) ?? (() => undefined);
   const offRoomEvents = store.onEvent((_id, json) => {
@@ -6300,10 +6345,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const d of deviceSignIns.values()) d.close();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); usageStore.close();
+      offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

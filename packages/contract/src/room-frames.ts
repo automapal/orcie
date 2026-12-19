@@ -57,8 +57,12 @@ export type RoomFrame =
   /** #357: the host's roster of the room (host -> guest): its owner and its agents, so the guest can list and @-mention them. */
   | (Base & { readonly t: "room.roster"; readonly roomId: string; readonly roster: readonly RoomRosterEntry[] })
   | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string })
-  /** C3 #359: an agent's live status in a shared room, both directions. Never its work: a state and at most a tool label. */
-  | (Base & { readonly t: "room.activity"; readonly roomId: string; readonly agentId: string; readonly state: RoomActivityState; readonly tool?: string });
+  /**
+   * C3 #359: an agent's live status in a shared room, both directions. Never its work: a state and at most a tool label.
+   * `displayName` is the agent's own display name (from its side's records), so the guest can name a host agent it otherwise
+   * only knows by id; it is display text only and never authorises anything.
+   */
+  | (Base & { readonly t: "room.activity"; readonly roomId: string; readonly agentId: string; readonly state: RoomActivityState; readonly tool?: string; readonly displayName?: string });
 
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
@@ -178,8 +182,9 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       if (!exactly(o, [...base, "roomId"], ["agentId"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
       return o as unknown as RoomFrame;
     case "room.activity":
-      if (!exactly(o, [...base, "roomId", "agentId", "state"], ["tool"]) || !id(o["roomId"]) || !id(o["agentId"]) || !(ROOM_ACTIVITY_STATES as readonly string[]).includes(o["state"] as string)) return undefined;
+      if (!exactly(o, [...base, "roomId", "agentId", "state"], ["tool", "displayName"]) || !id(o["roomId"]) || !id(o["agentId"]) || !(ROOM_ACTIVITY_STATES as readonly string[]).includes(o["state"] as string)) return undefined;
       if (o["tool"] !== undefined && (typeof o["tool"] !== "string" || o["tool"].length > ROOM_LIMITS.activityToolMax || !TOOL_LABEL.test(o["tool"]) || o["state"] === "idle")) return undefined;
+      if (o["displayName"] !== undefined && !label(o["displayName"], ROOM_LIMITS.labelMax)) return undefined;
       return o as unknown as RoomFrame;
     default:
       return undefined;

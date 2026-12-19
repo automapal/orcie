@@ -186,9 +186,10 @@ export type StreamEvent =
   | (Base & { readonly type: typeof REMOTE_DM_EVENT } & RemoteDmUpdated)
   /**
    * C4 #359: a remote agent's live status in a shared room changed (owner stream only). `conversationId` is the room on
-   * the host, the mirror on the guest. State and at most a tool label: never its work. Live only, never replayed.
+   * the host, the mirror on the guest. `name` is the agent's display name; state and at most a tool label: never its work.
+   * Live only, never replayed.
    */
-  | (Base & { readonly type: "room_activity"; readonly conversationId: string; readonly agentId: string; readonly state: RoomActivityState; readonly tool?: string })
+  | (Base & { readonly type: "room_activity"; readonly conversationId: string; readonly agentId: string; readonly name: string; readonly state: RoomActivityState; readonly tool?: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */

@@ -46,7 +46,7 @@ describe("C4 guest: a shared room", () => {
     const g = guest();
     await g.hooks.invited(invite());
     expect(notified).toEqual([{ conversationId: "conv_1", hostOrg: "Host Org", roomName: "Design" }]);
-    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "active", agents: [] });
+    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "active", agents: [], hostActivity: [] });
     expect(turns).toEqual([]); expect(shown).toEqual([]); expect(sent).toEqual([]);
   });
 
@@ -175,7 +175,7 @@ describe("C4 guest: a shared room", () => {
     g.addAgent("conv_1", "me1");
     reachable = false;
     expect(g.leave("conv_1")).toEqual({ ok: true });
-    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "ended", ended: "left", agents: [] });
+    expect(g.view("conv_1")).toEqual({ hostOrg: "Host Org", state: "ended", ended: "left", agents: [], hostActivity: [] });
     await g.hooks.msg(msg(["me1"]));
     await g.hooks.invited(invite());
     expect(turns).toEqual([]); expect(notified).toHaveLength(1);
@@ -245,7 +245,7 @@ describe("C4 host: share and remove", () => {
     const h = host();
     h.share("r1", "pH");
     net!.addMember({ roomId: "r1", peerId: "pH", agentRef: "g1", name: "Guest One", delivery: "all", joinedAt: new Date(t0).toISOString() }, { agentsPerRoom: 10, roomsPerPeer: 50 });
-    expect(h.view("r1").remoteMembers).toEqual([{ peerId: "pH", agentId: "g1", name: "Guest One", org: "Host Org" }]);
+    expect(h.view("r1").remoteMembers).toEqual([{ peerId: "pH", agentId: "g1", name: "Guest One", org: "Host Org", state: "idle" }]);
     expect(h.removeAgent("r1", "pH", "nope")).toMatchObject({ status: 404 });
     expect(h.removeAgent("r1", "pH", "g1")).toEqual({ ok: true });
     expect(net!.hasLeft("r1", "pH", "g1")).toBe(true);

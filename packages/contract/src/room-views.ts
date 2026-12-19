@@ -25,6 +25,8 @@ import type { RoomActivityState, RoomRosterEntry } from "./room-frames.js";
 /** C4 #359: one remote agent's live status in a shared room. */
 export interface RoomAgentActivity {
   readonly agentId: string;
+  /** The agent's display name, as its own Orcie sent it (host agents on a mirror; never an id the guest has to decode). */
+  readonly name: string;
   readonly state: RoomActivityState;
   /** The activity row's tool label only, and only with "working" or "browsing". */
   readonly tool?: string;
@@ -53,7 +55,7 @@ export interface MirrorInfo {
    * C4 #359: the host's own agents in this room, live status only. Empty when the mirror has ended; an entry whose state
    * expired falls back to idle (and carries no tool). Never persisted and never part of a turn's prompt.
    */
-  readonly hostActivity: readonly RoomAgentActivity[];
+  readonly hostActivity?: readonly RoomAgentActivity[];
 }
 
 /** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */
@@ -70,8 +72,8 @@ export interface RemoteMemberView {
   /** Cleaned like any display name (spec 04 section 5). */
   readonly name: string;
   readonly org: string;
-  /** C4 #359: live state reported by the agent's own Orcie; idle when no fresh frame arrived. */
-  readonly state: RoomActivityState;
+  /** C4 #359: live state reported by the agent's own Orcie; idle when no fresh frame arrived (or absent: an older server). */
+  readonly state?: RoomActivityState;
   /** The activity-row tool label while working or browsing; never arguments, message text or output. */
   readonly tool?: string;
 }
