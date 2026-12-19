@@ -2,7 +2,7 @@
 #   docker build -f packages/agent/Dockerfile -t orcie-agent:1 .
 # Versions are pinned; bump them on purpose (the CLI version is also what the allowlist in src/claude.ts was written against).
 # D139(c): NODE_IMAGE, APT_MIRROR, NPM_REGISTRY and PROTOC_BASE may point at mirrors (orcie setup passes the ORCIE_* settings).
-ARG NODE_IMAGE=node:22.23.4-slim
+ARG NODE_IMAGE=node:24.22.3-slim
 
 FROM ${NODE_IMAGE} AS build
 ARG APT_MIRROR=

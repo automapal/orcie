@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const HERE = import.meta.dirname;
-const NODE_IMAGE = "node:22.23.4-slim";
+const NODE_IMAGE = "node:24.22.3-slim";
 const tag = randomBytes(4).toString("hex");
 const NET = `orcie-hookci-${tag}`, AGENT = `orcie-hookci-agent-${tag}`, CRASH = `orcie-hookci-crash-${tag}`, FAKE = "fake";
 const TOKEN = randomBytes(24).toString("hex");

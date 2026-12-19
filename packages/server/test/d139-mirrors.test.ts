@@ -36,8 +36,8 @@ describe("D139(c): mirror settings", () => {
   });
 
   it("the Node image must be the pinned tag from a registry path: another tag, no path, a digest swap or odd characters are refused", () => {
-    for (const v of ["node:22.23.4-slim", "registry.example.org/library/node:22", "registry.example.org/library/node:latest", "registry.example.org/library/node:22.23.4-slim-evil",
-      "registry.example.org/evil/notnode:22.23.4-slim", "Registry.example.org/library/node:22.23.4-slim", "registry.example.org/library/node:22.23.4-slim@sha256:00", "registry.example.org/ library/node:22.23.4-slim", "registry.example.org/library/node:22x23x4-slim"]) {
+    for (const v of ["node:24.22.3-slim", "registry.example.org/library/node:22", "registry.example.org/library/node:latest", "registry.example.org/library/node:24.22.3-slim-evil",
+      "registry.example.org/evil/notnode:24.22.3-slim", "Registry.example.org/library/node:24.22.3-slim", "registry.example.org/library/node:24.22.3-slim@sha256:00", "registry.example.org/ library/node:24.22.3-slim", "registry.example.org/library/node:22x23x4-slim"]) {
       const r = mirrorsFromEnv({ ORCIE_NODE_IMAGE: v });
       expect(r.ok, v).toBe(false);
       if (!r.ok) expect(r.error).toContain("ORCIE_NODE_IMAGE");
