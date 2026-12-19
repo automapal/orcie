@@ -667,13 +667,16 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     try { await api.stopAgent(agentId); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
-  // C4 #359, host side: the remote agents of the open room, with the live `room.activity` state (owner stream) over the
+  // C4 #359, host side: the remote agents of the open room, with the live `room_activity` state (owner stream) over the
   // state fetched with the room view. Only the state and tool label travel; never a call's arguments or output.
+  // The live map is kept by stream-state once the #359 contract is on main; read through a local shape so this branch also
+  // builds against the contract copy on main today.
   const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[] } => {
     if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [] };
     const s = sharingOf(selected);
-    return { ...s, remoteMembers: withRemoteActivity(s.remoteMembers, state.roomActivity?.[selected.id]) };
-  }, [selected, isOwner, state.roomActivity]);
+    const live = (state as { roomActivity?: Readonly<Record<string, Readonly<Record<string, { readonly state: "idle" | "working" | "browsing"; readonly tool?: string }>>>> }).roomActivity?.[selected.id];
+    return { ...s, remoteMembers: withRemoteActivity(s.remoteMembers, live) };
+  }, [selected, isOwner, state]);
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
