@@ -17,6 +17,7 @@
 // A shared room arriving on the guest is also a Needs-you item: a platform `fyi` request (requests.ts) titled
 // "Shared room from <host org>", with `conversationId` set to the mirror. There is no Approve step: adding an
 // agent is the guest owner's consent, and Leave is always there.
+import type { RoomRosterEntry } from "./room-frames.js";
 
 /** Where a mirror stands. `ended` covers the host removing this Orcie, archiving or deleting the room, and the pairing being cut. */
 export type MirrorState = "active" | "ended";
@@ -32,6 +33,11 @@ export interface MirrorInfo {
   readonly ended?: MirrorEnd;
   /** The guest's own agents in this room, by id and name. Only the guest's owner sees this (the mirror is owner-only). */
   readonly agents: readonly { readonly agentId: string; readonly name: string }[];
+  /**
+   * #357: the host's roster of the room (its owner as kind "person" and its agents as kind "agent"), from the last `room.roster`.
+   * Absent until one arrives, and absent from an older host server that never sends one.
+   */
+  readonly roster?: readonly RoomRosterEntry[];
 }
 
 /** On the host owner's view of a room it has shared. Members and viewers never get it (they see remote agents only as message senders). */

@@ -30,14 +30,14 @@ beforeEach(() => {
     audit: (kind, detail) => audits.push(`${kind}: ${detail}`), now: () => new Date(t0), selfOrg: () => "Home Org",
     isMirror: (roomId, peerId) => mirrors.has(`${peerId}/${roomId}`),
     host: { joined: (j) => { hostEv.push(["joined", j]); }, left: (l) => { hostEv.push(["left", l]); }, reply: (r) => { hostEv.push(["reply", r]); } },
-    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
+    guest: { invited: (r) => { guest.push(["invited", r]); }, msg: (r) => { guest.push(["msg", r]); }, ended: (r) => { guest.push(["ended", r]); }, orgs: (r) => { guest.push(["orgs", r]); }, roster: (r) => { guest.push(["roster", r]); }, postResult: (r) => { guest.push(["postResult", r]); } },
   });
 });
 afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: true, force: true }); });
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster"]);
   });
 
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {
@@ -58,6 +58,23 @@ describe("C4 link: registration and roles", () => {
     await res("r1");
     expect(guest).toEqual([["postResult", { peerId: "pA", roomId: "r1", postId: "p1", result: "accepted" }]]);
     expect(refusals()).toEqual(["room.refused: pairing pA: room.post_result refused: not_a_mirror"]);
+  });
+
+  it("#357: a room.roster reaches the guest hook only for a mirror of that pairing, and must pass the strict parse", async () => {
+    const roster = [{ org: "Alpha Org", kind: "person", name: "Dana" }, { org: "Alpha Org", kind: "agent", name: "Scout" }];
+    const send = (body: Record<string, unknown>, roomId = "r1") => call("room.roster", "pA", fr("room.roster", { roomId, roster, ...body }));
+    await send({});
+    expect(guest).toEqual([]);
+    await send({}, "r2");
+    mirrors.add("pA/r1");
+    await send({}, "r1");
+    expect(guest).toEqual([["roster", { peerId: "pA", org: "Alpha Org", roomId: "r1", roster }]]);
+    await send({ roster: [{ org: "Alpha Org", kind: "agent", name: "Scout", extra: 1 }] });
+    expect(refusals()).toEqual([
+      "room.refused: pairing pA: room.roster refused: not_a_mirror",
+      "room.refused: pairing pA: room.roster refused: not_a_mirror",
+      "room.refused: pairing pA: room.roster refused: bad_frame",
+    ]);
   });
 
   it("a room.msg reaches the guest hook only for a mirror of that pairing, and never with this Orcie's own org as the sender (test 15)", async () => {
@@ -95,7 +112,8 @@ describe("C4 link: senders", () => {
     link.sendLeave("pA", "r1"); link.sendLeave("pA", "r1", "ag1");
     link.sendReply("pA", { roomId: "r1", agentId: "ag1", text: "ok", inReplyTo: 3 });
     link.sendMsg("pA", { roomId: "r1", roomSeq: 4, sender: { org: "Home Org", displayName: "Dana", kind: "person" }, text: "hello", wake: ["ag1"], parentSeq: 2 });
-    expect(sent.map((s) => s.type)).toEqual(["room.invite", "room.agents", "room.leave", "room.leave", "room.reply", "room.msg"]);
+    link.sendRoster("pA", { roomId: "r1", roster: [{ org: "Home Org", kind: "person", name: "Dana" }, { org: "Home Org", kind: "agent", name: "Scout" }] });
+    expect(sent.map((s) => s.type)).toEqual(["room.invite", "room.agents", "room.leave", "room.leave", "room.reply", "room.msg", "room.roster"]);
     for (const s of sent) expect(parseRoomFrame({ ...s.body, t: s.type, seq: 1, ts: 1 }), s.type).toBeDefined();
   });
 });

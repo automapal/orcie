@@ -5,7 +5,7 @@
 // Who sent a frame is the pairing it came on; the host's org label is the pairing record's name, never a name from a frame. A frame
 // for a room this Orcie has no active mirror of is refused and audited, with the type and reason only (never the text or ids).
 import type { NoticeReasonOf } from "../ports.js";
-import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult } from "@orcie/contract";
+import { ROOM_LIMITS, DELIVERY_LIMITS, nextDelivery, acceptedEffect, type DeliveryEvent, type DeliveryState, type RoomRouteRefusal, type MirrorInfo, type RoomPostResult, type RoomRosterEntry } from "@orcie/contract";
 import { cleanPeerName } from "../adapters/peer-link.js";
 import { roomLabel, type GuestHooks } from "./room-link.js";
 import type { MirrorStore } from "../adapters/sqlite-mirrors.js";
@@ -202,6 +202,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
           d.notifyOrgAdded({ conversationId: m.conversationId, roomId: m.roomId, roomName: m.roomName, hostOrg: m.hostOrg, newOrg: org });
         }
       },
+      roster(f: { peerId: string; org: string; roomId: string; roster: readonly RoomRosterEntry[] }) {
+        const m = d.store.byRoom(f.peerId, f.roomId);
+        if (!m || m.state !== "active") return refuse(f.peerId, "room.roster", "no_mirror");
+        d.store.setRoster(m.conversationId, f.roster);
+      },
       postResult(f) {
         const p = outs.get(f.postId);
         if (!p || p.peerId !== f.peerId || p.roomId !== f.roomId) return refuse(f.peerId, "room.post_result", "unknown_post");
@@ -277,7 +282,8 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       const m = d.store.byConversation(conversationId);
       if (!m) return undefined;
       const agents = d.store.agents(conversationId).map((agentId) => ({ agentId, name: d.ownAgent(agentId)?.name ?? agentId }));
-      return { hostOrg: m.hostOrg, state: m.state, ...(m.ended ? { ended: m.ended } : {}), agents };
+      const roster = d.store.roster(conversationId);
+      return { hostOrg: m.hostOrg, state: m.state, ...(m.ended ? { ended: m.ended } : {}), agents, ...(roster.length > 0 ? { roster } : {}) };
     },
     addAgent(conversationId, agentId) {
       const byId = d.store.byConversation(conversationId);
