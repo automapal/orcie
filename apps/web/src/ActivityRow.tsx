@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { StatusDot } from "./Avatar";
-import { callDetail } from "./toolText";
-import { duration, failedWords } from "./ActivityFeed";
+import { callDetail, callDetailText } from "./toolText";
+import { duration, outcomeWords } from "./ActivityFeed";
 import { clock, span, turnSpan, useNow } from "./elapsed";
 import { CallDetail } from "./CallDetail";
 import type { ActivityCall } from "./stream-state";
@@ -91,7 +91,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
             {n > 0 ? (
               <ol className="activity-calls">
                 {w.calls.map((c) => {
-                  const detail = callDetail(c.tool, c.summary);
+                  const detail = callDetailText(c, c.done && c.ok === false);
                   const took = c.done && c.endedAt ? duration(c.startedAt, c.endedAt) : "";
                   return (
                     <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>
@@ -100,7 +100,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
                         <b className="activity-tool">{activityToolName(c.tool)}</b>
                         {detail ? <span className="call-detail"> {detail}</span> : null}
                         <span className="activity-call-state">
-                          {c.done ? (c.ok === false ? ` · ${failedWords(c.reason)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
+                          {c.done ? (c.ok === false ? ` · ${outcomeWords("failed", c.reason, c.exitCode, c.signal)}` : ` · ${tr("activityRow.done")}`) : ` · ${runningFor(c, now)}`}{took ? ` · ${took}` : ""}
                         </span>
                       </span>
                       {c.done ? <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} /> : null}

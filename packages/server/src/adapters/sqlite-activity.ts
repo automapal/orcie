@@ -25,6 +25,9 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
   if (!cols.includes("args_hash")) db.exec("ALTER TABLE activity_log ADD COLUMN args_hash TEXT");
   if (!cols.includes("reason")) db.exec("ALTER TABLE activity_log ADD COLUMN reason TEXT");
   if (!cols.includes("tainted")) db.exec("ALTER TABLE activity_log ADD COLUMN tainted INTEGER NOT NULL DEFAULT 0"); // D77
+  if (!cols.includes("exit_code")) db.exec("ALTER TABLE activity_log ADD COLUMN exit_code INTEGER"); // D150: dsh bash end status
+  if (!cols.includes("signal")) db.exec("ALTER TABLE activity_log ADD COLUMN signal TEXT");
+  if (!cols.includes("error_summary")) db.exec("ALTER TABLE activity_log ADD COLUMN error_summary TEXT"); // D150: dsh errorSummary
   db.exec("CREATE INDEX IF NOT EXISTS activity_log_turn ON activity_log (workspace_id, turn_id)"); // calls() and attachReply
   // D77: a call's redacted input and output, apart from the feed's line so nothing that lists the feed ever reads them.
   db.exec(`CREATE TABLE IF NOT EXISTS activity_detail (workspace_id TEXT NOT NULL, call_id TEXT NOT NULL,
@@ -40,7 +43,7 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
     // Detail goes with its feed line: kept no longer than the feed (30 days, D77).
     db.prepare("DELETE FROM activity_detail WHERE workspace_id=? AND call_id NOT IN (SELECT call_id FROM activity_log WHERE workspace_id=?)").run(workspaceId, workspaceId);
   };
-  type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reason: string | null; reply_seq: number | null; tainted: number; has_detail: number };
+  type Row = { id: number; agent_id: string; conversation_id: string; tool: string; summary: string; started_at: string; ended_at: string | null; ok: number | null; reason: string | null; exit_code: number | null; signal: string | null; error_summary: string | null; reply_seq: number | null; tainted: number; has_detail: number };
   return {
     start(e, at) {
       db.prepare("INSERT INTO activity_log (workspace_id, call_id, turn_id, agent_id, conversation_id, tool, summary, started_at, args_hash, tainted) VALUES (?,?,?,?,?,?,?,?,?,?)")
@@ -51,9 +54,12 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       return (db.prepare("SELECT tool, summary, args_hash, ok FROM activity_log WHERE workspace_id=? AND turn_id=? AND agent_id=? AND conversation_id=? ORDER BY id").all(workspaceId, turnId, agentId, conversationId) as Array<{ tool: string; summary: string; args_hash: string | null; ok: number | null }>)
         .map((r) => ({ tool: r.tool, summary: r.summary, argsHash: r.args_hash, ok: r.ok === null ? null : r.ok === 1 }));
     },
-    end(callId, ok, at, reason, tainted) {
+    end(callId, ok, at, reason, tainted, outcome) {
       // Taint only ever turns on: a call that started tainted stays tainted.
-      db.prepare("UPDATE activity_log SET ended_at=?, ok=?, reason=?, tainted=MAX(tainted, ?) WHERE workspace_id=? AND call_id=? AND ended_at IS NULL").run(at.toISOString(), ok ? 1 : 0, !ok && reason ? reason : null, tainted ? 1 : 0, workspaceId, callId);
+      const exit = outcome?.exitCode !== undefined && Number.isSafeInteger(outcome.exitCode) && outcome.exitCode !== 0 ? outcome.exitCode : null;
+      const sig = outcome?.signal !== undefined && /^[A-Za-z0-9+_-]{1,32}$/.test(outcome.signal) ? outcome.signal : null;
+      const err = !ok && reason !== "refused" && outcome?.errorSummary !== undefined && outcome.errorSummary.trim() !== "" ? outcome.errorSummary.slice(0, 200) : null;
+      db.prepare("UPDATE activity_log SET ended_at=?, ok=?, reason=?, tainted=MAX(tainted, ?), exit_code=?, signal=?, error_summary=? WHERE workspace_id=? AND call_id=? AND ended_at IS NULL").run(at.toISOString(), ok ? 1 : 0, !ok && reason ? reason : null, tainted ? 1 : 0, exit, sig, err, workspaceId, callId);
     },
     attachReply(turnId, replySeq) {
       db.prepare("UPDATE activity_log SET reply_seq=? WHERE workspace_id=? AND turn_id=?").run(replySeq, workspaceId, turnId);
@@ -66,11 +72,14 @@ export function openSqliteActivity(dataDir: string, workspaceId: string): Activi
       if (replySeq !== undefined) { where.push("reply_seq=?"); args.push(replySeq); }
       args.push(Math.min(Math.max(1, limit), 500));
       // hasDetail is worked out as the feed is read: a pruned detail row reads false.
-      return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reason, reply_seq, tainted,
+      return (db.prepare(`SELECT id, agent_id, conversation_id, tool, summary, started_at, ended_at, ok, reason, exit_code, signal, error_summary, reply_seq, tainted,
         EXISTS (SELECT 1 FROM activity_detail d WHERE d.workspace_id=activity_log.workspace_id AND d.call_id=activity_log.call_id) AS has_detail
         FROM activity_log WHERE ${where.map((w) => w.replace(/^(\w+)/, "activity_log.$1")).join(" AND ")} ORDER BY id DESC LIMIT ?`).all(...args) as Row[])
         .map((r): ActivityEntry => ({ id: Number(r.id), agentId: r.agent_id, conversationId: r.conversation_id, tool: r.tool, summary: r.summary, startedAt: r.started_at,
           ...(r.ended_at ? { endedAt: r.ended_at } : {}), ...(r.ok !== null ? { ok: r.ok === 1 } : {}), ...(r.ok === 0 && isActivityEndReason(r.reason) ? { reason: r.reason } : {}), ...(r.reply_seq !== null ? { replySeq: Number(r.reply_seq) } : {}),
+          ...(r.ok === 0 && typeof r.exit_code === "number" && Number.isSafeInteger(r.exit_code) && r.exit_code !== 0 ? { exitCode: r.exit_code } : {}),
+          ...(r.ok === 0 && typeof r.signal === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(r.signal) ? { signal: r.signal } : {}),
+          ...(r.ok === 0 && r.reason !== "refused" && typeof r.error_summary === "string" && r.error_summary.trim() !== "" ? { errorSummary: r.error_summary.slice(0, 200) } : {}),
           hasDetail: r.has_detail === 1, tainted: r.tainted === 1 }));
     },
     detail(callId, part) {

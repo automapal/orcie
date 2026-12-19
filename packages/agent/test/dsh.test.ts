@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  DSH_BUILTIN_TOOLS, DSH_COMPACT_RETAIN_RATIO, DSH_COMPACT_THRESHOLD_RATIO, DSH_MAX_TOKENS, createDshRunner, dshBashSummary,
+  DSH_BUILTIN_TOOLS, DSH_COMPACT_RETAIN_RATIO, DSH_COMPACT_THRESHOLD_RATIO, DSH_MAX_TOKENS, createDshRunner, dshBashOutcome, dshBashSummary,
   dshEnv, dshHooksConfig, dshOrcieTools, dshPatch, dshToolAllowed, dshToolDetail, parseDshEvent,
 } from "../src/dsh.js";
 import type { RunInput, TurnLine } from "../src/claude.js";
@@ -39,7 +39,11 @@ const fake = [
   "    ev('assistant/message', { message: { content: [{ type: 'text', text: 'hello from fake' }] }, usage: { inputTokens: 5, outputTokens: 2 } });",
   "    if (mode === 'tool') {",
   "      ev('tool/call', { name: 'read', arguments: '{\"file_path\":\"a.ts\"}', callId: 'call_1' });",
-  "      ev('tool/result', { message: { toolCallId: 'call_1', isError: false } });",
+  "      ev('tool/result', { message: { toolCallId: 'call_1', isError: false, content: [{ type: 'text', text: 'file body\\n[exit code: 1]' }] } });",
+  "    }",
+  "    if (mode === 'bash') {",
+  "      ev('tool/call', { name: 'bash', arguments: '{\"command\":\"cd /x && false\",\"description\":\"Run a failing check\"}', callId: 'call_b' });",
+  "      ev('tool/result', { message: { toolCallId: 'call_b', isError: false, content: [{ type: 'text', text: 'boom\\n[exit code: 2]' }] } });",
   "    }",
   "    if (mode === 'error') ev('turn/end', { reason: { kind: 'error', error: { message: 'boom from fake' } } });",
   "    else ev('turn/end', { reason: { kind: 'completed' } });",
@@ -81,15 +85,20 @@ describe("D150 dsh session event mapping", () => {
 
   it("maps a tool call (parsed arguments, safe id) and its result", () => {
     expect(parseDshEvent({ type: "tool/call", data: { name: "read", arguments: JSON.stringify({ file_path: "src/a.ts" }), callId: "call_1" } }))
-      .toEqual([{ type: "tool", name: "read", summary: "src/a.ts", id: "call_1" }]);
+      .toEqual([{ type: "tool", name: "read", summary: "src/a.ts", id: "call_1", input: JSON.stringify({ file_path: "src/a.ts" }) }]);
     expect(parseDshEvent({ type: "tool/call", data: { name: "bash", arguments: JSON.stringify({ command: "npm test -- foo" }), callId: "call_2" } }))
-      .toEqual([{ type: "tool", name: "bash", summary: "npm", id: "call_2" }]);
+      .toEqual([{ type: "tool", name: "bash", summary: "npm", id: "call_2", input: JSON.stringify({ command: "npm test -- foo" }) }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: false } } }))
       .toEqual([{ type: "tool_end", id: "call_1", ok: true }]);
+    expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: false, content: [{ type: "text", text: "file body" }, { type: "image" }] } } }))
+      .toEqual([{ type: "tool_end", id: "call_1", ok: true, output: "file body" }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: true }, error: { name: "HookError", code: "HOOK_DENIED" } } }))
-      .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "refused" }]);
+      .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "refused", output: "HookError: HOOK_DENIED" }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: true } } }))
       .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "error" }]);
+    // D150: a failure's first result line is its errorSummary (never for a refusal, whose row says "refused").
+    expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: true, content: [{ type: "text", text: "\n no such file \nmore" }] } } }))
+      .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "error", output: "\n no such file \nmore", errorSummary: "no such file" }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { isError: false } } })).toEqual([]);
     expect(parseDshEvent({ type: "tool/call", data: { name: "--bad name", arguments: "{}", callId: "x" } })).toEqual([]);
   });
@@ -129,7 +138,23 @@ describe("D150 dsh roster, patch and environment", () => {
     expect(dshOrcieTools(true, true, true)).toContain("mcp__orcie__request_browser_help");
     expect(dshToolDetail("read", { file_path: "a/b/c" })).toBe("a/b/c");
     expect(dshToolDetail("apply_patch", { input: "*** Begin Patch" })).toBe("");
+    expect(dshToolDetail("apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: src/b.ts\n+1\n*** Delete File: src/old.ts\n*** End Patch" })).toBe("src/a.ts, src/b.ts, src/old.ts");
+    expect(dshToolDetail("apply_patch", { input: "*** Begin Patch\n*** Update File: src/a.ts\n*** Move to: src/z.ts\n@@\n*** End Patch" })).toBe("src/a.ts → src/z.ts");
     expect(dshToolDetail("read", null)).toBe("");
+    // dsh's own bash row model: the model's description first (it is an argument of dsh's bash tool, so no extra tokens), else
+    // the programs the command runs.
+    expect(dshToolDetail("bash", { command: "cd /x && false", description: "Run a failing check" })).toBe("Run a failing check");
+    expect(dshToolDetail("bash", { command: "cd /x && false", description: "  " })).toBe("false");
+  });
+
+  it("reads a bash result's exit markers into ok: false with the code or signal; other tools' text is never read", () => {
+    const end = (output: string) => ({ type: "tool_end" as const, id: "c", ok: true, output });
+    expect(dshBashOutcome(end("boom\n[exit code: 2]"))).toEqual({ type: "tool_end", id: "c", ok: false, reason: "error", output: "boom\n[exit code: 2]", exitCode: 2 });
+    expect(dshBashOutcome(end("stopped\n[killed by signal: SIGKILL]"))).toMatchObject({ ok: false, reason: "error", signal: "SIGKILL" });
+    expect(dshBashOutcome(end("ok output"))).toEqual(end("ok output"));
+    expect(dshBashOutcome(end("x\n[exit code: 0]"))).toEqual(end("x\n[exit code: 0]"));
+    expect(dshBashOutcome(end("[exit code: 1]\ntrailing"))).toEqual(end("[exit code: 1]\ntrailing"));
+    expect(dshBashOutcome({ type: "tool_end", id: "c", ok: false, reason: "error", output: "x\n[exit code: 1]" })).toMatchObject({ ok: false, reason: "error" });
   });
 
   it("a bash summary names the real programs, not the leading cd of a compound command", () => {
@@ -263,8 +288,15 @@ describe("D150 the dsh runner over the SDK stdio protocol (fake dsh)", () => {
   it("carries a tool call and its result", async () => {
     const f = fakeDsh("tool");
     const { lines } = await f.run();
-    expect(lines).toContainEqual({ type: "tool", name: "read", summary: "a.ts", id: "call_1" });
-    expect(lines).toContainEqual({ type: "tool_end", id: "call_1", ok: true });
+    expect(lines).toContainEqual({ type: "tool", name: "read", summary: "a.ts", id: "call_1", input: '{"file_path":"a.ts"}' });
+    // A read whose file text happens to end in an exit marker stays ok: only bash results are read for markers.
+    expect(lines).toContainEqual({ type: "tool_end", id: "call_1", ok: true, output: "file body\n[exit code: 1]" });
+  });
+
+  it("a bash call that exited non-zero ends failed with its exit code and output; a read ending in the same text stays ok", async () => {
+    const bash = await fakeDsh("bash").run();
+    expect(bash.lines).toContainEqual({ type: "tool", name: "bash", summary: "Run a failing check", id: "call_b", input: '{"command":"cd /x && false","description":"Run a failing check"}' });
+    expect(bash.lines).toContainEqual({ type: "tool_end", id: "call_b", ok: false, reason: "error", exitCode: 2, output: "boom\n[exit code: 2]" });
   });
 
   it("a failed turn is an error line, not a throw", async () => {

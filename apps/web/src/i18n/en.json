@@ -2062,6 +2062,8 @@
  "activity.state.interrupted": "interrupted",
  "activity.reason.refused": "refused: not allowed for this agent",
  "activity.reason.error": "failed: the tool reported an error",
+ "activity.exitCode": "exit code {code}",
+ "activity.signal": "signal {signal}",
  "activity.took.tiny": "under 0.1 s",
  "activity.took.s": "{n} s",
  "activity.took.min": "{n} min",

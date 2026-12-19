@@ -2,8 +2,8 @@
 // GET /api/activity?conversationId (each call carries the seq of the reply its turn posted). Only the tool label and the
 // summary are stored, never output, so that is all this shows. Plain JSX: summaries are agent-shaped text.
 import type { ActivityEntry } from "./contract";
-import { callDetail } from "./toolText";
-import { callState, duration, stateWords } from "./ActivityFeed";
+import { callDetailText } from "./toolText";
+import { callState, duration, outcomeWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
 import { activityToolIcon, activityToolName } from "./activityText";
 import { turnSpan } from "./elapsed";
@@ -37,13 +37,14 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
         {calls.map((c) => {
           const st = callState(c, false);
           const took = duration(c.startedAt, c.endedAt);
+          const detail = callDetailText(c, st === "failed");
           return (
             <li key={c.id} className={`post-call ${st}`} data-testid="tool-call" data-state={st}>
               <span className="post-call-line">
                 <Icon name={activityToolIcon(c.tool)} />
                 <b className="post-call-tool">{activityToolName(c.tool)}</b>
-                {callDetail(c.tool, c.summary) ? <span className="post-call-summary">{callDetail(c.tool, c.summary)}</span> : null}
-                <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
+                {detail ? <span className="post-call-summary">{detail}</span> : null}
+                <span className="post-call-state">{outcomeWords(st, c.reason, c.exitCode, c.signal)}{took ? ` · ${took}` : ""}</span>
               </span>
               <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} />
             </li>

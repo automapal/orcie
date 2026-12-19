@@ -59,3 +59,42 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await page.screenshot({ path: test.info().outputPath("call-detail-390.png") });
   await page.setViewportSize({ width: 1280, height: 800 });
 });
+
+// D150: a provider-run command that exited non-zero shows dsh's exit pill ("exit code 2") instead of "worked"; a failed Read
+// shows the first line of its own result text in place of its summary; and their own input and result text open on demand
+// (arguments indented like dsh's formatToolBody), redacted like a platform call's.
+test("an exit code shows on the row and a provider call's input and output open as detail", async ({ page }) => {
+  const session = await signInAsOwner(page.request);
+  const tag = letters();
+  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+    { name: "Read", args: {}, end: "error", input: JSON.stringify({ file_path: `src/${tag}.ts` }), output: `ENOENT: no such file ${tag}\n    at fs`, errorSummary: `ENOENT: no such file ${tag}` },
+    { name: "Bash", args: {}, end: "error", input: JSON.stringify({ command: `make check ${tag}`, description: `Run the ${tag} check` }), output: `error line ${tag}\n[exit code: 2]`, exitCode: 2 },
+  ] }] })).status).toBe(200);
+  await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: `run the check ${tag}`, clientMessageId: `d150-${tag}` }, headers: { [CSRF]: session.csrfToken } });
+  await expect.poll(async () => ((await (await page.request.get("/api/activity?agentId=echo&limit=20")).json()) as { entries: { tool: string; endedAt?: string; exitCode?: number }[] }).entries.filter((x) => x.endedAt && x.tool === "Bash" && x.exitCode === 2).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+
+  await page.goto(`/c/${ECHO_DM}`);
+  const reply = page.getByTestId("message").filter({ has: page.getByTestId("tool-calls") }).last();
+  await reply.getByTestId("tool-calls").locator("summary").click();
+  const read = reply.getByTestId("tool-call").filter({ hasText: "Read" });
+  await expect(read).toContainText(`ENOENT: no such file ${tag}`);
+  await expect(read).not.toContainText(`src/${tag}.ts`);
+  await read.getByTestId("call-detail-toggle").click();
+  await expect(read.getByTestId("call-input")).toContainText(`"file_path": "src/${tag}.ts"`);
+  await expect(read.getByTestId("call-output")).toContainText(`ENOENT: no such file ${tag}`);
+  const call = reply.getByTestId("tool-call").filter({ hasText: "Bash" });
+  await expect(call).toContainText("Bash");
+  await expect(call).toContainText("exit code 2");
+  await expect(call).not.toContainText("worked");
+  await call.getByTestId("call-detail-toggle").click();
+  const box = call.getByTestId("call-detail");
+  await expect(box.getByTestId("call-input")).toContainText(`make check ${tag}`);
+  await expect(box.getByTestId("call-output")).toContainText(`error line ${tag}`);
+  await page.screenshot({ path: test.info().outputPath("exit-code-1280.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await call.scrollIntoViewIfNeeded();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(wide, "no sideways scroll with an exit-code call open at 390").toBeLessThanOrEqual(0);
+  await page.screenshot({ path: test.info().outputPath("exit-code-390.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
+});

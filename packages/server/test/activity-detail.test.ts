@@ -43,7 +43,7 @@ beforeEach(() => {
   const providers = createProviderRegistry(); providers.register(fake);
   const vaultTools = createVaultTools({ enabled: true, vault: () => vault, audit, clock, serverDecides: () => true });
   const tools = createToolHandlers(memory, clock, (a, c, t, taint) => router.post(a, c, t, taint), undefined, undefined, undefined, undefined, vaultTools);
-  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, activity, redactionFor: (id) => vault.redactionSecrets(id), onError: () => {} });
+  router = createRouter({ store, delivery, memory, sessions, providers, clock, toolsFor: (ctx) => tools(ctx), audit, activity, redactionFor: (id) => vault.redactionSecrets(id), onError: () => {}, browserAvailable: true });
 });
 afterEach(() => { for (const h of handles) h.close(); store.close(); rmSync(dir, { recursive: true, force: true }); rmSync(keyDir, { recursive: true, force: true }); });
 
@@ -53,7 +53,7 @@ function setup() {
   vault.setGrants(e.id, [a.id]);
   return a;
 }
-async function turn(dmId: string, tools: Array<{ name: string; args: Record<string, unknown> }>) {
+async function turn(dmId: string, tools: Array<{ name: string; args: Record<string, unknown>; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }>) {
   fake.script([{ text: "ok", tools }]);
   store.append({ conversationId: dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "go" });
   router.onMessage(dmId, { senderId: "owner", senderRole: "owner", text: "go" });
@@ -179,6 +179,74 @@ describe("tool-call detail (D77)", () => {
     expect(activity.getDetail!(String(rows[0]!.id))).toBeUndefined();
     const items = seen.flatMap((e) => ("item" in (e as object) ? [(e as { item: { tool: string; hasDetail: boolean } }).item] : []));
     expect(items.map((i) => [i.tool, i.hasDetail])).toEqual([["WebFetch", false], ["remember", true]]);
+  });
+  it("D150: a provider-run call that reports its input, result text and exit status records them, redacted and scrubbed", async () => {
+    const a = setup();
+    const seen: Array<{ item?: { id: string; tool: string; hasDetail?: boolean }; update?: { id: string; ok: boolean; exitCode?: number; signal?: string; reason?: string } }> = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string }; if (e.type === "activity") seen.push(e as never); });
+    const rows = await turn(a.dmId, [
+      { name: "Bash", args: {}, end: "error", input: JSON.stringify({ command: `cat notes # ${GITHUB}`, description: "Check notes" }), output: `failed for ${ANTHROPIC}\n[exit code: 2]`, exitCode: 2 },
+      { name: "Read", args: {}, end: "error", input: JSON.stringify({ file_path: `x ${CANARY}` }), output: "killed", signal: "SIGKILL" },
+    ]);
+    off();
+    expect(rows.map((r) => [r.tool, r.ok, r.reason, r.exitCode, r.signal, r.hasDetail])).toEqual([
+      ["Bash", false, "error", 2, undefined, true],
+      ["Read", false, "error", undefined, "SIGKILL", true],
+    ]);
+    const d = detail(rows[0]!.id);
+    expect(d.input).toContain("[token:github]");
+    expect(d.output).toContain("failed for [token:anthropic]");
+    expect(d.output).toContain("[exit code: 2]");
+    for (const part of [d.input ?? "", d.output ?? ""]) { expect(part).not.toContain(GITHUB); expect(part).not.toContain(ANTHROPIC); }
+    const r = detail(rows[1]!.id);
+    expect(r.input).toContain("[password:svc]");
+    expect(JSON.stringify(r)).not.toContain(CANARY);
+    expect(seen.flatMap((e) => (e.update ? [e.update] : []))).toContainEqual(expect.objectContaining({ ok: false, reason: "error", exitCode: 2 }));
+    expect(seen.flatMap((e) => (e.update ? [e.update] : []))).toContainEqual(expect.objectContaining({ ok: false, reason: "error", signal: "SIGKILL" }));
+    expect(seen.flatMap((e) => (e.item ? [e.item] : [])).map((i) => i.hasDetail)).toEqual([true, true]);
+  });
+  it("D150: the feed keeps an exit code or signal on a failed call only; malformed values are dropped", () => {
+    const at = new Date("2026-12-19T10:00:00Z");
+    for (const c of ["x1", "x2", "x3", "x4", "x5"]) activity.start({ callId: c, turnId: "t", agentId: "a", conversationId: "c", tool: "Bash", summary: "Bash" }, at);
+    activity.end("x1", false, at, "error", false, { exitCode: 2 });
+    activity.end("x2", false, at, "error", false, { signal: "SIGKILL" });
+    activity.end("x3", true, at, undefined, false, { exitCode: 1, signal: "bad signal!" });
+    activity.end("x4", false, at, "error", false, { errorSummary: "no such file" });
+    activity.end("x5", false, at, "refused", false, { errorSummary: "refused text" });
+    const [r5, r4, r3, r2, r1] = activity.page({ limit: 5 });
+    expect([r1!.ok, r1!.exitCode, r1!.signal]).toEqual([false, 2, undefined]);
+    expect([r2!.ok, r2!.exitCode, r2!.signal]).toEqual([false, undefined, "SIGKILL"]);
+    expect([r3!.ok, r3!.exitCode, r3!.signal]).toEqual([true, undefined, undefined]);
+    expect(r4!.errorSummary).toBe("no such file");
+    expect(r5!.errorSummary).toBeUndefined();
+  });
+  it("D150: a failed provider call's error first line is stored and streamed, redacted; a refusal keeps none", async () => {
+    const a = setup();
+    const seen: Array<{ update?: { ok: boolean; reason?: string; errorSummary?: string } }> = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string }; if (e.type === "activity") seen.push(e as never); });
+    const rows = await turn(a.dmId, [
+      { name: "Read", args: {}, end: "error", output: `no such file ${GITHUB}\nsecond line`, errorSummary: `no such file ${GITHUB}` },
+      { name: "Write", args: {}, end: "refused", output: "refused by the hook", errorSummary: "refused by the hook" },
+      { name: "Edit", args: {}, end: "error", output: "boom\n[exit code: 2]", exitCode: 2, errorSummary: "boom" },
+    ]);
+    off();
+    expect(rows.map((r) => [r.tool, r.ok, r.reason, r.errorSummary])).toEqual([
+      ["Read", false, "error", "no such file [token:github]"],
+      ["Write", false, "refused", undefined],
+      ["Edit", false, "error", undefined],
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(GITHUB);
+    expect(seen.flatMap((e) => (e.update ? [e.update] : []))).toContainEqual(expect.objectContaining({ ok: false, reason: "error", errorSummary: "no such file [token:github]" }));
+    expect(detail(rows[0]!.id).output).toBe(`no such file ${GITHUB}\nsecond line`.replace(GITHUB, "[token:github]"));
+  });
+  it("D150: a web or browser call keeps no detail and no error first line, even when the stream sends them", async () => {
+    const a = store.createAgent({ name: "Web", providerId: "fake", model: "m", web: true, browser: true });
+    const rows = await turn(a.dmId, [
+      { name: "WebFetch", args: { url: "https://example.com/x" }, end: "error", input: '{"url":"https://example.com/x"}', output: "<html>page text</html>", errorSummary: "page text" },
+      { name: "mcp__browser__browser_navigate", args: { url: "https://example.com/" }, end: "error", input: '{"url":"https://example.com/"}', output: "snapshot", errorSummary: "snapshot" },
+    ]);
+    expect(rows.map((r) => [r.tool, r.ok, r.hasDetail, r.errorSummary])).toEqual([["WebFetch", false, false, undefined], ["mcp__browser__browser_navigate", false, false, undefined]]);
+    for (const r of rows) expect(activity.getDetail!(String(r.id))).toBeUndefined();
   });
   it("hasDetail is worked out when the feed is read: once the detail is pruned it reads false and the detail is not found", async () => {
     const a = setup();

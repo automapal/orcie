@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, CACHE_INPUT_DISCOUNT, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, VAULT_TOOL_NAMES,
-  agentPath, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
+  ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, CACHE_INPUT_DISCOUNT, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, TOOL_IO_MAX, VAULT_TOOL_NAMES,
+  agentPath, capChars, errorLine, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
   type HookAccess, type ModelAccess, type Runner, type RunInput, type TurnLine,
 } from "./claude.js";
 
@@ -65,13 +65,76 @@ export function dshBashSummary(command: string): string {
   return names.length > 0 ? names.join(" · ") : programName(command.slice(0, TOOL_DETAIL_MAX));
 }
 
-/** A safe one-line activity detail for a dsh built-in (the same field choices Claude's own tools use). */
+/**
+ * The files a patch names, from its header lines (dsh's patch syntax: `*** Add File: p`, `*** Update File: p`, `*** Delete File: p`,
+ * and `*** Move to: q` after an update). A move reads `p → q`; paths as the model wrote them, joined with ", ". Empty when the
+ * patch names none (or is not text yet).
+ */
+export function dshPatchFiles(patch: string): string {
+  const files: Array<{ path: string; move?: string }> = [];
+  for (const raw of patch.slice(0, TOOL_DETAIL_MAX * 8).split("\n")) {
+    const line = raw.trimEnd();
+    const head = ["*** Add File: ", "*** Update File: ", "*** Delete File: "].find((h) => line.startsWith(h));
+    if (head !== undefined) {
+      const p = line.slice(head.length).trim();
+      if (p !== "") files.push({ path: p });
+      continue;
+    }
+    if (line.startsWith("*** Move to: ") && files.length > 0 && files[files.length - 1]!.move === undefined) {
+      const to = line.slice("*** Move to: ".length).trim();
+      if (to !== "") files[files.length - 1]!.move = to;
+    }
+  }
+  return capChars(files.map((f) => (f.move === undefined ? f.path : `${f.path} → ${f.move}`)).join(", "), TOOL_DETAIL_MAX);
+}
+
+/** A safe one-line activity detail for a dsh built-in (the same field choices Claude's own tools use; dsh's own row model). */
 export function dshToolDetail(name: string, input: unknown): string {
-  if (name === "bash") return isObj(input) && typeof input["command"] === "string" ? dshBashSummary(input["command"]) : "";
+  if (name === "bash") {
+    if (!isObj(input)) return "";
+    // dsh's own bash summary: the model's description (a required argument of its bash tool, already paid for in tokens), else
+    // the programs its command runs.
+    const description = typeof input["description"] === "string" ? input["description"].trim() : "";
+    if (description !== "") return capChars(description, TOOL_DETAIL_MAX);
+    return typeof input["command"] === "string" ? dshBashSummary(input["command"]) : "";
+  }
+  if (name === "apply_patch") return isObj(input) && typeof input["input"] === "string" ? dshPatchFiles(input["input"]) : "";
   const field = name === "read" || name === "write" || name === "edit" || name === "read_image" ? "file_path" : name === "glob" || name === "grep" ? "pattern" : undefined;
   if (field === undefined || !isObj(input) || typeof input[field] !== "string") return "";
   const v = input[field] as string;
   return [...v].length > TOOL_DETAIL_MAX ? [...v].slice(0, TOOL_DETAIL_MAX).join("") : v;
+}
+
+/** The text blocks of one tool result message, joined the way dsh's own result text is; a coded failure with no text reads as
+ *  "Name: CODE" (dsh's `resultText`). */
+function dshResultText(content: unknown, error?: unknown): string {
+  const parts: string[] = [];
+  if (Array.isArray(content)) {
+    for (const b of content) if (isObj(b) && b["type"] === "text" && typeof b["text"] === "string") parts.push(b["text"]);
+  }
+  if (parts.length === 0 && isObj(error) && typeof error["name"] === "string" && typeof error["code"] === "string") parts.push(`${error["name"]}: ${error["code"]}`);
+  return parts.reduce((all, p, i) => all + (i === 0 || all.endsWith("\n") ? "" : "\n") + p, "");
+}
+
+/**
+ * D150: a bash call's end status from dsh's own result markers (`tool-bash/render.ts`), anchored at the very end as dsh's
+ * `parseExitStatus` does: `[killed by signal: S]`, or `[exit code: N]` for a non-zero exit. dsh settles a failing command as a
+ * completed call with the marker in its result text, so the runner turns it into ok: false with the code; a zero exit or any
+ * other tool's text is returned unchanged. Only the marker is read, never the output around it.
+ */
+export function dshBashOutcome(line: Extract<TurnLine, { type: "tool_end" }>): TurnLine {
+  if (!line.ok || typeof line.output !== "string") return line;
+  const signal = /\n\[killed by signal: ([^\]\n]+)\]$/.exec(line.output);
+  if (signal?.[1] !== undefined) {
+    const s = capChars(signal[1].trim(), 32);
+    return s === "" ? line : { ...line, ok: false, reason: "error", signal: s };
+  }
+  const exit = /\n\[exit code: (-?\d+)\]$/.exec(line.output);
+  if (exit?.[1] !== undefined) {
+    const code = Number(exit[1]);
+    if (Number.isSafeInteger(code) && code !== 0) return { ...line, ok: false, reason: "error", exitCode: code };
+  }
+  return line;
 }
 
 /**
@@ -107,20 +170,28 @@ export function parseDshEvent(event: unknown): TurnLine[] {
     case "tool/call": {
       const name = data["name"];
       if (typeof name !== "string" || !TOOL_NAME.test(name)) return [];
+      const raw = typeof data["arguments"] === "string" ? data["arguments"] : undefined;
       let args: unknown;
-      try { args = JSON.parse(typeof data["arguments"] === "string" ? data["arguments"] : ""); } catch { args = undefined; }
+      try { args = JSON.parse(raw ?? ""); } catch { args = undefined; }
       const id = typeof data["callId"] === "string" && TOOL_USE_ID.test(data["callId"]) ? data["callId"] : undefined;
-      return [{ type: "tool", name, summary: dshToolDetail(name, args), ...(id !== undefined ? { id } : {}) }];
+      // The arguments travel as detail for the owner's on-demand view (D77); the server redacts them before storing.
+      const input = raw !== undefined && raw !== "" ? capChars(raw, TOOL_IO_MAX) : undefined;
+      return [{ type: "tool", name, summary: dshToolDetail(name, args), ...(id !== undefined ? { id } : {}), ...(input !== undefined ? { input } : {}) }];
     }
     case "tool/result": {
       const message = isObj(data["message"]) ? data["message"] : undefined;
       const id = message && typeof message["toolCallId"] === "string" && TOOL_USE_ID.test(message["toolCallId"]) ? message["toolCallId"] : undefined;
       if (id === undefined) return [];
-      if (message?.["isError"] !== true) return [{ type: "tool_end", id, ok: true }];
-      // The hooks bridge's PreToolUse/PostToolUse refusal and other denials carry this error code.
       const error = isObj(data["error"]) ? data["error"] : undefined;
+      const text = dshResultText(message?.["content"], error);
+      const output = text !== "" ? capChars(text, TOOL_IO_MAX) : undefined;
+      if (message?.["isError"] !== true) return [{ type: "tool_end", id, ok: true, ...(output !== undefined ? { output } : {}) }];
+      // The hooks bridge's PreToolUse/PostToolUse refusal and other denials carry this error code.
       const refused = error?.["code"] === "HOOK_DENIED" || error?.["code"] === "HOOK_BLOCKED";
-      return [{ type: "tool_end", id, ok: false, reason: refused ? "refused" : "error" }];
+      // D150: a failed call's first result line (dsh's errorSummary) when it is not a refusal; a bash exit marker keeps the row's
+      // summary and shows the exit pill instead (dshBashOutcome adds the code later, and the page prefers it).
+      const errText = output !== undefined && !refused ? errorLine(output) : "";
+      return [{ type: "tool_end", id, ok: false, reason: refused ? "refused" : "error", ...(output !== undefined ? { output } : {}), ...(errText !== "" ? { errorSummary: errText } : {}) }];
     }
     case "turn/end": {
       const reason = isObj(data["reason"]) ? data["reason"] : undefined;
@@ -426,6 +497,9 @@ export function createDshRunner(opts: DshRunnerOptions = {}): Runner {
       // notification committed during it, on the same transport, so the notes seen so far are complete when it resolves.
       let waitError: Error | undefined;
       let waitDone = false;
+      // D150: the tool each open call id belongs to, so a bash result's exit markers are read only for bash (never for text
+      // another tool happened to print).
+      const callNames = new Map<string, string>();
       const wait = channel.request("session/wait", { sessionId }).then(
         () => { waitDone = true; channel.poke(); },
         (e: Error) => { waitDone = true; waitError = e; channel.poke(); },
@@ -440,7 +514,14 @@ export function createDshRunner(opts: DshRunnerOptions = {}): Runner {
         const note = channel.notes.shift()!;
         if (note.method !== "session.event") continue;
         if (!isObj(note.params) || note.params["sessionId"] !== sessionId) continue;
-        for (const line of parseDshEvent(note.params["event"])) {
+        for (const whole of parseDshEvent(note.params["event"])) {
+          let line = whole;
+          if (line.type === "tool" && line.id !== undefined) callNames.set(line.id, line.name);
+          else if (line.type === "tool_end") {
+            const tool = callNames.get(line.id);
+            callNames.delete(line.id);
+            if (tool === "bash") line = dshBashOutcome(line);
+          }
           if (line.type === "error") failed = true;
           if (line.type === "tool_end") input.hook?.onToolResult?.(line.id);
           yield line;

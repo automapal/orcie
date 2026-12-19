@@ -213,6 +213,13 @@ export interface ActivityUpdate {
   readonly ok: boolean;
   /** Why a failed call failed, when known: a code, never the tool's own output. */
   readonly reason?: ActivityEndReason;
+  /** D150: a non-zero exit status the tool itself reported in its result (a shell command that failed), never its output. */
+  readonly exitCode?: number;
+  /** D150: the signal that ended a tool call ("SIGKILL", ...), from the tool's own result marker. */
+  readonly signal?: string;
+  /** D150: the first line of a failed call's own result text (redacted, at most 200 characters); dsh shows it in place of
+   *  the summary. Absent for a refusal and for a call that reported an exit code or signal instead. */
+  readonly errorSummary?: string;
   readonly endedAt: string;
   /** D77: true when the turn was tainted by the time the call ended (the call that tainted it, and every later one). */
   readonly tainted?: boolean;

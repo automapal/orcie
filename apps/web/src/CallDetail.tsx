@@ -14,6 +14,19 @@ export const RelaxedHere = createContext<boolean>(false);
 
 const INPUT_LINES = 6, OUTPUT_LINES = 10;
 
+/**
+ * D150 (dsh's `formatToolBody`): a call's arguments are shown indented when they are a JSON object or array, so a command and
+ * its description sit on their own lines; anything else is shown exactly as stored. Display only: the text stays plain text.
+ */
+export function prettyInput(text: string): string {
+  const s = text.trim();
+  if (!(s.startsWith("{") || s.startsWith("["))) return text;
+  try {
+    const v: unknown = JSON.parse(s);
+    return v !== null && typeof v === "object" ? JSON.stringify(v, null, 2) : text;
+  } catch { return text; }
+}
+
 function bytes(n: number): string {
   if (n < 1024) return t("call.bytes", { n });
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
@@ -28,11 +41,12 @@ function Block({ which, text, size, cut, lines, testId }: { which: "input" | "ou
   if (text === null) {
     return <div className="call-block" data-testid={testId}><b>{label}</b> <span className="muted">{size > 0 ? tr("call.notShown", { size: bytes(size) }) : tr("call.nothing")}</span></div>;
   }
-  const rows = text.split("\n");
+  const body = which === "input" ? prettyInput(text) : text;
+  const rows = body.split("\n");
   const long = rows.length > lines;
-  const shown = long && !all ? rows.slice(0, lines).join("\n") : text;
+  const shown = long && !all ? rows.slice(0, lines).join("\n") : body;
   async function copy() {
-    try { await copyText(text ?? ""); setCopied("yes"); } catch { setCopied("no"); }
+    try { await copyText(body); setCopied("yes"); } catch { setCopied("no"); }
     setTimeout(() => setCopied(""), 2000);
   }
   return (

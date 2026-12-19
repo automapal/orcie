@@ -25,4 +25,11 @@ describe("D140 tool calls under a reply in zh-CN", () => {
     expect(screen.getByTestId("tool-calls").querySelector("summary")).toHaveTextContent(/^1 tool call · /);
     expect(screen.getByTestId("tool-call")).toHaveTextContent("worked · 2.0 s");
   });
+  it("D150: a failed command's exit code and signal are in Chinese too", () => {
+    act(() => setLocale("zh-CN"));
+    render(<ToolCalls calls={normalizeActivity([e({ ok: false, reason: "error", exitCode: 2 }), e({ id: 2, ok: false, reason: "error", signal: "SIGKILL" })])} />);
+    const rows = screen.getAllByTestId("tool-call");
+    expect(rows[0]).toHaveTextContent("退出码 2");
+    expect(rows[1]).toHaveTextContent("信号 SIGKILL");
+  });
 });

@@ -1,6 +1,6 @@
 import { isAgentBrowserStatus } from "./browser-status";
 import type { AgentBrowserStatus } from "./contract";
-import { endReason } from "./activity-reason";
+import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
 import { normalizePauseEvent } from "./pause-state";
 import { normalizeBrowserState } from "./browser/state";
 import { normalizeHirePlan } from "./hire-plan";
@@ -57,6 +57,12 @@ export interface ActivityCall {
   readonly endedAt?: string;
   /** The server's fixed end code for a failed call (#76), shown only through the page's own words. */
   readonly reason?: ActivityEndReason;
+  /** D150: a non-zero exit code the tool reported in its result, shown as "exit code N" (dsh's exit pill). */
+  readonly exitCode?: number;
+  /** D150: the signal that killed the tool call ("SIGKILL", ...), from the tool's own result marker. */
+  readonly signal?: string;
+  /** D150: the first line of a failed call's own result text, shown in place of the summary like dsh's errorSummary. */
+  readonly errorSummary?: string;
 }
 const MAX_CALLS = 50;
 
@@ -157,7 +163,8 @@ export function applyEvent(state: StreamState, ev: StreamEvent): StreamState {
           ...(ev.item.hasDetail === true ? { hasDetail: true } : {}), ...(ev.item.tainted === true ? { tainted: true } : {}) }].slice(-MAX_CALLS);
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
-      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...(ev.update.tainted === true ? { tainted: true } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason) } : c));
+      const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...(ev.update.tainted === true ? { tainted: true } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason),
+        ...(ev.update.ok === false ? { ...callOutcome((ev.update as { exitCode?: unknown }).exitCode, (ev.update as { signal?: unknown }).signal), ...errorSummaryText((ev.update as { errorSummary?: unknown }).errorSummary) } : {}) } : c));
       return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
     }
     case "pause":

@@ -13,7 +13,7 @@ export function lastMessageText(prompt: string): string {
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
  * until POST /api/test/release, then ends ok. It does not reach the platform's tool handler.
  */
-export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error" }> }
+export type ScriptedReply = string | { blocks: readonly string[] } | { text?: string; tools: Array<{ name: string; args: Record<string, unknown>; hold?: true; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string; errorSummary?: string }> }
   /** P0b: the turn fails, with the provider's "model not found" code or as an ordinary (transient) failure. */
   | { fail: "model_not_found" | "transient" | "stopped_vault" | "restricted_unsupported" | "container_down" | "provider_limit" };
 
@@ -96,7 +96,15 @@ export class FakeProvider implements AiProvider {
             if (dec && !dec.allow) { toolResults.push({ name: c.name, ok: false, out: dec.reason ?? "refused by the platform" }); continue; }
             let host: string | undefined;
             try { const u = new URL(String(c.args["url"] ?? "")); if (u.protocol === "https:" || u.protocol === "http:") host = u.hostname; } catch { /* no host */ }
-            yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}) };
+            // D150: a scripted web call may say how it ended and carry its own input/output, to check the router keeps no detail
+            // for a web or browser call (untrusted page content).
+            const ended = c.end !== undefined || c.output !== undefined || c.errorSummary !== undefined;
+            const wid = ended ? `toolu_fake_${toolResults.length + 1}` : undefined;
+            yield { type: "tool" as const, name: c.name, summary: "", ...(host ? { host } : {}), ...(wid ? { id: wid } : {}), ...(c.input !== undefined ? { input: c.input } : {}) };
+            if (wid !== undefined) {
+              const ok = c.end !== "error" && c.end !== "refused";
+              yield { type: "tool_end" as const, id: wid, ok, ...(ok ? {} : { reason: c.end === "refused" ? "refused" as const : "error" as const }), ...(c.output !== undefined ? { output: c.output } : {}), ...(c.errorSummary !== undefined ? { errorSummary: c.errorSummary } : {}) };
+            }
             toolResults.push({ name: c.name, ok: true, out: "page read" });
             continue;
           }
@@ -110,8 +118,9 @@ export class FakeProvider implements AiProvider {
           // A provider-own call that says how it ended (the agent service's tool_end), e.g. a ToolSearch the CLI refused.
           if (c.end) {
             const id = `toolu_fake_${toolResults.length + 1}`;
-            yield { type: "tool" as const, name: c.name, summary: "", id };
-            yield { type: "tool_end" as const, id, ok: c.end === "ok", ...(c.end === "ok" ? {} : { reason: c.end }) };
+            yield { type: "tool" as const, name: c.name, summary: "", id, ...(c.input !== undefined ? { input: c.input } : {}) };
+            yield { type: "tool_end" as const, id, ok: c.end === "ok", ...(c.end === "ok" ? {} : { reason: c.end }), ...(c.output !== undefined ? { output: c.output } : {}),
+              ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}), ...(c.signal !== undefined ? { signal: c.signal } : {}), ...(c.errorSummary !== undefined ? { errorSummary: c.errorSummary } : {}) };
             toolResults.push({ name: c.name, ok: c.end === "ok", out: c.end });
             continue;
           }
