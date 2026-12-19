@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { HeaderNoteContext, type HeaderNote } from "./headerNote";
 import { Avatar, StatusDot } from "./Avatar";
 import { Icon } from "./Icons";
-import { externalPresence, uiStatus } from "./status";
+import { externalPresence, remoteActivityText, uiStatus } from "./status";
 import { ago } from "./relativeTime";
 import { TRUST_TEXT } from "./RoomControls";
 import { roomPurpose } from "./roomPurpose";
@@ -38,7 +38,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   /** A member's view of a room: who is in it (by name only) and which agents answer them. The server filters; this only shows it. */
   roster?: { people: readonly { name: string; you?: true }[]; agents: readonly { name: string; answersYou: boolean; id?: string | undefined }[] };
   resources?: string | undefined; onBack?: () => void; onStop?: () => void; stopping?: boolean;
-  members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string }[];
+  /** C3 #359: a remote member (`remote`) may carry the tool label of its shared state; local members never show it. */
+  members?: readonly { id?: string; name: string; status: AgentStatus | string; role?: string; remote?: boolean; tool?: string }[];
   /** Owner only: opens a room member's profile editor. */
   onEditMemberProfile?: ((agentId: string) => void) | undefined;
   /** Owner only: opens the agent's profile editor (DMs). */
@@ -167,6 +168,7 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
               <li key={m.id ?? i} data-testid="member-row">
                 <Avatar name={m.name} size="sm" status={uiStatus(m.status)} />
                 <span className="member-name">{m.name}</span>
+                {m.remote && remoteActivityText(m.status, m.tool) ? <span className="member-tool" data-testid="member-tool">{remoteActivityText(m.status, m.tool)}</span> : null}
                 {m.role ? <span className="member-role">{m.role}</span> : null}
                 {onEditMemberProfile && m.id ? (
                   <button type="button" data-testid="member-profile" onClick={(e) => { (e.currentTarget.closest("details") as HTMLDetailsElement | null)?.removeAttribute("open"); onEditMemberProfile(m.id!); }}>{tr("header.profile")}</button>

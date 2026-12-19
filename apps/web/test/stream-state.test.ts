@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, initialState } from "../src/stream-state";
+import { applyEvent, clearLive, initialState, resyncDone } from "../src/stream-state";
 import type { MessageView, StreamEvent } from "../src/contract";
 
 const msg = (conversationId: string, seq: number, extra: Partial<MessageView> = {}): MessageView => ({
@@ -137,5 +137,43 @@ describe("typing indicators", () => {
     let s = applyEvent(initialState(), { id: 1, type: "typing", conversationId: "r", agentId: "a1", on: true });
     s = applyEvent(s, ev(2, msg("r", 1, { senderId: "a1", senderRole: "agent" })));
     expect(s.typing["r"] ?? []).toEqual([]);
+  });
+});
+
+// C4 #359: another Orcie's agent live state in a shared room (owner only, live only), from the `room_activity` event.
+describe("room activity (C4 #359)", () => {
+  const activity = (id: number, o: Record<string, unknown>) => ({ id, type: "room_activity", conversationId: "r", agentId: "a1", ...o }) as unknown as StreamEvent;
+  it("keeps each remote agent's state and tool label per conversation, the latest event winning", () => {
+    let s = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
+    expect(s.roomActivity?.["r"]?.["a1"]).toEqual({ state: "working", tool: "bash" });
+    s = applyEvent(s, activity(2, { agentId: "a2", state: "browsing" }));
+    s = applyEvent(s, activity(3, { state: "idle", tool: "bash" }));
+    expect(s.roomActivity?.["r"]?.["a1"]).toEqual({ state: "idle" });
+    expect(s.roomActivity?.["r"]?.["a2"]).toEqual({ state: "browsing" });
+  });
+  it("drops a malformed event (bad state or ids) and a tool label outside the contract alphabet or with idle", () => {
+    const good = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
+    for (const bad of [
+      activity(2, { state: "dancing" }),
+      activity(2, { state: "working", conversationId: "../x" }),
+      activity(2, { state: "working", agentId: "" }),
+    ]) expect(applyEvent(good, bad).roomActivity).toEqual(good.roomActivity);
+    // A bad tool label never reaches the view: only the state is kept.
+    expect(applyEvent(good, activity(2, { state: "working", tool: "bash --help; rm -rf /" })).roomActivity?.["r"]?.["a1"]).toEqual({ state: "working" });
+    expect(applyEvent(good, activity(2, { state: "working", tool: "x".repeat(41) })).roomActivity?.["r"]?.["a1"]).toEqual({ state: "working" });
+    // idle is kept but never carries a tool label, even if one is sent.
+    expect(applyEvent(good, activity(2, { state: "idle", tool: "bash" })).roomActivity?.["r"]?.["a1"]).toEqual({ state: "idle" });
+    expect(applyEvent(good, activity(2, { state: "working", tool: "web_search" })).roomActivity?.["r"]?.["a1"]).toEqual({ state: "working", tool: "web_search" });
+  });
+  it("is dropped on reconnect, since live state is not replayed", () => {
+    const s = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
+    expect(clearLive(s).roomActivity).toEqual({});
+  });
+  it("is dropped after a resync too, once the lists and room views are refetched", () => {
+    let s = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
+    s = applyEvent(s, { id: 40, type: "resync" });
+    expect(s.roomActivity?.["r"]?.["a1"]).toEqual({ state: "working", tool: "bash" });
+    expect(resyncDone(s).roomActivity).toEqual({});
+    expect(resyncDone(s).needsResync).toBe(false);
   });
 });

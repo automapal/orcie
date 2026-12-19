@@ -320,6 +320,7 @@
  "header.shared.ended": "Shared from {org} (ended)",
  "header.shared.agents": "Shared from {org} · your agents: {names}",
  "header.shared.none": "Shared from {org} · none of your agents yet",
+ "header.remoteFrom": "from {org}",
  "header.noAgents": "No agents yet",
  "header.noAgentForYou": "No agent in this room for you",
  "header.members": {

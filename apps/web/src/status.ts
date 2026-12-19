@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { activityToolName } from "./activityText";
 import type { AgentStatus, ConversationView } from "./contract";
 
 // One status per agent, the same everywhere (design §5). "browsing" is a kind of working with its own dot and words (D62:
@@ -17,6 +18,16 @@ export function uiStatus(s: AgentStatus | string | undefined): UiStatus {
     case "stopped": return "stopped";
     default: return "unhealthy";
   }
+}
+
+/**
+ * C3 #359: what an agent of another Orcie is doing in a shared room, from its state and optional tool label (the label only,
+ * never arguments or output). Empty when idle or absent; the tool label is shown by its display name (activityToolName).
+ */
+export function remoteActivityText(state: string | undefined, tool?: string): string {
+  const s = uiStatus(state ?? "idle");
+  if (s !== "working" && s !== "browsing") return "";
+  return tool ? activityToolName(tool) : t(s === "browsing" ? "header.browsing" : "header.working");
 }
 
 export function footerStatus(agents: readonly { status: AgentStatus | string }[], live: boolean): string {

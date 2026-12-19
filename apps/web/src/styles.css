@@ -330,6 +330,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .member-list li { display: flex; align-items: center; gap: 8px; padding: 6px; }
 .member-list .member-name { font-weight: 600; }
 .member-list .member-role { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.member-list .member-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
 .member-list button { margin-left: auto; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .chat-header details.members + .stop { margin-left: 8px; }
 /* Web access toggle and its warning in the Profile view; the "Web" tag in the DM header. */
@@ -1538,6 +1539,7 @@ select:disabled { opacity: .55; cursor: default; }
 .share-agents { list-style: none; margin: 0; padding: 0 0 0 10px; }
 .share-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; }
 .share-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.share-tool { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9em; }
 .share-with { display: block; width: 100%; text-align: left; min-height: 36px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .share-with:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); }
 .link.danger { color: var(--bad); }
