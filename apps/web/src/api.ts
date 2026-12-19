@@ -11,7 +11,7 @@ import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHo
 import type { AgentBrowserStatus } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
-import { endReason } from "./activity-reason";
+import { callOutcome, endReason } from "./activity-reason";
 import { checkName, NAME_DOMAIN } from "./contract";
 import { BUNDLE_MAX_BYTES, type ExportRequest, type ExportView } from "./contract";
 import { normalizeExportList, normalizeExportView, normalizePreview, normalizeResult, type ImportDone, type Preview } from "./exportImport";
@@ -630,7 +630,7 @@ export function normalizeActivity(v: unknown): ActivityEntry[] {
     if (typeof tool !== "string" || tool === "" || !ISO(startedAt)) continue;
     const ended = ISO(r["endedAt"]) ? r["endedAt"] as string : undefined;
     out.push({ id, agentId, conversationId, tool: tool.slice(0, 60), summary: typeof r["summary"] === "string" ? r["summary"].slice(0, 300) : "", startedAt,
-      ...(ended ? { endedAt: ended, ok: r["ok"] === true, ...endReason(r["ok"], r["reason"]) } : {}),
+      ...(ended ? { endedAt: ended, ok: r["ok"] === true, ...endReason(r["ok"], r["reason"]), ...(r["ok"] === false ? callOutcome(r["exitCode"], r["signal"]) : {}) } : {}),
       ...(typeof r["replySeq"] === "number" && isValidSeq(r["replySeq"]) ? { replySeq: r["replySeq"] } : {}),
       ...(r["hasDetail"] === true ? { hasDetail: true } : {}), ...(r["tainted"] === true ? { tainted: true } : {}) });
   }

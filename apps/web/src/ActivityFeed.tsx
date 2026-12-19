@@ -42,6 +42,16 @@ export function failedWords(reason: unknown): string { return t(REASON_WORDS.get
 /** The words for a call's state; a failed call says why when the server sent a known code. */
 export function stateWords(st: CallState, reason: unknown): string { return st === "failed" ? failedWords(reason) : t(STATE_WORDS[st]); }
 
+/**
+ * D150: the words for how a call ended. A failed call whose tool reported its own end status says it the way dsh does — "exit
+ * code 1", "signal SIGKILL" — instead of the generic reason; otherwise the state words (with the reason code when known).
+ */
+export function outcomeWords(st: CallState, reason: unknown, exitCode?: number, signal?: string): string {
+  if (st === "failed" && exitCode !== undefined) return t("activity.exitCode", { code: exitCode });
+  if (st === "failed" && signal !== undefined) return t("activity.signal", { signal });
+  return stateWords(st, reason);
+}
+
 /** "0.4 s", "12 s", "3 min" — empty when there is no end. */
 export function duration(startedAt: string, endedAt: string | undefined): string {
   if (!endedAt) return "";
@@ -108,7 +118,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
                 {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
                 {callDetail(e.tool, e.summary) ? <small>{callDetail(e.tool, e.summary)}</small> : null}
               </span>
-              <span className={`activity-state ${st}`} data-testid="activity-state">{stateWords(st, e.reason)}{took ? ` · ${took}` : ""}</span>
+              <span className={`activity-state ${st}`} data-testid="activity-state">{outcomeWords(st, e.reason, e.exitCode, e.signal)}{took ? ` · ${took}` : ""}</span>
               <CallDetail id={e.id} tool={e.tool} hasDetail={e.hasDetail} tainted={e.tainted} onSignedOut={onSignedOut} />
             </li>
           );

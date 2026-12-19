@@ -15,12 +15,18 @@ export type TurnLine =
   /** The model's reasoning for this step (DSH assistant message reasoning block); shown as a Think row, never posted. */
   | { type: "thinking"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
-  | { type: "tool"; name: string; summary: string; host?: string; id?: string }
+  /**
+   * D150: `input` is the call's arguments as JSON text, bounded by TOOL_IO_MAX, for the owner's on-demand detail (D77). Only a
+   * runner that has them (the DeepSeek Harness runner) sets it; the server redacts it before storing, as for a platform call.
+   */
+  | { type: "tool"; name: string; summary: string; host?: string; id?: string; input?: string }
   /**
    * How a tool call from the stream ended (`id` from its `tool` line). `refused`: the CLI's permissions or the platform's hook
-   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text.
+   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text. D150: `output` is the result's
+   * text (bounded by TOOL_IO_MAX) for the owner's on-demand detail; `exitCode` and `signal` are the tool's own end markers
+   * (a shell command that exited non-zero or was killed), never parsed from a refusal message.
    */
-  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error" }
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
@@ -60,6 +66,9 @@ const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
  * its last three parts, the rest to the line's width), so a secret is never cut in two before the redactor sees it (QA).
  */
 export const TOOL_DETAIL_MAX = 1000;
+/** D150: the most characters of a provider call's input or result text sent in a turn line for the owner's detail (the server
+ *  redacts it, then cuts it to ACTIVITY_DETAIL_MAX_BYTES). Well under the agent stream's 1 MB line limit. */
+export const TOOL_IO_MAX = 32_000;
 const DETAIL_FIELD: Readonly<Record<string, string>> = {
   Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path",
   Bash: "description", Grep: "pattern", Glob: "pattern", Task: "description", Agent: "description",

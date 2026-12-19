@@ -53,7 +53,7 @@ function setup() {
   vault.setGrants(e.id, [a.id]);
   return a;
 }
-async function turn(dmId: string, tools: Array<{ name: string; args: Record<string, unknown> }>) {
+async function turn(dmId: string, tools: Array<{ name: string; args: Record<string, unknown>; end?: "ok" | "refused" | "error"; input?: string; output?: string; exitCode?: number; signal?: string }>) {
   fake.script([{ text: "ok", tools }]);
   store.append({ conversationId: dmId, senderId: "owner", senderName: "Owner", senderRole: "owner", text: "go" });
   router.onMessage(dmId, { senderId: "owner", senderRole: "owner", text: "go" });
@@ -179,6 +179,42 @@ describe("tool-call detail (D77)", () => {
     expect(activity.getDetail!(String(rows[0]!.id))).toBeUndefined();
     const items = seen.flatMap((e) => ("item" in (e as object) ? [(e as { item: { tool: string; hasDetail: boolean } }).item] : []));
     expect(items.map((i) => [i.tool, i.hasDetail])).toEqual([["WebFetch", false], ["remember", true]]);
+  });
+  it("D150: a provider-run call that reports its input, result text and exit status records them, redacted and scrubbed", async () => {
+    const a = setup();
+    const seen: Array<{ item?: { id: string; tool: string; hasDetail?: boolean }; update?: { id: string; ok: boolean; exitCode?: number; signal?: string; reason?: string } }> = [];
+    const off = store.onEvent((_id, json) => { const e = JSON.parse(json) as { type: string }; if (e.type === "activity") seen.push(e as never); });
+    const rows = await turn(a.dmId, [
+      { name: "Bash", args: {}, end: "error", input: JSON.stringify({ command: `cat notes # ${GITHUB}`, description: "Check notes" }), output: `failed for ${ANTHROPIC}\n[exit code: 2]`, exitCode: 2 },
+      { name: "Read", args: {}, end: "error", input: JSON.stringify({ file_path: `x ${CANARY}` }), output: "killed", signal: "SIGKILL" },
+    ]);
+    off();
+    expect(rows.map((r) => [r.tool, r.ok, r.reason, r.exitCode, r.signal, r.hasDetail])).toEqual([
+      ["Bash", false, "error", 2, undefined, true],
+      ["Read", false, "error", undefined, "SIGKILL", true],
+    ]);
+    const d = detail(rows[0]!.id);
+    expect(d.input).toContain("[token:github]");
+    expect(d.output).toContain("failed for [token:anthropic]");
+    expect(d.output).toContain("[exit code: 2]");
+    for (const part of [d.input ?? "", d.output ?? ""]) { expect(part).not.toContain(GITHUB); expect(part).not.toContain(ANTHROPIC); }
+    const r = detail(rows[1]!.id);
+    expect(r.input).toContain("[password:svc]");
+    expect(JSON.stringify(r)).not.toContain(CANARY);
+    expect(seen.flatMap((e) => (e.update ? [e.update] : []))).toContainEqual(expect.objectContaining({ ok: false, reason: "error", exitCode: 2 }));
+    expect(seen.flatMap((e) => (e.update ? [e.update] : []))).toContainEqual(expect.objectContaining({ ok: false, reason: "error", signal: "SIGKILL" }));
+    expect(seen.flatMap((e) => (e.item ? [e.item] : [])).map((i) => i.hasDetail)).toEqual([true, true]);
+  });
+  it("D150: the feed keeps an exit code or signal on a failed call only; malformed values are dropped", () => {
+    const at = new Date("2026-12-19T10:00:00Z");
+    for (const c of ["x1", "x2", "x3"]) activity.start({ callId: c, turnId: "t", agentId: "a", conversationId: "c", tool: "Bash", summary: "Bash" }, at);
+    activity.end("x1", false, at, "error", false, { exitCode: 2 });
+    activity.end("x2", false, at, "error", false, { signal: "SIGKILL" });
+    activity.end("x3", true, at, undefined, false, { exitCode: 1, signal: "bad signal!" });
+    const [r3, r2, r1] = activity.page({ limit: 3 });
+    expect([r1!.ok, r1!.exitCode, r1!.signal]).toEqual([false, 2, undefined]);
+    expect([r2!.ok, r2!.exitCode, r2!.signal]).toEqual([false, undefined, "SIGKILL"]);
+    expect([r3!.ok, r3!.exitCode, r3!.signal]).toEqual([true, undefined, undefined]);
   });
   it("hasDetail is worked out when the feed is read: once the detail is pruned it reads false and the detail is not found", async () => {
     const a = setup();

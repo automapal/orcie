@@ -253,11 +253,16 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         else if (l.type === "tool" && typeof l["name"] === "string") {
           const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
           const id = typeof l["id"] === "string" && TOOL_USE_ID.test(l["id"]) ? l["id"] : undefined;
-          yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}), ...(id ? { id } : {}) };
+          // D150: the call's arguments (bounded by the agent) for the owner's on-demand detail; the server redacts them.
+          const input = typeof l["input"] === "string" && l["input"] !== "" ? l["input"] : undefined;
+          yield { type: "tool", name: l["name"], summary: typeof l["summary"] === "string" ? l["summary"] : "", ...(host ? { host } : {}), ...(id ? { id } : {}), ...(input !== undefined ? { input } : {}) };
         }
         else if (l.type === "tool_end" && typeof l["id"] === "string" && TOOL_USE_ID.test(l["id"]) && typeof l["ok"] === "boolean") {
           const reason = l["reason"] === "refused" || l["reason"] === "error" ? l["reason"] : undefined;
-          yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}) };
+          const output = typeof l["output"] === "string" && l["output"] !== "" ? l["output"] : undefined;
+          const exitCode = typeof l["exitCode"] === "number" && Number.isSafeInteger(l["exitCode"]) && l["exitCode"] !== 0 ? l["exitCode"] : undefined;
+          const signal = typeof l["signal"] === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(l["signal"]) ? l["signal"] : undefined;
+          yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}), ...(output !== undefined ? { output } : {}), ...(exitCode !== undefined ? { exitCode } : {}), ...(signal !== undefined ? { signal } : {}) };
         }
         else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);

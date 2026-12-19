@@ -600,7 +600,8 @@ export function createRouter(d: RouterDeps): Router {
       // Live activity for the owner (web-ui design §8.3): one item per tool call, started and ended; the summary never holds output.
       let itemN = 0; let completed = false; let streamItem: string | undefined;
       const openItems = new Set<string>();
-      // D77: hasDetail is true only for platform calls, whose detail the handler records; tainted is the turn's taint as it starts.
+      // D77: hasDetail is true for platform calls and for a provider-run call whose runner sent its input (D150); tainted is the
+      // turn's taint as the call starts.
       const startItem = (name: string, args?: unknown, summary?: string, argsHash?: string, hasDetail = false) => {
         const id = attempt === 1 ? `${turnKey}-${++itemN}` : `${turnKey}-r${attempt}-${++itemN}`;
         openItems.add(id);
@@ -650,11 +651,18 @@ export function createRouter(d: RouterDeps): Router {
         if (!counted || ctx.tainted) return;
         if ((await readCalls()) !== baseline) taintNow();
       };
-      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason) => {
+      // D150: `outcome` is a tool's own end status (a non-zero exit code or signal from its result), shown like dsh's exit pill.
+      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason, outcome?: { exitCode?: number; signal?: string }) => {
         if (id === undefined || !openItems.delete(id)) return;
-        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}), endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });
-        d.activity?.end(id, ok, d.clock.now(), reason, ctx.tainted);
+        d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}),
+          ...(outcome?.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}), ...(outcome?.signal !== undefined ? { signal: outcome.signal } : {}),
+          endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });
+        d.activity?.end(id, ok, d.clock.now(), reason, ctx.tainted, outcome);
       };
+      // D77/D150: the detail text cleaner (vault redaction, then the token scrubber) shared by platform calls and by a
+      // provider-run call that sends its input or result text; storing detail is always best effort and never fails a call.
+      const cleanDetail = (t: string) => scrubTokens(redactor.quiet(t));
+      const keepDetail = (fn: () => void) => { try { fn(); } catch { /* detail is best effort: never fails the call */ } };
       // The provider's own calls that say how they ended (tool_end, by the CLI's tool_use id): the activity row they opened.
       const streamItems = new Map<string, string>();
       // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
@@ -691,15 +699,14 @@ export function createRouter(d: RouterDeps): Router {
               // D77: the owner's on-demand detail. Arguments are already vault-redacted (above); output is redacted the same way;
               // both get the token scrubber. Vault tools never store output, only the fixed marker. Stored apart from the feed
               // line, and never read by the journal, recall, read_room or the memory block.
-              const clean = (t: string) => scrubTokens(redactor.quiet(t));
               const withheld = WITHHELD.has(toolLabel(n));
-              try { d.activity?.detail?.(id, { input: clean(JSON.stringify(a) ?? "") }); if (withheld) d.activity?.detail?.(id, { withheld: true }); } catch { /* detail is best effort: never fails the call */ }
+              keepDetail(() => { d.activity?.detail?.(id, { input: cleanDetail(JSON.stringify(a) ?? "") }); if (withheld) d.activity?.detail?.(id, { withheld: true }); });
               const keep = (out: unknown) => {
-                try {
+                keepDetail(() => {
                   const text = typeof out === "string" ? out : JSON.stringify(out) ?? "";
                   // A vault tool's output never leaves this function: only its size is stored.
-                  d.activity?.detail?.(id, withheld ? { outputBytes: Buffer.byteLength(text, "utf8") } : { output: clean(text) });
-                } catch { /* best effort */ }
+                  d.activity?.detail?.(id, withheld ? { outputBytes: Buffer.byteLength(text, "utf8") } : { output: cleanDetail(text) });
+                });
               };
               try { const r = await handler(n, a, io); endItem(id, true); keep(r); return r; }
               catch (e) { endItem(id, false); keep(e instanceof Error ? e.message : "error"); throw e; }
@@ -717,7 +724,13 @@ export function createRouter(d: RouterDeps): Router {
           // The provider's own tools (files, shell) with no id end when the next event comes; with an id, on their tool_end.
           if (ev.type === "tool_end") {
             const item = streamItems.get(ev.id);
-            if (item !== undefined) { streamItems.delete(ev.id); endItem(item, ev.ok, ev.ok ? undefined : ev.reason ?? "error"); }
+            if (item !== undefined) {
+              streamItems.delete(ev.id);
+              const outcome = { ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}), ...(ev.signal !== undefined ? { signal: ev.signal } : {}) };
+              endItem(item, ev.ok, ev.ok ? undefined : ev.reason ?? "error", Object.keys(outcome).length > 0 ? outcome : undefined);
+              // D150: the provider tool's result text, for the owner's on-demand detail (redacted and scrubbed like a platform call).
+              if (typeof ev.output === "string" && ev.output !== "") keepDetail(() => d.activity?.detail?.(item, { output: cleanDetail(ev.output!) }));
+            }
             continue;
           }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
@@ -737,10 +750,15 @@ export function createRouter(d: RouterDeps): Router {
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
-            const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host)))
-              : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : ""))) : undefined;
-            if (opened !== undefined && ev.id !== undefined) streamItems.set(ev.id, opened);
-            else streamItem = opened;
+            const input = typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
+            const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
+              : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;
+            if (opened !== undefined) {
+              // D150: the provider tool's arguments, for the owner's on-demand detail (redacted and scrubbed like a platform call).
+              if (input !== undefined) keepDetail(() => d.activity?.detail?.(opened, { input: cleanDetail(input) }));
+              if (ev.id !== undefined) streamItems.set(ev.id, opened);
+              else streamItem = opened;
+            } else streamItem = opened;
           }
         }
         // The session is marked tainted if this turn was, from the start or from a web call or tool result mid-turn (04.5).

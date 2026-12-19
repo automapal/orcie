@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { failedWords, stateWords } from "../src/ActivityFeed";
+import { failedWords, outcomeWords, stateWords } from "../src/ActivityFeed";
 import { ActivityRow } from "../src/ActivityRow";
 import { ToolCalls } from "../src/ToolCalls";
 import { normalizeActivity } from "../src/api";
@@ -45,5 +45,38 @@ describe("why a tool call failed (#76 end codes)", () => {
     s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", item: { id: "c1", tool: "Bash", summary: "", startedAt: "2026-12-05T14:46:20Z" } } as never);
     s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", update: { id: "c1", ok: false, reason: "anything the tool printed", endedAt: "2026-12-05T14:46:21Z" } } as never);
     expect(s.activity["dm-hr"]!["hr"]![0]!.reason).toBeUndefined();
+  });
+
+  it("D150: a failed call's own exit code or signal replaces the generic words, like dsh's exit pill", () => {
+    expect(outcomeWords("failed", "error", 2)).toBe("exit code 2");
+    expect(outcomeWords("failed", "error", undefined, "SIGKILL")).toBe("signal SIGKILL");
+    expect(outcomeWords("ok", undefined, 2, "SIGKILL")).toBe("worked");
+    expect(outcomeWords("failed", "refused", 1)).toBe("exit code 1");
+    expect(outcomeWords("failed", undefined)).toBe("failed or stopped");
+  });
+
+  it("D150: the feed and the live row carry the exit code; only failed, well-formed values are kept", () => {
+    const rows = normalizeActivity([
+      row({ ok: false, reason: "error", exitCode: 2 }),
+      row({ id: 2, ok: false, reason: "error", signal: "SIGKILL" }),
+      row({ id: 3, ok: true, exitCode: 1, signal: "SIGKILL" }),
+      row({ id: 4, ok: false, exitCode: 0, signal: "not a signal!" }),
+      row({ id: 5, ok: false, exitCode: 1.5 }),
+    ]);
+    expect(rows.map((r) => [r.exitCode, r.signal])).toEqual([[2, undefined], [undefined, "SIGKILL"], [undefined, undefined], [undefined, undefined], [undefined, undefined]]);
+    render(<ToolCalls calls={rows.slice(0, 2)} />);
+    const states = screen.getAllByTestId("tool-call").map((li) => li.querySelector(".post-call-state")?.textContent);
+    expect(states[0]).toMatch(/^exit code 2 · 1\.0 s/);
+    expect(states[1]).toMatch(/^signal SIGKILL · 1\.0 s/);
+  });
+
+  it("D150: the live update's exit code shows without a reload", () => {
+    let s = initialState();
+    s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", item: { id: "c1", tool: "bash", summary: 'Bash "check"', startedAt: "2026-12-05T14:46:20Z" } } as never);
+    s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", update: { id: "c1", ok: false, reason: "error", exitCode: 2, endedAt: "2026-12-05T14:46:21Z" } } as never);
+    const calls = s.activity["dm-hr"]!["hr"]!;
+    expect(calls[0]).toMatchObject({ done: true, ok: false, reason: "error", exitCode: 2 });
+    render(<ActivityRow working={[{ agentId: "hr", name: "HR", calls }]} />);
+    expect(screen.getByTestId("activity-call").textContent).toContain("exit code 2");
   });
 });

@@ -2782,9 +2782,23 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const b = body.value as Record<string, unknown> | null;
             const r = b && typeof b === "object" ? b["replies"] : undefined;
             const okText = (x: unknown) => typeof x === "string" && x.length >= 1 && x.length <= 8000;
-            const okCall = (c: unknown) => typeof c === "object" && c !== null && !Array.isArray(c) && ["args,name", "args,hold,name"].includes(Object.keys(c).sort().join()) && ((c as { hold?: unknown }).hold ?? true) === true
-              && typeof (c as { name: unknown }).name === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch|Bash|Write|Edit|Read)$/.test((c as { name: string }).name)
-              && typeof (c as { args: unknown }).args === "object" && (c as { args: unknown }).args !== null && !Array.isArray((c as { args: unknown }).args);
+            // D150: a scripted provider-run call may also say how it ended and what its own detail is (end, input, output,
+            // exitCode, signal), the shapes the agent stream sends.
+            const okCall = (c: unknown) => {
+              if (typeof c !== "object" || c === null || Array.isArray(c)) return false;
+              const o = c as Record<string, unknown>;
+              const keys = Object.keys(o);
+              if (!keys.every((k) => ["name", "args", "hold", "end", "input", "output", "exitCode", "signal"].includes(k))) return false;
+              if ((o["hold"] !== undefined && o["hold"] !== true) || (keys.includes("hold") && keys.includes("end"))) return false;
+              if (o["end"] !== undefined && !["ok", "refused", "error"].includes(o["end"] as string)) return false;
+              if (o["input"] !== undefined && !(typeof o["input"] === "string" && o["input"].length <= 32_000)) return false;
+              if (o["output"] !== undefined && !(typeof o["output"] === "string" && o["output"].length <= 32_000)) return false;
+              if (o["exitCode"] !== undefined && !(typeof o["exitCode"] === "number" && Number.isSafeInteger(o["exitCode"]) && o["exitCode"] !== 0)) return false;
+              if (o["signal"] !== undefined && !(typeof o["signal"] === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(o["signal"]))) return false;
+              if (o["input"] !== undefined || o["output"] !== undefined || o["exitCode"] !== undefined || o["signal"] !== undefined) { if (o["end"] === undefined) return false; }
+              return typeof o["name"] === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch|Bash|Write|Edit|Read)$/.test(o["name"])
+                && typeof o["args"] === "object" && o["args"] !== null && !Array.isArray(o["args"]);
+            };
             const okFail = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x) && Object.keys(x).join() === "fail" && ["model_not_found", "transient", "restricted_unsupported", "container_down", "provider_limit"].includes((x as { fail: unknown }).fail as string);
             const okReply = (x: unknown) => okText(x) || okFail(x) || (typeof x === "object" && x !== null && !Array.isArray(x)
               && Object.keys(x).every((k) => k === "text" || k === "tools") && ((x as { text?: unknown }).text === undefined || okText((x as { text?: unknown }).text))

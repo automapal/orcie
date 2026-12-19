@@ -100,10 +100,14 @@ export interface ActivityEntry {
   readonly ok?: boolean;
   /** Why a failed call failed, when known: a code, never the tool's own output. */
   readonly reason?: import("./events.js").ActivityEndReason;
+  /** D150: a non-zero exit status the tool itself reported in its result (a shell command that failed), never its output. */
+  readonly exitCode?: number;
+  /** D150: the signal that ended a tool call ("SIGKILL", ...), from the tool's own result marker. */
+  readonly signal?: string;
   /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
   readonly replySeq?: number;
   /** D77: true when GET /api/activity/:id/detail has something for this call (worked out when read; false once pruned, and for
-   *  provider-run calls, which record none). */
+   *  provider-run calls that send no detail). */
   readonly hasDetail?: boolean;
   /** D77: true for the call that tainted its turn and every later call of that turn (and every call of a turn tainted from the start). */
   readonly tainted?: boolean;
@@ -123,7 +127,9 @@ export const ACTIVITY_RETENTION_DAYS = 30;
  * token patterns), cut at ACTIVITY_DETAIL_MAX_BYTES of UTF-8 each, and kept as long as the feed (30 days). Plain text: the page
  * shows it as text only, never markdown, links or HTML. Vault tools (VAULT_DETAIL_WITHHELD) store no output, only its size:
  * `withheld` is true and `output` is ACTIVITY_DETAIL_WITHHELD. A tool the provider runs itself (files, shell, browser) records no
- * detail. Such a call, an expired or unknown id, and anyone but the owner all get the same 404 {error: "not_found"}.
+ * detail, unless its runner sends its input and result text with the call (D150: the DeepSeek Harness runner does for its own
+ * tools; the server redacts and scrubs them like a platform call's). Such a call, an expired or unknown id, and anyone but the
+ * owner all get the same 404 {error: "not_found"}.
  * Taint is not repeated here: the page reads `tainted` from the call's ActivityEntry or live ActivityItem.
  */
 export interface ActivityDetailBody {

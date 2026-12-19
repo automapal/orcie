@@ -2025,6 +2025,8 @@
  "activity.state.interrupted": "已中断",
  "activity.reason.refused": "被拒绝：这个智能体不允许使用",
  "activity.reason.error": "失败：工具报告了错误",
+ "activity.exitCode": "退出码 {code}",
+ "activity.signal": "信号 {signal}",
  "activity.took.tiny": "不到 0.1 秒",
  "activity.took.s": "{n} 秒",
  "activity.took.min": "{n} 分钟",

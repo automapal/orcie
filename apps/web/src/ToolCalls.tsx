@@ -3,7 +3,7 @@
 // summary are stored, never output, so that is all this shows. Plain JSX: summaries are agent-shaped text.
 import type { ActivityEntry } from "./contract";
 import { callDetail } from "./toolText";
-import { callState, duration, stateWords } from "./ActivityFeed";
+import { callState, duration, outcomeWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
 import { activityToolIcon, activityToolName } from "./activityText";
 import { turnSpan } from "./elapsed";
@@ -43,7 +43,7 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
                 <Icon name={activityToolIcon(c.tool)} />
                 <b className="post-call-tool">{activityToolName(c.tool)}</b>
                 {callDetail(c.tool, c.summary) ? <span className="post-call-summary">{callDetail(c.tool, c.summary)}</span> : null}
-                <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
+                <span className="post-call-state">{outcomeWords(st, c.reason, c.exitCode, c.signal)}{took ? ` · ${took}` : ""}</span>
               </span>
               <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} />
             </li>
