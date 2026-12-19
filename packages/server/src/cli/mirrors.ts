@@ -4,16 +4,16 @@
 // but a plain address or image name reaches the build. Author: automapal-backend-dev.
 
 /** The Node image every Dockerfile pins (ARG NODE_IMAGE); a mirror must serve this same tag. */
-export const NODE_IMAGE_TAG = "node:22.23.4-slim";
+export const NODE_IMAGE_TAG = "node:24.22.3-slim";
 /**
- * The multi-arch index digest of Docker Hub's node:22.23.4-slim (read 2026-12-17). A mirrored image is pulled by this digest,
+ * The multi-arch index digest of Docker Hub's node:24.22.3-slim (read 2026-12-19; D150: Node 24.22.3 meets DeepSeek Harness's declared engine, ^24.22.3). A mirrored image is pulled by this digest,
  * so Docker checks that the mirror serves exactly that image (lead's D139 rule: a mirror is only a transport). Bump it with
  * NODE_IMAGE_TAG, in one reviewed commit.
  */
-export const NODE_IMAGE_DIGEST = "sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d";
+export const NODE_IMAGE_DIGEST = "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530";
 
 export interface Mirrors {
-  /** ORCIE_NODE_IMAGE: the pinned Node image from another registry, e.g. `registry.example.cn/library/node:22.23.4-slim`. */
+  /** ORCIE_NODE_IMAGE: the pinned Node image from another registry, e.g. `registry.example.cn/library/node:24.22.3-slim`. */
   readonly nodeImage?: string;
   /** ORCIE_NPM_REGISTRY: an npm registry. Every image install is from a lockfile, so npm checks each tarball's committed hash. */
   readonly npmRegistry?: string;

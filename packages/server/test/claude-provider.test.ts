@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createOpenRouterProvider } from "../src/adapters/openrouter-provider.js";
+import { createDeepSeekProvider } from "../src/adapters/deepseek-provider.js";
 import { createClaudeProvider, extractToken, RESTRICTED_UNSUPPORTED, runContainerTurn, TURN_QUIET_ERROR } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
@@ -42,6 +43,28 @@ describe("claude provider", () => {
     };
     expect(await turnBody(createOpenRouterProvider, "openai/gpt-5")).toMatchObject({ limited: true, relaxed: true, model: "openai/gpt-5" });
     expect(await turnBody(createClaudeProvider, "sonnet")).not.toHaveProperty("limited");
+  });
+  it("D150: a DeepSeek turn names the dsh runtime on /turn; the restricted capabilities check names it too", async () => {
+    const runtime = new FakeRuntime(); await runtime.ensure(spec);
+    const bodies: Record<string, unknown>[] = [];
+    const urls: string[] = [];
+    const provider = createDeepSeekProvider({ runtime, credentials: openFileCredentials(tmp(), "default"), agentToken: () => "agent-token-1234567890",
+      fetch: (async (url: string, init: RequestInit) => {
+        urls.push(url);
+        if (url.includes("/capabilities")) return new Response(JSON.stringify({ restricted: true }), { headers: { "content-type": "application/json" } });
+        bodies.push(JSON.parse(String(init.body)));
+        return new Response(`${JSON.stringify({ type: "session", id: "sess-1" })}\n`, { headers: { "content-type": "application/x-ndjson", "x-orcie-restricted": "1" } });
+      }) as unknown as typeof fetch });
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "deepseek-flash" }));
+    await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "deepseek-flash", restricted: true }));
+    expect(bodies[0]).toMatchObject({ runtime: "dsh", limited: true, model: "deepseek-flash" });
+    expect(bodies[1]).toMatchObject({ runtime: "dsh", restricted: true });
+    expect(urls.some((u) => u.includes("/capabilities?runtime=dsh"))).toBe(true);
+    // A Claude turn still has no runtime field: the default runner answers.
+    const claude = await setup(() => ndjson({ type: "session", id: "sess-1" }));
+    claude.credentials.put("provider", "claude", OAUTH);
+    await drain(claude.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }));
+    expect(JSON.parse(String(claude.calls[0]!.init.body))).not.toHaveProperty("runtime");
   });
   it("passes a web tool's host on only when it is a bare host name, and sends the web flag", async () => {
     const { provider, credentials, calls } = await setup(() => ndjson(

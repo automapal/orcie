@@ -16,8 +16,12 @@ const execCwd = process.env["ORCIE_EXEC_CWD"] || process.cwd();
 const reaper = process.env["ORCIE_EXEC_REAPER"] || undefined;
 // A restricted turn (C3, D81) lists and accepts exactly one tool, whatever else the platform has.
 const only = process.env["ORCIE_TOOL_ONLY"] ?? "";
+// D150: a runtime can name the tools it is offered (comma-separated names, all when unset). It narrows, never widens, the list.
+const allowEnv = process.env["ORCIE_TOOL_ALLOW"];
+const allow = allowEnv === undefined ? undefined : new Set(allowEnv.split(",").filter((n) => n !== ""));
 const all = localExec ? [...TOOLS, EXEC_TOOL] : TOOLS;
-const offered = only === "" ? all : all.filter((t) => t.name === only);
+const permitted = (t: { name: string }) => (only === "" || t.name === only) && (allow === undefined || allow.has(t.name));
+const offered = all.filter(permitted);
 // The agent service's hook endpoint for this turn (port and per-turn hook token, passed by the Codex runner).
 const hookPort = process.env["AGENT_PORT"] ?? "";
 const hookToken = process.env["ORCIE_HOOK_TOKEN"] ?? "";
@@ -83,7 +87,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         execDone(id);
         return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
       }
-      if (!TOOLS.some((t) => t.name === name)) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
+      if (!TOOLS.some((t) => t.name === name) || (allow !== undefined && !allow.has(name))) return send({ id: m.id, error: { code: -32602, message: "unknown tool" } });
       const r = await callTool(name, m.params?.["arguments"] ?? {});
       return send({ id: m.id, result: { content: [{ type: "text", text: r.text }], isError: r.isError } });
     }

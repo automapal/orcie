@@ -18,7 +18,7 @@ Unset, the builds are exactly as before. A malformed value stops the builds with
 
 | Setting | Build arg | What it replaces | Why it can't change what is installed |
 |---|---|---|---|
-| `ORCIE_NODE_IMAGE` | `NODE_IMAGE` | Docker Hub's `node:22.23.4-slim` | Must end in `/node:22.23.4-slim`; the build pulls it **by the pinned digest** (`NODE_IMAGE_DIGEST`), so Docker refuses any other image. |
+| `ORCIE_NODE_IMAGE` | `NODE_IMAGE` | Docker Hub's `node:24.22.3-slim` | Must end in `/node:24.22.3-slim`; the build pulls it **by the pinned digest** (`NODE_IMAGE_DIGEST`), so Docker refuses any other image. |
 | `ORCIE_NPM_REGISTRY` | `NPM_REGISTRY` | registry.npmjs.org | Every npm install in the images is `npm ci` from a committed lockfile (`packages/agent/image/build-tools`, `packages/agent/image/claude-code`, `packages/browser/mcp`), so npm checks each tarball's sha512. |
 | `ORCIE_APT_MIRROR` | `APT_MIRROR` | deb.debian.org and security.debian.org | apt checks Debian's signatures. The value is a mirror base that serves `/debian` and `/debian-security`. Use `http://`: the slim image may not have CA certificates before its first install, and the signatures cover integrity. |
 | `ORCIE_PROTOC_BASE` | `PROTOC_BASE` | GitHub's protobuf releases folder | `tools/fetch-protoc.sh` still checks the zip's SHA-256 pin in `tools/versions.env`. |
@@ -26,7 +26,7 @@ Unset, the builds are exactly as before. A malformed value stops the builds with
 Example (a server in China):
 
 ```
-ORCIE_NODE_IMAGE=<registry mirror>/library/node:22.23.4-slim ORCIE_NPM_REGISTRY=https://<npm mirror> \
+ORCIE_NODE_IMAGE=<registry mirror>/library/node:24.22.3-slim ORCIE_NPM_REGISTRY=https://<npm mirror> \
 ORCIE_APT_MIRROR=http://<debian mirror> ORCIE_PROTOC_BASE=https://<github releases mirror>/protocolbuffers/protobuf/releases/download \
 sudo -E orcie setup
 ```

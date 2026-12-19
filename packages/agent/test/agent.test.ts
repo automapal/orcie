@@ -14,6 +14,9 @@ describe("claude stream parsing", () => {
       .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "" }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: false, session_id: "abc-123", usage: { input_tokens: 3, output_tokens: 4 } })))
       .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, outputTokens: 4 }]);
+    // Cached tokens (the re-sent system prompt and transcript) are added to the input total, not dropped.
+    expect(parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 3, cache_creation_input_tokens: 2, cache_read_input_tokens: 10, output_tokens: 4 } })))
+      .toEqual([{ type: "usage", inputTokens: 15, outputTokens: 4 }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
   });
   it("ignores junk and unsafe session ids", () => {
@@ -101,6 +104,12 @@ describe("claude invocation", () => {
     expect(validSession("-x")).toBe(false);
     expect(() => claudeArgs({ prompt: "p", model: "--x" })).toThrow();
     expect(() => claudeArgs({ prompt: "p", model: "m", sessionId: "--resume" })).toThrow();
+  });
+  it("bounds the cached transcript with --autocompact for Anthropic's own models only", () => {
+    const a = claudeArgs({ prompt: "p", model: "sonnet" });
+    expect(a[a.indexOf("--autocompact") + 1]).toBe("100000");
+    // A limited turn (DeepSeek/OpenRouter) keeps its own larger window and default compaction.
+    expect(claudeArgs({ prompt: "p", model: "sonnet", limited: true })).not.toContain("--autocompact");
   });
   it("D46: the CLI gets no provider credential, only the tunnel's base URL and the turn's model key", () => {
     const src = { PATH: "/bin", HOME: "/data", CLAUDE_CODE_OAUTH_TOKEN: "oauth", ANTHROPIC_API_KEY: "k", AGENT_TOKEN: "a", OPENAI_API_KEY: "o" };

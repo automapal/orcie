@@ -18,7 +18,7 @@ function world(over: Partial<Deps> = {}, o: { signInWorks?: boolean } = {}): Wor
   const credentials = openFileCredentials(dataDir, "default"); const runtime = new FakeRuntime();
   const w: World = { logs, ran, spawned, runtime, busyPorts, alive, healthy, answers, commands, signals, signIns: 0, deps: undefined as unknown as Deps };
   w.deps = {
-    root, dataDir, workspaceId: "default", credentials, runtime, nodeVersion: "v22.23.4",
+    root, dataDir, workspaceId: "default", credentials, runtime, nodeVersion: "v24.22.3",
     log: (l) => logs.push(l), ask: async (_q, f) => answers.shift() ?? f, confirm: async (_q, f) => f,
     run: async (cmd, args) => { ran.push([cmd, ...args].join(" ")); return { code: commands[cmd] ?? 0, stdout: "1.0.0\n", stderr: "" }; },
     portFree: async (p) => !busyPorts.has(p),
@@ -553,8 +553,8 @@ describe("up and images from another build (lead on 0.0.37)", () => {
     expect(codex.builds.filter((b) => b === "packages/agent/Dockerfile.codex")).toHaveLength(1); // not tried again in the same up
   });
   it("D139(c): mirrors reach every image build as build args, including an image up adds later; a malformed one builds nothing", async () => {
-    const mirrors = mirrorsFromEnv({ ORCIE_NODE_IMAGE: "registry.example.org/library/node:22.23.4-slim", ORCIE_NPM_REGISTRY: "https://npm.example.org/", ORCIE_APT_MIRROR: "http://apt.example.org", ORCIE_PROTOC_BASE: "https://files.example.org/protobuf" });
-    const args = `--build-arg NODE_IMAGE=registry.example.org/library/node:22.23.4-slim@${NODE_IMAGE_DIGEST} --build-arg NPM_REGISTRY=https://npm.example.org --build-arg APT_MIRROR=http://apt.example.org --build-arg PROTOC_BASE=https://files.example.org/protobuf`;
+    const mirrors = mirrorsFromEnv({ ORCIE_NODE_IMAGE: "registry.example.org/library/node:24.22.3-slim", ORCIE_NPM_REGISTRY: "https://npm.example.org/", ORCIE_APT_MIRROR: "http://apt.example.org", ORCIE_PROTOC_BASE: "https://files.example.org/protobuf" });
+    const args = `--build-arg NODE_IMAGE=registry.example.org/library/node:24.22.3-slim@${NODE_IMAGE_DIGEST} --build-arg NPM_REGISTRY=https://npm.example.org --build-arg APT_MIRROR=http://apt.example.org --build-arg PROTOC_BASE=https://files.example.org/protobuf`;
     const { w } = labelled({});
     w.deps = { ...w.deps, mirrors };
     expect(await setup(w.deps)).toBe(0);
