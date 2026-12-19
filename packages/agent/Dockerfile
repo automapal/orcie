@@ -38,6 +38,11 @@ COPY tools/docker-mirrors.sh /tmp/docker-mirrors.sh
 COPY packages/agent/image/claude-code/package.json packages/agent/image/claude-code/package-lock.json /opt/claude-code/
 RUN sh /tmp/docker-mirrors.sh && cd /opt/claude-code && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
  && ln -s /opt/claude-code/node_modules/.bin/claude /usr/local/bin/claude && claude --version
+# D150: DeepSeek Harness, the runtime for DeepSeek agents, at the version in image/dsh's lockfile (0.3.0-rc.4). Its profiles and
+# plugins resolve from this installation; dsh is on PATH. Root-owned like the Claude CLI.
+COPY packages/agent/image/dsh/package.json packages/agent/image/dsh/package-lock.json /opt/dsh/
+RUN sh /tmp/docker-mirrors.sh && cd /opt/dsh && npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
+ && ln -s /opt/dsh/node_modules/.bin/dsh /usr/local/bin/dsh && dsh --version
 # git is also what the code-host credential (D66) works through.
 # D71: what an agent with sudo (the owner's per-agent switch) uses to work in its own container. sudo is passwordless for any
 # user, but it only works in a container the server starts with sudo on: every other agent container runs with no capabilities,

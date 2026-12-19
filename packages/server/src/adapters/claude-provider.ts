@@ -106,6 +106,8 @@ type TurnInput = Parameters<AiProvider["runTurn"]>[0];
 /** What a turn in an agent container needs; shared by every provider whose CLI runs behind our agent service (Claude, Codex). */
 export interface ContainerTurnDeps {
   providerId: string;
+  /** D150: the runtime named on the container's /turn (e.g. `dsh` for DeepSeek agents); undefined: the image's default runner. */
+  agentRuntime?: string;
   runtime: ContainerRuntime;
   agentToken(agentId: string): string | undefined;
   fetch: typeof fetch;
@@ -159,7 +161,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
       // C3 (QA): before any restricted prompt leaves the server, ask the image whether it really runs restricted turns. Asked every
       // time, never cached; only `restricted === true` passes, so an old image (404), a runner that can't (false) or garbage refuses.
       if (input.restricted === true) {
-        const cap = await t.fetch(`http://127.0.0.1:${info.hostPort}/capabilities`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal }).catch(() => undefined);
+        const cap = await t.fetch(`http://127.0.0.1:${info.hostPort}/capabilities${t.agentRuntime !== undefined ? `?runtime=${encodeURIComponent(t.agentRuntime)}` : ""}`, { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal }).catch(() => undefined);
         const body = cap && cap.ok ? ((await cap.json().catch(() => undefined)) as { restricted?: unknown } | undefined) : undefined;
         if (!body || body.restricted !== true) throw new Error(RESTRICTED_UNSUPPORTED);
       }
@@ -168,7 +170,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
-        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}) }),
+        body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
       }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down"); });
       if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
       // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).

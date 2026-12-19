@@ -31,7 +31,7 @@ export function createDeepSeekProvider(opts: DeepSeekProviderOptions): AiProvide
     id: DEEPSEEK_PROVIDER_ID,
     async signIn() { throw new Error("add your DeepSeek key in Settings → AI providers, or with `orcie provider signin deepseek`"); },
     async checkLogin(): Promise<LoginState> { return opts.credentials.get("provider", DEEPSEEK_PROVIDER_ID) ? "ok" : "missing"; },
-    runTurn: (input) => runContainerTurn({ providerId: DEEPSEEK_PROVIDER_ID, runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
+    runTurn: (input) => runContainerTurn({ providerId: DEEPSEEK_PROVIDER_ID, agentRuntime: "dsh", runtime: opts.runtime, agentToken: opts.agentToken, fetch: doFetch, limiter,
       credential: () => opts.credentials.get("provider", DEEPSEEK_PROVIDER_ID), rules, ...(opts.modelAudit ? { modelAudit: opts.modelAudit } : {}), ...(opts.modelLog ? { modelLog: opts.modelLog } : {}) }, input),
   };
 }
