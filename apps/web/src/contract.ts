@@ -48,7 +48,7 @@ export type { VmStatus, VmDetail, VmSize, VmWarning, VmAlsoStops, VmResizeAccept
 export { VM_LOW_DISK_GIB } from "@orcie/contract";
 export type { MemberStatus, MemberSessionState, MemberGateCode, MemberSigninCode, AccessRequest, AccessRequestsBody, ApproveBody, MemberResetResult, PersonTwoFactor, Invite, InviteStatus, InvitesBody, InviteCreate, InviteEdit, MemberAccessError } from "@orcie/contract";
 
-export type { MirrorInfo, MirrorEnd } from "@orcie/contract";
+export type { MirrorInfo, MirrorEnd, RoomRosterEntry } from "@orcie/contract";
 export type { HostAgentView, HostFolderCode, HostSessionState } from "@orcie/contract";
 export { HOST_FOLDER_CODES } from "@orcie/contract";
 export { USAGE_RANGES, type UsageRange } from "@orcie/contract"; // D120

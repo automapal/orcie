@@ -65,7 +65,7 @@ import { TypingIndicator, liveTyping } from "./TypingIndicator";
 import { unsentReason } from "./unsent";
 import { applyEvent, clearLive, initialState, mergeMessages, resyncDone, type StreamState } from "./stream-state";
 import { openStream } from "./stream-client";
-import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView } from "./contract";
+import type { SigninOutcome, AgentOrg, PersonView, AgentView, ConversationView, CreateRoomBody, MessageView, StreamEvent, BrowserView, HirePlanView, RoomRosterEntry } from "./contract";
 import { mountNotEncryptedBanner, unmountNotEncryptedBanner } from "./notEncrypted";
 
 export interface AppProps {
@@ -167,6 +167,15 @@ function memberNameOf(c: ConversationView): string | undefined {
 /** D125: whether a room's member list offers "Agents you manage": a member's room view, agents they manage, and not read-only. */
 export function managerAddOffered(memberRoom: boolean, managed: readonly unknown[], canSend: boolean | undefined): boolean {
   return memberRoom && managed.length > 0 && canSend !== false;
+}
+
+/** #357: the host's room roster, when the server sends it (every host agent and the host owner). Absent on older servers. */
+export function mirrorRosterEntries(mirror: object): readonly RoomRosterEntry[] | undefined {
+  const r = (mirror as { roster?: unknown }).roster;
+  if (!Array.isArray(r)) return undefined;
+  return r.filter((e): e is RoomRosterEntry => !!e && typeof e === "object"
+    && typeof (e as RoomRosterEntry).name === "string" && typeof (e as RoomRosterEntry).org === "string"
+    && ((e as RoomRosterEntry).kind === "person" || (e as RoomRosterEntry).kind === "agent"));
 }
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
@@ -681,14 +690,23 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
-  // C4, host side: the header counts the other Orcies' agents in the room too (named with their org, no profile). A guest's mirror
-  // has its own header line (ChatHeader), so it is left as it was. C3 #359: each carries its shared live state (idle when the
-  // server has none yet) and the tool label only, never its work; they stay without an id so no local profile editor is offered.
-  const headerMembers = roomMembers && isOwner && !selected?.mirror
-    ? [...roomMembers, ...roomSharing.remoteMembers.map((m) => ({
-        name: m.name, remote: true, status: m.state ?? "idle", role: t("header.remoteFrom", { org: m.org }),
-        ...(m.tool ? { tool: m.tool } : {}),
-      }))] : roomMembers;
+  // #357: in a guest's mirror the roster lists the host's agents and the host owner, so the header shows everyone in the room
+  // before any of them has posted (as the host's header already does with its remote members).
+  const mirrorRoster = useMemo(() => (selected?.mirror ? mirrorRosterEntries(selected.mirror) : undefined), [selected]);
+  // C4, host side: the header counts the other Orcies' agents in the room too (named with their org, no profile). C3 #359:
+  // each carries its shared live state (idle when the server has none yet) and the tool label only, never its work; they stay
+  // without an id so no local profile editor is offered.
+  const headerMembers = selected?.mirror && mirrorRoster
+    ? [
+      ...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: "yours", status: "idle" })),
+      // No id: the host's people and agents are not ours to edit here (ChatHeader shows Profile only with an id).
+      ...mirrorRoster.map((r) => ({ name: r.name, role: `from ${r.org}`, status: "idle" })),
+    ]
+    : roomMembers && isOwner && !selected?.mirror
+      ? [...roomMembers, ...roomSharing.remoteMembers.map((m) => ({
+          name: m.name, remote: true, status: m.state ?? "idle", role: t("header.remoteFrom", { org: m.org }),
+          ...(m.tool ? { tool: m.tool } : {}),
+        }))] : roomMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
   const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean; id?: string }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
@@ -753,7 +771,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const openResources = openAgent && openAgent.kind !== "external" && openAgent.kind !== "host" ? resourcesOf(openAgent) : undefined;
   const messages = useMemo(() => (selectedId ? state.messages[selectedId] ?? [] : []), [state.messages, selectedId]);
   // D111, owner only: another Orcie's agents in the room, and the names both sides use. On the host they come from remoteMembers;
-  // in a guest's mirror, from the host's agents seen posting (the mirror lists only our own agents).
+  // in a guest's mirror, from the host's roster (#357) and any host agent seen posting on an older server.
   const dup = useMemo(() => {
     const none = { remote: [] as { id: string; name: string; org: string }[], clash: new Set<string>(), selfOrg: undefined as string | undefined };
     if (!isOwner || !selected || selected.kind !== "room") return none;
@@ -763,15 +781,19 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     if (selected.mirror) {
       // Our own agents' posts come back through the mirror too; only the host's agents are "theirs".
       const mine = new Set(selected.mirror.agents.map((a) => a.agentId));
-      for (const m of messages) if (m.senderRole === "agent" && m.senderOrg && !mine.has(m.senderId)) seen.set(`${nameKey(m.senderName)}@${m.senderOrg}`, { id: `remote:${m.senderId}`, name: m.senderName, org: m.senderOrg });
+      for (const r of mirrorRoster ?? []) if (r.kind === "agent") seen.set(`${nameKey(r.name)}@${r.org}`, { id: `remote-roster:${r.org}:${nameKey(r.name)}`, name: r.name, org: r.org });
+      for (const m of messages) if (m.senderRole === "agent" && m.senderOrg && !mine.has(m.senderId)) {
+        const k = `${nameKey(m.senderName)}@${m.senderOrg}`;
+        if (!seen.has(k)) seen.set(k, { id: `remote:${m.senderId}`, name: m.senderName, org: m.senderOrg });
+      }
     } else for (const m of sharingOf(selected).remoteMembers) seen.set(m.agentId, { id: `remote:${m.agentId}`, name: m.name, org: m.org });
     const remote = [...seen.values()];
     return { remote, clash: clashKeys(ours, remote.map((r) => r.name)), selfOrg };
-  }, [isOwner, selected, baseMentionables, messages]);
+  }, [isOwner, selected, baseMentionables, messages, mirrorRoster]);
   const mentionables = useMemo(() => (dup.remote.length === 0 ? baseMentionables
     : [...baseMentionables, ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))]), [baseMentionables, dup]);
   // D111 in the guest's mirror (QA on 6d066491): from here a plain @name means our own agent (the host's `qualifiedOnly`), so ours
-  // are offered plain and the host's agents seen posting are offered as from <host>, as @name@<host> when a name clashes.
+  // are offered plain and every host agent (from the roster, #357, or seen posting) is offered as from <host>, as @name@<host> on a clash.
   const mirrorMentionables = useMemo(() => {
     if (!selected?.mirror) return [];
     return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: "yours" })),
