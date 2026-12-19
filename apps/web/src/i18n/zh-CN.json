@@ -2019,6 +2019,7 @@
  "audit.show": "显示",
  "audit.empty": "这里还没有任何记录。",
  "audit.loadOlder": "加载更早的记录",
+ "audit.deleted": "（已删除）",
  "activity.state.ok": "成功",
  "activity.state.failed": "失败或已停止",
  "activity.state.running": "运行中",

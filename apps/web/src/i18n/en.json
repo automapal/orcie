@@ -2056,6 +2056,7 @@
  "audit.show": "Show",
  "audit.empty": "Nothing recorded here yet.",
  "audit.loadOlder": "Load older",
+ "audit.deleted": "(deleted)",
  "activity.state.ok": "worked",
  "activity.state.failed": "failed or stopped",
  "activity.state.running": "running",
