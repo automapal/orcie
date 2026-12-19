@@ -13,6 +13,7 @@ import { DetailLoader, RelaxedHere } from "./CallDetail";
 import { pageTitle, workingByStatus, workingPlaces, type StatusAgent } from "./status";
 import { MessageBox } from "./MessageBox";
 import { MirrorBar, type MirrorView } from "./MirrorBar";
+import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
@@ -689,6 +690,26 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         name: m.name, remote: true, status: m.state ?? "idle", role: t("header.remoteFrom", { org: m.org }),
         ...(m.tool ? { tool: m.tool } : {}),
       }))] : roomMembers;
+  // C4 #359, guest mirror: the host's own agents in the room, from the list's hostActivity overlaid with the live
+  // `room_activity` events (owner only, as is the mirror), plus our own agents added to the mirror. Host agents stay
+  // `remote` (dot + tool label only, no profile button) and are named by the server; an older server's missing name
+  // falls back to a generic line.
+  const mirrorLive = selected?.mirror
+    ? (state as { roomActivity?: Readonly<Record<string, Readonly<Record<string, { readonly state: "idle" | "working" | "browsing"; readonly tool?: string; readonly name?: string }>>>> }).roomActivity?.[selected.id]
+    : undefined;
+  const mirrorHost = selected?.mirror && isOwner ? mirrorHostAgents(selected.mirror, mirrorLive) : [];
+  const mirrorMembers = selected?.mirror && isOwner ? [
+    ...selected.mirror.agents.map((a) => {
+      const ag = agentsLive.find((x) => x.id === a.agentId);
+      return { id: a.agentId, name: a.name, role: ag?.profile?.role ?? "", status: workingHere.includes(a.agentId) && ag?.status !== "browsing" ? "working" : (ag?.status ?? "idle") };
+    }),
+    ...mirrorHost.map((h) => ({
+      name: h.name ?? t("mirror.hostAgent", { org: selected.mirror!.hostOrg }),
+      remote: true, status: h.activity.state, role: t("header.remoteFrom", { org: selected.mirror!.hostOrg }),
+      ...(h.activity.tool ? { tool: h.activity.tool } : {}),
+    })),
+  ] : undefined;
+  const headerMemberList = selected?.mirror ? mirrorMembers : headerMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
   const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean; id?: string }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
@@ -1307,7 +1328,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
               providerOff={isOwner && openAgent && openAgent.kind !== "external" ? (() => { const p = providerList.find((x) => x.id === (openAgent.providerId ?? "claude") && !x.signedIn); return p ? PROVIDERS[p.id]?.name ?? p.label : undefined; })() : undefined}
               workingNames={workingNow.map((id) => agentsLive.find((a) => a.id === id)?.name ?? id)}
               resources={openResources ? formatResources(openResources) : undefined} onBack={goHome}
-              onStop={() => void stopWorking()} stopping={stopping} members={headerMembers}
+              onStop={() => void stopWorking()} stopping={stopping} members={headerMemberList}
               onEditProfile={openAgent ? () => editProfile(openAgent.id) : undefined}
               onEditMemberProfile={editProfile}
               browserButton={browserButton}
@@ -1358,7 +1379,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                 <button type="button" className="primary" data-testid="plan-open" onClick={() => setPlanHidden(false)}>{tr("app.plan.show")}</button></div>
             ) : null}
             {workingAgents.length > 0 ? <ActivityRow working={workingAgents} onStop={isOwner ? stopOne : undefined} /> : <TypingIndicator agentIds={typingNow} names={agentNames} />}
-            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
+            {selected.mirror ? <MirrorBar mirror={selected.mirror as MirrorView} hostAgents={mirrorHost} myAgents={allAgents.filter((a) => a.sharedRooms !== false).map((a) => ({ id: a.id, name: a.name, status: a.status }))}
               hiddenNote={(() => { const n = allAgents.filter((a) => a.sharedRooms === false && !(selected.mirror as MirrorView).agents.some((m) => m.agentId === a.id)).length; return n ? NO_SHARED_TEXT.pickerHidden(n) : undefined; })()}
               onAdd={async (id) => { await api.addMirrorAgent(selected.id, id); refreshConversations(); }} onRemove={async (id) => { await api.removeMirrorAgent(selected.id, id); refreshConversations(); }} onLeave={async () => { await api.leaveMirror(selected.id); refreshConversations(); }}
               composer={(selected.mirror as MirrorView).state === "ended" ? undefined : <MessageBox onSend={(t) => void send(t)} draftKey={selected.id} testIdPrefix="mirror-composer" mentionables={mirrorMentionables}

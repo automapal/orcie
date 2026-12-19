@@ -25,7 +25,7 @@ describe("the more buttons draw an icon, not a text ⋯", () => {
       drawsIcon(room);
       expect(room).toHaveAccessibleName();
 
-      render(<MirrorBar mirror={{ hostOrg: "Acme", state: "active", agents: [{ agentId: "a1", name: "Scout" }] }} myAgents={[{ id: "a1", name: "Scout", status: "idle" }]}
+      render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Scout" }] }} myAgents={[{ id: "a1", name: "Scout", status: "idle" }]}
         onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
       const more = screen.getByTestId("mirror-more");
       drawsIcon(more);

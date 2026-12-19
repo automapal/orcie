@@ -90,7 +90,7 @@ describe("D111 in the App: owner only", () => {
 describe("D111 in the guest's mirror composer", () => {
   class ES { onmessage = null; onerror = null; onopen = null; constructor(public url: string) {} close() { /* */ } }
   const room = { id: "m1", kind: "room", title: "Shared", unread: 0, lastSeq: 2, lastMessageAt: null, memberIds: [], lastPreview: "",
-    mirror: { hostOrg: "alpha", state: "active", agents: [{ agentId: "a1", name: "Alvin" }] } };
+    mirror: { hostOrg: "alpha", hostActivity: [], state: "active", agents: [{ agentId: "a1", name: "Alvin" }] } };
   const api = {
     session: vi.fn(async () => ({ personId: "owner", displayName: "Owner", role: "owner", secondFactorPassed: true, csrfToken: "t" })),
     conversations: vi.fn(async () => [room]),

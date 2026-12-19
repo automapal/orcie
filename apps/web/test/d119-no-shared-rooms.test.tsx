@@ -76,7 +76,7 @@ describe("D119 agent menu", () => {
 });
 
 describe("D119 pickers and refusals", () => {
-  const mirror = { hostOrg: "Beta", state: "active" as const, agents: [] };
+  const mirror = { hostOrg: "Beta", hostActivity: [], state: "active" as const, agents: [] };
   it("the mirror picker lists only the agents it may take, with a line for the hidden ones; a refusal names the agent", async () => {
     const onAdd = vi.fn(async () => { throw new ApiError(409, "agent_not_shareable"); });
     render(<MirrorBar mirror={mirror} myAgents={[{ id: "a1", name: "Ada", status: "idle" }]} hiddenNote={NO_SHARED_TEXT.pickerHidden(1)}

@@ -52,11 +52,13 @@ export interface RemoteActivity {
   readonly state: "idle" | "working" | "browsing";
   /** The activity-row tool label only (never arguments or output); travels with working or browsing, never with idle. */
   readonly tool?: string;
+  /** The agent's display name when the event carries one (a host agent in a guest's mirror). */
+  readonly name?: string;
 }
 const isRemoteActivityState = (v: unknown): v is RemoteActivity["state"] => v === "idle" || v === "working" || v === "browsing";
 const ROOM_ACTIVITY_TOOL = /^[A-Za-z0-9_.-]{1,40}$/;
 /** The contract's `room_activity` stream event; spelled locally so this file also builds against an older contract copy. */
-type RoomActivityStreamEvent = { readonly id: number; readonly type: "room_activity"; readonly conversationId: unknown; readonly agentId: unknown; readonly state: unknown; readonly tool?: unknown };
+type RoomActivityStreamEvent = { readonly id: number; readonly type: "room_activity"; readonly conversationId: unknown; readonly agentId: unknown; readonly state: unknown; readonly tool?: unknown; readonly name?: unknown };
 type WebStreamEvent = StreamEvent | RoomActivityStreamEvent;
 
 export interface ActivityCall {
@@ -221,11 +223,13 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
     case "room_activity": {
       // C4 #359: a remote agent's live state in a shared room (host) or a host agent's in a mirror (guest). Display only;
       // a malformed event is dropped, and the tool label travels only with working or browsing.
-      const raw = ev as { conversationId?: unknown; agentId?: unknown; state?: unknown; tool?: unknown };
+      const raw = ev as { conversationId?: unknown; agentId?: unknown; state?: unknown; tool?: unknown; name?: unknown };
       const cid = raw.conversationId, aid = raw.agentId, st = raw.state;
       if (typeof cid !== "string" || !isValidId(cid) || typeof aid !== "string" || !isValidId(aid) || !isRemoteActivityState(st)) return base;
       const tool = st !== "idle" && typeof raw.tool === "string" && ROOM_ACTIVITY_TOOL.test(raw.tool) ? raw.tool : undefined;
-      const entry: RemoteActivity = { state: st, ...(tool ? { tool } : {}) };
+      const prev = state.roomActivity?.[cid]?.[aid];
+      const name = typeof raw.name === "string" && raw.name.trim() !== "" && raw.name.length <= 80 ? raw.name : prev?.name;
+      const entry: RemoteActivity = { state: st, ...(tool ? { tool } : {}), ...(name ? { name } : {}) };
       return { ...base, roomActivity: { ...state.roomActivity, [cid]: { ...(state.roomActivity?.[cid] ?? {}), [aid]: entry } } };
     }
     default:
