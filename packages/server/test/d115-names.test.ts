@@ -27,9 +27,11 @@ describe("D115 owner names", () => {
 });
 
 import { OWNERS_NOTE, wakeNote, buildTurnPrompt } from "../src/domain/turns.js";
+import { platformRules } from "../src/domain/profile.js";
 describe("D115 prompt", () => {
-  it("tells every agent that each owner is the boss", () => {
-    for (const kind of ["owner-dm", "room", "agent-pair"] as const) expect(wakeNote({ agentName: "ada", conversationTitle: "t", kind, asked: true })).toContain(OWNERS_NOTE);
+  it("tells every agent that each owner is the boss, in the system frame's platform rules (not the per-turn note)", () => {
+    expect(platformRules("ada")).toContain(OWNERS_NOTE);
+    for (const kind of ["owner-dm", "room", "agent-pair"] as const) expect(wakeNote({ agentName: "ada", conversationTitle: "t", kind, asked: true })).not.toContain(OWNERS_NOTE);
   });
   it("never carries an email: only the name and id", () => {
     const l = messageLine({ seq: 1, senderId: "p-1", senderName: "Ann (owner)", senderRole: "owner", text: "hi" });

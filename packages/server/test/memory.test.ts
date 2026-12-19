@@ -7,6 +7,7 @@ import { openSqliteMemory } from "../src/adapters/sqlite-memory.js";
 import { buildMemoryBlock, flatten, line, MEANWHILE_MAX, neutralize, QUOTED_DATA_HEADER, rankRelated, terms } from "../src/domain/memory-block.js";
 import { createToolHandlers } from "../src/domain/agent-tools.js";
 import type { MemoryStore, Store } from "../src/ports.js";
+import type { PromiseView } from "@orcie/contract";
 
 let dir: string; let store: Store; let mem: MemoryStore & { close(): void };
 let t = 0;
@@ -119,15 +120,42 @@ describe("flattening (QA M2)", () => {
 });
 
 describe("memory block", () => {
-  it("gives notes on a new session and when they changed, not otherwise", () => {
+  it("gives notes on a new session and when their hash changed, not otherwise", () => {
     const { ada } = setup();
     mem.remember(ada.id, "likes tea", clock.now());
-    const b = (sessionIsNew: boolean) => buildMemoryBlock(mem, { agentId: ada.id, conversationId: ada.dmId, prompt: "hi", sessionIsNew });
+    let last: string | undefined;
+    const b = (sessionIsNew: boolean) => { const out: { notes?: string } = {}; const text = buildMemoryBlock(mem, { agentId: ada.id, conversationId: ada.dmId, prompt: "hi", sessionIsNew, ...(last !== undefined ? { lastBlockHash: last } : {}), hashOut: out }); last = out.notes; return text; };
     expect(b(true)).toContain("likes tea");
-    mem.touch(ada.id, ada.dmId, clock.now());
     expect(b(false)).toBe("");
     mem.remember(ada.id, "now prefers coffee", clock.now());
     expect(b(false)).toContain("prefers coffee");
+    expect(b(false)).toBe("");
+  });
+  it("merges open promises into the notes blob and shows them only when the session is new or the blob changed", () => {
+    const { ada } = setup();
+    const p = (id: string, text: string, overdue = false): PromiseView => ({ id, agentId: ada.id, text, createdAt: "2026-12-03T00:00:00.000Z", state: "open", overdue });
+    let promises: PromiseView[] = [p("p1", "send the report"), p("p2", "book the room")];
+    let last: string | undefined;
+    const b = (sessionIsNew: boolean) => { const out: { notes?: string } = {}; const text = buildMemoryBlock(mem, { agentId: ada.id, conversationId: ada.dmId, prompt: "hi", sessionIsNew, promises, ...(last !== undefined ? { lastBlockHash: last } : {}), hashOut: out }); last = out.notes; return text; };
+    expect(b(true)).toContain("Your open promises");
+    expect(b(false)).toBe(""); // resumed, unchanged: no per-turn promises block
+    promises = [p("p1", "send the report", true), p("p2", "book the room")]; // a promise became overdue
+    const changed = b(false);
+    expect(changed).toContain("Your open promises");
+    expect(changed).toMatch(/\(overdue\): send the report/);
+    expect(b(false)).toBe("");
+    promises = []; // all done: the blob is gone
+    expect(b(false)).toBe("");
+    expect(b(true)).toBe("");
+  });
+  it("persists the last shown block hashes per agent and conversation, merging partial saves across a restart", () => {
+    const { ada, room } = setup();
+    mem.saveBlockHashes(ada.id, room.id, { notes: "n1", rooms: "r1" });
+    expect(mem.blockHashes(ada.id, room.id)).toEqual({ notes: "n1", rooms: "r1" });
+    mem.saveBlockHashes(ada.id, room.id, { roster: "s1" });
+    mem.close(); mem = openSqliteMemory(dir, "w");
+    expect(mem.blockHashes(ada.id, room.id)).toEqual({ notes: "n1", roster: "s1", rooms: "r1" });
+    expect(mem.blockHashes(ada.id, ada.dmId)).toEqual({});
   });
   it("recalls a fact told in the DM inside the room even when it is older than the digest (L1 done-when)", () => {
     const { ada, room } = setup();

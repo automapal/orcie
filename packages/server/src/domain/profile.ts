@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { PROFILE_LIMITS, type AgentOrg, type AgentProfile, type ProfileBy } from "@orcie/contract";
 import type { Parsed } from "./messages.js";
 import { VAULT_FILL_ENABLED } from "../vault-flag.js";
+import { OWNERS_NOTE, ROOM_WAKE_RULE, THREAD_RULE, WAKE_RULE } from "./turns.js";
 
 export const EMPTY_PROFILE: AgentProfile = { role: "", description: "", instructions: "", skills: "", startingMemory: "" };
 const FIELDS = ["role", "description", "instructions", "skills", "startingMemory"] as const;
@@ -126,8 +127,8 @@ export const signRules = (agentName: string): string => {
   ].join("\n");
 };
 
-/** The platform rules every agent's normal turn carries, with or without a profile. */
-export const platformRules = (agentName: string): string => `${ROOM_RULES}\n\n${signRules(agentName)}`;
+/** The platform rules every agent's normal turn carries, with or without a profile. #373: the standing wake, owners, thread and room rules live here once, not in every turn's note. */
+export const platformRules = (agentName: string): string => [ROOM_RULES, signRules(agentName), OWNERS_NOTE, WAKE_RULE, THREAD_RULE, ROOM_WAKE_RULE].join("\n\n");
 
 /** D122: what to do when the login isn't there. vault_request is refused once a turn is untrusted, so: before browsing. */
 export const VAULT_REQUEST_LINE = "If the login you need isn't in vault_list, ask the owner for it with vault_request (the sign-in page's https address and why), before any browser step; never ask anyone to type or paste a password into a message.";

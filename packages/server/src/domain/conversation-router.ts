@@ -5,11 +5,11 @@ import type { VaultEgress } from "./vault-egress.js";
 import type { UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
-import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
+import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
 import type { AgentContainers } from "./agent-containers.js";
 import { atOrg, atPlain, namedWithAt, wakeTargets, type OrgScope } from "./addressing.js";
 import { createReview, type Review } from "./review.js";
-import { buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
+import { blockHash, buildHistoryBlock, buildMemoryBlock, HISTORY_MAX_MESSAGES, QUOTED_DATA_HEADER } from "./memory-block.js";
 import { createToolGate, type ToolLimits } from "./tool-gate.js";
 import { RELAXED_LINKED_ORCIES } from "./relaxed.js";
 import { BROWSER_NOTE, noBrowserNote, frameHash, platformRules, neutralise, profileFrame, restrictedFrame, memberWrittenFields, ownerProfileOf, memberProfileBlock } from "./profile.js";
@@ -479,8 +479,8 @@ export function createRouter(d: RouterDeps): Router {
       // recreates a missing or outdated container before the turn (02.4). D114: a host agent runs in tmux on the Mac and has none
       // (commander's walk on 0683090d: every turn failed "host is not signed in").
       if (agent.providerId !== HOST_AGENT_PROVIDER) await d.containers?.ensure(agentId);
-      // The profile goes into the system instructions (spec 02.3). A session made under another profile is not resumed, so an
-      // edited or removed instruction can never linger in an old conversation; the memory block carries continuity instead.
+      // The profile goes into the system instructions (spec 02.3), passed on every call, so an edited or removed profile applies
+      // to a resumed session too (#373: legacy behaviour: the session is kept across profile edits).
       const browserWanted = rt === undefined && d.browserAvailable === true && agent.browser === true;
       // D100: an agent switched to a provider without a browser (Codex) is told so, never handed a note for tools it lacks.
       const browserOn = browserWanted && (d.browserForProvider?.(agentId) ?? true);
@@ -495,12 +495,16 @@ export function createRouter(d: RouterDeps): Router {
       const memberProfile = rt !== undefined && !memberTurn ? "" : memberProfileBlock(agent, (pid) => d.memberName?.(pid) ?? "a member", QUOTED_DATA_HEADER);
       const hash = system ? frameHash(system) : "";
       const saved = d.sessions.get(agentId, conversationId, agent.providerId);
-      // Not resumed: a session made under another profile, or one that held tainted text when the owner's batch ends the taint.
-      const prior = rt === undefined && saved?.ref && saved.profileHash === hash && !freshAfterTaint ? saved : undefined;
+      // #373: always resume the saved session for the same agent, conversation and provider. It is still reset for a restricted
+      // turn, when the owner's batch ends taint (freshAfterTaint), after an ended session, or on a provider switch (no row for it).
+      const prior = rt === undefined && saved?.ref && !freshAfterTaint ? saved : undefined;
+      const sessionIsNew = prior === undefined;
       // D93: every turn but a restricted one gets the memory block, built from everything the agent has seen, in any conversation.
       // The conversations its lines come from are collected: a line not reviewed for this agent in its own conversation taints the turn.
       const blockSources: { conversationId: string; seq: number }[] = [];
-      const memBlock = rt !== undefined && !memberTurn ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew: prior === undefined, sources: blockSources, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
+      const shown = d.memory.blockHashes(agentId, conversationId);
+      const memHashOut: { notes?: string } = {};
+      const memBlock = rt !== undefined && !memberTurn ? "" : buildMemoryBlock(d.memory, { agentId, conversationId, prompt: unseen.map((m) => m.text).join("\n"), sessionIsNew, sources: blockSources, lastBlockHash: shown.notes, hashOut: memHashOut, ...(d.reminders ? { promises: d.reminders.promises({ agentId }, d.clock.now()) } : {}) });
       const block = [memberProfile, memBlock].filter(Boolean).join("\n\n");
       // D87: a session that is not resumed starts blank, so it is given this conversation's own recent history (never another's).
       // D93: every line is shown in full; taint (below), not hiding, decides what the turn may do.
@@ -520,7 +524,17 @@ export function createRouter(d: RouterDeps): Router {
       const language = lastPerson ? d.personLocale?.(lastPerson.senderId) : undefined;
       // D145: a relaxed turn gets the room list even when tainted (the same rule as ctx.relaxed below, read once here).
       const relaxedTurn = d.relaxed?.(conversationId, agentId) === true && rt === undefined && (RELAXED_LINKED_ORCIES || new Set([...orgs, ...agentOrgs(agentId)]).size === 0);
-      const prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, roster: rosterBlock(d.roster?.(conversationId) ?? []), ...(tainted && !relaxedTurn ? {} : { rooms: roomsBlock(roomLines(d.memory.rooms(agentId, conversationId))) }) });
+      // #373: roster and rooms blocks are sent only when the session is new or they changed since the last turn here (a stored
+      // hash), not on every turn. A tainted turn still omits the rooms block; a new session that omitted it gets it next time.
+      const roomsGatedByTaint = rt === undefined && tainted && !relaxedTurn;
+      const rosterText = rt === undefined ? rosterBlock(d.roster?.(conversationId) ?? []) : "";
+      const roomsBlockText = rt === undefined ? roomsBlock(roomLines(d.memory.rooms(agentId, conversationId))) : "";
+      const roomsText = roomsGatedByTaint ? "" : roomsBlockText;
+      const rosterHash = rosterText ? blockHash(rosterText) : undefined;
+      const roomsHash = roomsText ? blockHash(roomsText) : undefined;
+      const sendRoster = rosterText !== "" && (sessionIsNew || rosterHash !== shown.roster);
+      const sendRooms = roomsText !== "" && (sessionIsNew || roomsHash !== shown.rooms);
+      const prompt = memberTurn ? buildTurnPrompt({ language, note: MEMBER_DM_NOTE, memoryBlock: block, messages: unseen, omitted: { count: omitted, conversationId } }) : rt !== undefined ? buildTurnPrompt({ language, note: RESTRICTED_NOTE, memoryBlock: "", messages: unseen, omitted: { count: omitted, conversationId } }) : buildTurnPrompt({ language, note: wakeNote({ agentName: agent.name, conversationTitle: d.delivery.title(conversationId) ?? conversationId, kind, asked, ...(threadSeq !== undefined ? { thread: threadSeq } : {}), ...(retry ? { retry: retryLine(attempt, earlier) } : {}) }), memoryBlock: block, history, messages: unseen, omitted: { count: omitted, conversationId }, ...(sendRoster ? { roster: rosterText } : {}), ...(sendRooms ? { rooms: roomsText } : {}) });
       let usedTools = false;
       let refusedRestricted = false;
       let refusedGuestTool = false; // a restricted (guest) turn was refused a tool: the owner is told to ask at home
@@ -827,6 +841,17 @@ export function createRouter(d: RouterDeps): Router {
       if (abort.signal.aborted) return; // cancelled: post nothing, keep the messages unseen
       if (!claimed()) return; // only after a successful turn: nothing is lost; and only once: one message, one reply
       d.memory.touch(agentId, conversationId, d.clock.now()); // "last looked at" moves only with the position, so a failed turn loses no 'meanwhile' lines
+      // #373: remember the blocks this turn showed, only once it completed and claimed (a failed or stopped turn shows them again).
+      if (rt === undefined) {
+        const save: { -readonly [K in keyof PromptBlockHashes]: PromptBlockHashes[K] } = {};
+        if (memHashOut.notes !== undefined) save.notes = memHashOut.notes;
+        if (sendRoster && rosterHash !== undefined) save.roster = rosterHash;
+        else if (sessionIsNew) save.roster = "";
+        if (sendRooms && roomsHash !== undefined) save.rooms = roomsHash;
+        // A block left out of a new session (empty, or a tainted turn's rooms) gets "" so the next turn offers it when non-empty.
+        else if (sessionIsNew) save.rooms = "";
+        d.memory.saveBlockHashes(agentId, conversationId, save);
+      }
       const out = replyToPost(lastBlock(blocks), { asked, usedTools });
       // The turn's tool calls are tied to the reply it posted, so a client can show them under that message (L3).
       // Trust: still local if nothing but this room's member lines tainted the turn, and no other tainted turn of the agent runs.

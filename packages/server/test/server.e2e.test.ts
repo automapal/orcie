@@ -693,7 +693,7 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     expect((await agentOf(s, "pia")).profile.role).toBe("Writer");
   });
 
-  it("records the framed profile as system on the next turn, and starts a fresh session after an edit", async () => {
+  it("records the framed profile as system on the next turn, and keeps the session across an edit", async () => {
     const s = await login();
     const auth = { authorization: `Bearer ${serviceToken()}` };
     // Web (and so the browser note) off: with D62's default and the browser on, the instructions would never be empty.
@@ -708,7 +708,8 @@ describe("agent profiles over HTTP (spec 02.3)", () => {
     expect(turns[1].system).toContain('role: "Writer"');
     expect(turns[1].system).not.toMatch(/^\[owner\]/m);
     expect(turns[1].prompt).not.toContain("forged");
-    expect(turns[1].sessionIn).toBeNull();
+    expect(turns[1].sessionIn).toBe(turns[0].sessionOut);
+    expect(turns[1].system).not.toBe(turns[0].system);
     expect(turns[2].sessionIn).toBe(turns[1].sessionOut);
   });
 

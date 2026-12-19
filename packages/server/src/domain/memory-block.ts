@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PromiseView } from "@orcie/contract";
 import type { JournalMessage, MemoryStore } from "../ports.js";
 
@@ -6,6 +7,9 @@ export const MEANWHILE_MAX = 25; // spec 03.2: "meanwhile" shows at most 25 mess
 export const RELATED_MAX = 8, DIGEST_MSG_CHARS = 400, DIGEST_MAX_CHARS = 6000;
 /** How many of the agent's newest journal messages automatic recall scores. The legacy server scored the whole journal; this is large enough that older facts stay reachable. */
 export const CANDIDATES = 5000;
+
+/** #373: short hash of a prompt block (notes+promises, roster, rooms), to tell whether it changed since the last turn. */
+export const blockHash = (s: string): string => createHash("sha256").update(s).digest("hex").slice(0, 16);
 
 /** Makes text inert inside the block: no markup can close it or open another one (a message is data, never structure). */
 export const neutralize = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -60,15 +64,20 @@ export function rankRelated(candidates: readonly JournalMessage[], query: string
  * older messages from other conversations (keyword relevance), and what happened elsewhere since this conversation was last
  * looked at. Owner-only conversations in v1, so every conversation of the agent may feed the block.
  */
-export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[]; /** D93: filled with the lines (conversation and seq) the block shows from other conversations. */ sources?: { conversationId: string; seq: number }[] }): string {
+export function buildMemoryBlock(memory: MemoryStore, input: { agentId: string; conversationId: string; prompt: string; sessionIsNew: boolean; promises?: readonly PromiseView[]; /** #373: hash of the notes+promises blob last shown in this conversation. */ lastBlockHash?: string; /** #373: filled with the hash of the notes+promises blob built now, to save once the turn completes. */ hashOut?: { notes?: string }; /** D93: filled with the lines (conversation and seq) the block shows from other conversations. */ sources?: { conversationId: string; seq: number }[] }): string {
   const parts: string[] = [];
   const notes = memory.notes(input.agentId, input.conversationId);
   const since = memory.lastLookedAt(input.agentId, input.conversationId);
-  const changed = (memory.notesUpdatedAt(input.agentId, input.conversationId) ?? "") > (since ?? "");
-  if (notes && (input.sessionIsNew || changed)) parts.push(`Your notes:\n${neutralize(notes.split("\n").map(flatten).join("\n"))}`);
-  // Open promises (spec 03.2, 03.8): on every turn until done, overdue ones first, so a due promise is not forgotten.
+  // #373 (legacy behaviour): notes and open promises (spec 03.2, 03.8) are one blob, overdue promises first, shown only when the
+  // session is new or the blob's hash changed since the last turn here; never as a per-turn promises block.
   const open = [...(input.promises ?? [])].sort((a, b) => Number(b.overdue) - Number(a.overdue)).slice(0, PROMISES_MAX);
-  if (open.length) parts.push(`Your open promises (mark them with promise_done when kept):\n${open.map((p) => `- ${p.id}${p.dueAt ? ` due ${p.dueAt}` : ""}${p.overdue ? " (overdue)" : ""}: ${neutralize(flatten(p.text))}`).join("\n")}`);
+  const notesBlob = [
+    notes ? `Your notes:\n${neutralize(notes.split("\n").map(flatten).join("\n"))}` : "",
+    open.length ? `Your open promises (mark them with promise_done when kept):\n${open.map((p) => `- ${p.id}${p.dueAt ? ` due ${p.dueAt}` : ""}${p.overdue ? " (overdue)" : ""}: ${neutralize(flatten(p.text))}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+  const notesHash = blockHash(notesBlob);
+  if (input.hashOut) input.hashOut.notes = notesHash;
+  if (notesBlob && (input.sessionIsNew || notesHash !== input.lastBlockHash)) parts.push(notesBlob);
 
   const others = memory.others(input.agentId, input.conversationId, CANDIDATES);
   // A conversation whose session is new (or never looked at) has seen nothing of the agent's other conversations, so it gets their newest
