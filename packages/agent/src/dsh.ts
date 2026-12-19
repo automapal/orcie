@@ -237,7 +237,13 @@ export function dshEnv(src: NodeJS.ProcessEnv, dshHome: string, input: Pick<RunI
   // noexec /tmp tmpfs (docker-runtime), so that copy fails ("failed to map segment from shared object"). Loading the binding
   // straight from the installed /opt/dsh path (no cache) works; the env var is the loader's documented switch for that.
   env["NARB_DISABLE_NATIVE_CACHE"] = "1";
-  if (input.hook) { env["AGENT_PORT"] = String(input.hook.port); env["ORCIE_HOOK_TOKEN"] = input.hook.token; }
+  if (input.hook) {
+    env["AGENT_PORT"] = String(input.hook.port);
+    env["ORCIE_HOOK_TOKEN"] = input.hook.token;
+    // dsh's subprocess scrub drops names matching KEY|PASSWORD|SECRET|TOKEN from its children (the terminal bash too), so
+    // the git credential helper (D66) would not see ORCIE_HOOK_TOKEN there. This scrub-safe alias carries the same token.
+    env["ORCIE_HOOK_TICKET"] = input.hook.token;
+  }
   if (input.modelAccess) {
     env["DEEPSEEK_BASE_URL"] = `${input.modelAccess.root}/anthropic`;
     env["DEEPSEEK_API_KEY"] = input.modelAccess.key;

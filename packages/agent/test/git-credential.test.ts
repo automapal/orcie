@@ -76,8 +76,8 @@ describe("the agent service's /credential (D66)", () => {
     return seen;
   }
   /** Runs the built helper as git would. */
-  async function helper(port: number, token: string, input: string, action = "get") {
-    const child = spawn(process.execPath, [HELPER, action], { env: { PATH: process.env["PATH"] ?? "", AGENT_PORT: String(port), ORCIE_HOOK_TOKEN: token }, stdio: ["pipe", "pipe", "pipe"] });
+  async function helper(port: number, token: string, input: string, action = "get", tokenVar = "ORCIE_HOOK_TOKEN") {
+    const child = spawn(process.execPath, [HELPER, action], { env: { PATH: process.env["PATH"] ?? "", AGENT_PORT: String(port), [tokenVar]: token }, stdio: ["pipe", "pipe", "pipe"] });
     child.stdin.end(input);
     let out = ""; child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
     const [code] = await once(child, "close");
@@ -101,6 +101,18 @@ describe("the agent service's /credential (D66)", () => {
     expect(await helper(port, h.hook().token, `protocol=https\nhost=github.com\nusername=x\npassword=${SECRET}\n\n`, "store")).toEqual({ code: 0, out: "" });
     expect(await helper(port, h.hook().token, "protocol=http\nhost=github.com\n\n")).toEqual({ code: 0, out: "" });
     expect(lines.filter((l) => l.type === "credential")).toHaveLength(2);
+    h.release();
+    await (await tp).text().catch(() => "");
+  });
+
+  it("also accepts the scrub-safe ORCIE_HOOK_TICKET alias (DSH's subprocess scrub drops names with TOKEN)", async () => {
+    const h = holdingRunner();
+    const { url, port } = await start(h.runner);
+    const tp = turn(url, { prompt: "x", model: "m", serverDecides: true });
+    await h.started;
+    serve(tp, url, (host) => (host === "github.com" ? { username: "x-access-token", password: SECRET } : undefined));
+    const got = await helper(port, h.hook().token, "protocol=https\nhost=github.com\n\n", "get", "ORCIE_HOOK_TICKET");
+    expect(got).toEqual({ code: 0, out: `username=x-access-token\npassword=${SECRET}\n` });
     h.release();
     await (await tp).text().catch(() => "");
   });

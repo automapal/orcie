@@ -479,6 +479,9 @@ const HOST_FOLDER_TEXT: Record<FolderRefusal, string> = {
 };
 const MAX_PENDING_LINKS = 20;
 /** 0.0.102: for this long after a name is approved, a tunnel refused with name_unknown is retried every C1_FRESH_RETRY_MS. */
+/** D66: providers whose turns run in an agent container, so their agents may receive a code-host credential. D150: deepseek
+ * runs in the container through the DeepSeek Harness runtime (its git reads the same credential helper). */
+export const CODE_HOST_CONTAINER_PROVIDERS = ["claude", "openai", "deepseek"] as const;
 export const C1_FRESH_CLAIM_MS = 60_000;
 export const C1_FRESH_RETRY_MS = 10_000;
 const MAX_SESSIONS = 10; // spec 04 section 1: the oldest end first
@@ -1725,7 +1728,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   // D66: the code-host credential for git in an agent's container. Only providers whose turns run in an agent container count
   // (external and any host-session agent never do); the test provider only on a test server.
   const codeHost = createCodeHost({ enabled: VAULT_ENABLED, vault: () => vault, agent: (id) => store.agent(id), audit, clock,
-    containerProviders: new Set(["claude", "openai", ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
+    containerProviders: new Set([...CODE_HOST_CONTAINER_PROVIDERS, ...(defaultFake ? [defaultFake.id] : [])]), sudo: (a) => a.sudo === true });
   // A mirror room's turns are chat-only and tainted; the test hook, if set, is asked first.
   const guestHook = guestRestricted({
     mirror: (cid) => { const m = mirrors.byConversation(cid); return m ? { roomName: m.roomName } : undefined; },

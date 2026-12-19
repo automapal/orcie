@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { VaultEntryView } from "@orcie/contract";
-import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { CODE_HOST_CONTAINER_PROVIDERS, startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { codeHostEligibility, codeHostGrant, createCodeHost, pickCodeHostEntry } from "../src/domain/code-host.js";
 import type { AgentRow } from "../src/ports.js";
 import { ownerSession } from "./browser-auth.js";
@@ -48,6 +48,9 @@ describe("who gets a code-host entry (D66)", () => {
     expect(codeHostEligibility(agent({ role: "hr" }), o)).toEqual({ ok: false, reason: "hr" });
     expect(codeHostEligibility(agent({ providerId: "external" }), o)).toEqual({ ok: false, reason: "not_container" });
     expect(codeHostEligibility(agent({ providerId: "host-session" }), o)).toEqual({ ok: false, reason: "not_container" });
+    // D150: deepseek runs its turns in the container (DeepSeek Harness); it must be eligible for the code-host credential.
+    expect(CODE_HOST_CONTAINER_PROVIDERS).toContain("deepseek");
+    expect(codeHostEligibility(agent({ providerId: "deepseek" }), { containerProviders: new Set(CODE_HOST_CONTAINER_PROVIDERS) })).toEqual({ ok: true });
   });
   it("at use: refuses an ineligible agent even with a matching grant, and a tainted turn; audits without the token", () => {
     const rows: Array<{ kind: string; detail?: string }> = [];
