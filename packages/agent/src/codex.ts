@@ -105,7 +105,7 @@ export function parseCodexLine(line: string): TurnLine[] {
   if (!isObj(j)) return [];
   const t = j["type"];
   if (t === "thread.started") return validSession(j["thread_id"]) ? [{ type: "session", id: j["thread_id"] }] : [];
-  if (t === "turn.completed") return isObj(j["usage"]) ? [{ type: "usage", inputTokens: num(j["usage"]["input_tokens"]), outputTokens: num(j["usage"]["output_tokens"]) }] : [];
+  if (t === "turn.completed") return isObj(j["usage"]) ? [{ type: "usage", inputTokens: Math.max(0, num(j["usage"]["input_tokens"]) - num(j["usage"]["cached_input_tokens"])), outputTokens: num(j["usage"]["output_tokens"]) }] : [];
   if (t === "turn.failed") return [{ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" }];
   if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
   const item = j["item"];

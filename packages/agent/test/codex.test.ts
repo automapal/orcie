@@ -76,11 +76,11 @@ describe("parseCodexLine (codex exec --json, 0.174, as captured)", () => {
       '{"type":"item.started","item":{"id":"item_1","type":"file_change","changes":[],"status":"in_progress"}}',
       '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"done"}}',
       '{"type":"item.completed","item":{"id":"item_3","type":"reasoning","text":"thinking"}}',
-      '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":0,"output_tokens":15,"reasoning_output_tokens":0}}',
+      '{"type":"turn.completed","usage":{"input_tokens":30,"cached_input_tokens":10,"output_tokens":15,"reasoning_output_tokens":0}}',
     ];
     expect(lines.flatMap(parseCodexLine)).toEqual([
       { type: "session", id: "01a243a6-2402-7d51-9178-452ab9d65e96" }, { type: "tool", name: "mcp__orcie__remember", summary: "" },
-      { type: "tool", name: "apply_patch", summary: "" }, { type: "text", text: "done" }, { type: "usage", inputTokens: 30, outputTokens: 15 }]);
+      { type: "tool", name: "apply_patch", summary: "" }, { type: "text", text: "done" }, { type: "usage", inputTokens: 20, outputTokens: 15 }]);
   });
   it("reports failures, and drops malformed names and sessions", () => {
     expect(parseCodexLine('{"type":"turn.failed","error":{"message":"rate limited"}}')).toEqual([{ type: "error", message: "rate limited" }]);
