@@ -13,9 +13,10 @@ const good: Record<string, Record<string, unknown>> = {
   "room.orgs": { t: "room.orgs", ...base, roomId: "room_ab12", orgs: ["Acme"] },
   "room.roster": { t: "room.roster", ...base, roomId: "room_ab12", roster: [{ org: "Acme", kind: "person", name: "Dana" }, { org: "Acme", kind: "agent", name: "Scout" }] },
   "room.leave": { t: "room.leave", ...base, roomId: "room_ab12", agentId: "agent_x" },
+  "room.activity": { t: "room.activity", ...base, roomId: "room_ab12", agentId: "agent_x", state: "working", tool: "shell_exec" },
 };
 
-const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"] };
+const optional: Record<string, string[]> = { "room.agents": ["add", "remove"], "room.leave": ["agentId"], "room.activity": ["tool"] };
 
 describe("room frames (C4)", () => {
   it("accepts exactly the frames of the design, each returned unchanged", () => {
@@ -175,5 +176,27 @@ describe("blank-looking and mark-only labels (QA follow-ups on cc1273c)", () => 
     expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Cafe" + ch(0x301).normalize("NFC")] })).toBeUndefined(); // not NFC either
     expect(parseRoomFrame({ ...good["room.orgs"], orgs: ["Caf" + ch(0xe9)] })).toBeDefined(); // a mark after a letter, composed, is fine
     expect(parseRoomFrame({ ...good["room.msg"], text: ch(0x3164) + " hi" })).toBeDefined(); // text is not a label
+  });
+});
+
+describe("room.activity (C4 #359 live status)", () => {
+  const act = (o: Record<string, unknown>) => parseRoomFrame({ ...good["room.activity"], ...o });
+  it("takes the three states, with a tool label only while working or browsing", () => {
+    for (const state of ["working", "browsing", "idle"]) expect(act({ state, ...(state === "idle" ? { tool: undefined } : { tool: "web_search" }) }), state).toBeDefined();
+    expect(act({ state: "idle", tool: "shell_exec" })).toBeUndefined(); // no tool with idle
+    const { tool: _t, ...noTool } = good["room.activity"]!;
+    expect(parseRoomFrame(noTool)).toBeDefined(); // tool is optional while working
+    expect(act({ tool: null })).toBeUndefined();
+    expect(act({ state: "thinking" })).toBeUndefined();
+    expect(act({ state: 1 })).toBeUndefined();
+    expect(act({ roomId: "bad room" })).toBeUndefined();
+    expect(act({ agentId: "a/b" })).toBeUndefined();
+  });
+  it("refuses arguments, message text and anything but a tool label", () => {
+    for (const tool of ["", "a b", "rm -rf /", '{"command":"ls"}', "café", "x".repeat(ROOM_LIMITS.activityToolMax + 1), "a\nb", "a/b", "a:b"]) expect(act({ tool }), JSON.stringify(tool)).toBeUndefined();
+    for (const tool of ["shell_exec", "web.search", "mcp__orcie__exec", "x".repeat(ROOM_LIMITS.activityToolMax), "A-1_2.3"]) expect(act({ tool }), tool).toBeDefined();
+    expect(act({ summary: "ls -la" })).toBeUndefined(); // extra field
+    expect(act({ text: "hello" })).toBeUndefined();
+    expect(parseRoomFrame({ ...act({}), t: "room.activity", args: {} })).toBeUndefined();
   });
 });
