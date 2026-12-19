@@ -76,7 +76,7 @@ describe("D150 dsh session event mapping", () => {
       message: { role: "assistant", content: [{ type: "reasoning", text: "thinking" }, { type: "text", text: "answer" }, { type: "text", text: "" }] },
       usage: { inputTokens: 5, outputTokens: 2, cacheReadTokens: 3 },
     } };
-    expect(parseDshEvent(event)).toEqual([{ type: "thinking", text: "thinking" }, { type: "text", text: "answer" }, { type: "usage", inputTokens: 8, outputTokens: 2 }]);
+    expect(parseDshEvent(event)).toEqual([{ type: "thinking", text: "thinking" }, { type: "text", text: "answer" }, { type: "usage", inputTokens: 6, outputTokens: 2 }]);
   });
 
   it("maps a tool call (parsed arguments, safe id) and its result", () => {

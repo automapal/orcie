@@ -33,6 +33,12 @@ export const validSession = (s: unknown): s is string => typeof s === "string" &
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/**
+ * The cost weight of cached (re-read) input tokens relative to cache-miss input. The model re-reads the conversation's
+ * system prompt and transcript on every call; providers bill those cache reads at a steep discount (DeepSeek ~25% of
+ * cache-miss), so counting them at full price overstates the burn. Applied when a runner folds cache tokens into `inputTokens`.
+ */
+export const CACHE_INPUT_DISCOUNT = 0.25;
 
 /** The host name of an http(s) URL, or undefined. */
 export function hostOf(url: unknown): string | undefined {
@@ -132,10 +138,12 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
     if (isObj(j["usage"])) {
       // Anthropic reports cache tokens apart from `input_tokens`; the CLI's `input_tokens` alone under-counts the re-sent system
-      // prompt and transcript (the cached context is the real recurring cost, and it still counts against the subscription's
-      // rate limits). The cache fields are read defensively: a CLI that doesn't surface them leaves the total unchanged.
+      // prompt and transcript. The cache reads are folded in at CACHE_INPUT_DISCOUNT, not full price: they are re-reads, billed
+      // at a steep discount, so counting them at full rate overstates the burn (the cache fields are read defensively — a CLI
+      // that doesn't surface them leaves the total unchanged).
       const u = j["usage"];
-      out.push({ type: "usage", inputTokens: num(u["input_tokens"]) + num(u["cache_creation_input_tokens"]) + num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
+      const cache = (num(u["cache_creation_input_tokens"]) + num(u["cache_read_input_tokens"])) * CACHE_INPUT_DISCOUNT;
+      out.push({ type: "usage", inputTokens: num(u["input_tokens"]) + Math.round(cache), outputTokens: num(u["output_tokens"]) });
     }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }

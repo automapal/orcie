@@ -14,9 +14,9 @@ describe("claude stream parsing", () => {
       .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "" }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: false, session_id: "abc-123", usage: { input_tokens: 3, output_tokens: 4 } })))
       .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, outputTokens: 4 }]);
-    // Cached tokens (the re-sent system prompt and transcript) are added to the input total, not dropped.
+    // Cached tokens (the re-sent system prompt and transcript) fold into the input at a discount, not full price.
     expect(parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 3, cache_creation_input_tokens: 2, cache_read_input_tokens: 10, output_tokens: 4 } })))
-      .toEqual([{ type: "usage", inputTokens: 15, outputTokens: 4 }]);
+      .toEqual([{ type: "usage", inputTokens: 6, outputTokens: 4 }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
   });
   it("ignores junk and unsafe session ids", () => {
