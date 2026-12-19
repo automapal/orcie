@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "pretest": "npm run build",
+    "pretest": "tsc -p ../contract/tsconfig.json && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --no-warnings dist/main.js",
