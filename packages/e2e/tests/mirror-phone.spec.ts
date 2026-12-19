@@ -5,7 +5,7 @@ import { signInAsOwner } from "./helpers";
 // has its own tests; this checks the page: the D105 message box (text only, posts to the mirror id), the two controls are tappable, the ended line, no sideways scroll.
 test.use({ viewport: { width: 390, height: 844 } });
 
-type Mirror = { hostOrg: string; state: "active" | "ended"; ended?: string; agents: { agentId: string; name: string }[] };
+type Mirror = { hostOrg: string; state: "active" | "ended"; ended?: string; agents: { agentId: string; name: string }[]; hostActivity: { agentId: string; state: "idle" | "working" | "browsing"; tool?: string; name?: string }[] };
 
 async function mirrorRoom(page: import("@playwright/test").Page, mirror: () => Mirror) {
   await signInAsOwner(page.request);
@@ -22,7 +22,7 @@ async function mirrorRoom(page: import("@playwright/test").Page, mirror: () => M
 }
 
 test("a mirror has a message box, a tappable Add my agent and Leave, and no sideways scroll", async ({ page }) => {
-  let m: Mirror = { hostOrg: "Acme", state: "active", agents: [] };
+  let m: Mirror = { hostOrg: "Acme", hostActivity: [], state: "active", agents: [] };
   const room = await mirrorRoom(page, () => m);
   let added: unknown; let removed = false; let left = false;
   const agents = (await (await page.request.get("/api/agents")).json()) as { agents: { id: string; name: string }[] };
