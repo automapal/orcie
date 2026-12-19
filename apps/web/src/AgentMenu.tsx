@@ -14,7 +14,7 @@ import { forbiddenText } from "./notEncrypted";
 import { t, useT } from "./i18n";
 import { rich } from "./i18n/rich";
 import { Icon } from "./Icons";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus, type ReturnFocusTo } from "./modalFocus";
 
 export interface MenuAgent { readonly id: string; readonly name: string; readonly role?: string; readonly autonomy?: "off" | "supervised" | "autonomous" | undefined; readonly size?: AgentSize | undefined; readonly kind?: "container" | "external" | "host" | undefined; readonly providerId?: string | undefined;
   /** D100: set while a move to another provider runs. */
@@ -71,10 +71,13 @@ export function agentActionErrorText(e: unknown, what: "restart" | "layoff"): st
   return what === "restart" ? t("agent.err.restart") : t("agent.err.layoff");
 }
 
-export function LayoffDialog({ agent, onLayoff, onClose, onDone }: {
+export function LayoffDialog({ agent, onLayoff, onClose, onDone, returnFocusTo }: {
   agent: MenuAgent; onLayoff: AgentMenuActions["onLayoff"]; onClose: () => void; onDone: (archive: string | undefined) => void;
+  /** Put focus here when it closes and the control that opened it is gone (the agent menu's item). */
+  returnFocusTo?: ReturnFocusTo | undefined;
 }) {
   const tr = useT();
+  useReturnFocus({ fallback: () => returnFocusTo?.current });
   const [typed, setTyped] = useState("");
   const external = agent.kind === "external";
   // D114: a host agent has no container, so there are no files of its own to archive; its folder is the owner's and stays.
@@ -145,10 +148,11 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
   const [revoking, setRevoking] = useState(false);
   const [denyOpen, setDenyOpen] = useState(false);
   const external = agent.kind === "external";
-  const shared = useNoSharedRooms(agent.name, agent.noSharedRooms === true, (on, leave) => actions.onSharedRooms ? actions.onSharedRooms(agent.id, on, leave) : Promise.resolve(), setNote);
+  const button = useRef<HTMLButtonElement>(null);
+  const shared = useNoSharedRooms(agent.name, agent.noSharedRooms === true, (on, leave) => actions.onSharedRooms ? actions.onSharedRooms(agent.id, on, leave) : Promise.resolve(), setNote, button);
   const denyLoad = useCallback(() => actions.external!.loadDeny(agent.id), [actions.external, agent.id]);
   const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
+  useReturnFocus({ active: open, fallback: () => button.current });
   const list = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties | undefined>(undefined);
   // The menu floats over the page (fixed), placed by its button and kept inside the window: it opens upward when there is
@@ -260,7 +264,7 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
       ) : null}
       {note && !toHeader ? <span className={note.error ? "agent-menu-note error" : "agent-menu-note"} role="status" data-testid="agent-menu-note">{note.text}</span> : null}
       {resources && actions.onResources && actions.loadResources && agent.size ? (
-        <ResourcesDialog onOpenProviders={actions.onOpenProviders} name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
+        <ResourcesDialog onOpenProviders={actions.onOpenProviders} returnFocusTo={button} name={agent.name} current={agent.size} load={() => actions.loadResources!(agent.providerId)} switching={agent.providerSwitch} browser={agent.browser === true} onClose={() => setResources(false)}
           onSave={async (c) => {
             const r = await actions.onResources!(agent.id, c);
             if ("diskGb" in c) { setNote({ text: t("agent.res.disk", { name: agent.name, gb: c.diskGb }), error: false }); return; }
@@ -271,14 +275,14 @@ export function AgentMenu({ agent, actions, onLaidOff, showRestart = false, comp
           }} />
       ) : null}
       {limits && actions.limits ? (
-        <LimitsDialog name={agent.name} load={() => actions.limits!.load(agent.id)} onSave={(l) => actions.limits!.save(agent.id, l)} onPause={(on) => actions.limits!.pause(agent.id, on)} onClose={() => setLimits(false)} />
+        <LimitsDialog name={agent.name} returnFocusTo={button} load={() => actions.limits!.load(agent.id)} onSave={(l) => actions.limits!.save(agent.id, l)} onPause={(on) => actions.limits!.pause(agent.id, on)} onClose={() => setLimits(false)} />
       ) : null}
       {denyOpen && external && actions.external ? (
-        <DenyDialog name={agent.name} agents={actions.external.others(agent.id)} load={denyLoad} save={(ids) => actions.external!.saveDeny(agent.id, ids)} onClose={() => setDenyOpen(false)} />
+        <DenyDialog name={agent.name} returnFocusTo={button} agents={actions.external.others(agent.id)} load={denyLoad} save={(ids) => actions.external!.saveDeny(agent.id, ids)} onClose={() => setDenyOpen(false)} />
       ) : null}
-      {shownToken ? <TokenPanel name={agent.name} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
+      {shownToken ? <TokenPanel name={agent.name} returnFocusTo={button} token={shownToken.token} endpoint={shownToken.endpoint} onClose={() => setShownToken(undefined)} /> : null}
       {shared.dialog}
-      {layoff ? <LayoffDialog agent={agent} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
+      {layoff ? <LayoffDialog agent={agent} returnFocusTo={button} onLayoff={actions.onLayoff} onClose={() => setLayoff(false)} onDone={(a) => { setLayoff(false); onLaidOff(a); }} /> : null}
     </div>
   );
 }

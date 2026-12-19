@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type JSX } from "react";
 import { Avatar } from "./Avatar";
 import { useT, type TKey } from "./i18n";
-import { trapTab } from "./modalFocus";
+import { trapTab, useReturnFocus } from "./modalFocus";
 
 /** One thing the switcher can jump to. `run` does the jump; the switcher closes afterwards. */
 export interface SwitchItem {
@@ -54,6 +54,7 @@ export function QuickSwitcher({ items, onClose, searchMessages }: {
   searchMessages?: ((q: string) => Promise<readonly SwitchItem[]>) | undefined;
 }) {
   const tr = useT();
+  useReturnFocus();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<readonly SwitchItem[]>([]);
   const [searching, setSearching] = useState(false);
