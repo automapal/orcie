@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { CallDetail, DetailLoader } from "../src/CallDetail";
+import { CallDetail, DetailLoader, prettyInput } from "../src/CallDetail";
 import { ToolCalls } from "../src/ToolCalls";
 import { ActivityRow } from "../src/ActivityRow";
 import { Api, ApiError, normalizeActivity, normalizeActivityDetail, plainText, type ActivityDetail } from "../src/api";
@@ -21,7 +21,8 @@ describe("CallDetail (D77)", () => {
     withLoader(<CallDetail id={7} tool="web_search" hasDetail tainted={false} />, load);
     expect(load).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("call-detail-toggle"));
-    expect(await screen.findByTestId("call-input")).toHaveTextContent('{"query":"grinder"}');
+    // D150: a JSON object input is shown indented (dsh's formatToolBody), as plain text.
+    expect((await screen.findByTestId("call-input")).querySelector("pre")!.textContent).toBe('{\n  "query": "grinder"\n}');
     expect(load).toHaveBeenCalledWith(7);
     const out = screen.getByTestId("call-output");
     expect(out).toHaveTextContent("<img src=x onerror=alert(1)>");
@@ -98,6 +99,13 @@ describe("CallDetail (D77)", () => {
 });
 
 describe("D77 data", () => {
+  it("D150 prettyInput indents a JSON object or array and leaves anything else as it was", () => {
+    expect(prettyInput('{"command":"ls","description":"List"}')).toBe('{\n  "command": "ls",\n  "description": "List"\n}');
+    expect(prettyInput('["a","b"]')).toBe('[\n  "a",\n  "b"\n]');
+    expect(prettyInput("plain text")).toBe("plain text");
+    expect(prettyInput('{"cut":')).toBe('{"cut":');
+    expect(prettyInput('"just a string"')).toBe('"just a string"');
+  });
   it("plainText strips colour codes and control characters, keeps newlines and tabs", () => {
     expect(plainText("\u001b[31mred\u001b[0m\tok\nnext\u0007\u202e")).toBe("red\tok\nnext");
   });

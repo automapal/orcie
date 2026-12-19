@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, ioDetailTool, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
@@ -11,7 +11,7 @@ describe("claude stream parsing", () => {
   it("maps init, assistant text, tool use and result lines", () => {
     expect(parseClaudeLine(JSON.stringify({ type: "system", subtype: "init", session_id: "abc-123" }))).toEqual([{ type: "session", id: "abc-123" }]);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hi" }, { type: "tool_use", name: "Read", input: {} }] } })))
-      .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "" }]);
+      .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "", input: "{}" }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: false, session_id: "abc-123", usage: { input_tokens: 3, output_tokens: 4 } })))
       .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, outputTokens: 4 }]);
     // Cached tokens (the re-sent system prompt and transcript) fold into the input at a discount, not full price.
@@ -192,23 +192,30 @@ describe("ToolSearch and how stream calls end (owner's HR report, 0.0.52)", () =
     expect(toolAllowed("WebFetch", false)).toBe(false);
   });
 
-  it("a tool_use carries its id, and each tool_result ends it: ok, refused, or error, never with the result's text", () => {
+  it("a tool_use carries its id and arguments, and each tool_result ends it with its own text (D150)", () => {
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_01AB", name: "ToolSearch", input: {} }] } })))
-      .toEqual([{ type: "tool", name: "ToolSearch", summary: "", id: "toolu_01AB" }]);
+      .toEqual([{ type: "tool", name: "ToolSearch", summary: "", id: "toolu_01AB", input: "{}" }]);
+    expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_01AC", name: "Bash", input: { command: "ls -la", description: "List files" } }] } })))
+      .toEqual([{ type: "tool", name: "Bash", summary: "List files", id: "toolu_01AC", input: JSON.stringify({ command: "ls -la", description: "List files" }) }]);
     const res = (content: unknown, is_error?: boolean) => parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_01AB", content, ...(is_error === undefined ? {} : { is_error }) }] } }));
-    expect(res("found 1 tool")).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: true }]);
-    expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
-    expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
-    expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    const ok = (text: string) => [{ type: "tool_end", id: "toolu_01AB", ok: true, output: text }];
+    const refused = (text: string) => [{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused", output: text }];
+    const err = (text: string, first = text) => [{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error", output: text, errorSummary: first }];
+    expect(res("found 1 tool")).toEqual(ok("found 1 tool"));
+    expect(res("Claude requested permissions to use ToolSearch, but you haven't granted it yet.", true)).toEqual(refused("Claude requested permissions to use ToolSearch, but you haven't granted it yet."));
+    expect(res([{ type: "text", text: "PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent" }], true)).toEqual(refused("PreToolUse:WebFetch hook error: WebFetch is not allowed for this agent"));
+    expect(res("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>", true)).toEqual(refused("<tool_use_error>Claude requested permissions to use WebFetch, but you haven't granted it yet.</tool_use_error>"));
     // The pinned CLI's text for a tool the turn's flags disable (hook-ci, 2.1.335).
-    expect(res("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "refused" }]);
+    expect(res("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>", true)).toEqual(refused("<tool_use_error>Error: No such tool available: WebFetch. WebFetch is disabled for this session, in subagents as well as here.</tool_use_error>"));
     // QA: a tool whose own output says "not allowed" is an error, not a refusal; so is an unknown tool the model made up.
-    for (const t of ["<tool_use_error>Error: No such tool available: Foo</tool_use_error>", "No such tool available: A. B is disabled for this session", "Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
-    expect(res("ENOENT: no such file", true)).toEqual([{ type: "tool_end", id: "toolu_01AB", ok: false, reason: "error" }]);
+    for (const t of ["<tool_use_error>Error: No such tool available: Foo</tool_use_error>", "No such tool available: A. B is disabled for this session", "Operation not allowed", "bash: PreToolUse: command not found", "blocked by the hook", "x requested permissions to use y"]) expect(res(t, true), t).toEqual(err(t));
+    expect(res("ENOENT: no such file", true)).toEqual(err("ENOENT: no such file"));
+    // D150: only the first non-empty line is the error summary; the whole text stays the detail.
+    expect(res("\n  first bad line  \nsecond line", true)).toEqual(err("\n  first bad line  \nsecond line", "first bad line"));
     // A malformed id is dropped, both ways.
     expect(parseClaudeLine(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "bad id!", content: "x", is_error: true }] } }))).toEqual([]);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "x".repeat(65), name: "Read", input: {} }] } })))
-      .toEqual([{ type: "tool", name: "Read", summary: "" }]);
+      .toEqual([{ type: "tool", name: "Read", summary: "", input: "{}" }]);
   });
 });
 
@@ -265,7 +272,7 @@ describe("tool details for the owner's activity line", () => {
     expect(toolDetail("Bash", { description: "y".repeat(500) })).toBe("y".repeat(500));
     expect([...toolDetail("Bash", { description: "y".repeat(5000) })].length).toBe(TOOL_DETAIL_MAX);
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "rm -rf /tmp/x", description: "Clean up" } }] } })))
-      .toEqual([{ type: "tool", name: "Bash", summary: "Clean up" }]);
+      .toEqual([{ type: "tool", name: "Bash", summary: "Clean up", input: JSON.stringify({ command: "rm -rf /tmp/x", description: "Clean up" }) }]);
   });
 
   it("a Bash call without a description shows its program name only (owner: \"Bash · done\" said nothing)", () => {
@@ -278,6 +285,11 @@ describe("tool details for the owner's activity line", () => {
     expect(toolDetail("Bash", { description: "Run routing tests", command: "npx vitest run" })).toBe("Run routing tests");
     expect(toolDetail("Bash", { command: 7 })).toBe("");
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "git status --short" } }] } })))
-      .toEqual([{ type: "tool", name: "Bash", summary: "git" }]);
+      .toEqual([{ type: "tool", name: "Bash", summary: "git", input: JSON.stringify({ command: "git status --short" }) }]);
+  });
+
+  it("D150: only a provider built-in's arguments and result text may travel as detail", () => {
+    for (const n of ["Bash", "Read", "Write", "Edit", "Grep", "Glob", "ToolSearch"]) expect(ioDetailTool(n), n).toBe(true);
+    for (const n of ["WebFetch", "WebSearch", "mcp__browser__browser_navigate", "mcp__orcie__remember", "mcp__orcie__vault_get"]) expect(ioDetailTool(n), n).toBe(false);
   });
 });

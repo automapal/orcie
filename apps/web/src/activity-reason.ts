@@ -16,3 +16,11 @@ export function callOutcome(exitCode: unknown, signal: unknown): { exitCode?: nu
   const sig = typeof signal === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(signal) ? signal : undefined;
   return { ...(code !== undefined ? { exitCode: code } : {}), ...(sig !== undefined ? { signal: sig } : {}) };
 }
+
+/** D150: the first line of a failed call's own result text (dsh's errorSummary), kept only on a failed call and when it is a
+ *  non-empty string, at most 200 characters. */
+export function errorSummaryText(errorSummary: unknown): { errorSummary: string } | Record<string, never> {
+  if (typeof errorSummary !== "string") return {};
+  const t = errorSummary.replace(/\s+/g, " ").trim().slice(0, 200);
+  return t === "" ? {} : { errorSummary: t };
+}

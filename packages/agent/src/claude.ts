@@ -22,11 +22,12 @@ export type TurnLine =
   | { type: "tool"; name: string; summary: string; host?: string; id?: string; input?: string }
   /**
    * How a tool call from the stream ended (`id` from its `tool` line). `refused`: the CLI's permissions or the platform's hook
-   * refused it; `error`: the tool ran and failed. Only those words, never the result's own text. D150: `output` is the result's
-   * text (bounded by TOOL_IO_MAX) for the owner's on-demand detail; `exitCode` and `signal` are the tool's own end markers
-   * (a shell command that exited non-zero or was killed), never parsed from a refusal message.
+   * refused it; `error`: the tool ran and failed. D150: `output` is the result's text (bounded by TOOL_IO_MAX) for the owner's
+   * on-demand detail; `exitCode` and `signal` are the tool's own end markers (a shell command that exited non-zero or was
+   * killed), never parsed from a refusal message; `errorSummary` is the first line of a failed call's result text (never for a
+   * refusal), shown in place of the row's summary like dsh's errorSummary.
    */
-  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string }
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
@@ -69,6 +70,24 @@ export const TOOL_DETAIL_MAX = 1000;
 /** D150: the most characters of a provider call's input or result text sent in a turn line for the owner's detail (the server
  *  redacts it, then cuts it to ACTIVITY_DETAIL_MAX_BYTES). Well under the agent stream's 1 MB line limit. */
 export const TOOL_IO_MAX = 32_000;
+/** D150: at most this many characters of text, counted as code points (a surrogate pair is never cut in half). */
+export const capChars = (s: string, max: number): string => { const chars = [...s]; return chars.length <= max ? s : chars.slice(0, max).join(""); };
+/** D150: the first non-empty line of a tool's result text, as one bounded line (dsh's errorSummary). Empty when there is none. */
+export function errorLine(text: string): string {
+  for (const l of text.split("\n")) {
+    const t = l.replace(/\s+/g, " ").trim();
+    if (t !== "") return capChars(t, 200);
+  }
+  return "";
+}
+/**
+ * D150: whether a tool's own arguments and result text may travel as detail (provider built-ins only). Never a web or browser
+ * call (a URL's path or query can hold a token and the page is untrusted: only its host leaves the container) and never a
+ * platform tool (the server records that call from the call itself).
+ */
+export function ioDetailTool(name: string): boolean {
+  return !(name === "WebFetch" || name === "WebSearch" || name.startsWith("mcp__browser__") || name.startsWith("mcp__orcie__"));
+}
 const DETAIL_FIELD: Readonly<Record<string, string>> = {
   Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", NotebookEdit: "notebook_path",
   Bash: "description", Grep: "pattern", Glob: "pattern", Task: "description", Agent: "description",
@@ -105,8 +124,11 @@ export function toolDetail(name: string, input: unknown): string {
  * picks the code; the text goes nowhere.
  */
 const REFUSED = /^Claude requested permissions to use |^(?:Error: )?No such tool available: ([\w-]+)\. \1 is disabled for this session\b|\S is not allowed for this agent\b/;
-const resultText = (c: unknown): string =>
-  typeof c === "string" ? c.slice(0, 2000) : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).join("\n").slice(0, 2000) : "";
+/** A tool result's text blocks joined with newlines (text only; other blocks contribute nothing). */
+const resultContent = (c: unknown): string =>
+  typeof c === "string" ? c : Array.isArray(c) ? c.map((x) => (isObj(x) && typeof x["text"] === "string" ? x["text"] : "")).filter((t) => t !== "").join("\n") : "";
+/** The first 2000 characters of a result's text: enough to tell a refusal from an error, never stored. */
+const resultText = (c: unknown): string => resultContent(c).slice(0, 2000);
 const isRefusal = (t: string): boolean => REFUSED.test(t.replace(/^\s*<tool_use_error>\s*/, "").replace(/^PreToolUse:\S+ hook (?:error|blocking error)[^:\n]*:\s*/, ""));
 
 /** Maps one line of the Claude CLI's stream-json output to turn lines. Unknown shapes give nothing. */
@@ -126,7 +148,11 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
       else if (b["type"] === "tool_use" && typeof b["name"] === "string") {
         const host = (b["name"] === "WebFetch" || b["name"] === `${BROWSER_SERVER}__browser_navigate`) && isObj(b["input"]) ? hostOf(b["input"]["url"]) : undefined;
         const id = typeof b["id"] === "string" && TOOL_USE_ID.test(b["id"]) ? b["id"] : undefined;
-        out.push({ type: "tool", name: b["name"], summary: toolDetail(b["name"], b["input"]), ...(host ? { host } : {}), ...(id ? { id } : {}) });
+        // D150: the call's own arguments travel as detail for the owner's on-demand view (never for web/browser calls; the router
+        // drops those too). The server redacts and scrubs whatever it stores.
+        const rawInput = b["input"] !== undefined ? JSON.stringify(b["input"]) : undefined;
+        const input = ioDetailTool(b["name"]) && typeof rawInput === "string" && rawInput !== "" ? capChars(rawInput, TOOL_IO_MAX) : undefined;
+        out.push({ type: "tool", name: b["name"], summary: toolDetail(b["name"], b["input"]), ...(host ? { host } : {}), ...(id ? { id } : {}), ...(input !== undefined ? { input } : {}) });
       }
       // Anthropic's own web search and fetch run on its servers and show up as `server_tool_use`, not `tool_use`. A restricted turn
       // counts them as tool events (QA: the real-CLI gate must see a built-in fetch); an ordinary turn's activity log is unchanged.
@@ -140,8 +166,13 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
     // by --allowedTools and showed as ok).
     for (const b of j["message"]["content"] as unknown[]) {
       if (!isObj(b) || b["type"] !== "tool_result" || typeof b["tool_use_id"] !== "string" || !TOOL_USE_ID.test(b["tool_use_id"])) continue;
-      if (b["is_error"] !== true) { out.push({ type: "tool_end", id: b["tool_use_id"], ok: true }); continue; }
-      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: isRefusal(resultText(b["content"])) ? "refused" : "error" });
+      // D150: the result's text travels, bounded, for the owner's detail and (on a failure) the row's error first line.
+      const text = resultContent(b["content"]);
+      const output = text !== "" ? capChars(text, TOOL_IO_MAX) : undefined;
+      if (b["is_error"] !== true) { out.push({ type: "tool_end", id: b["tool_use_id"], ok: true, ...(output !== undefined ? { output } : {}) }); continue; }
+      const refused = isRefusal(resultText(b["content"]));
+      const errText = output !== undefined && !refused ? errorLine(output) : "";
+      out.push({ type: "tool_end", id: b["tool_use_id"], ok: false, reason: refused ? "refused" : "error", ...(output !== undefined ? { output } : {}), ...(errText !== "" ? { errorSummary: errText } : {}) });
     }
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
@@ -468,6 +499,17 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
     let confirmed = input.restricted !== true;
     let refused = false;
     const heldText: string[] = [];
+    // D150: tool name by call id, so a web/browser/platform call's result text never leaves the container in a turn line.
+    const callTools = new Map<string, string>();
+    const screened = (l: TurnLine): TurnLine => {
+      if (l.type === "tool" && l.id !== undefined) callTools.set(l.id, l.name);
+      if (l.type === "tool_end") {
+        const name = callTools.get(l.id); callTools.delete(l.id);
+        if (name !== undefined && !ioDetailTool(name))
+          return { type: "tool_end", id: l.id, ok: l.ok, ...(l.reason ? { reason: l.reason } : {}), ...(l.exitCode !== undefined ? { exitCode: l.exitCode } : {}), ...(l.signal !== undefined ? { signal: l.signal } : {}) };
+      }
+      return l;
+    };
     // What a restricted turn posts: the held text with any written tool call removed; the fixed line when nothing clean is left (or `force`).
     const flush = (force: boolean): TurnLine | undefined => {
       const joined = heldText.join("\n\n").trim(); heldText.length = 0;
@@ -492,7 +534,8 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
             confirmed = true; yield { type: "init", tools }; continue;
           }
           if (input.hook?.onToolResult) for (const id of toolResultIds(line)) input.hook.onToolResult(id);
-          for (const l of parseClaudeLine(line, { serverTools: input.restricted === true })) {
+          for (const raw of parseClaudeLine(line, { serverTools: input.restricted === true })) {
+            const l = screened(raw);
             // A restricted reply is held and checked as one text (a call can be split across blocks), then posted once at the end.
             if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
             if (l.type === "error") failed = true; yield l;
@@ -515,7 +558,8 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
         else yield { type: "error", message: `${RESTRICTED_GATE_REFUSED} (no init line)` };
         return;
       }
-      if (buf.trim()) for (const l of parseClaudeLine(buf, { serverTools: input.restricted === true })) {
+      if (buf.trim()) for (const raw of parseClaudeLine(buf, { serverTools: input.restricted === true })) {
+        const l = screened(raw);
         if (input.restricted === true && l.type === "text") { heldText.push(l.text); continue; }
         if (l.type === "error") failed = true; yield l;
       }

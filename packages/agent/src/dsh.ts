@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, CACHE_INPUT_DISCOUNT, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, TOOL_IO_MAX, VAULT_TOOL_NAMES,
-  agentPath, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
+  agentPath, capChars, errorLine, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
   type HookAccess, type ModelAccess, type Runner, type RunInput, type TurnLine,
 } from "./claude.js";
 
@@ -64,8 +64,6 @@ export function dshBashSummary(command: string): string {
   }
   return names.length > 0 ? names.join(" · ") : programName(command.slice(0, TOOL_DETAIL_MAX));
 }
-
-const capChars = (s: string, max: number): string => { const chars = [...s]; return chars.length <= max ? s : chars.slice(0, max).join(""); };
 
 /**
  * The files a patch names, from its header lines (dsh's patch syntax: `*** Add File: p`, `*** Update File: p`, `*** Delete File: p`,
@@ -190,7 +188,10 @@ export function parseDshEvent(event: unknown): TurnLine[] {
       if (message?.["isError"] !== true) return [{ type: "tool_end", id, ok: true, ...(output !== undefined ? { output } : {}) }];
       // The hooks bridge's PreToolUse/PostToolUse refusal and other denials carry this error code.
       const refused = error?.["code"] === "HOOK_DENIED" || error?.["code"] === "HOOK_BLOCKED";
-      return [{ type: "tool_end", id, ok: false, reason: refused ? "refused" : "error", ...(output !== undefined ? { output } : {}) }];
+      // D150: a failed call's first result line (dsh's errorSummary) when it is not a refusal; a bash exit marker keeps the row's
+      // summary and shows the exit pill instead (dshBashOutcome adds the code later, and the page prefers it).
+      const errText = output !== undefined && !refused ? errorLine(output) : "";
+      return [{ type: "tool_end", id, ok: false, reason: refused ? "refused" : "error", ...(output !== undefined ? { output } : {}), ...(errText !== "" ? { errorSummary: errText } : {}) }];
     }
     case "turn/end": {
       const reason = isObj(data["reason"]) ? data["reason"] : undefined;

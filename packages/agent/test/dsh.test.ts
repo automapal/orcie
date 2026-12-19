@@ -96,6 +96,9 @@ describe("D150 dsh session event mapping", () => {
       .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "refused", output: "HookError: HOOK_DENIED" }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: true } } }))
       .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "error" }]);
+    // D150: a failure's first result line is its errorSummary (never for a refusal, whose row says "refused").
+    expect(parseDshEvent({ type: "tool/result", data: { message: { toolCallId: "call_1", isError: true, content: [{ type: "text", text: "\n no such file \nmore" }] } } }))
+      .toEqual([{ type: "tool_end", id: "call_1", ok: false, reason: "error", output: "\n no such file \nmore", errorSummary: "no such file" }]);
     expect(parseDshEvent({ type: "tool/result", data: { message: { isError: false } } })).toEqual([]);
     expect(parseDshEvent({ type: "tool/call", data: { name: "--bad name", arguments: "{}", callId: "x" } })).toEqual([]);
   });

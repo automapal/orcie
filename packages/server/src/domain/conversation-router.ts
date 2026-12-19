@@ -651,11 +651,13 @@ export function createRouter(d: RouterDeps): Router {
         if (!counted || ctx.tainted) return;
         if ((await readCalls()) !== baseline) taintNow();
       };
-      // D150: `outcome` is a tool's own end status (a non-zero exit code or signal from its result), shown like dsh's exit pill.
-      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason, outcome?: { exitCode?: number; signal?: string }) => {
+      // D150: `outcome` is a tool's own end status (a non-zero exit code or signal from its result, shown like dsh's exit pill)
+      // and, for a failure, the first line of its result text (dsh's errorSummary).
+      const endItem = (id: string | undefined, ok: boolean, reason?: ActivityEndReason, outcome?: { exitCode?: number; signal?: string; errorSummary?: string }) => {
         if (id === undefined || !openItems.delete(id)) return;
         d.store.publishEvent({ type: "activity", conversationId, agentId, update: { id, ok, ...(!ok && reason ? { reason } : {}),
           ...(outcome?.exitCode !== undefined ? { exitCode: outcome.exitCode } : {}), ...(outcome?.signal !== undefined ? { signal: outcome.signal } : {}),
+          ...(outcome?.errorSummary !== undefined ? { errorSummary: outcome.errorSummary } : {}),
           endedAt: d.clock.now().toISOString(), tainted: ctx.tainted } });
         d.activity?.end(id, ok, d.clock.now(), reason, ctx.tainted, outcome);
       };
@@ -664,7 +666,9 @@ export function createRouter(d: RouterDeps): Router {
       const cleanDetail = (t: string) => scrubTokens(redactor.quiet(t));
       const keepDetail = (fn: () => void) => { try { fn(); } catch { /* detail is best effort: never fails the call */ } };
       // The provider's own calls that say how they ended (tool_end, by the CLI's tool_use id): the activity row they opened.
-      const streamItems = new Map<string, string>();
+      // D150: `io` is whether that call's own input/result text may be kept as detail — provider built-ins only, never a web or
+      // browser call (whose content is untrusted page text) and never a platform tool (whose call the handler records itself).
+      const streamItems = new Map<string, { id: string; io: boolean }>();
       // A post, reminder, promise, note, hire or room an earlier attempt already made is not made again (backend, G4): matched by
       // this turn's key, the tool and the redacted arguments, never by text alone, so a parallel turn's same words still post.
       const done = new Map<string, number>();
@@ -723,13 +727,20 @@ export function createRouter(d: RouterDeps): Router {
           const ev = next.value;
           // The provider's own tools (files, shell) with no id end when the next event comes; with an id, on their tool_end.
           if (ev.type === "tool_end") {
-            const item = streamItems.get(ev.id);
-            if (item !== undefined) {
+            const open = streamItems.get(ev.id);
+            if (open !== undefined) {
               streamItems.delete(ev.id);
-              const outcome = { ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}), ...(ev.signal !== undefined ? { signal: ev.signal } : {}) };
-              endItem(item, ev.ok, ev.ok ? undefined : ev.reason ?? "error", Object.keys(outcome).length > 0 ? outcome : undefined);
+              const reason = ev.ok ? undefined : ev.reason ?? "error";
+              // A bash-style exit marker is shown as its own pill, so the row keeps its summary and carries no error first line.
+              // Only a provider built-in's own result is read (open.io): page text from a web call never lands in the feed. The
+              // line is redacted and token-scrubbed before it is stored or sent, like any other detail.
+              const errRaw = open.io && !ev.ok && reason !== "refused" && ev.exitCode === undefined && ev.signal === undefined && typeof ev.errorSummary === "string" ? cleanDetail(ev.errorSummary) : "";
+              const errLine = errRaw.replace(/\s+/g, " ").trim();
+              const errText = errLine !== "" ? [...errLine].slice(0, 200).join("") : undefined;
+              const outcome = { ...(ev.exitCode !== undefined ? { exitCode: ev.exitCode } : {}), ...(ev.signal !== undefined ? { signal: ev.signal } : {}), ...(errText !== undefined ? { errorSummary: errText } : {}) };
+              endItem(open.id, ev.ok, reason, Object.keys(outcome).length > 0 ? outcome : undefined);
               // D150: the provider tool's result text, for the owner's on-demand detail (redacted and scrubbed like a platform call).
-              if (typeof ev.output === "string" && ev.output !== "") keepDetail(() => d.activity?.detail?.(item, { output: cleanDetail(ev.output!) }));
+              if (open.io && typeof ev.output === "string" && ev.output !== "") keepDetail(() => d.activity?.detail?.(open.id, { output: cleanDetail(ev.output!) }));
             }
             continue;
           }
@@ -750,13 +761,14 @@ export function createRouter(d: RouterDeps): Router {
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
-            const input = typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
+            const io = !isWebTool(ev.name) && !isPlatformToolEvent(ev.name);
+            const input = io && typeof ev.input === "string" && ev.input !== "" ? ev.input : undefined;
             const opened = isWebTool(ev.name) ? (taintNow(), startItem(ev.name, undefined, webSummary(ev.name, ev.host), undefined, input !== undefined))
               : !isPlatformToolEvent(ev.name) ? startItem(ev.name, undefined, builtinSummary(ev.name, redactor.quiet(typeof ev.summary === "string" ? ev.summary : "")), undefined, input !== undefined) : undefined;
             if (opened !== undefined) {
               // D150: the provider tool's arguments, for the owner's on-demand detail (redacted and scrubbed like a platform call).
               if (input !== undefined) keepDetail(() => d.activity?.detail?.(opened, { input: cleanDetail(input) }));
-              if (ev.id !== undefined) streamItems.set(ev.id, opened);
+              if (ev.id !== undefined) streamItems.set(ev.id, { id: opened, io });
               else streamItem = opened;
             } else streamItem = opened;
           }

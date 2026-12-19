@@ -262,7 +262,9 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           const output = typeof l["output"] === "string" && l["output"] !== "" ? l["output"] : undefined;
           const exitCode = typeof l["exitCode"] === "number" && Number.isSafeInteger(l["exitCode"]) && l["exitCode"] !== 0 ? l["exitCode"] : undefined;
           const signal = typeof l["signal"] === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(l["signal"]) ? l["signal"] : undefined;
-          yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}), ...(output !== undefined ? { output } : {}), ...(exitCode !== undefined ? { exitCode } : {}), ...(signal !== undefined ? { signal } : {}) };
+          const errorSummary = typeof l["errorSummary"] === "string" && l["errorSummary"] !== "" && l["ok"] === false && signal === undefined && exitCode === undefined
+            ? l["errorSummary"].slice(0, 200) : undefined;
+          yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}), ...(output !== undefined ? { output } : {}), ...(signal !== undefined ? { signal } : {}), ...(signal === undefined && exitCode !== undefined ? { exitCode } : {}), ...(errorSummary !== undefined ? { errorSummary } : {}) };
         }
         else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);

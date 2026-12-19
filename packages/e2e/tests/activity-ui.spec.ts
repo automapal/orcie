@@ -60,12 +60,14 @@ test("tool calls show on the audit page's Tool calls tab", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
 });
 
-// D150: a provider-run command that exited non-zero shows dsh's exit pill ("exit code 2") instead of "worked", and its own
-// input and result text open on demand, redacted like a platform call's.
+// D150: a provider-run command that exited non-zero shows dsh's exit pill ("exit code 2") instead of "worked"; a failed Read
+// shows the first line of its own result text in place of its summary; and their own input and result text open on demand
+// (arguments indented like dsh's formatToolBody), redacted like a platform call's.
 test("an exit code shows on the row and a provider call's input and output open as detail", async ({ page }) => {
   const session = await signInAsOwner(page.request);
   const tag = letters();
   expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+    { name: "Read", args: {}, end: "error", input: JSON.stringify({ file_path: `src/${tag}.ts` }), output: `ENOENT: no such file ${tag}\n    at fs`, errorSummary: `ENOENT: no such file ${tag}` },
     { name: "Bash", args: {}, end: "error", input: JSON.stringify({ command: `make check ${tag}`, description: `Run the ${tag} check` }), output: `error line ${tag}\n[exit code: 2]`, exitCode: 2 },
   ] }] })).status).toBe(200);
   await page.request.post(`/api/conversations/${ECHO_DM}/messages`, { data: { text: `run the check ${tag}`, clientMessageId: `d150-${tag}` }, headers: { [CSRF]: session.csrfToken } });
@@ -74,7 +76,13 @@ test("an exit code shows on the row and a provider call's input and output open 
   await page.goto(`/c/${ECHO_DM}`);
   const reply = page.getByTestId("message").filter({ has: page.getByTestId("tool-calls") }).last();
   await reply.getByTestId("tool-calls").locator("summary").click();
-  const call = reply.getByTestId("tool-call").last();
+  const read = reply.getByTestId("tool-call").filter({ hasText: "Read" });
+  await expect(read).toContainText(`ENOENT: no such file ${tag}`);
+  await expect(read).not.toContainText(`src/${tag}.ts`);
+  await read.getByTestId("call-detail-toggle").click();
+  await expect(read.getByTestId("call-input")).toContainText(`"file_path": "src/${tag}.ts"`);
+  await expect(read.getByTestId("call-output")).toContainText(`ENOENT: no such file ${tag}`);
+  const call = reply.getByTestId("tool-call").filter({ hasText: "Bash" });
   await expect(call).toContainText("Bash");
   await expect(call).toContainText("exit code 2");
   await expect(call).not.toContainText("worked");

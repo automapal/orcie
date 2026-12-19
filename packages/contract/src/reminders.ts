@@ -104,6 +104,9 @@ export interface ActivityEntry {
   readonly exitCode?: number;
   /** D150: the signal that ended a tool call ("SIGKILL", ...), from the tool's own result marker. */
   readonly signal?: string;
+  /** D150: the first line of a failed call's own result text (redacted, at most 200 characters); absent for a refusal and for
+   *  a call that reported an exit code or signal instead (the row shows those). */
+  readonly errorSummary?: string;
   /** The `seq` of the reply the call's turn posted in `conversationId`; absent if the turn posted nothing (yet). */
   readonly replySeq?: number;
   /** D77: true when GET /api/activity/:id/detail has something for this call (worked out when read; false once pruned, and for

@@ -55,12 +55,21 @@ the tool's own result. Nothing is re-summarised by a model, and nothing is added
    own language: "exit code 2" / "退出码 2", "signal SIGKILL" / "信号 SIGKILL".
 4. Provider-run calls now carry `hasDetail`, so "Input and output" opens on bash/read/edit/apply_patch calls too (redacted,
    owner only, 16 KB cap, tainted mark unchanged, never read by the model).
+5. `errorSummary` (dsh's row rule: the first line of a failed call's result text replaces the summary, unless the row shows an
+   exit pill or the call was refused): computed by the runner (`errorLine`, ≤200 characters), redacted and token-scrubbed by
+   the server before it is stored or streamed (sqlite `error_summary`), shown by the reply's tool list, the live row and the
+   audit feed.
+6. Claude runner: a `tool_use` block carries its arguments as `input`, a `tool_result` its text as `output` and, when it
+   failed, its first line as `errorSummary` (bounded by `TOOL_IO_MAX`, screened by `ioDetailTool`). Only provider built-ins
+   carry detail: a web, browser or platform call's arguments/result never leave the container in a turn line (`ioDetailTool`
+   in the runner, and the router drops them too for a stream that sends them anyway).
+7. The detail viewer shows a JSON object/array argument indented (`prettyInput`, dsh's `formatToolBody`), still as plain text.
 
 ## Still open (next, in rough value order)
 
-1. Error first line in place of the summary on failed non-bash rows (dsh's `errorSummary`), from the stored result text.
-2. Diff totals (`+N −M`) for edit/write/apply_patch and read line range / search hit count, from result `meta` (which
+1. Diff totals (`+N −M`) for edit/write/apply_patch and read line range / search hit count, from result `meta` (which
    `parseDshEvent` currently drops).
-3. Pretty-printed arguments and per-tool result formatting in the detail viewer (dsh's terminal/diff/read cards).
-4. Codex and Gemini runners send no detail at all (`summary: ""` on their own tools); the same input/result fields exist in
-   their JSON events (`item.started` `mcp_tool_call` arguments; `tool_use` parameters).
+2. Per-tool result formatting in the detail viewer (dsh's terminal/diff/read cards); today the result text is one plain block.
+3. Codex and Gemini run only MCP tools (platform tools, whose rows and detail come from the platform handler, and the
+   browser, which is web-tainted and keeps no detail): their stream events carry no ids or `tool_end`, and no provider
+   built-ins are enabled, so there is no visible detail gap today; revisit if their tool set changes.

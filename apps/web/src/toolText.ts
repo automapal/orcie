@@ -12,3 +12,18 @@ export function callDetail(tool: string, summary: string | undefined): string {
   }
   return s;
 }
+
+/** D150: the fields a row's detail text is chosen from. */
+export interface CallSummaryFields {
+  readonly tool: string; readonly summary: string; readonly reason?: unknown;
+  readonly exitCode?: number; readonly signal?: string; readonly errorSummary?: string;
+}
+/**
+ * D150: what a call row shows after the tool's name. On a failed call whose result was kept, its first line (dsh's errorSummary)
+ * takes the place of the summary — unless the row already shows an exit code or signal, or the call was refused; otherwise the
+ * summary's own detail.
+ */
+export function callDetailText(c: CallSummaryFields, failed: boolean): string {
+  if (failed && c.reason !== "refused" && c.exitCode === undefined && c.signal === undefined && typeof c.errorSummary === "string" && c.errorSummary.trim() !== "") return c.errorSummary.trim();
+  return callDetail(c.tool, c.summary);
+}

@@ -5,6 +5,7 @@ import { ActivityRow } from "../src/ActivityRow";
 import { ToolCalls } from "../src/ToolCalls";
 import { normalizeActivity } from "../src/api";
 import { applyEvent, initialState } from "../src/stream-state";
+import { callDetailText } from "../src/toolText";
 
 const row = (over: Record<string, unknown> = {}) => ({ id: 1, agentId: "hr", conversationId: "dm-hr", tool: "ToolSearch", summary: "", startedAt: "2026-12-05T14:46:20Z", endedAt: "2026-12-05T14:46:21Z", replySeq: 3, ...over });
 
@@ -78,5 +79,35 @@ describe("why a tool call failed (#76 end codes)", () => {
     expect(calls[0]).toMatchObject({ done: true, ok: false, reason: "error", exitCode: 2 });
     render(<ActivityRow working={[{ agentId: "hr", name: "HR", calls }]} />);
     expect(screen.getByTestId("activity-call").textContent).toContain("exit code 2");
+  });
+
+  it("D150: a failed call's own error first line takes the summary's place, unless refused or an exit code is shown", () => {
+    expect(callDetailText({ tool: "Read", summary: 'Read "a.ts"', errorSummary: "no such file" }, true)).toBe("no such file");
+    expect(callDetailText({ tool: "Read", summary: 'Read "a.ts"', errorSummary: "no such file" }, false)).toBe("a.ts");
+    expect(callDetailText({ tool: "Read", summary: 'Read "a.ts"', errorSummary: "no", reason: "refused" }, true)).toBe("a.ts");
+    expect(callDetailText({ tool: "Bash", summary: 'Bash "List files"', errorSummary: "boom", exitCode: 2 }, true)).toBe("List files");
+    const rows = normalizeActivity([
+      row({ id: 1, tool: "Read", summary: 'Read "a.ts"', ok: false, reason: "error", errorSummary: "  no such file  " }),
+      row({ id: 2, tool: "Read", summary: 'Read "a.ts"', ok: true, errorSummary: "ignored" }),
+    ]);
+    expect(rows.map((r) => r.errorSummary)).toEqual(["no such file", undefined]);
+    render(<ToolCalls calls={rows} />);
+    const [failed, ok] = screen.getAllByTestId("tool-call");
+    expect(failed).toHaveTextContent("no such file");
+    expect(failed).not.toHaveTextContent("a.ts");
+    expect(ok).toHaveTextContent("a.ts");
+    expect(ok).not.toHaveTextContent("ignored");
+  });
+
+  it("D150: the live update's error first line shows on the live row without a reload", () => {
+    let s = initialState();
+    s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", item: { id: "c1", tool: "Read", summary: 'Read "a.ts"', startedAt: "2026-12-05T14:46:20Z" } } as never);
+    s = applyEvent(s, { type: "activity", conversationId: "dm-hr", agentId: "hr", update: { id: "c1", ok: false, reason: "error", errorSummary: "no such file", endedAt: "2026-12-05T14:46:21Z" } } as never);
+    const calls = s.activity["dm-hr"]!["hr"]!;
+    expect(calls[0]).toMatchObject({ done: true, ok: false, reason: "error", errorSummary: "no such file" });
+    render(<ActivityRow working={[{ agentId: "hr", name: "HR", calls }]} />);
+    const rowEl = screen.getByTestId("activity-call");
+    expect(rowEl).toHaveTextContent("no such file");
+    expect(rowEl).not.toHaveTextContent("a.ts");
   });
 });

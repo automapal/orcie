@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { StatusDot } from "./Avatar";
-import { callDetail } from "./toolText";
+import { callDetail, callDetailText } from "./toolText";
 import { duration, outcomeWords } from "./ActivityFeed";
 import { clock, span, turnSpan, useNow } from "./elapsed";
 import { CallDetail } from "./CallDetail";
@@ -91,7 +91,7 @@ export function ActivityRow({ working, tickMs = 1000, onStop }: {
             {n > 0 ? (
               <ol className="activity-calls">
                 {w.calls.map((c) => {
-                  const detail = callDetail(c.tool, c.summary);
+                  const detail = callDetailText(c, c.done && c.ok === false);
                   const took = c.done && c.endedAt ? duration(c.startedAt, c.endedAt) : "";
                   return (
                     <li key={c.id} data-testid="activity-call" className={c.done ? (c.ok === false ? "failed" : "done") : "running"}>

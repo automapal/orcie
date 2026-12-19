@@ -2,7 +2,7 @@
 // long it took, and how it ended. Only what the live activity view shows is stored (tool label, summary, times), so this
 // page shows nothing more. Adapted under D38 from the earlier Orcie activity view: plain JSX and CSS classes only.
 import { useCallback, useEffect, useState } from "react";
-import { callDetail } from "./toolText";
+import { callDetailText } from "./toolText";
 import { SignedOutError, type Api } from "./api";
 import type { ActivityEntry } from "./contract";
 import { ago } from "./relativeTime";
@@ -109,6 +109,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
           const st = callState(e, isWorking(e.agentId, e.conversationId));
           const conv = conversationTitle(e.conversationId);
           const took = duration(e.startedAt, e.endedAt);
+          const detail = callDetailText(e, st === "failed");
           return (
             <li key={e.id} className={st === "failed" || st === "interrupted" ? "audit-row warn" : "audit-row"} data-testid="activity-row" data-state={st} data-tool={e.tool}>
               <time dateTime={e.startedAt} title={formatDate(e.startedAt, FULL)}>{ago(e.startedAt)}</time>
@@ -116,7 +117,7 @@ export function ActivityFeed({ api, agents, conversationTitle, isWorking, onOpen
                 <b>{e.tool}</b>
                 <span className="audit-agent"> · {name(e.agentId)}</span>
                 {conv ? <> · <button type="button" className="gs-link" data-testid="activity-conversation" onClick={() => onOpenConversation(e.conversationId)}>{conv}</button></> : null}
-                {callDetail(e.tool, e.summary) ? <small>{callDetail(e.tool, e.summary)}</small> : null}
+                {detail ? <small>{detail}</small> : null}
               </span>
               <span className={`activity-state ${st}`} data-testid="activity-state">{outcomeWords(st, e.reason, e.exitCode, e.signal)}{took ? ` · ${took}` : ""}</span>
               <CallDetail id={e.id} tool={e.tool} hasDetail={e.hasDetail} tainted={e.tainted} onSignedOut={onSignedOut} />

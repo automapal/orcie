@@ -316,8 +316,9 @@ export type TurnEvent =
   /** D150: `input` is the call's arguments as JSON text (bounded), when the runner has them, for the owner's detail (D77). */
   | { type: "tool"; name: string; summary: string; host?: string; id?: string; input?: string }
   /** How a `tool` with that `id` ended; a provider that doesn't send it has each call end when the next event comes. */
-  /** D150: `output` is the result's text (bounded) for the owner's detail; `exitCode`/`signal` are a tool's own end status. */
-  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string }
+  /** D150: `output` is the result's text (bounded) for the owner's detail; `exitCode`/`signal` are a tool's own end status;
+   *  `errorSummary` is the first line of a failed call's result text (never for a refusal). */
+  | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
   | { type: "usage"; inputTokens: number; outputTokens: number };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
@@ -684,8 +685,9 @@ export interface ActivityLog {
   /** Every call logged under a turn, oldest first: what a retried turn's earlier attempts did (G4). */
   calls(turnId: string, agentId: string, conversationId: string): Array<{ tool: string; summary: string; argsHash: string | null; ok: boolean | null }>;
   /** `reason`: the code for a failed call whose cause is known, never the tool's own text. */
-  /** D150: `outcome` is a tool's own end status (a non-zero exit code, or the signal that killed it), never its output. */
-  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason, tainted?: boolean, outcome?: { exitCode?: number; signal?: string }): void;
+  /** D150: `outcome` is a tool's own end status (a non-zero exit code, the signal that killed it) and, for a failure, the
+   *  first line of its result text; never the whole output. */
+  end(callId: string, ok: boolean, at: Date, reason?: ActivityEndReason, tainted?: boolean, outcome?: { exitCode?: number; signal?: string; errorSummary?: string }): void;
   /** Ties every call of a turn to the reply that turn posted (its seq in the conversation). */
   attachReply(turnId: string, replySeq: number): void;
   page(q: { limit: number; before?: number; agentId?: string; conversationId?: string; replySeq?: number }): ActivityEntry[];

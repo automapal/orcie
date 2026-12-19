@@ -60,7 +60,7 @@ describe("D140 tool call detail in zh-CN", () => {
     expect(await screen.findByTestId("call-detail-trust")).toHaveTextContent("来自不可信的网页内容");
     expect(screen.getByTestId("call-detail-toggle")).toHaveTextContent("隐藏输入和输出");
     expect(screen.getByText("WebSearch")).toBeInTheDocument();
-    expect(screen.getByTestId("call-input")).toHaveTextContent('输入复制{"query":"grinder"}');
+    expect(screen.getByTestId("call-input")).toHaveTextContent('输入复制{ "query": "grinder" }');
     expect(screen.getByTestId("call-output-more")).toHaveTextContent("显示全部 12 行");
     expect(screen.getByTestId("call-output-cut")).toHaveTextContent("已截断到 16 KB；完整输出为 39 KB。");
   });

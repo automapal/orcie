@@ -2788,14 +2788,15 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               if (typeof c !== "object" || c === null || Array.isArray(c)) return false;
               const o = c as Record<string, unknown>;
               const keys = Object.keys(o);
-              if (!keys.every((k) => ["name", "args", "hold", "end", "input", "output", "exitCode", "signal"].includes(k))) return false;
+              if (!keys.every((k) => ["name", "args", "hold", "end", "input", "output", "exitCode", "signal", "errorSummary"].includes(k))) return false;
               if ((o["hold"] !== undefined && o["hold"] !== true) || (keys.includes("hold") && keys.includes("end"))) return false;
               if (o["end"] !== undefined && !["ok", "refused", "error"].includes(o["end"] as string)) return false;
               if (o["input"] !== undefined && !(typeof o["input"] === "string" && o["input"].length <= 32_000)) return false;
               if (o["output"] !== undefined && !(typeof o["output"] === "string" && o["output"].length <= 32_000)) return false;
               if (o["exitCode"] !== undefined && !(typeof o["exitCode"] === "number" && Number.isSafeInteger(o["exitCode"]) && o["exitCode"] !== 0)) return false;
               if (o["signal"] !== undefined && !(typeof o["signal"] === "string" && /^[A-Za-z0-9+_-]{1,32}$/.test(o["signal"]))) return false;
-              if (o["input"] !== undefined || o["output"] !== undefined || o["exitCode"] !== undefined || o["signal"] !== undefined) { if (o["end"] === undefined) return false; }
+              if (o["errorSummary"] !== undefined && !(typeof o["errorSummary"] === "string" && o["errorSummary"].length <= 200)) return false;
+              if (o["input"] !== undefined || o["output"] !== undefined || o["exitCode"] !== undefined || o["signal"] !== undefined || o["errorSummary"] !== undefined) { if (o["end"] === undefined) return false; }
               return typeof o["name"] === "string" && /^(?:[a-z_]{1,40}|WebSearch|WebFetch|Bash|Write|Edit|Read)$/.test(o["name"])
                 && typeof o["args"] === "object" && o["args"] !== null && !Array.isArray(o["args"]);
             };
