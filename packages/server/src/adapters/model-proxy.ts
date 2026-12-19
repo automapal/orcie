@@ -54,7 +54,7 @@ export const CLIENT_BETAS: readonly string[] = ["advanced-tool-use-2025-11-20", 
  * Anthropic fetch it from its own side, past egress and /decide (QA on 5c82bfe).
  */
 export const BLOCK_TYPES: readonly string[] = ["text", "image", "document", "tool_use", "tool_result", "thinking", "redacted_thinking", "server_tool_use", "web_search_tool_result", "web_search_result",
-  "tool_reference"];
+  "tool_reference", "tool_addition", "tool_removal"];
 /**
  * `tool_reference` (owner's HR report): what ToolSearch's result hands back, naming a deferred tool the CLI already holds. QA's
  * narrow form: only inside a tool_result's content, exactly {type, tool_name}, and the name is a tool in the same request's
@@ -81,6 +81,21 @@ export function contentRefusal(v: unknown, depth = 0, toolNames: ReadonlySet<str
       if (!inToolResult) return "a tool_reference is allowed only inside a tool_result";
       if (Object.keys(o).some((k) => k !== "type" && k !== "tool_name")) return "a tool_reference may hold only type and tool_name";
       if (typeof o["tool_name"] !== "string" || !toolNames.has(o["tool_name"])) return "a tool_reference must name a tool in this request";
+      continue;
+    }
+    if (o["type"] === "tool_addition" || o["type"] === "tool_removal") {
+      // Mid-conversation tool changes (mid-conversation-tool-changes-2026-07-01, which is on CLIENT_BETAS): DSH emits these when
+      // the browser/roster gains or loses tools mid-session. Narrow form, like tool_reference: `{type, tool: {type:
+      // "tool_reference", name}}`, and the name must be a tool in this same request, so a change can only re-announce a tool the
+      // request already carries.
+      if (inToolResult) return "a tool change is not allowed inside a tool_result";
+      if (Object.keys(o).some((k) => k !== "type" && k !== "tool")) return "a tool change may hold only type and tool";
+      const t = o["tool"];
+      if (typeof t !== "object" || t === null || Array.isArray(t)) return "a tool change must hold a tool";
+      const tt = t as Record<string, unknown>;
+      if (tt["type"] !== "tool_reference") return "a tool change must hold a tool_reference";
+      if (Object.keys(tt).some((k) => k !== "type" && k !== "name")) return "a tool change's tool may hold only type and name";
+      if (typeof tt["name"] !== "string" || !toolNames.has(tt["name"])) return "a tool change must name a tool in this request";
       continue;
     }
     if (o["source"] !== undefined) {

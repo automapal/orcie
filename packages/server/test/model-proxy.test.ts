@@ -445,3 +445,19 @@ describe("tool_reference (owner's HR report; QA's narrow form)", () => {
     expect(contentRefusal([{ type: "tool_reference", tool_name: "x" }])).toMatch(/only inside a tool_result/); // in system, too
   });
 });
+
+describe("tool_addition / tool_removal (mid-conversation tool changes, DSH browser tools)", () => {
+  const body = (content: unknown, tools: unknown[] = [{ name: "mcp__browser__browser_click", description: "d", input_schema: { type: "object" } }]) =>
+    new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-4-5", max_tokens: 100, tools, messages: [{ role: "user", content }] })).buffer as ArrayBuffer;
+  const change = (type: "tool_addition" | "tool_removal", name: string) => ({ type, tool: { type: "tool_reference", name } });
+  it("accepts a change naming a tool in the same request", () => {
+    expect(bodyRefusal("sonnet", body([change("tool_addition", "mcp__browser__browser_click")]))).toBeUndefined();
+    expect(bodyRefusal("sonnet", body([change("tool_removal", "mcp__browser__browser_click")]))).toBeUndefined();
+  });
+  it("refuses an unknown name, an extra field, and a change inside a tool_result", () => {
+    expect(bodyRefusal("sonnet", body([change("tool_addition", "mcp__orcie__vault_get")]))).toMatch(/must name a tool in this request/);
+    expect(bodyRefusal("sonnet", body([{ type: "tool_addition", tool: { type: "tool_reference", name: "mcp__browser__browser_click", x: 1 } }]))).toMatch(/only type and name/);
+    expect(bodyRefusal("sonnet", body([{ type: "tool_addition", tool: { type: "tool_reference", name: "mcp__browser__browser_click" }, x: 1 }]))).toMatch(/only type and tool/);
+    expect(bodyRefusal("sonnet", body([{ type: "tool_result", tool_use_id: "t1", content: [change("tool_addition", "mcp__browser__browser_click")] }]))).toMatch(/not allowed inside a tool_result/);
+  });
+});
