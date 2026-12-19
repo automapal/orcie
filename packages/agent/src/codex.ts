@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { lstatSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
+import { agentPath, installEnv, NODE_BIN, ALLOWED_TOOLS, CACHE_INPUT_DISCOUNT, VAULT_TOOL_NAMES, MCP_SERVER_PATH, BROWSER_PIPE_PATH, BROWSER_HELP_TOOL, isBrowserTool, withDecide, validModel, validSession, validSystem, type Runner, type RunInput, type TurnLine, type HookAccess, type ModelAccess } from "./claude.js";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -105,7 +105,15 @@ export function parseCodexLine(line: string): TurnLine[] {
   if (!isObj(j)) return [];
   const t = j["type"];
   if (t === "thread.started") return validSession(j["thread_id"]) ? [{ type: "session", id: j["thread_id"] }] : [];
-  if (t === "turn.completed") return isObj(j["usage"]) ? [{ type: "usage", inputTokens: num(j["usage"]["input_tokens"]), outputTokens: num(j["usage"]["output_tokens"]) }] : [];
+  if (t === "turn.completed") {
+    if (!isObj(j["usage"])) return [];
+    const u = j["usage"];
+    // Codex (OpenAI Responses): `input_tokens` is the TOTAL input, and `cached_input_tokens` is the subset served from cache
+    // (the re-read system prompt + transcript). Discount that subset so `inputTokens` reflects the effective cost, not the
+    // full-price re-read count — the same correction the Claude and DSH runners apply.
+    const cached = num(u["cached_input_tokens"]);
+    return [{ type: "usage", inputTokens: Math.max(0, num(u["input_tokens"]) - Math.round(cached * (1 - CACHE_INPUT_DISCOUNT))), outputTokens: num(u["output_tokens"]) }];
+  }
   if (t === "turn.failed") return [{ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" }];
   if (t === "error") return [{ type: "error", message: typeof j["message"] === "string" ? j["message"].slice(0, 500) : "turn failed" }];
   const item = j["item"];
