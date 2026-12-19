@@ -136,7 +136,7 @@ export function createHiring(d: {
         if ((perTurn.get(ctx) ?? 0) >= maxPerTurn) return refuse(ctx, name, `at most ${maxPerTurn} hires in one turn`);
         perTurn.set(ctx, (perTurn.get(ctx) ?? 0) + 1);
         const a = d.store.createAgent({ name: parsed.value.name, providerId: parsed.value.providerId, model, ...(parsed.value.resources ?? {}), ...(parsed.value.profile ? { profile: parsed.value.profile } : {}) });
-        d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.id}` }, d.clock.now());
+        d.audit.record({ kind: "hr.hired", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `hired ${a.name}` }, d.clock.now());
         // The sidebar learns of the new agent and its DM at once (the client refetches on an id it doesn't know).
         d.store.publishEvent({ type: "agent", agentId: a.id, status: "idle", workingIn: [] });
         d.store.publishEvent({ type: "conversation", conversationId: a.dmId, unread: 0 });
@@ -160,7 +160,7 @@ export function createHiring(d: {
         if (!org.ok) return refuse(ctx, name, org.error);
         const why = d.setOrg(target.id, org.org);
         if (why) return refuse(ctx, name, why);
-        d.audit.record({ kind: "hr.org_set", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${target.id}: ${Object.keys(org.org).join(",")}` }, d.clock.now());
+        d.audit.record({ kind: "hr.org_set", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `${target.name}: ${Object.keys(org.org).join(",")}` }, d.clock.now());
         const m = org.org.manager;
         return `${target.name}: ${Object.keys(org.org).join(", ")} updated${m === undefined ? "" : `; reports to ${m ? d.store.agent(m)?.name ?? m : "the owner"}`}`;
       }
@@ -168,7 +168,7 @@ export function createHiring(d: {
       if (!parsed.ok) return refuse(ctx, name, parsed.error);
       const room = d.store.createRoom(parsed.value);
       if (room === "no-agent") return refuse(ctx, name, "an agent in agentIds does not exist");
-      d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.id}` }, d.clock.now());
+      d.audit.record({ kind: "hr.room_created", agentId: ctx.agentId, conversationId: ctx.conversationId, detail: `created ${room.title}` }, d.clock.now());
       d.store.publishEvent({ type: "conversation", conversationId: room.id, unread: 0 });
       return `created room ${room.title} (id ${room.id})`;
     },

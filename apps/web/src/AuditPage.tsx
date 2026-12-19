@@ -5,6 +5,7 @@ import { useFocusOnOpen } from "./focusOnOpen";
 import { SignedOutError, type Api } from "./api";
 import type { AuditEntry } from "./contract";
 import { ago } from "./relativeTime";
+import { rowTitle } from "./PasswordsPage";
 import type { ReactNode } from "react";
 import { t, useT, type TKey } from "./i18n";
 import { formatDate, FULL } from "./i18n/dates";
@@ -97,6 +98,33 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [extra, setExtra] = useState<ExtraNames>({ vault: new Map(), requests: new Map(), people: new Map(), retired: new Map() });
+
+  // Names for ids the audit details mention: vault entries, requests, people and laid-off agents. Best effort: a route that
+  // isn't available (or a failed read) leaves the map empty, so an id shows as "(deleted)" with its id in the tooltip.
+  useEffect(() => {
+    let live = true;
+    const load = <T,>(call: (() => Promise<T>) | undefined, apply: (value: T) => void) => {
+      if (typeof call !== "function") return;
+      Promise.resolve().then(call).then((value) => { if (live) apply(value); }).catch(() => undefined);
+    };
+    load(typeof api.vaultList === "function" ? () => api.vaultList() : undefined,
+      (list) => setExtra((old) => ({ ...old, vault: new Map(list.filter((e) => typeof e.id === "string").map((e) => [e.id, rowTitle(e)])) })));
+    load(typeof api.requests === "function" ? () => api.requests({ state: "all" }) : undefined,
+      (r) => setExtra((old) => ({ ...old, requests: new Map(r.requests.filter((q) => typeof q.id === "number" && typeof q.title === "string").map((q) => [q.id, q.title])) })));
+    load(typeof api.people === "function" ? () => api.people() : undefined,
+      (list) => setExtra((old) => ({ ...old, people: new Map(list.flatMap((p) => p && typeof p.id === "string" ? (() => { const n = (p.displayName || p.email || "").trim(); return n ? [[p.id, n] as const] : []; })() : [])) })));
+    load(typeof api.retiredAgents === "function" ? () => api.retiredAgents() : undefined,
+      (list) => setExtra((old) => ({ ...old, retired: new Map(list.filter((a) => typeof a.id === "string" && typeof a.name === "string").map((a) => [a.id, a.name])) })));
+    return () => { live = false; };
+  }, [api]);
+  const names: DetailNames = {
+    agent: (id) => agentName(id) ?? extra.retired.get(id),
+    room: (id) => conversationTitle(id),
+    person: (id) => extra.people.get(id),
+    vault: (id) => extra.vault.get(id),
+    request: (id) => extra.requests.get(id),
+  };
 
   const load = useCallback(async (kind: string, before: number | undefined) => {
     setLoading(true); setError(undefined);
@@ -135,16 +163,16 @@ export function AuditPage({ api, agentName, conversationTitle, onOpenConversatio
       {!loading && !error && entries.length === 0 ? <p className="admin-note" data-testid="audit-empty">{tr("audit.empty")}</p> : null}
       <ol className="audit-list">
         {entries.map((e) => {
-          const agent = e.agentId ? agentName(e.agentId) ?? e.agentId : undefined;
-          const conv = e.conversationId ? conversationTitle(e.conversationId) : undefined;
+          const agent = e.agentId ? names.agent(e.agentId) ?? tr("audit.deleted") : undefined;
+          const conv = e.conversationId ? names.room(e.conversationId) : undefined;
           return (
             <li key={e.id} className={isWarning(e.kind) ? "audit-row warn" : "audit-row"} data-testid="audit-row" data-kind={e.kind}>
               <time dateTime={e.at} title={formatDate(e.at, FULL)}>{ago(e.at)}</time>
               <span className="audit-what">
                 <b>{auditWords(e.kind)}</b>
-                {agent ? <span className="audit-agent"> · {agent}</span> : null}
+                {agent ? <span className="audit-agent" title={e.agentId}> · {agent}</span> : null}
                 {e.conversationId && conv ? <> · <button type="button" className="gs-link" data-testid="audit-conversation" onClick={() => onOpenConversation(e.conversationId!)}>{conv}</button></> : null}
-                {e.detail ? <small>{detailWords(e.kind, e.detail)}</small> : null}
+                {e.detail ? <small data-testid="audit-detail">{renderDetailParts(detailParts(e.kind, e.detail, names))}</small> : null}
               </span>
             </li>
           );
@@ -179,4 +207,260 @@ export function detailWords(kind: string, detail: string): string {
   const names = detail.slice("fields: ".length).split(",").map((f) => f.trim()).filter((f) => f && f !== "none");
   const word = (f: string) => { const key = Object.prototype.hasOwnProperty.call(FIELD_WORDS, f) ? FIELD_WORDS[f] : undefined; return key ? t(key) : f; };
   return names.length === 0 ? t("audit.nothingChanged") : t("audit.changed", { fields: names.map(word).join(t("audit.listSep")) });
+}
+
+
+type ExtraNames = {
+  readonly vault: ReadonlyMap<string, string>;
+  readonly requests: ReadonlyMap<number, string>;
+  readonly people: ReadonlyMap<string, string>;
+  readonly retired: ReadonlyMap<string, string>;
+};
+
+/** How an audit detail's ids are named in the page: undefined means the thing is gone (or not readable), shown as "(deleted)". */
+export interface DetailNames {
+  readonly agent: (id: string) => string | undefined;
+  readonly room: (id: string) => string | undefined;
+  readonly person: (id: string) => string | undefined;
+  readonly vault: (id: string) => string | undefined;
+  readonly request: (id: number) => string | undefined;
+}
+
+/** One run of detail text; an id kept for a title tooltip is the raw id, never shown as the cell's words. */
+export interface DetailPart { readonly text: string; readonly title?: string }
+const NO_NAMES: DetailNames = { agent: () => undefined, room: () => undefined, person: () => undefined, vault: () => undefined, request: () => undefined };
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** Old hr.* audit rows store an agent or room id, a lower-case slug; a new row stores the name, which may be capitalised. */
+const looksLikeId = (s: string): boolean => /^[a-z0-9][a-z0-9_-]*$/.test(s);
+const VAULT_ID = /\bv_[A-Za-z0-9_-]{8,32}\b/g;
+const REQUEST_REF = /(?:\brequest\s+)?#(\d+)\b/g;
+const REQUEST_REF_ONLY = /\brequest\s+#(\d+)\b/g;
+
+/** The request's question in short: one line, at most 40 characters (with an ellipsis when cut). */
+export function shortRequestQuestion(title: string): string {
+  const clean = title.replace(/\s+/g, " ").trim();
+  const chars = [...clean];
+  return chars.length <= 40 ? clean : `${chars.slice(0, 39).join("")}…`;
+}
+
+const deleted = (): string => t("audit.deleted");
+
+function named(id: string, name: string | undefined): DetailPart {
+  return name ? { text: name, title: id } : { text: deleted(), title: id };
+}
+const plain = (text: string): DetailPart[] => (text ? [{ text }] : []);
+
+/** Named pieces for detail patterns where the id sits in a known slot, so a missing one still reads "(deleted)". */
+function structuredParts(kind: string, detail: string, names: DetailNames): DetailPart[] | undefined {
+  const agent = (id: string) => named(id, names.agent(id));
+  const room = (id: string) => named(id, names.room(id));
+  const person = (id: string) => named(id, names.person(id));
+  const vault = (id: string) => named(id, names.vault(id));
+  let m: RegExpExecArray | null;
+  switch (kind) {
+    case "room.member_added":
+    case "room.member_removed":
+    case "room.trusted":
+    case "room.untrusted":
+      if (detail === "") return [];
+      if (ID.test(detail)) return [room(detail)];
+      return undefined;
+    case "room.updated":
+    case "room.trust_cleared":
+    case "conversation.relaxed_refused":
+      if ((m = /^([A-Za-z0-9_-]+): ([\s\S]*)$/.exec(detail))) return [room(m[1]!), { text: ": " }, ...plain(m[2]!)];
+      return undefined;
+    case "room.owner_facing":
+      if ((m = /^([A-Za-z0-9_-]+): ([\s\S]*)$/.exec(detail))) {
+        const rest = m[2]!;
+        return [room(m[1]!), { text: ": " }, ...(rest === "earliest agent" ? plain(rest) : [agent(rest)])];
+      }
+      return undefined;
+    case "room.agent_added_by_manager":
+      if ((m = /^([A-Za-z0-9_-]+) ([A-Za-z0-9_-]+) \(manager ([A-Za-z0-9_-]+)\)$/.exec(detail)))
+        return [room(m[1]!), { text: " " }, agent(m[2]!), { text: " (manager " }, person(m[3]!), { text: ")" }];
+      return undefined;
+    case "hr.hired":
+      if ((m = /^hired ([A-Za-z0-9_-]+)$/.exec(detail))) {
+        const id = m[1]!;
+        if (names.agent(id) !== undefined || looksLikeId(id)) return [{ text: "hired " }, agent(id)];
+        return plain(detail); // a new row already has the agent's name
+      }
+      return undefined;
+    case "hr.org_set":
+      if ((m = /^([A-Za-z0-9_-]+): ([\s\S]*)$/.exec(detail))) {
+        const id = m[1]!;
+        if (names.agent(id) !== undefined || looksLikeId(id)) return [agent(id), { text: ": " }, ...plain(m[2]!)];
+        return plain(detail); // a new row already has the agent's name
+      }
+      return undefined;
+    case "hr.room_created":
+      if ((m = /^created ([A-Za-z0-9_-]+)$/.exec(detail))) {
+        const id = m[1]!;
+        if (names.room(id) !== undefined || looksLikeId(id)) return [{ text: "created " }, room(id)];
+        return plain(detail); // a new row already has the room's title
+      }
+      return undefined;
+    case "agent.manager_person":
+      if ((m = /^([A-Za-z0-9_-]+) -> (none|[A-Za-z0-9_-]+)$/.exec(detail)))
+        return [agent(m[1]!), { text: " -> " }, ...(m[2] === "none" ? plain("none") : [person(m[2]!)])];
+      return undefined;
+    case "agent.profile_by_manager":
+      if ((m = /^([A-Za-z0-9_-]+): ([\s\S]*) \(manager ([A-Za-z0-9_-]+)\)$/.exec(detail)))
+        return [agent(m[1]!), { text: ": " }, ...plain(m[2]!), { text: " (manager " }, person(m[3]!), { text: ")" }];
+      return undefined;
+    case "agent.hired_by_manager":
+      if ((m = /^([A-Za-z0-9_-]+) -> ([A-Za-z0-9_-]+)( \(manager ([A-Za-z0-9_-]+)\))?([\s\S]*)$/.exec(detail))) {
+        const target = m[2]!;
+        const targetName = names.agent(target) ?? names.person(target);
+        return [agent(m[1]!), { text: " -> " }, named(target, targetName),
+          ...(m[3] ? [{ text: " (manager " }, person(m[4]!), { text: ")" }] : []), ...plain(m[5]!)];
+      }
+      return undefined;
+    case "grant.manager_cleared":
+      if ((m = /^([A-Za-z0-9_-]+): ([A-Za-z0-9_-]+) is no longer an approved member$/.exec(detail)))
+        return [agent(m[1]!), { text: ": " }, person(m[2]!), { text: " is no longer an approved member" }];
+      return undefined;
+    case "member_dm.granted":
+    case "member_dm.revoked":
+      if ((m = /^([A-Za-z0-9_-]+): ([A-Za-z0-9_-]+)$/.exec(detail))) return [person(m[1]!), { text: ": " }, agent(m[2]!)];
+      return undefined;
+    case "vault.grants":
+      if ((m = /^(\S+) -> (\S+)( prefixes \d+ excluded \d+)?$/.exec(detail))) {
+        const granted = m[2] === "none" ? plain("none") : m[2]!.split(",").flatMap((id, i): DetailPart[] => [...(i ? [{ text: "," }] : []), agent(id)]);
+        return [vault(m[1]!), { text: " -> " }, ...granted, ...plain(m[3] ?? "")];
+      }
+      return undefined;
+    case "conversation.relaxed_changed":
+      if ((m = /^by ([A-Za-z0-9_-]+): ([A-Za-z0-9_-]+): ([\s\S]*)$/.exec(detail)))
+        return [{ text: "by " }, person(m[1]!), { text: ": " }, room(m[2]!), { text: ": " }, ...plain(m[3]!)];
+      return undefined;
+    case "owner.took_over_request":
+      if ((m = /^([A-Za-z0-9_-]+), by ([\s\S]*)$/.exec(detail))) return [person(m[1]!), { text: ", by " }, ...plain(m[2]!)];
+      return undefined;
+    case "person.signed_in":
+      if ((m = /^(\S+) ([\s\S]*)$/.exec(detail))) return [person(m[1]!), { text: " " }, ...plain(m[2]!)];
+      return undefined;
+    case "google.signin_refused":
+      if ((m = /^(\S+) is disabled$/.exec(detail))) return [person(m[1]!), { text: " is disabled" }];
+      return undefined;
+    case "person.state":
+    case "person.access":
+    case "access.approved":
+    case "member_dm.cap_set":
+      if ((m = /^([A-Za-z0-9_-]+): ([\s\S]*)$/.exec(detail))) return [person(m[1]!), { text: ": " }, ...plain(m[2]!)];
+      return undefined;
+    case "member.posted":
+      if ((m = /^([A-Za-z0-9_-]+) in ([A-Za-z0-9_-]+)$/.exec(detail))) return [person(m[1]!), { text: " in " }, room(m[2]!)];
+      return undefined;
+    case "member_dm.limit_reached":
+      if ((m = /^([A-Za-z0-9_-]+): ([A-Za-z0-9_-]+)$/.exec(detail))) return [person(m[1]!), { text: ": " }, agent(m[2]!)];
+      return undefined;
+    case "room.shared":
+    case "room.peer_removed":
+    case "room.agent_removed":
+    case "room.shared_with_us":
+    case "room.left":
+    case "room.post_sent":
+    case "room.post_refused":
+    case "room.reply_sent":
+    case "room.reply_unsent":
+    case "room.agent_added":
+    case "mirror.late_accept_after_delete":
+    case "mirror.post_deleted": {
+      const mirror = detail.startsWith("mirror ");
+      let parts: DetailPart[] | undefined;
+      if ((m = /^room ([A-Za-z0-9_-]+)([\s\S]*)$/.exec(detail))) parts = [{ text: "room " }, room(m[1]!), ...plain(m[2]!)];
+      else if ((m = /^mirror ([A-Za-z0-9_-]+)([\s\S]*)$/.exec(detail))) parts = [{ text: "mirror " }, room(m[1]!), ...plain(m[2]!)];
+      else if (kind === "room.shared_with_us" && (m = /^([\s\S]*; mirror )([A-Za-z0-9_-]+)$/.exec(detail))) parts = [...plain(m[1]!), room(m[2]!)];
+      if (!parts) return undefined;
+      return mirror ? applyPattern(parts, /\bagent ([A-Za-z0-9_-]+)\b/g, (a) => [{ text: "agent " }, agent(a[1]!)]) : parts;
+    }
+    case "owner.created":
+    case "access.requested":
+    case "person.signed_up":
+    case "password.set":
+    case "password.reset_created":
+    case "access.denied":
+    case "owner.two_factor_reset":
+    case "owner.demoted":
+    case "session.revoked":
+    case "password.changed":
+    case "password.reset_used":
+    case "member.send_refused":
+    case "member.rate_limited":
+      if (ID.test(detail)) return [person(detail)];
+      return undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** Replace matches in still-plain pieces, leaving already-named pieces alone. */
+function applyPattern(parts: readonly DetailPart[], pattern: RegExp, replace: (m: RegExpExecArray) => DetailPart[]): DetailPart[] {
+  const out: DetailPart[] = [];
+  for (const part of parts) {
+    if (part.title !== undefined) { out.push(part); continue; }
+    const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`);
+    let last = 0;
+    for (let m = re.exec(part.text); m; m = re.exec(part.text)) {
+      if (m[0] === "") { re.lastIndex += 1; continue; }
+      if (m.index > last) out.push({ text: part.text.slice(last, m.index) });
+      out.push(...replace(m));
+      last = m.index + m[0].length;
+    }
+    if (last < part.text.length) out.push({ text: part.text.slice(last) });
+  }
+  return out;
+}
+
+/** Vault ids become the entry's label; a following word that is the same label (the server stores "id service") is dropped. */
+function applyVault(parts: readonly DetailPart[], names: DetailNames): DetailPart[] {
+  const out: DetailPart[] = [];
+  for (const part of parts) {
+    if (part.title !== undefined) { out.push(part); continue; }
+    const text = part.text;
+    const re = new RegExp(VAULT_ID.source, "g");
+    let last = 0;
+    for (let m = re.exec(text); m; m = re.exec(text)) {
+      const name = names.vault(m[0]);
+      let end = m.index + m[0].length;
+      if (name && text.startsWith(` ${name}`, end)) {
+        const after = text.charAt(end + 1 + name.length);
+        if (after === "" || /[\s,.;:)]/.test(after)) end += 1 + name.length;
+      }
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      out.push(named(m[0], name));
+      last = end;
+      re.lastIndex = end;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+  }
+  return out;
+}
+
+/**
+ * Detail text split into shown words and ids kept only as title tooltips. Vault entry ids become the entry's label
+ * (Passwords' row title), request #n becomes the request's question in short, and known id slots show the agent, room
+ * or person name. A missing thing reads "(deleted)" in the current language.
+ */
+export function detailParts(kind: string, detail: string, names: DetailNames = NO_NAMES): DetailPart[] {
+  if (kind === "agent.profile_changed" && detail.startsWith("fields: ")) return plain(detailWords(kind, detail));
+  let parts: DetailPart[] = structuredParts(kind, detail, names) ?? plain(detail);
+  if (kind === "vault.refused") {
+    parts = applyPattern(parts, /\b(member|co-owner) (p_[A-Za-z0-9_-]+)\b/, (m) => [{ text: `${m[1]} ` }, named(m[2]!, names.person(m[2]!))]);
+  }
+  parts = applyVault(parts, names);
+  const requestPattern = kind.startsWith("request.") || kind.startsWith("approval.") ? REQUEST_REF : REQUEST_REF_ONLY;
+  parts = applyPattern(parts, requestPattern, (m) => {
+    const id = Number(m[1]);
+    const title = Number.isSafeInteger(id) ? names.request(id) : undefined;
+    return [{ text: title ? shortRequestQuestion(title) : deleted(), title: `#${m[1]}` }];
+  });
+  return parts;
+}
+
+/** Render detail parts; only an id's replacement carries a title tooltip with the raw id. */
+export function renderDetailParts(parts: readonly DetailPart[]): ReactNode {
+  return parts.map((p, i) => (p.title !== undefined ? <span key={i} title={p.title}>{p.text}</span> : <span key={i}>{p.text}</span>));
 }
