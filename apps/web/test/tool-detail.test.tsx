@@ -19,7 +19,7 @@ describe("tool call details (the owner: tool calls showed no details, and 'Read 
       { id: "3", tool: "Bash", summary: 'Bash "Run the tests"', startedAt: "", done: false },
     ] }]} />);
     const row = screen.getByTestId("activity-row");
-    expect(row).toHaveTextContent("is running Bash Run the tests");
+    expect(row).toHaveTextContent("Bash Run the tests");
     const calls = screen.getAllByTestId("activity-call").map((li) => li.textContent);
     expect(calls).toEqual(["Read src/app.ts · done", "Bash · done", "Bash Run the tests · running"]);
     expect(row.textContent).not.toContain("Read Read");

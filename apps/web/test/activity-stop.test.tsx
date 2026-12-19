@@ -26,8 +26,8 @@ describe("ActivityRow: Stop per agent (#208)", () => {
     expect(stopOf("bo")).toBeDisabled();
     expect(stopOf("ada")).toHaveTextContent(/^Stop$/);
     expect(stopOf("ada")).toBeEnabled();
-    // Clicking Stop doesn't open the agent's call list.
-    expect(screen.getByText("bo", { selector: ".who" }).closest("details")).not.toHaveAttribute("open");
+    // The transcript starts open (DSH-like); clicking Stop doesn't toggle it.
+    expect(screen.getByText("bo", { selector: ".who" }).closest("details")).toHaveAttribute("open");
     // bo has stopped and left the row; its next turn gets a fresh Stop.
     rerender(<ActivityRow working={[ada]} onStop={onStop} />);
     await act(async () => {});

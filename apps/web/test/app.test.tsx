@@ -487,7 +487,7 @@ describe("App F4: live activity, Stop, reconnect", () => {
     const es = await newStream(esBefore);
     es.emit({ id: 1, type: "typing", conversationId: "dm-echo", agentId: "echo", on: true });
     es.emit({ id: 2, type: "activity", conversationId: "dm-echo", agentId: "echo", item: { id: "c1", tool: "web_search", summary: "grinders", startedAt: "x" } });
-    expect(await screen.findByTestId("activity-row")).toHaveTextContent("is running web_search");
+    expect(await screen.findByTestId("activity-row")).toHaveTextContent("Web search");
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Working…");
     es.emit({ id: 3, type: "typing", conversationId: "dm-echo", agentId: "echo", on: false });
     await waitFor(() => expect(screen.queryByTestId("activity-row")).toBeNull());

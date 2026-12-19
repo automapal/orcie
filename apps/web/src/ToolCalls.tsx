@@ -5,6 +5,7 @@ import type { ActivityEntry } from "./contract";
 import { callDetail } from "./toolText";
 import { callState, duration, stateWords } from "./ActivityFeed";
 import { Icon } from "./Icons";
+import { activityToolIcon, activityToolName } from "./activityText";
 import { turnSpan } from "./elapsed";
 import { CallDetail } from "./CallDetail";
 import { useT } from "./i18n";
@@ -38,9 +39,12 @@ export function ToolCalls({ calls }: { calls: readonly ActivityEntry[] }) {
           const took = duration(c.startedAt, c.endedAt);
           return (
             <li key={c.id} className={`post-call ${st}`} data-testid="tool-call" data-state={st}>
-              <b className="post-call-tool">{c.tool}</b>
-              {callDetail(c.tool, c.summary) ? <code className="post-call-summary">{callDetail(c.tool, c.summary)}</code> : null}
-              <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
+              <span className="post-call-line">
+                <Icon name={activityToolIcon(c.tool)} />
+                <b className="post-call-tool">{activityToolName(c.tool)}</b>
+                {callDetail(c.tool, c.summary) ? <span className="post-call-summary">{callDetail(c.tool, c.summary)}</span> : null}
+                <span className="post-call-state">{stateWords(st, c.reason)}{took ? ` · ${took}` : ""}</span>
+              </span>
               <CallDetail id={c.id} tool={c.tool} hasDetail={c.hasDetail} tainted={c.tainted} />
             </li>
           );

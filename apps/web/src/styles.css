@@ -282,8 +282,16 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .activity .who { font-weight: 700; }
 .activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .activity .count { font-size: 12px; color: var(--muted); }
-.activity-calls { margin: 6px 0 2px 18px; padding: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.activity-calls .failed { color: var(--bad); }
+.activity-calls { list-style: none; margin: 4px 0 0 4px; padding: 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.activity-calls > li { padding: 2px 0; }
+.activity-call-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.activity-now { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.activity-now .ic, .activity-call-line .ic { width: 14px; height: 14px; flex: none; opacity: .65; position: relative; top: 2px; }
+.activity-tool { color: var(--fg); font-weight: 600; }
+.activity .call-detail { white-space: normal; overflow-wrap: anywhere; }
+.activity-call-state { margin-left: auto; padding-left: 12px; flex: none; color: var(--muted); white-space: nowrap; }
+.activity-calls .failed .activity-call-state { color: var(--bad); }
+.activity-foot { margin-top: 2px; color: var(--muted); font-size: 12px; }
 .stop { margin-left: auto; padding: 6px 14px; border: 1px solid var(--bad); border-radius: 6px; background: var(--bg); color: var(--bad); font: inherit; font-weight: 600; cursor: pointer; }
 .stop:hover { background: var(--bad); color: var(--on-bad); }
 .stop:disabled { opacity: .6; cursor: default; }
@@ -674,13 +682,15 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .post-calls > summary:hover { background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--fg); }
 .post-calls .ic { width: 16px; height: 16px; }
 .post-calls ol { list-style: none; margin: 6px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; }
-.post-call { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: baseline; padding: 6px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.post-call { padding: 6px 10px; font-size: 12px; }
 .post-call + .post-call { border-top: 1px solid var(--line); }
-.post-call-tool { color: var(--accent); }
-.post-call-summary { background: none; padding: 0; overflow-wrap: anywhere; }
-.post-call-state { color: var(--muted); font-family: inherit; white-space: nowrap; }
+.post-call-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.post-call-line .ic { width: 14px; height: 14px; flex: none; opacity: .65; }
+.post-call-tool { color: var(--fg); font-weight: 600; }
+.post-call-summary { background: none; padding: 0; color: var(--muted); overflow-wrap: anywhere; }
+.post-call-state { color: var(--muted); font-family: inherit; white-space: nowrap; margin-left: auto; padding-left: 12px; flex: none; }
 .post-call.failed .post-call-state, .post-call.interrupted .post-call-state { color: var(--bad); }
-@media (max-width: 640px) { .post-call { grid-template-columns: auto 1fr; } .post-call-state { grid-column: 1 / -1; } }
+@media (max-width: 640px) { .post-call-state { white-space: normal; } }
 /* U9 quick switcher (Ctrl+K). */
 .qs-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgba(0,0,0,.35); }
 .qs { width: min(560px, 94vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.35); overflow: hidden; }

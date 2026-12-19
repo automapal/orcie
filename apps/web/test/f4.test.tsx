@@ -61,7 +61,7 @@ describe("ActivityRow", () => {
     ] }]} />);
     const row = screen.getByTestId("activity-row");
     expect(row).toHaveTextContent("ada");
-    expect(row).toHaveTextContent("is running web_search");
+    expect(row).toHaveTextContent("Web search");
     expect(row).toHaveTextContent("best grinder");
     expect(row).toHaveTextContent("2 tool calls");
   });

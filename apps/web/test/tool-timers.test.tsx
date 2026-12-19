@@ -38,13 +38,13 @@ describe("ActivityRow timers", () => {
       { id: "c2", tool: "web_fetch", summary: "x", startedAt: ago(68_000), endedAt: ago(67_000), done: true, ok: false },
       { id: "c3", tool: "web_search", summary: "grinder", startedAt: ago(5_000), done: false },
     ] }]} />);
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for [56]s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^Deep diving for [56]s…$/);
     expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^3 tool calls · 1 failed · 1m 1\ds$/);
     await act(() => sleep(1300));
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for [67]s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^Deep diving for [67]s…$/);
     const items = screen.getAllByTestId("activity-call");
     expect(items[0]).toHaveTextContent("read_room general · done · 1.0 s");
-    expect(items[2]).toHaveTextContent(/web_search grinder · running for [67]s/);
+    expect(items[2]).toHaveTextContent(/Web search grinder · Deep diving for [67]s…/);
   });
   it("no elapsed line while the agent is only thinking; no crash on a start time it can't read", () => {
     const { rerender } = render(<ActivityRow working={[{ agentId: "ada", name: "ada", calls: [] }]} />);
@@ -55,14 +55,14 @@ describe("ActivityRow timers", () => {
   });
   it("the live clock counts from when the page saw the call, so a server clock hours ahead doesn't freeze it", async () => {
     render(<ActivityRow tickMs={50} working={[{ agentId: "ada", name: "ada", calls: [{ id: "c", tool: "t", summary: "", startedAt: ago(-3 * 3_600_000), seenAt: Date.now() - 2_000, done: false }] }]} />);
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 2s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^Deep diving for 2s…$/);
     expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^1 tool call · 2s$/);
     await act(() => sleep(1100));
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 3s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^Deep diving for 3s…$/);
   });
   it("a server clock slightly ahead reads as 0s, never negative", () => {
     render(<ActivityRow working={[{ agentId: "ada", name: "ada", calls: [{ id: "c", tool: "t", summary: "", startedAt: ago(-3000), done: false }] }]} />);
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^running for 0s$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^Deep diving for 0s…$/);
   });
   it("the stream keeps the end time from the update", () => {
     let s = initialState();
