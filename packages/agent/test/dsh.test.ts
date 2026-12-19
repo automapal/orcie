@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  DSH_BUILTIN_TOOLS, DSH_MAX_TOKENS, createDshRunner, dshEnv, dshHooksConfig, dshOrcieTools, dshPatch, dshToolAllowed,
-  dshToolDetail, parseDshEvent,
+  DSH_BUILTIN_TOOLS, DSH_COMPACT_RETAIN_RATIO, DSH_COMPACT_THRESHOLD_RATIO, DSH_MAX_TOKENS, createDshRunner, dshBashSummary,
+  dshEnv, dshHooksConfig, dshOrcieTools, dshPatch, dshToolAllowed, dshToolDetail, parseDshEvent,
 } from "../src/dsh.js";
 import type { RunInput, TurnLine } from "../src/claude.js";
 
@@ -132,6 +132,16 @@ describe("D150 dsh roster, patch and environment", () => {
     expect(dshToolDetail("read", null)).toBe("");
   });
 
+  it("a bash summary names the real programs, not the leading cd of a compound command", () => {
+    expect(dshBashSummary("cd /data/fe3-wt && grep -rn role apps/web | head -30")).toBe("grep · head");
+    expect(dshBashSummary("cd /data/fe3-wt && grep -rn x .; echo ---; grep -rln y . | head -20")).toBe("grep · echo · head");
+    expect(dshBashSummary("npm test -- foo")).toBe("npm");
+    expect(dshBashSummary("cd /data/fe3-wt")).toBe("cd");
+    expect(dshBashSummary("export FOO=1; node probe.mjs")).toBe("export · node");
+    expect(dshToolDetail("bash", { command: "cd /data/fe3-wt && timeout 90 node /data/tmp/probe-focus.mjs" })).toBe("timeout");
+    expect(dshBashSummary("")).toBe("");
+  });
+
   it("normal patch: file/search tools on, Orcie MCP filtered by the turn, hooks only with a hook, two rows off", () => {
     const tools = { url: "http://127.0.0.1:1/tool", token: "t".repeat(24) };
     const p = dshPatch({ prompt: "p", model: "deepseek-flash", system: undefined, limited: true, tools, hook: { port: 1, token: "h".repeat(24) }, restricted: undefined, modelAccess: undefined, sessionId: undefined, web: undefined, browser: undefined, images: undefined, relaxed: undefined }, { hooksPath: "/tmp/h.json" }) as Array<Record<string, unknown>>;
@@ -139,6 +149,9 @@ describe("D150 dsh roster, patch and environment", () => {
     expect(p).toContainEqual({ id: "tool-fs", config: { read: true, readImage: true, write: true, edit: true, applyPatch: true } });
     expect(p).toContainEqual({ id: "plugin-package-inventory-deepseek", disabled: true });
     expect(p).toContainEqual({ id: "mcp-resources", disabled: true });
+    // deepseek-flash's 1M context: compact from ~262k instead of the shipped ~839k (0.8); keep the newest 8% verbatim.
+    expect(p).toContainEqual({ id: "compaction-basic", config: { thresholdRatio: DSH_COMPACT_THRESHOLD_RATIO, retainRatio: DSH_COMPACT_RETAIN_RATIO } });
+    expect(DSH_COMPACT_THRESHOLD_RATIO).toBe(0.25);
     expect(s).toContain("@deepseek-ai/dsh-tool-fs-search");
     expect(s).toContain("@deepseek-ai/dsh-mcp-client");
     expect(s).toContain("@deepseek-ai/dsh-hooks-claude-code");

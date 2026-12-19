@@ -21,6 +21,13 @@ const TOOL_USE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Orcie's output-token ceiling; dsh's own default (256 000) is over it and the model proxy refuses such a body. */
 export const DSH_MAX_TOKENS = 128_000;
+/**
+ * When dsh condenses a deepseek-flash conversation (1,048,576 context): the shipped 0.8 threshold would wait for ~839k, so a
+ * long turn re-sent an ever-larger context on every step (fe-3's 52-step turn reached ~80k in ten minutes). Compact at ~262k,
+ * keep the newest 8% (~74k) verbatim.
+ */
+export const DSH_COMPACT_THRESHOLD_RATIO = 0.25;
+export const DSH_COMPACT_RETAIN_RATIO = 0.08;
 export const DSH_PROFILE = "sdk-minimal";
 /** The built-in tools a dsh turn has: what Claude's Read/Write/Edit/Glob/Grep/Bash do, plus `apply_patch` and `read_image`. */
 export const DSH_BUILTIN_TOOLS: readonly string[] = ["bash", "read", "write", "edit", "apply_patch", "glob", "grep", "read_image"];
@@ -42,9 +49,25 @@ export function dshToolAllowed(tool: string, web = false, browser = false, relax
   return dshOrcieTools(limited, relaxed, browserOn).includes(tool);
 }
 
+/**
+ * What a shell command runs, for the activity line: up to three distinct program names from its `&&`/`||`/`;`/`|`/newline
+ * segments. A leading `cd …` is a prefix, not the job: reading only the first word turned every `cd /x && grep …` into
+ * "bash cd" (50 such lines in one fe-3 turn looked like a loop). Only plain program names leave here, never arguments.
+ */
+export function dshBashSummary(command: string): string {
+  const names: string[] = [];
+  for (const part of command.slice(0, TOOL_DETAIL_MAX).split(/&&|\|\||[;|\n]/)) {
+    const p = programName(part.trim());
+    if (p === "" || p === "cd") continue;
+    if (!names.includes(p)) names.push(p);
+    if (names.length >= 3) break;
+  }
+  return names.length > 0 ? names.join(" · ") : programName(command.slice(0, TOOL_DETAIL_MAX));
+}
+
 /** A safe one-line activity detail for a dsh built-in (the same field choices Claude's own tools use). */
 export function dshToolDetail(name: string, input: unknown): string {
-  if (name === "bash") return isObj(input) && typeof input["command"] === "string" ? programName(input["command"].slice(0, TOOL_DETAIL_MAX)) : "";
+  if (name === "bash") return isObj(input) && typeof input["command"] === "string" ? dshBashSummary(input["command"]) : "";
   const field = name === "read" || name === "write" || name === "edit" || name === "read_image" ? "file_path" : name === "glob" || name === "grep" ? "pattern" : undefined;
   if (field === undefined || !isObj(input) || typeof input[field] !== "string") return "";
   const v = input[field] as string;
@@ -197,6 +220,7 @@ export function dshPatch(input: RunInput, o: DshPaths = {}): unknown[] {
   return [
     { id: "tool-fs", config: { read: true, readImage: true, write: true, edit: true, applyPatch: true } },
     ...off,
+    { id: "compaction-basic", config: { thresholdRatio: DSH_COMPACT_THRESHOLD_RATIO, retainRatio: DSH_COMPACT_RETAIN_RATIO } },
     { insert: inserts },
   ];
 }
