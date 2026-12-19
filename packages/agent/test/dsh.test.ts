@@ -208,6 +208,8 @@ describe("D150 dsh roster, patch and environment", () => {
     expect(env["AGENT_PORT"]).toBe("7000");
     expect(env["ORCIE_HOOK_TOKEN"]).toBe("h".repeat(24));
     expect(env["DSH_TELEMETRY_DISABLED"]).toBe("1");
+    // The image's /tmp tmpfs is noexec, so dsh's native-binding cache (a copy dlopened from tmpdir) must be off.
+    expect(env["NARB_DISABLE_NATIVE_CACHE"]).toBe("1");
     expect(env["OPENAI_API_KEY"]).toBeUndefined();
     expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
   });

@@ -209,6 +209,10 @@ export function dshEnv(src: NodeJS.ProcessEnv, dshHome: string, input: Pick<RunI
   Object.assign(env, installEnv(src));
   env["DSH_HOME"] = dshHome;
   env["DSH_TELEMETRY_DISABLED"] = "1";
+  // dsh's native-binding loader copies its .node into tmpdir and dlopens it from there. Orcie runs agent containers with a
+  // noexec /tmp tmpfs (docker-runtime), so that copy fails ("failed to map segment from shared object"). Loading the binding
+  // straight from the installed /opt/dsh path (no cache) works; the env var is the loader's documented switch for that.
+  env["NARB_DISABLE_NATIVE_CACHE"] = "1";
   if (input.hook) { env["AGENT_PORT"] = String(input.hook.port); env["ORCIE_HOOK_TOKEN"] = input.hook.token; }
   if (input.modelAccess) {
     env["DEEPSEEK_BASE_URL"] = `${input.modelAccess.root}/anthropic`;
