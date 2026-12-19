@@ -236,5 +236,6 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
 
 /** Call after the lists and message tails have been refetched. */
 export function resyncDone(state: StreamState): StreamState {
-  return { ...state, needsResync: false };
+  // C4 #359: live remote-agent state is never replayed; the refetched room views carry the current snapshot.
+  return { ...state, needsResync: false, roomActivity: {} };
 }

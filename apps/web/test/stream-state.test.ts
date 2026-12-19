@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyEvent, clearLive, initialState } from "../src/stream-state";
+import { applyEvent, clearLive, initialState, resyncDone } from "../src/stream-state";
 import type { MessageView, StreamEvent } from "../src/contract";
 
 const msg = (conversationId: string, seq: number, extra: Partial<MessageView> = {}): MessageView => ({
@@ -168,5 +168,12 @@ describe("room activity (C4 #359)", () => {
   it("is dropped on reconnect, since live state is not replayed", () => {
     const s = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
     expect(clearLive(s).roomActivity).toEqual({});
+  });
+  it("is dropped after a resync too, once the lists and room views are refetched", () => {
+    let s = applyEvent(initialState(), activity(1, { state: "working", tool: "bash" }));
+    s = applyEvent(s, { id: 40, type: "resync" });
+    expect(s.roomActivity?.["r"]?.["a1"]).toEqual({ state: "working", tool: "bash" });
+    expect(resyncDone(s).roomActivity).toEqual({});
+    expect(resyncDone(s).needsResync).toBe(false);
   });
 });
