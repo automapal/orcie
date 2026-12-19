@@ -42,6 +42,13 @@ describe("prerequisites", () => {
     expect(checks.find((c) => c.name === "git")!.ok).toBe(true);
     expect(w.ran.some((c) => c.startsWith("claude"))).toBe(false);
   });
+  it("#213 gives Linux release installs an Orcie installer fix for an old bundled Node", async () => {
+    const w = world({ nodeVersion: "v20.1.0", prebuilt: true, os: "linux", serverMode: true });
+    const node = (await checkPrerequisites(w.deps, "docker")).find((c) => c.name === "Node.js 22 or newer")!;
+    expect(node).toMatchObject({ ok: false, required: true });
+    expect(node.fix).toMatch(/bundled Node\.js.*Reinstall Orcie with its installer/);
+    expect(node.fix).not.toContain("nodejs.org");
+  });
   it("fake mode needs neither Docker nor the Claude tool, and an old Node is refused", async () => {
     const w = world({ nodeVersion: "v20.1.0" });
     const c = await checkPrerequisites(w.deps, "fake");

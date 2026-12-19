@@ -147,6 +147,7 @@ const deps: Deps = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   serverMode: process.env["ORCIE_SERVER_MODE"] === "1",
   nodeVersion: process.version,
+  npmBin: join(dirname(process.execPath), "npm"),
   now: () => Date.now(),
   engineEnv: {
     platform: process.platform,

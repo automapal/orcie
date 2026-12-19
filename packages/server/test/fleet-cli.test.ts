@@ -175,6 +175,20 @@ describe("orcie logs", () => {
 });
 
 describe("orcie doctor", () => {
+  it("#213 plainly reports when bundled npm is missing on a Linux release and gives the reinstall fix", async () => {
+    settings("docker");
+    const w = world();
+    const npmBin = "/opt/orcie/node/bin/npm";
+    const deps: Deps = { ...w.deps, prebuilt: true, os: "linux", npmBin,
+      run: async (cmd, args, opts) => cmd === npmBin
+        ? { code: 127, stdout: "", stderr: "not found" }
+        : w.deps.run(cmd, args, opts) };
+    await doctor(deps);
+    const out = w.out.join("\n");
+    expect(out).toContain("warn  Bundled npm: Orcie's bundled npm is missing or does not run");
+    expect(out).toContain("Reinstall Orcie with its installer to restore its bundled Node.js and npm");
+    expect(out).toContain("do not need a system npm or Claude CLI");
+  });
   it("#181 prints the server's home-network HTTPS row as GET /api/doctor words it, and none when the server sends none", async () => {
     settings();
     const not = lanHttpsCheck({ linked: false, https: false, state: "none" });
