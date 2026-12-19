@@ -160,15 +160,15 @@ describe("D39 hook endpoints on the agent service", () => {
     expect(await (await hookCall(url, "/decide", h.hook().token, { tool: "mcp__orcie__exec" })).json()).toMatchObject({ allow: false });
     h.release(); await (await t).text();
   });
-  it("a Codex agent (decide = codexToolAllowed): exec and the platform tools; not Bash (Codex's own shell), apply_patch or web tools; browser tools only with web and browser on (D129)", async () => {
+  it("a Codex agent (decide = codexToolAllowed): exec, apply_patch and the platform tools; not Bash (Codex's own shell) or web tools; browser tools only with web and browser on (D129)", async () => {
     const h = holdingRunner();
     const url = await start(h.runner, createCodexRunner({ codexHome: "/nowhere" }).decide); // the rule comes from the Codex runner itself
     const t = turn(url, { prompt: "x", model: "gpt-6-luna", web: true, browser: false });
     await h.ready;
     const tok = h.hook().token;
     const decide = async (tool: string) => ((await (await hookCall(url, "/decide", tok, { tool, input: {} })).json()) as { allow: boolean }).allow;
-    for (const ok of ["mcp__orcie__exec", "mcp__orcie__remember", "mcp__orcie__send_message", "mcp__orcie__hire_agent"]) expect(await decide(ok), ok).toBe(true);
-    for (const no of ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "apply_patch", "exec_command", "write_stdin", "WebSearch", "WebFetch", "web_search",
+    for (const ok of ["mcp__orcie__exec", "apply_patch", "mcp__orcie__remember", "mcp__orcie__send_message", "mcp__orcie__hire_agent"]) expect(await decide(ok), ok).toBe(true);
+    for (const no of ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "exec_command", "write_stdin", "WebSearch", "WebFetch", "web_search",
       "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__orcie__exec2", "mcp__other__exec", "update_plan", "request_user_input"]) expect(await decide(no), no).toBe(false);
     h.release(); await (await t).text();
   });
