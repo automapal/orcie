@@ -1,0 +1,70 @@
+import { expect, test, type Page } from "@playwright/test";
+import { ECHO_DM, raw, serviceToken, signInAsOwner } from "./helpers";
+
+// Tool transcript layout [automapal-orcie-fe-3]: the live activity transcript (D150) grew with every call of a long turn and
+// pushed the chat column past the window. 28 calls made the box 1412 px tall at 800 px: the page scrolled, the composer
+// fell below the fold, and the sidebar ended mid-screen leaving white under it (owner's screenshot, 2026-12-19). The list
+// is now bounded and scrolls inside the bar, with the agent's line, the count and Stop kept in view.
+
+const control = (method: string, route: string, body?: unknown) => raw(method, route, { authorization: `Bearer ${serviceToken()}` }, body === undefined ? undefined : JSON.stringify(body));
+const letters = () => Array.from({ length: 6 }, () => String.fromCharCode(97 + Math.floor(Math.random() * 26))).join("");
+
+/** The test script takes at most 5 calls a reply; a real turn runs dozens, so the rows are cloned to 30 of them. */
+async function longTurn(page: Page): Promise<void> {
+  expect((await control("POST", "/api/test/script", { replies: [{ text: "done", tools: [
+    { name: "recall", args: { query: "one" } }, { name: "web_search", args: { query: "two" } },
+    { name: "recall", args: { query: "three" } }, { name: "read_room", args: { room: "general" } },
+    { name: "web_search", args: { query: "still working" }, hold: true },
+  ] }] })).status).toBe(200);
+  await page.getByTestId("composer-input").fill(`a long turn please ${letters()}`);
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("activity-call")).toHaveCount(5, { timeout: 10_000 });
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="activity-row"] .activity-calls');
+    if (!list || !list.firstElementChild) throw new Error("no activity calls to grow");
+    while (list.children.length < 30) list.appendChild(list.firstElementChild.cloneNode(true));
+  });
+}
+
+test.describe.configure({ mode: "serial" });
+test.beforeEach(async () => { expect((await control("POST", "/api/test/reset")).status).toBe(200); });
+test.afterEach(async () => { await control("POST", "/api/test/release"); });
+
+for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test(`${vp.name} ${vp.width}px: a long call list scrolls inside the live transcript and does not push the page`, async ({ page }) => {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await signInAsOwner(page.request);
+    await page.goto(`/c/${ECHO_DM}`);
+    await expect(page.getByTestId("message-list")).toBeVisible();
+    await longTurn(page);
+    const m = await page.evaluate(() => {
+      const de = document.documentElement;
+      const row = document.querySelector<HTMLElement>('[data-testid="activity-row"]')!;
+      const list = row.querySelector<HTMLElement>(".activity-calls")!;
+      const mbox = document.querySelector<HTMLElement>(".mbox")!.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const side = document.querySelector<HTMLElement>(".sidebar")!.getBoundingClientRect();
+      return {
+        pageScrollY: de.scrollHeight - window.innerHeight,
+        pageScrollX: de.scrollWidth - window.innerWidth,
+        innerHeight: window.innerHeight,
+        rowHeight: rowBox.height,
+        rowBottom: rowBox.bottom,
+        listScrolls: list.scrollHeight > list.clientHeight,
+        listOverflowY: getComputedStyle(list).overflowY,
+        composerTop: mbox.top,
+        composerBottom: mbox.bottom,
+        sidebarHeight: side.height,
+      };
+    });
+    expect(m.pageScrollY, "the page must not scroll vertically").toBeLessThanOrEqual(0);
+    expect(m.pageScrollX, "no sideways scroll").toBeLessThanOrEqual(0);
+    expect(m.rowHeight, "the transcript stays within half the window").toBeLessThanOrEqual(m.innerHeight * 0.55);
+    expect(m.rowBottom, "the transcript ends above the composer").toBeLessThanOrEqual(m.composerTop + 20);
+    expect(m.listScrolls, "the call list scrolls inside the transcript").toBe(true);
+    expect(m.listOverflowY, "the call list is its own scroll box").toBe("auto");
+    expect(m.composerTop, "the message box stays on screen").toBeGreaterThanOrEqual(0);
+    expect(m.composerBottom, "the message box is not below the fold").toBeLessThanOrEqual(m.innerHeight + 1);
+    if (vp.width >= 1280) expect(m.sidebarHeight, "the sidebar still fills the window").toBeGreaterThanOrEqual(m.innerHeight - 1);
+  });
+}

@@ -271,7 +271,10 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 /* The working bar (owner's request): a light surface tinted from the page colours, never the sidebar's theme colour (it was
    var(--side), which the sidebar themes turn dark aubergine under dark text). In dark mode the same mix gives a slightly
    raised dark surface with the page's light text. Several agents at once: one row each, with space and a hairline between. */
-.activity { margin: 10px 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; }
+/* A long turn must not push the chat past the window: the live transcript is bounded and scrolls inside the bar, with the
+   composer and the sidebar staying where they are. Before, 28 calls made this box 1412 px tall at 800 px and scrolled the
+   whole page (the sidebar ended mid-screen). */
+.activity { margin: 10px 16px 10px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--fg) 4%, var(--bg)); color: var(--fg); font-size: 13px; display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; }
 .activity-agent { padding: 6px 0; }
 .activity-agent + .activity-agent { border-top: 1px solid var(--line); }
 .activity-agent summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; min-width: 0; }
@@ -282,7 +285,7 @@ button.replies { border: 0; background: none; color: var(--accent); padding: 0; 
 .activity .who { font-weight: 700; }
 .activity .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .activity .count { font-size: 12px; color: var(--muted); }
-.activity-calls { list-style: none; margin: 4px 0 0 4px; padding: 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.activity-calls { list-style: none; margin: 4px 0 0 4px; padding: 0 4px 0 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; max-height: min(38vh, 300px); overflow-y: auto; overscroll-behavior: contain; }
 .activity-calls > li { padding: 2px 0; }
 .activity-call-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .activity-now { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
