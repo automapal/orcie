@@ -228,7 +228,9 @@ test("a reload during a room turn still shows who is working there, and Stop (wo
   await expect(page.getByTestId("stop")).toHaveCount(0);
 });
 
-test("the live row shows Running `tool` while a call is held, shows no argument it should not, and clears when the turn ends", async ({ page }) => {
+// D150 transcript wording: the running call reads as its readable tool name ("Web search") with "Deep diving for Ns…"; the
+// call list is open by default.
+test("the live row shows the readable tool name while a call is held, shows no argument it should not, and clears when the turn ends", async ({ page }) => {
   await signInAsOwner(page.request);
   await page.goto(`/c/${ECHO_DM}`);
   await expect(page.getByTestId("message-list")).toBeVisible();
@@ -240,13 +242,14 @@ test("the live row shows Running `tool` while a call is held, shows no argument 
   await page.getByTestId("composer-input").fill(`search please ${letters()}`);
   await page.getByTestId("composer-send").click();
   const row = page.getByTestId("activity-row");
-  await expect(row).toContainText(/Running/i, { timeout: 3000 });
-  await expect(row).toContainText("web_search");
+  await expect(row).toContainText("Web search", { timeout: 3000 });
   await expect(page.getByTestId("stop")).toBeVisible();
-  expect(await row.locator("b").count(), "summaries are text, never markup").toBe(0);
+  // The tool label is bold text; the marker (`<b>q…</b>`) must never become markup.
+  const markerText = marker.replace(/<\/?b>/g, "");
+  expect((await row.locator("b").allTextContents()).some((x) => x.includes(markerText)), "summaries are text, never markup").toBe(false);
   // The held call's clock ticks, and the turn total sits beside the count; both fit on a phone.
   const elapsed = page.getByTestId("activity-elapsed");
-  await expect(elapsed).toHaveText(/^running for \d+s$/);
+  await expect(elapsed).toHaveText(/^Deep diving for \d+s…$/);
   const first = await elapsed.textContent();
   await expect(elapsed).not.toHaveText(first ?? "", { timeout: 3000 });
   await expect(page.getByTestId("activity-turn")).toHaveText(/^1 tool call · \d+s$/);
@@ -254,8 +257,8 @@ test("the live row shows Running `tool` while a call is held, shows no argument 
   await noSideScroll(page, "live row with timers");
   await page.screenshot({ path: test.info().outputPath("live-timers-390.png") });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await expect(row, "web_search arguments are not on the allow-list").not.toContainText(marker.replace(/<\/?b>/g, ""));
-  await row.click();
+  await expect(row, "web_search arguments are not on the allow-list").not.toContainText(markerText);
+  // The call list starts open (D150), so the held call's row is there without a click.
   await expect(page.getByTestId("activity-call")).toHaveCount(1);
   await control("POST", "/api/test/release");
   await expect(row).toHaveCount(0, { timeout: 5000 });
