@@ -1168,6 +1168,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return n > 0 ? `${base.slice(0, 34)} #${n + 1}` : base;
   };
   const ownerName = (p: { id: string; displayName: string; email?: string | null }) => { const l = ownerLabel(p); return l === "Owner" ? l : `${l} (owner)`; };
+  /** #358: an owner's name on a shared-room frame: their own Orcie name (ownerLabel), never an email address or its local part;
+   *  "Owner" only for an install where nobody has signed in yet (no name at all). */
+  const ownerRoomLabel = (p: { id: string; displayName: string; email?: string | null }) => {
+    const l = ownerLabel(p);
+    const key = l.normalize("NFKC").trim().toLowerCase();
+    const local = (p.email ?? "").split("@")[0]?.split("+")[0]?.trim().toLowerCase() ?? "";
+    return l === "Owner" || /[@＠]/.test(l) || (local !== "" && key === local) ? "Owner" : roomLabel(l, "Owner");
+  };
   /** The id an owner's lines carry: the first owner's stays "owner"; a co-owner's is their own, so an agent can tell them apart. */
   const ownerSenderId = (p: { id: string }) => p.id === OWNER_ID ? "owner" : p.id;
   const isCoOwner = (p: { id: string; role: string }) => p.role === "owner" && p.id !== OWNER_ID;
@@ -2205,6 +2213,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (m.senderRole !== "owner") return m.senderName;
     const o = people.get(m.senderId);
     return o && o.role === "owner" ? ownerName(o) : m.senderName;
+  };
+  /** #358: the name a shared-room line from an owner goes out with (room.msg sender.displayName): the owner's own Orcie name,
+   *  not the stored "Owner" placeholder, and never an email address or its local part. */
+  const ownerRoomDisplay = (m: { senderId: string; senderRole: string; senderName: string }) => {
+    if (m.senderRole !== "owner") return m.senderName;
+    const o = people.get(m.senderId);
+    return o && o.role === "owner" ? ownerRoomLabel(o) : m.senderName;
   };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
@@ -4138,16 +4153,17 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
                 const last = lastRetry.get(`${id}\u0000${same.seq}`) ?? 0;
                 if (clock.now().getTime() - last < DELIVERY_LIMITS.retryEveryMs) return send(res, 429, { error: "retry_too_soon", code: "retry_too_soon" });
                 lastRetry.set(`${id}\u0000${same.seq}`, clock.now().getTime());
-                const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() });
+                const g = roomGuest.resend({ conversationId: id!, seq: same.seq, text: same.text, postId, name: control.roomName() ?? ownerRoomLabel(me) });
                 if (!g.ok) return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
               }
               return send(res, 200, { message: messageForViewer(reqViewer(), store.messageByClientId!(id!, "owner", parsed.value.clientMessageId)!) });
             }
             if ((store.pendingCount?.(id!) ?? 0) >= DELIVERY_LIMITS.pendingMax) return send(res, 429, { error: "too_many_pending", code: "too_many_pending" });
             let stored: ReturnType<typeof store.append> | undefined;
-            // D105: the owner's own "Your name in shared rooms" goes with the post, only if they set one (the host cleans it again and
-            // keeps the org label beside it; unset, it shows "Owner"). Never the Google account's name.
-            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); return stored.status === "created" ? stored.message.seq : undefined; }, postId, control.roomName());
+            // D105 + #358: the owner's own "Your name in shared rooms" goes with the post when set; unset, their own Orcie name
+            // (ownerLabel) goes (the host cleans it again and keeps the org label beside it). Never an email or its local part;
+            // "Owner" only when the install has no name at all.
+            const g = roomGuest.post(id!, parsed.value.text, () => { stored = store.append(line); return stored.status === "created" ? stored.message.seq : undefined; }, postId, control.roomName() ?? ownerRoomLabel(me));
             if (!g.ok) {
               // A refused post (no mirror, mirror ended) leaves nothing stored: the line was written only after those checks passed.
               return g.code === "not_found" ? notFound(res) : send(res, g.status, { error: g.code, code: g.code });
@@ -6237,7 +6253,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       // post wakes only the guest agents it names (lead's call after the two-Orcie check: no unasked agent-to-agent hop).
       const org = peerStore.peer(peerId)?.name ?? "";
       const wake = fromPeer !== undefined ? [] : guestWake(m.text, netRooms.members(m.conversationId).filter((x) => x.peerId === peerId).map((x) => ({ id: x.agentRef, name: x.name })), localAgentsOf(m.conversationId).map((x) => x.name), cleanPeerName(org).slice(0, 60), m.senderRole === "agent" ? "agent" : "person");
-      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: m.senderName, kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
+      roomLink!.sendMsg(peerId, { roomId: m.conversationId, roomSeq: m.seq, sender: { org: fromPeer !== undefined && m.senderOrg ? m.senderOrg : selfOrgLabel(), displayName: ownerRoomDisplay(m), kind: m.senderRole === "agent" ? "agent" : "person" }, text: m.text, wake, ...(m.parentSeq !== undefined ? { parentSeq: m.parentSeq } : {}) });
     }
   });
   try { await syncExternal(); } catch (e) { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); throw e; }

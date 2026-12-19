@@ -39,7 +39,7 @@ export type RoomFrame =
   | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
   /** D105: the guest owner's own message in a room the host shares with it (guest -> host); `postId` is the guest's, for the answer. */
-  | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number; /** The guest owner's display name, if set; the host falls back to "Owner". */ readonly name?: string })
+  | (Base & { readonly t: "room.post"; readonly roomId: string; readonly postId: string; readonly text: string; readonly parentSeq?: number; /** #358: the guest owner's name: their D105 shared-room name when set, otherwise their own Orcie name; the host falls back to "Owner" only when the install has no name at all. */ readonly name?: string })
   /** D105: the host's answer to one `room.post` (host -> guest): stored, or refused with the reason. */
   | (Base & { readonly t: "room.post_result"; readonly roomId: string; readonly postId: string; readonly result: RoomPostResult })
   | (Base & { readonly t: "room.ack"; readonly roomId: string; readonly upTo: number })
