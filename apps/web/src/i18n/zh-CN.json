@@ -314,6 +314,7 @@
  "header.shared.ended": "由 {org} 共享（已结束）",
  "header.shared.agents": "由 {org} 共享 · 你的智能体：{names}",
  "header.shared.none": "由 {org} 共享 · 还没有你的智能体",
+ "header.remoteFrom": "来自 {org}",
  "header.noAgents": "还没有智能体",
  "header.noAgentForYou": "这个房间里没有为你服务的智能体",
  "header.members": {

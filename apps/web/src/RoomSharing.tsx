@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "./api";
+import { StatusDot } from "./Avatar";
 import { roomErrorText, usePopover } from "./RoomControls";
 import { notShareableText } from "./NoSharedRooms";
+import { remoteActivityText, uiStatus } from "./status";
 import { t, useT, type TKey } from "./i18n";
 import { rich } from "./i18n/rich";
 
@@ -17,8 +19,35 @@ const shareErrorText = (e: unknown, blocked?: string) => notShareableText(e, blo
 
 /** An Orcie this room is shared with, and its agents in the room (C4, owner view only). */
 export interface SharedOrg { readonly peerId: string; readonly org: string }
-export interface RemoteMember { readonly peerId: string; readonly agentId: string; readonly name: string; readonly org: string }
+/** C3 #359: a remote agent's live state in the shared room (ephemeral, never its work); absent reads as idle. */
+export type RemoteState = "idle" | "working" | "browsing";
+export interface RemoteMember {
+  readonly peerId: string; readonly agentId: string; readonly name: string; readonly org: string;
+  /** Live state; absent (or expired on the server) reads as idle. */
+  readonly state?: RemoteState;
+  /** The activity row's tool label only (never arguments or output), with working or browsing. */
+  readonly tool?: string;
+}
 export interface PairedOrcie { readonly id: string; readonly name: string; readonly connected: boolean }
+
+const remoteState = (v: unknown): RemoteState | undefined => (v === "working" || v === "browsing" || v === "idle" ? v : undefined);
+// The contract's tool-label alphabet (room-views.ts / c4-rooms.md §2): letters, digits, _ . -, at most 40 characters.
+const TOOL_LABEL = /^[A-Za-z0-9_.-]{1,40}$/;
+
+/**
+ * C3 #359: overlay the live `room.activity` state (`byAgent`: agentId → state/tool, from the owner's stream) on the remote
+ * members last fetched with the room view. The live state replaces both the state and the tool label (idle carries no tool).
+ */
+export function withRemoteActivity(members: readonly RemoteMember[], byAgent: Readonly<Record<string, { readonly state: RemoteState; readonly tool?: string }>> | undefined): RemoteMember[] {
+  if (!byAgent) return [...members];
+  return members.map((m) => {
+    const live = byAgent[m.agentId];
+    if (!live) return m;
+    const { tool: _old, ...rest } = m;
+    const tool = live.state !== "idle" && live.tool && TOOL_LABEL.test(live.tool) ? live.tool : undefined;
+    return { ...rest, state: live.state, ...(tool ? { tool } : {}) };
+  });
+}
 
 /** Reads the owner-only C4 fields of a room view; anything malformed is dropped. */
 export function sharingOf(c: unknown): { sharedWith: SharedOrg[]; remoteMembers: RemoteMember[] } {
@@ -26,8 +55,15 @@ export function sharingOf(c: unknown): { sharedWith: SharedOrg[]; remoteMembers:
   const str = (v: unknown, max = 80): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
   const sharedWith = (Array.isArray(o.sharedWith) ? o.sharedWith : []).filter((s): s is SharedOrg =>
     !!s && typeof s === "object" && str((s as SharedOrg).peerId) && str((s as SharedOrg).org));
-  const remoteMembers = (Array.isArray(o.remoteMembers) ? o.remoteMembers : []).filter((m): m is RemoteMember =>
-    !!m && typeof m === "object" && str((m as RemoteMember).peerId) && str((m as RemoteMember).agentId) && str((m as RemoteMember).name) && str((m as RemoteMember).org));
+  const remoteMembers = (Array.isArray(o.remoteMembers) ? o.remoteMembers : []).flatMap((m): RemoteMember[] => {
+    if (!m || typeof m !== "object") return [];
+    const r = m as Record<string, unknown>;
+    if (!str(r["peerId"]) || !str(r["agentId"]) || !str(r["name"]) || !str(r["org"])) return [];
+    const state = remoteState(r["state"]);
+    // A tool label travels only with a busy state (never with idle), and only in the contract's alphabet.
+    const tool = (state === "working" || state === "browsing") && typeof r["tool"] === "string" && TOOL_LABEL.test(r["tool"]) ? r["tool"] : undefined;
+    return [{ peerId: r["peerId"], agentId: r["agentId"], name: r["name"], org: r["org"], ...(state ? { state } : {}), ...(tool ? { tool } : {}) }];
+  });
   return { sharedWith, remoteMembers };
 }
 
@@ -87,8 +123,10 @@ export function RoomSharing({ loadPaired, sharedWith, remoteMembers, onShare, on
                 {agents.length === 0 ? <p className="pop-hint" data-testid="share-no-agents">{tr("room.share.noAgents", { org: s.org })}</p> : (
                   <ul className="share-agents">
                     {agents.map((m) => (
-                      <li key={m.agentId} className="share-row" data-testid="share-agent">
+                      <li key={m.agentId} className="share-row" data-testid="share-agent" data-state={m.state ?? "idle"}>
+                        <StatusDot status={uiStatus(m.state ?? "idle")} />
                         <span className="share-name">{m.name}</span>
+                        {remoteActivityText(m.state, m.tool) ? <span className="share-tool" data-testid="share-agent-activity">{remoteActivityText(m.state, m.tool)}</span> : null}
                         <button type="button" className="link danger" data-testid="share-remove-agent" disabled={busy !== undefined}
                           aria-label={tr("room.share.removeAgent", { name: m.name, org: m.org })}
                           onClick={() => void run(`agent:${m.peerId}:${m.agentId}`, () => onRemoveAgent(m.peerId, m.agentId))}>{tr(busy === `agent:${m.peerId}:${m.agentId}` ? "room.share.removing" : "room.share.remove")}</button>

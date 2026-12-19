@@ -46,7 +46,7 @@ import { SettingsPage } from "./SettingsPage";
 import { PasswordsPage, type PasswordAsk } from "./PasswordsPage";
 import { EnrollScreen } from "./TwoFactor";
 import { LoadFailedScreen, NoAccessScreen, noteSignedIn, noteSignedOutByHand, SignedOut, type SigninOutcomeCode, SetupTwoStepFirstScreen } from "./SignedOut";
-import { RoomSharing, sharingOf } from "./RoomSharing";
+import { RoomSharing, sharingOf, withRemoteActivity, type RemoteMember, type SharedOrg } from "./RoomSharing";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "./dupNames";
 import { RoomControls, roomPurpose } from "./RoomControls";
 import { agentReport } from "./reportStatus";
@@ -415,7 +415,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       setLive(true);
       // Live state (typing, activity, agent status) is not replayed: after a reconnect, drop what we
       // had and take current status from the server.
-      if (wasDown.current) { wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current(); }
+      if (wasDown.current) {
+        wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current();
+        // C4 #359: live remote-agent state isn't replayed; fetch the lists again so a room shows the state the server holds now.
+        void api.conversations().then((l) => setConversations(l)).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
+      }
     }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
@@ -663,14 +667,25 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     try { await api.stopAgent(agentId); }
     catch (e) { if (e instanceof SignedOutError) goSignedOut(); throw e; }
   }
+  // C4 #359, host side: the remote agents of the open room, with the live `room.activity` state (owner stream) over the
+  // state fetched with the room view. Only the state and tool label travel; never a call's arguments or output.
+  const roomSharing = useMemo((): { sharedWith: readonly SharedOrg[]; remoteMembers: readonly RemoteMember[] } => {
+    if (!selected || selected.kind !== "room" || !isOwner || selected.mirror) return { sharedWith: [], remoteMembers: [] };
+    const s = sharingOf(selected);
+    return { ...s, remoteMembers: withRemoteActivity(s.remoteMembers, state.roomActivity?.[selected.id]) };
+  }, [selected, isOwner, state.roomActivity]);
   const roomMembers = selected?.kind === "room"
     ? ((selected as { memberIds?: readonly string[] }).memberIds ?? []).map((id) => agentsLive.find((a) => a.id === id)).filter((a): a is NonNullable<typeof a> => !!a)
         .map((a) => ({ id: a.id, name: a.name, role: a.profile?.role ?? "", status: workingHere.includes(a.id) && a.status !== "browsing" ? "working" : a.status }))
     : undefined;
   // C4, host side: the header counts the other Orcies' agents in the room too (named with their org, no profile). A guest's mirror
-  // has its own header line (ChatHeader), so it is left as it was.
+  // has its own header line (ChatHeader), so it is left as it was. C3 #359: each carries its shared live state (idle when the
+  // server has none yet) and the tool label only, never its work; they stay without an id so no local profile editor is offered.
   const headerMembers = roomMembers && isOwner && !selected?.mirror
-    ? [...roomMembers, ...sharingOf(selected).remoteMembers.map((m) => ({ name: m.name, status: "idle", role: `from ${m.org}` }))] : roomMembers;
+    ? [...roomMembers, ...roomSharing.remoteMembers.map((m) => ({
+        name: m.name, remote: true, status: m.state ?? "idle", role: t("header.remoteFrom", { org: m.org }),
+        ...(m.tool ? { tool: m.tool } : {}),
+      }))] : roomMembers;
   // A member's view of a room: the server says who is in it and which agents answer them. Absent from an older server and for the owner.
   const sel = selected as { people?: readonly { name: string; you?: true }[]; agents?: readonly { name: string; answersYou: boolean; id?: string }[] } | undefined;
   const memberRoster = !isOwner && selected?.kind === "room" && (sel?.people || sel?.agents) ? { people: sel?.people ?? [], agents: sel?.agents ?? [] } : undefined;
@@ -1303,7 +1318,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
                   onUpdate={async (c) => { await api.updateRoom(selected.id, c); await refreshConversations(); }}
                   trusted={(selected as { trusted?: boolean }).trusted === true}
                   onTrust={async (on) => { await api.setRoomTrust(selected.id, on); await refreshConversations(); }}
-                  sharing={<RoomSharing {...sharingOf(selected)} loadPaired={loadPaired}
+                  sharing={<RoomSharing {...roomSharing} loadPaired={loadPaired}
                     notShareable={allAgents.find((a) => a.sharedRooms === false && ((selected as { memberIds?: readonly string[] }).memberIds ?? []).includes(a.id))?.name}
                     onShare={async (peerId) => { await api.shareRoom(selected.id, peerId); await refreshConversations(); }}
                     onUnshare={async (peerId) => { await api.unshareRoom(selected.id, peerId); await refreshConversations(); }}
