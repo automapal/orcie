@@ -310,6 +310,8 @@ export class ProviderTurnError extends Error {
 
 export type TurnEvent =
   | { type: "text"; text: string }
+  /** The model's reasoning for this step (DSH assistant message reasoning block); a Think activity row, never a post. */
+  | { type: "thinking"; text: string }
   /** `host`: for a web page read, the page's host name only (never the URL), from the agent service. */
   | { type: "tool"; name: string; summary: string; host?: string; id?: string }
   /** How a `tool` with that `id` ended; a provider that doesn't send it has each call end when the next event comes. */

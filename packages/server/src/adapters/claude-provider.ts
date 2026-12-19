@@ -249,6 +249,7 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
           sessionValue = l["id"];
         }
         else if (l.type === "text" && typeof l["text"] === "string") yield { type: "text", text: l["text"] };
+        else if (l.type === "thinking" && typeof l["text"] === "string") yield { type: "thinking", text: l["text"] };
         else if (l.type === "tool" && typeof l["name"] === "string") {
           const host = safeHost(l["host"]); // re-checked here: the container is not trusted to send only a host
           const id = typeof l["id"] === "string" && TOOL_USE_ID.test(l["id"]) ? l["id"] : undefined;

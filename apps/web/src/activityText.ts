@@ -24,6 +24,7 @@ export function activityToolName(tool: string): string {
 /** The small icon in front of a transcript step (Bash terminal, Read file, Edit pencil, searches...). */
 export function activityToolIcon(tool: string): IconName {
   const bare = bareTool(tool).toLowerCase();
+  if (bare === "think") return "think";
   if (bare === "bash" || bare === "exec") return "terminal";
   if (bare === "read" || bare === "read_image" || bare === "read_room") return "file";
   if (bare === "write" || bare === "edit" || bare === "apply_patch") return "pencil";

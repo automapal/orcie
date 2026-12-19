@@ -14,6 +14,7 @@ describe("transcript-style activity labels", () => {
   });
 
   it("gives a step its small icon by what it does", () => {
+    expect(activityToolIcon("Think")).toBe("think");
     expect(activityToolIcon("bash")).toBe("terminal");
     expect(activityToolIcon("read")).toBe("file");
     expect(activityToolIcon("edit")).toBe("pencil");

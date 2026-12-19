@@ -89,6 +89,10 @@ export function parseDshEvent(event: unknown): TurnLine[] {
       const message = isObj(data["message"]) ? data["message"] : undefined;
       const content = message && Array.isArray(message["content"]) ? message["content"] : [];
       for (const b of content) {
+        // DSH puts the step's reasoning in the same assistant message, before its text/tool-call blocks: show it as a Think row.
+        if (isObj(b) && b["type"] === "reasoning" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "thinking", text: b["text"] });
+      }
+      for (const b of content) {
         if (isObj(b) && b["type"] === "text" && typeof b["text"] === "string" && b["text"] !== "") out.push({ type: "text", text: b["text"] });
       }
       const usage = isObj(data["usage"]) ? data["usage"] : undefined;

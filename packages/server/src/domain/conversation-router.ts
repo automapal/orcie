@@ -722,6 +722,17 @@ export function createRouter(d: RouterDeps): Router {
           }
           if (ev.type !== "usage") { endItem(streamItem, true); streamItem = undefined; }
           if (ev.type === "text") { const piece = replyStream.push(ev.text); blocks.push(piece); text += piece; }
+          else if (ev.type === "thinking") {
+            // DSH: the model's reasoning for this step, shown to the owner as a Think row (first line as its summary; the whole
+            // redacted thought behind the call's detail button). Never posted, never charged as an action.
+            const thought = redactor.quiet(ev.text).slice(0, 64_000);
+            const first = thought.split("\n").map((l) => l.trim()).find((l) => l !== "") ?? "";
+            if (first !== "") {
+              const id = startItem("Think", undefined, builtinSummary("Think", first), undefined, true);
+              d.activity?.detail?.(id, { input: thought });
+              streamItem = id;
+            }
+          }
           else if (ev.type === "usage") { sawUsage = true; usageIn += ev.inputTokens || 0; usageOut += ev.outputTokens || 0; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
           else if (ev.type === "tool") {
             usedTools = true;

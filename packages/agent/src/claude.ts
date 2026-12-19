@@ -12,6 +12,8 @@ export type TurnLine =
   /** A restricted turn only: the tool names the CLI's own init line listed (always empty on a turn that ran). For the real-CLI check's evidence; consumers ignore it. */
   | { type: "init"; tools: string[] }
   | { type: "text"; text: string }
+  /** The model's reasoning for this step (DSH assistant message reasoning block); shown as a Think row, never posted. */
+  | { type: "thinking"; text: string }
   /** `host`: for WebFetch, the page's host name only; the URL itself never leaves the container in a turn line. */
   | { type: "tool"; name: string; summary: string; host?: string; id?: string }
   /**

@@ -26,6 +26,7 @@ const P: Readonly<Record<string, ReactElement>> = {
   file: <path d="M6 3h8l4 4v14H6zM14 3v4h4" />,
   pencil: <path d="M4 20l4.5-1 10-10-3.5-3.5-10 10zM15 5.5L18.5 9" />,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
+  think: <><path d="M12 4a6 6 0 00-3.5 10.9c.5.4.8 1 .8 1.6V17h5.4v-.5c0-.6.3-1.2.8-1.6A6 6 0 0012 4z" /><path d="M9.5 20h5" /></>,
   expand: <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" />,
   shrink: <path d="M20 10h-6V4M4 14h6v6M14 10l6.5-6.5M10 14l-6.5 6.5" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,

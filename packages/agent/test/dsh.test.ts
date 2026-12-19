@@ -71,12 +71,12 @@ function fakeDsh(mode = "normal", extra: Partial<RunInput> = {}) {
 const byType = (l: TurnLine[], type: string) => l.filter((x) => x.type === type) as unknown as Array<Record<string, unknown>>;
 
 describe("D150 dsh session event mapping", () => {
-  it("maps assistant text and usage, and skips reasoning blocks", () => {
+  it("maps assistant text and usage, and a reasoning block as a thinking line", () => {
     const event = { type: "assistant/message", data: {
       message: { role: "assistant", content: [{ type: "reasoning", text: "thinking" }, { type: "text", text: "answer" }, { type: "text", text: "" }] },
       usage: { inputTokens: 5, outputTokens: 2, cacheReadTokens: 3 },
     } };
-    expect(parseDshEvent(event)).toEqual([{ type: "text", text: "answer" }, { type: "usage", inputTokens: 8, outputTokens: 2 }]);
+    expect(parseDshEvent(event)).toEqual([{ type: "thinking", text: "thinking" }, { type: "text", text: "answer" }, { type: "usage", inputTokens: 8, outputTokens: 2 }]);
   });
 
   it("maps a tool call (parsed arguments, safe id) and its result", () => {
