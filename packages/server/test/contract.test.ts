@@ -61,6 +61,7 @@ describe("stream events", () => {
         case "access": return `waiting ${ev.waiting}`;
         case "notices": return `notices ${ev.open}`;
         case "invites": return `invites ${ev.waiting}`;
+        case "room_pending": return `room_pending ${ev.waiting}`;
         case "remotedm.updated": return `remotedm ${ev.dmId}`;
         case "room_activity": return `activity ${ev.agentId} ${ev.state}`;
         case "room_changed": return `room ${ev.conversationId}`;

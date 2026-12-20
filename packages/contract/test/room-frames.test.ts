@@ -4,6 +4,8 @@ import { isRoomFrameType, parseRoomFrame, ROOM_FRAME_TYPES, ROOM_LIMITS } from "
 const base = { seq: 3, ts: 1_700_000_000_000 };
 const good: Record<string, Record<string, unknown>> = {
   "room.invite": { t: "room.invite", ...base, roomId: "room_ab12", roomName: "Launch plan", orgs: ["Acme", "Beta Co"] },
+  "room.apply": { t: "room.apply", ...base, roomId: "room_ab12" },
+  "room.answer": { t: "room.answer", ...base, roomId: "room_ab12", accept: true },
   "room.agents": { t: "room.agents", ...base, roomId: "room_ab12", add: [{ agentId: "agent_x", displayName: "Scout" }], remove: ["agent_y"] },
   "room.msg": { t: "room.msg", ...base, roomId: "room_ab12", roomSeq: 7, sender: { org: "Acme", displayName: "Dana", kind: "person" }, text: "hello\nthere", wake: ["agent_x"] },
   "room.reply": { t: "room.reply", ...base, roomId: "room_ab12", agentId: "agent_x", text: "ok", inReplyTo: 7 },
@@ -33,6 +35,16 @@ describe("room frames (C4)", () => {
     for (const name of ["", " Dana", "D\u200bana", "x".repeat(61)]) expect(parseRoomFrame({ ...good["room.post"], name }), JSON.stringify(name)).toBeUndefined();
     expect(isRoomFrameType("room.msg")).toBe(true);
     expect(isRoomFrameType("ping")).toBe(false);
+  });
+
+  it("room.apply and room.answer: exact keys, a plain id, a real boolean", () => {
+    expect(parseRoomFrame({ ...good["room.answer"], accept: false })).toMatchObject({ accept: false });
+    for (const accept of ["true", 1, null, undefined]) expect(parseRoomFrame({ ...good["room.answer"], accept }), String(accept)).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.apply"], accept: true })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.apply"], roomId: "a b" })).toBeUndefined();
+    expect(parseRoomFrame({ ...good["room.answer"], roomId: undefined })).toBeUndefined();
+    const { accept: _a, ...noAccept } = good["room.answer"]!;
+    expect(parseRoomFrame(noAccept)).toBeUndefined();
   });
 
   it("refuses an unknown type, a missing or extra field, and a wrong type for any field", () => {

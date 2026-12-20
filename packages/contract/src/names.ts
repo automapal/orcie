@@ -35,6 +35,17 @@ export function checkName(name: unknown): NameCheck {
   return NAME_RESERVED.includes(name) ? "name_reserved" : "ok";
 }
 
+/**
+ * C4 release 2: the identifier an owner types to reach another Orcie, matched strictly before any fetch: exactly `<name>.user.orcie.automapal.com`,
+ * lowercase, no scheme, port, path, spaces or trailing dot, and a name `checkName` accepts. Returns the name, or undefined.
+ */
+export function parseOrcieIdentifier(raw: unknown): string | undefined {
+  const suffix = `.${NAME_DOMAIN}`;
+  if (typeof raw !== "string" || !raw.endsWith(suffix)) return undefined;
+  const name = raw.slice(0, -suffix.length);
+  return checkName(name) === "ok" ? name : undefined;
+}
+
 /** Every refusal code the cloud's pages and routes use. The error page has fixed text for each and a generic page otherwise. */
 export const CLOUD_ERROR_CODES = [
   "name_taken", "name_reserved", "name_invalid", "name_held", "rate_limited", "code_invalid", "redirect_invalid", "request_expired", "refused",

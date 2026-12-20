@@ -37,6 +37,8 @@ export interface StreamState {
   /** D94: how many security notices are open, and a counter that bumps on every `notices` event (the page refetches). */
   readonly notices?: { readonly open: number; readonly changes: number } | undefined;
   /** D98: incoming Orcie invites showing their code, and a counter that bumps on every `invites` event (the cards refetch). */
+  /** C4 r2: rooms waiting on the owner (incoming applies); refetch GET /api/peers/rooms/pending on each change. */
+  readonly roomPending?: { readonly waiting: number; readonly changes: number } | undefined;
   readonly invites?: { readonly waiting: number; readonly changes: number } | undefined;
   /** C3 (D82): a counter per remote DM (`peerId ref`) that bumps on every `remotedm.updated` event; the open DM view refetches. */
   readonly remoteDms?: Readonly<Record<string, number>> | undefined;
@@ -238,6 +240,8 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
     case "room_changed":
       // C4: a shared room changed; App refetches the room list, so the state itself has nothing to keep.
       return base;
+    case "room_pending":
+      return { ...base, roomPending: { waiting: typeof ev.waiting === "number" && Number.isSafeInteger(ev.waiting) && ev.waiting >= 0 ? ev.waiting : (state.roomPending?.waiting ?? 0), changes: (state.roomPending?.changes ?? 0) + 1 } };
     case "provider-setup": {
       // #385: a provider's build/bootstrap progress changed. The provider id is validated; a malformed event is dropped.
       const raw = ev as unknown as { providerId?: unknown; id?: unknown; state?: unknown; steps?: unknown; step?: unknown; percent?: unknown; error?: unknown };

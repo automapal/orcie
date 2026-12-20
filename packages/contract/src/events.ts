@@ -179,6 +179,9 @@ export type StreamEvent =
   /** D98: an Orcie-to-Orcie invite was added or changed state (GET /api/peers/invites is the list). `waiting` = incoming invites showing
    *  their code, waiting for the owner's Accept or Decline. Owner only. */
   | (Base & { readonly type: "invites"; readonly waiting: number })
+  /** C4 r2: a room application or invite was added or answered (GET /api/peers/rooms/pending is the list). `waiting` = incoming ones
+   *  the owner has not answered. Owner only. */
+  | (Base & { readonly type: "room_pending"; readonly waiting: number })
   /** D94: a security notice (GET /api/notices) was added or dismissed; `open` = how many are open. Owner only. */
   | (Base & { readonly type: "notices"; readonly open: number })
   /** C3 (D82): a reply or refusal arrived for the owner's own remote DM to a peer's shared agent (REMOTE_DM_EVENT). The page
@@ -238,7 +241,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated", "room_activity", "room_changed"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "room_pending", "remotedm.updated", "room_activity", "room_changed"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

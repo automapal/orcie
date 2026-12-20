@@ -15,3 +15,18 @@ describe("name rules", () => {
     for (const n of ["www", "api", "approve", "admin", "cloud", "relay", "mail"]) expect(checkName(n)).toBe("name_reserved");
   });
 });
+
+import { parseOrcieIdentifier } from "../src/names.js";
+describe("parseOrcieIdentifier (C4 r2: matched strictly before any fetch)", () => {
+  it("accepts exactly <name>.user.orcie.automapal.com and returns the name", () => {
+    expect(parseOrcieIdentifier("alice.user.orcie.automapal.com")).toBe("alice");
+    expect(parseOrcieIdentifier("a-b-c1.user.orcie.automapal.com")).toBe("a-b-c1");
+  });
+  it.each([
+    "alice", "Alice.user.orcie.automapal.com", " alice.user.orcie.automapal.com", "alice.user.orcie.automapal.com ", "alice.user.orcie.automapal.com.",
+    "https://alice.user.orcie.automapal.com", "alice.user.orcie.automapal.com/x", "alice@user.orcie.automapal.com", "alice.user.orcie.automapal.com.evil.test",
+    "evil.alice.user.orcie.automapal.com", "x.user.orcie.automapal.com", "-ab.user.orcie.automapal.com", "ab--cd.user.orcie.automapal.com",
+    "admin.user.orcie.automapal.com", ".user.orcie.automapal.com", "alice.user.orcie.automapal.com:443", "alice.USER.orcie.automapal.com", "",
+  ])("refuses %j", (s) => { expect(parseOrcieIdentifier(s)).toBeUndefined(); });
+  it("refuses a non-string", () => { expect(parseOrcieIdentifier(5)).toBeUndefined(); expect(parseOrcieIdentifier(undefined)).toBeUndefined(); });
+});

@@ -37,7 +37,13 @@ afterEach(() => { store?.close(); store = undefined; rmSync(dir, { recursive: tr
 
 describe("C4 link: registration and roles", () => {
   it("registers each room frame type once, and no other (an unknown room type reaches no handler)", () => {
-    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.activity", "room.agents", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster"]);
+    expect([...handlers.keys()].sort()).toEqual(["room.ack", "room.activity", "room.agents", "room.answer", "room.apply", "room.invite", "room.leave", "room.msg", "room.orgs", "room.post", "room.post_result", "room.reply", "room.roster"]);
+  });
+
+  it("room.apply and room.answer are refused when no pending handler is wired (frames are not handled without d.pending)", async () => {
+    await call("room.apply", "pA", fr("room.apply", { roomId: "r1" }));
+    await call("room.answer", "pA", fr("room.answer", { roomId: "r1", accept: false }));
+    expect(guest).toEqual([]); expect(hostEv).toEqual([]);
   });
 
   it("a room.invite on an active pairing calls the guest hook with the pairing's org; a bad or extra-field one does not", async () => {
