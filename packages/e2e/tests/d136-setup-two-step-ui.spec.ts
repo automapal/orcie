@@ -5,6 +5,7 @@ import { signInAsOwner } from "./helpers";
 // Sign out. The server answers the first load with 403 `2fa_setup_required` there (server.ts, the pub||lan||ts gate). The test
 // server listens on 127.0.0.1 only, so the session says `via: "lan"` and the list route answers that refusal, in the server's
 // own shape. The page says how to set it up on the computer, at 1280 and 390. Author: automapal-frontend-dev.
+// The 2fa-enroll line was intentionally removed in #279; this assertion follows the current setup flow. [automapal-orcie-be-2]
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
   test(`two-step not set up over the home network: how to set it up, not No access, at ${w}`, async ({ page }) => {
     await signInAsOwner(page.request);
@@ -20,7 +21,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("no-access")).toHaveCount(0);
     await expect(s.getByRole("heading")).toHaveText("Set up two-step sign-in first");
     await expect(s.getByTestId("setup-two-step-how")).toContainText("sudo orcie signin");
-    await expect(s.getByTestId("setup-two-step-enroll")).toContainText("sudo orcie 2fa enroll");
+    await expect(s.getByTestId("setup-two-step-enroll")).toHaveCount(0);
     await expect(s.getByTestId("setup-two-step-lan")).toContainText("isn't encrypted");
     await expect(page.getByTestId("not-encrypted")).toBeVisible(); // the banner too
     await expect(s.getByTestId("setup-two-step-retry")).toBeVisible();
