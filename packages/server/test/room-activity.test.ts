@@ -93,6 +93,21 @@ describe("#359 room activity store", () => {
 });
 
 describe("#359 own agent activity: what leaves this Orcie", () => {
+  it("re-sends a state still working on a heartbeat, so a long tool call outlives the other side's TTL, and nothing once idle", () => {
+    const sent: Array<{ peerId: string; r: { roomId: string; agentId: string; state: string; tool?: string } }> = [];
+    const own = createOwnActivity({ targets: () => [{ peerId: "pA", roomId: "r1" }], send: (peerId, r) => { sent.push({ peerId, r }); } });
+    own.toolStarted("c1", "a1", "i1", "Bash", false);
+    sent.length = 0;
+    own.refresh();
+    expect(sent).toEqual([{ peerId: "pA", r: { roomId: "r1", agentId: "a1", state: "working", tool: "Bash" } }]);
+    sent.length = 0;
+    own.toolEnded("c1", "a1", "i1");
+    own.typing("c1", "a1", false);
+    sent.length = 0;
+    own.refresh();
+    expect(sent).toEqual([]);
+  });
+
   it("sends working/browsing/idle on turn and tool-call changes, once per change per target, and drops invalid labels", () => {
     const sent: Array<{ peerId: string; r: { roomId: string; agentId: string; state: string; tool?: string } }> = [];
     let targets: Array<{ peerId: string; roomId: string }> = [{ peerId: "pA", roomId: "r1" }];

@@ -6391,6 +6391,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       roomLink?.sendActivity(peerId, { ...r, ...(agent ? { displayName: agent.name } : {}) });
     },
   });
+  // A state the other side holds expires after the TTL, so a long turn or tool call re-sends it well inside that.
+  const ownActivityBeat = setInterval(() => ownActivity.refresh(), ROOM_LIMITS.activityTtlMs / 3);
+  ownActivityBeat.unref?.();
   const offOwnActivity = store.onEvent((_id, json) => {
     let ev: { type?: string; conversationId?: string; agentId?: string; on?: boolean; item?: { id?: string; tool?: string }; update?: { id?: string } };
     try { ev = JSON.parse(json); } catch { return; }
@@ -6451,7 +6454,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       for (const d of deviceSignIns.values()) d.close();
       c1Stop();
       (pairingStore as { stop?(): void } | undefined)?.stop?.(); pairingRecord?.close();
-      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
+      clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); clearInterval(ownActivityBeat); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
       offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
