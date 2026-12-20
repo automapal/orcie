@@ -1,0 +1,8 @@
+#!/bin/sh
+# #372: the platform's tools as shell commands for the Claude runner (legacy harness/orcie-tool way). Symlinks named after a
+# command (remember, read_room, send_message, ...) run that command; `orcie-tool <command> [args]` runs it by name.
+b="$(basename "$0")"
+if [ "$b" = "orcie-tool" ] || [ "$b" = "cli.js" ]; then
+  exec node /app/dist/cli.js "$@"
+fi
+exec node /app/dist/cli.js "$b" "$@"
