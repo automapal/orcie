@@ -104,6 +104,13 @@ describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm
     expect(readConsent(dataDir)).toEqual({ default: false, work: true });
   });
 
+  it("#192: saving consent on a fresh stack (no data folder yet) creates the folder instead of crashing", () => {
+    const fresh = join(root, "stack-trial", "nested");
+    writeConsent(fresh, "default", true);
+    expect(readConsent(fresh)).toEqual({ default: true });
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
+  });
+
   it("a shared VM with a yes still refuses a profile file that differs from the shipped one", async () => {
     writeConsent(dataDir, "default", true);
     writeFileSync(join(root, BROWSER_PROFILE_FILE), "profile orcie-browser flags=(complain) {}\n");

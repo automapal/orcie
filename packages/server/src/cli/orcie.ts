@@ -33,6 +33,7 @@ import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
+import { stackLayout, stackOf, stackRefusal, withoutStack } from "./stack.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
 import { npmInstall, npmLatest, readCacheText, refreshInBackground, writeCache } from "./update-npm.js";
 
@@ -45,9 +46,14 @@ if (process.platform === "darwin") {
   process.env["PATH"] = [...have, ...BREW_BIN_DIRS.filter((d) => !have.includes(d))].filter(Boolean).join(delimiter);
 }
 const workspaceId = process.env["ORCIE_WORKSPACE"] ?? "default";
-const dataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
-const prefix = process.env["ORCIE_PREFIX"]; // reserved for a second isolated stack (spec 09.1); the workspace id already separates containers
-void prefix;
+const mainDataDir = resolve(process.env["ORCIE_DATA_DIR"] ?? join(root, ".data/local"));
+// #192: a named stack has its own data folder (so its own Docker namespace, D48), port and peer port; nothing of the main one.
+const stack = (() => {
+  try { const n = stackOf(process.env, process.argv.slice(2)); return n ? stackLayout(n, mainDataDir) : undefined; }
+  catch (e) { console.error(e instanceof Error ? e.message : String(e)); process.exit(1); }
+})();
+const dataDir = stack?.dataDir ?? mainDataDir;
+if (stack) process.env["ORCIE_DATA_DIR"] = dataDir;
 
 const credentials = openFileCredentials(dataDir, workspaceId);
 // D48: this install's Docker namespace, never the shared workspace id, so `down` (stopAll) can't reach another install's
@@ -94,6 +100,7 @@ const deps: Deps = {
   buildId: buildIdOf(root),
   // D139(c): ORCIE_NODE_IMAGE, ORCIE_NPM_REGISTRY, ORCIE_APT_MIRROR, ORCIE_PROTOC_BASE, ORCIE_FFMPEG_BASE, ORCIE_WHISPER_SRC_BASE,
   // ORCIE_WHISPER_BASE for the image builds.
+  ...(stack ? { stack: { name: stack.name, port: stack.port, peerPort: stack.peerPort } } : {}),
   mirrors: mirrorsFromEnv(process.env),
   root, prebuilt: existsSync(join(root, "RELEASE")), testBuild: existsSync(join(root, "TEST-BUILD")), dataDir, workspaceId, credentials, runtime,
   log: (l) => console.log(l),
@@ -131,6 +138,7 @@ const deps: Deps = {
         // PATH and HOME, and on Windows what a child needs to run at all (SystemRoot, USERPROFILE, TEMP, ...: audit N3).
         ...childEnv(process.env),
         ...Object.fromEntries(["XDG_CONFIG_HOME", "ORCIE_REQUIRE_2FA", "ORCIE_SERVER_KEY", "ORCIE_OWNER_EMAIL", "ORCIE_EXTERNAL_HOST", "ORCIE_EXTERNAL_PORT", "ORCIE_PEER_HOST", "ORCIE_PEER_PORT", "ORCIE_INSTANCE_NAME", "ORCIE_SERVER_MODE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
+        ...(stack ? { ORCIE_PEER_PORT: String(stack.peerPort) } : {}),
         ...env,
       },
     });
@@ -221,7 +229,7 @@ const deps: Deps = {
   },
 };
 
-const [cmd, ...rest] = process.argv.slice(2);
+const [cmd, ...rest] = withoutStack(process.argv.slice(2));
 const flag = (f: string) => rest.includes(f);
 const portFlag = rest.find((a) => a.startsWith("--port="));
 const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;
@@ -252,6 +260,9 @@ const notice = () => updateNotice({
 const withNotice = async (rc: Promise<number>) => { const r = await rc; notice(); return r; };
 
 const run = async (): Promise<number> => {
+  // #192: these act on the machine's one login item, update or system install, which belong to the main Orcie.
+  const refused = stackRefusal(stack, cmd, rest);
+  if (refused) { console.error(refused); return 1; }
   switch (cmd) {
     case "update": return update({
       kind, root, platform: process.platform, current: version, latest: () => npmLatest(), install: npmInstall,

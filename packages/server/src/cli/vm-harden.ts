@@ -3,7 +3,7 @@
 // engine Orcie didn't create nothing is changed, and doctor says what to run. Every command here is fixed: no setting, agent or
 // network input reaches it.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COLIMA_PROFILE, DOCKER_CONTEXT, findCommand, type EngineIo } from "./engine.js";
 
@@ -87,6 +87,7 @@ export function readConsent(dataDir: string): Record<string, boolean> {
   } catch { return {}; }
 }
 export function writeConsent(dataDir: string, profile: string, allowed: boolean) {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // a fresh --stack has no data folder yet
   writeFileSync(consentFile(dataDir), JSON.stringify({ ...readConsent(dataDir), [profile]: allowed }), { mode: 0o600 });
 }
 export const consentQuestion = (profile: string) =>

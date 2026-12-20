@@ -54,6 +54,8 @@ export interface Deps {
   readonly testBuild?: boolean;
   readonly dataDir: string;
   readonly workspaceId: string;
+  /** #192: a named second stack (`--stack=<name>`); its ports come from here and `reset` removes only its own. */
+  readonly stack?: { readonly name: string; readonly port: number; readonly peerPort: number };
   readonly log: (line: string) => void;
   readonly ask: (question: string, fallback: string) => Promise<string>;
   readonly confirm: (question: string, fallback: boolean) => Promise<boolean>;
@@ -459,6 +461,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<numb
   rmSync(stoppedMark(d), { force: true });
   // Only these settings reach the server (an allow-list, spec 09.1).
   const env: Record<string, string> = {
+    ...(d.stack ? { ORCIE_PEER_PORT: String(d.stack.peerPort) } : {}),
     ORCIE_PORT: String(s.port), ORCIE_HOST: "127.0.0.1", ORCIE_DATA_DIR: d.dataDir, ORCIE_WORKSPACE: d.workspaceId,
     ORCIE_WEB_DIR: join(d.root, "apps/web/dist"), ORCIE_MODEL: s.model, ORCIE_HR: "1", ...(s.mode === "docker" ? {
       ORCIE_AGENT_IMAGE: agentImageOf(s, img), ORCIE_BROWSER_IMAGE: img.browser, ...(s.codexImage ? { ORCIE_CODEX_IMAGE: img.codex } : {}), ...(s.geminiImage ? { ORCIE_GEMINI_IMAGE: img.gemini } : {}),
@@ -472,7 +475,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<numb
   };
   // A live server already holds this data directory: say so and leave its pid file alone (D87).
   const holder = lockHolder(d);
-  if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down" first.`); return 1; }
+  if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down${d.stack ? ` --stack=${d.stack.name}` : ""}" first.`); return 1; }
   const refused = d.mayNotStart?.();
   if (refused !== undefined) { d.log(refused); return 1; }
   if (s.mode === "docker" && d.buildId) { try { writeFileSync(buildingMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to wait for */ } }
@@ -557,7 +560,12 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   // Port: a default is offered, a busy port is refused. Always loopback; there is no way to pick another address.
   const before = prior ? await status(d) : undefined;
   const current = before?.running ?? false;
-  let port = flags.port ?? prior?.port ?? DEFAULT_PORT;
+  let port = flags.port ?? prior?.port ?? d.stack?.port ?? DEFAULT_PORT;
+  // #192: the peer port comes from the stack's name, so --port can't move it; two names can hash to the same pair.
+  if (d.stack && !current && !(await d.portFree(d.stack.peerPort))) {
+    d.log(`Port ${d.stack.peerPort}, the peer port for stack "${d.stack.name}", is already in use (another stack may hash to the same ports). Use a different stack name.`);
+    return 1;
+  }
   for (let tries = 0; ; tries++) {
     // --yes takes the earlier (or default) port without asking; asking again after a refusal would loop in a pipe, so it stops.
     if (flags.yes && tries > 0) { d.log("Run setup with --port=N to choose a free port."); return 1; }
@@ -615,7 +623,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   // OrbStack or Orcie's earlier VM is used.
   if (vmSize) d.log(`Docker VM: ${vmSize.cpus} CPUs, ${vmSize.memGiB} GB memory, ${vmSize.diskGiB} GB disk (change it in Settings → Docker VM).`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
-  d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  // #192: on a named stack every hint carries --stack=<name>, or following it would act on the main Orcie.
+  const sf = d.stack ? ` --stack=${d.stack.name}` : "";
+  d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`./orcie ${c}${sf}\``).join(", ")}.`);
   // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
   if (mode === "docker") d.log(SETUP_PROVIDER_NEXT);
   return 0;
@@ -823,11 +833,17 @@ export interface ResetDeps {
  */
 export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?: boolean } = {}): Promise<number> {
   const s = readSettings(d);
-  d.log("orcie reset removes this Orcie from this machine completely, so you can install it again from the start:");
-  d.log("  - every agent, with its container, files and memory, and every conversation");
-  d.log("  - the vault (passwords), your AI sign-ins, two-step sign-in and every browser sign-in");
-  d.log("  - its cloud name and registration (the name is released), and the login item");
-  d.log(`  - Orcie's images, the server key${d.prebuilt ? ", and Orcie's Docker VM (Colima profile \"orcie\")" : ""}`);
+  // #192: a named stack's reset removes only that stack: its containers, networks, volumes and data folder. Never the shared
+  // images, the login item, the server key or the Docker VM, which the main Orcie uses.
+  const own = d.stack !== undefined;
+  if (own) d.log(`orcie reset --stack=${d.stack!.name} removes only the "${d.stack!.name}" stack: its agents, containers, vault and data folder. The main Orcie, the images and the Docker VM stay.`);
+  else d.log("orcie reset removes this Orcie from this machine completely, so you can install it again from the start:");
+  if (!own) {
+    d.log("  - every agent, with its container, files and memory, and every conversation");
+    d.log("  - the vault (passwords), your AI sign-ins, two-step sign-in and every browser sign-in");
+    d.log("  - its cloud name and registration (the name is released), and the login item");
+    d.log(`  - Orcie's images, the server key${d.prebuilt ? ", and Orcie's Docker VM (Colima profile \"orcie\")" : ""}`);
+  }
   d.log(`  data folder: ${d.dataDir}${s ? ` (port ${s.port})` : ""}`);
   const refusal = existsSync(d.dataDir) ? dataFolderRefusal(d.dataDir, { home: d.home ?? homedir(), root: d.root }) : undefined;
   if (refusal) { d.log(`Not resetting: ${d.dataDir} won't be deleted, because ${refusal}. Nothing changed.`); return 1; }
@@ -841,7 +857,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   const done: string[] = [];
   // The login item first (it only unloads it; nothing is removed): its watchdog (launchd KeepAlive) can then never start the
   // server again between the stop and the checks below (QA).
-  await r.autostartOff().catch(() => undefined);
+  if (!own) await r.autostartOff().catch(() => undefined);
   await down(d).catch(() => 1);
   const pid = readPid(d);
   if ((pid !== undefined && d.alive(pid)) || (s !== undefined && (await d.get(`http://127.0.0.1:${s.port}/api/health`))?.status === 200)) {
@@ -861,7 +877,7 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes
   await d.runtime.removeLegacy?.(d.workspaceId, d.dataDir).catch(() => undefined);
   done.unshift(ws ? `server stopped; ${ws.containers} container(s), ${ws.networks} network(s), ${ws.volumes} volume(s) removed` : "server stopped");
-  const ls = await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
+  const ls = own ? { code: 1, stdout: "", stderr: "" } : await d.run("docker", ["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"]);
   const images = ls.code === 0 ? ls.stdout.split("\n").map((x) => x.trim()).filter((n) => /^orcie-(agent|agent-codex|agent-gemini|browser)[^\s]*:/.test(n)) : [];
   let removed = 0;
   for (const n of images) if ((await d.run("docker", ["image", "rm", n])).code === 0) removed++;
@@ -871,14 +887,14 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
     rmSync(target, { recursive: true, force: true }); if (link) rmSync(d.dataDir, { force: true });
     done.push("data folder deleted (agents, conversations, vault, sign-ins, two-step)");
   }
-  if (r.keyPath && existsSync(r.keyPath)) { rmSync(r.keyPath, { force: true }); done.push("server key deleted"); }
-  if (d.prebuilt) {
+  if (!own && r.keyPath && existsSync(r.keyPath)) { rmSync(r.keyPath, { force: true }); done.push("server key deleted"); }
+  if (d.prebuilt && !own) {
     const vm = await r.deleteVm().catch(() => "failed" as const);
     if (vm === "deleted") done.push("Orcie's Docker VM deleted"); else if (vm === "failed") done.push("Orcie's Docker VM could not be deleted (run: colima delete orcie)");
   }
   d.log("");
   d.log(`Reset: ${done.join("; ")}.`);
-  d.log("To start again: orcie setup");
+  d.log(own ? `To start again: orcie setup --stack=${d.stack!.name}` : "To start again: orcie setup");
   return 0;
 }
 
