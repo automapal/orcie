@@ -13,7 +13,7 @@ const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "orcie-lim-"));
   now = Date.parse("2026-12-04T10:00:00Z");
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true, clock });
 });
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -44,7 +44,7 @@ describe("per-agent pause (spec 06.2)", () => {
     await say(s, "hello while paused");
     expect(await texts(s)).toEqual(["owner:hello while paused"]);
     // Survives a restart.
-    await srv.stop(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock }); s = await login();
+    await srv.stop(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true, clock }); s = await login();
     await say(s, "still there?");
     expect((await texts(s)).length).toBe(2);
     // Pause all on and off does not lift it.
@@ -170,5 +170,23 @@ describe("budget helpers", () => {
     expect(overLimit({ tokens: 9, actions: 4 }, { tokens: 10, actions: 5 })).toBeUndefined();
     expect(checkLimitsBody({ dailyTokens: null, dailyActions: 3 })).toEqual({ ok: true, value: { dailyTokens: null, dailyActions: 3 } });
     expect(checkLimitsBody({ dailyTokens: Number.NaN }).ok).toBe(false);
+  });
+});
+
+describe("#421: daily limits are off by default", () => {
+  it("an agent over its token limit still answers, with no notice; usage is still counted", async () => {
+    await srv.stop(); srv = await startServer({ port: 0, dataDir: dir, testLogin: true, clock });
+    const s = await login();
+    await send(s, "PUT", "/api/agents/echo/limits", { dailyTokens: 1000 });
+    for (let i = 0; i < 6; i++) await say(s, `burn ${i} ${"x".repeat(200)}`);
+    const v = await get(s, "/api/agents/echo/limits");
+    expect(v.usedTokens).toBeGreaterThan(1000);
+    expect(v).toMatchObject({ limitsOff: true });
+    expect(v.overLimit).toBeUndefined();
+    expect((await get(s, "/api/agents")).agents.find((a: any) => a.id === "echo").overLimit).toBeUndefined();
+    await say(s, "still here?");
+    const t = await texts(s);
+    expect(t.at(-1)).toMatch(/^agent:/);
+    expect(t.filter((x) => /limit/i.test(x) && x.startsWith("system:"))).toEqual([]);
   });
 });

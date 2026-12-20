@@ -15,7 +15,7 @@ const j = (r: Response) => r.json() as Promise<any>;
 
 async function boot(fakeScript: readonly ScriptedReply[]): Promise<{ dir: string; owner: S; srv: RunningServer }> {
   const dir = mkdtempSync(join(tmpdir(), "orcie-374-")); dirs.push(dir);
-  const server = await startServer({ port: 0, dataDir: dir, testLogin: true, fakeScript });
+  const server = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true, fakeScript });
   srv = server;
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
   const r = await fetch(`${server.url}/api/test/login`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ as: "owner" }) });

@@ -543,6 +543,7 @@ export function normalizeLimits(v: unknown): AgentLimitsView | undefined {
     effectiveDailyTokens: r["effectiveDailyTokens"] as number, effectiveDailyActions: r["effectiveDailyActions"] as number,
     usedTokens: r["usedTokens"] as number, usedActions: r["usedActions"] as number, resetsAt: r["resetsAt"],
     ...(r["overLimit"] === "tokens" || r["overLimit"] === "actions" ? { overLimit: r["overLimit"] } : {}),
+    ...(r["limitsOff"] === true ? { limitsOff: true as const } : {}),
   };
 }
 

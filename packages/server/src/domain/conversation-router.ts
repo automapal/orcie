@@ -84,6 +84,8 @@ export interface RouterDeps {
   reminders?: ReminderStore | undefined;
   /** Pause all (U8): while paused no turn starts and nothing is posted; messages stay unseen until resume. */
   control?: ControlStore | undefined;
+  /** #421: daily token and action limits stop an agent only when this is true. Off until per-agent token tracking is solid; usage is still counted. */
+  enforceDailyLimits?: boolean | undefined;
   /** D120: who used which agent (counts only), bumped at the end of each turn beside `control.addUsage`. */
   usage?: UsageCounter | undefined;
   /** The stored activity feed (U11); every live activity item and its end are also written here. */
@@ -325,6 +327,7 @@ export function createRouter(d: RouterDeps): Router {
     const c = d.control;
     if (!c) return undefined;
     if (c.agentPausedSince(agentId) !== undefined) return "paused"; // every agent, autonomy off included (D42)
+    if (d.enforceDailyLimits !== true) return undefined; // #421: limits are off for now
     return limitState(agentId).over;
   }
   function limitNotice(agentId: string, which: "tokens" | "actions") {

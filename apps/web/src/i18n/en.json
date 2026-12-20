@@ -2277,6 +2277,8 @@
  "limits.state.overTokens": "{name} reached its daily token limit and is stopped until {reset}, or until you raise the limit.",
  "limits.state.overActions": "{name} reached its daily action limit and is stopped until {reset}, or until you raise the limit.",
  "limits.state.normal": "{name} is working normally. Limits reset at {reset} (00:00 UTC).",
+ "limits.state.off": "Daily limits are off for now, so {name} is never stopped for usage. Usage is still counted.",
+ "limits.usageOff": "Today (UTC): {tokens} tokens, {actions} actions (tool calls).",
  "limits.tokensToday": "Tokens today: {used} of {max}",
  "limits.tokensBar": "Tokens used today",
  "limits.actionsToday": "Actions today: {used} of {max}",
