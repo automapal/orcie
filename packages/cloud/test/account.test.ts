@@ -9,6 +9,7 @@ import { Names, SIGN_CLAIM } from "../src/names.js";
 import { Registry } from "../src/registry.js";
 import { createCloudServer } from "../src/server.js";
 import { FLOW_COOKIE } from "../src/web.js";
+import { ACCOUNT_CSP, ACCOUNT_SCRIPT, ACCOUNT_SCRIPT_HASH } from "../src/account-page.js";
 import { makeFakeGoogle } from "./fake-google.js";
 import { makeCloud, rawX } from "./helpers.js";
 
@@ -144,6 +145,32 @@ describe("#387 account API", () => {
     const t = await boot(); const me = await t.signIn("1");
     const r = await t.post("/api/account/signout", me.cookie, { csrf: me.csrf });
     expect(r.status).toBe(200); expect(r.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+});
+
+describe("#387 account page", () => {
+  it("sends a signed-out browser to sign-in and serves the shell, pinned by hash, to a signed-in one", async () => {
+    const t = await boot();
+    const out = await t.get("/account");
+    expect(out.status).toBe(302); expect(out.headers.get("location")).toBe("/account/signin");
+    const me = await t.signIn("1");
+    const r = await t.get("/account", me.cookie), html = await r.text();
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-security-policy")).toBe(ACCOUNT_CSP);
+    expect(ACCOUNT_CSP).toContain(`script-src '${ACCOUNT_SCRIPT_HASH}'`);
+    expect(ACCOUNT_CSP).toContain("connect-src 'self'");
+    expect(html).toContain(`<script>${ACCOUNT_SCRIPT}</script>`);
+    expect(html).toContain("<h1 id=\"t\">Your Orcies</h1>");
+    expect(r.headers.get("cache-control")).toBe("no-store");
+  });
+  it("the script never writes API text as HTML", () => {
+    expect(ACCOUNT_SCRIPT).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/);
+    expect(ACCOUNT_SCRIPT).toContain('startsWith("https://")');
+  });
+  it("is in Chinese for a Chinese browser", async () => {
+    const t = await boot(); const me = await t.signIn("1");
+    const r = await fetch(`${(await t.get("/account", me.cookie)).url}`, { headers: { cookie: me.cookie, "accept-language": "zh-CN" } });
+    expect(await r.text()).toContain('lang="zh-CN"');
   });
 });
 
