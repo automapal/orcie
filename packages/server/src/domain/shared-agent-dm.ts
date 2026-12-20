@@ -13,8 +13,8 @@ export interface PeerDmDeskDeps {
   readonly peerState: (peerId: string) => string | undefined;
   /** The agent behind a ref shared with this pairing; undefined for an unknown or unshared ref. */
   readonly agentOf: (peerId: string, ref: string) => string | undefined;
-  /** False when the agent can't take a turn now (paused); the peer gets `unavailable` and no turn starts. */
-  readonly available: (agentId: string) => boolean;
+  /** False when the agent can't take a turn for this pairing now (paused, or a budget cap reached); the peer gets `unavailable` and no turn starts. */
+  readonly available: (agentId: string, peerId: string) => boolean;
   /** Stores the pairing's message in its peerdm conversation with the agent and wakes the agent there. The conversation id, or undefined. */
   readonly deliver: (peerId: string, agentId: string, text: string) => string | undefined;
   readonly audit: (kind: string, detail: string) => void;
@@ -93,7 +93,7 @@ export function createPeerDmDesk(d: PeerDmDeskDeps): PeerDmDesk {
     if (times.length >= SHARED_AGENT_LIMITS.dmPerMinutePerPeer) return refuse(peerId, f.dmId, "slow_down");
     const agentId = d.agentOf(peerId, f.ref);
     if (agentId === undefined) return refuse(peerId, f.dmId, "not_shared");
-    if (!d.available(agentId)) return refuse(peerId, f.dmId, "unavailable");
+    if (!d.available(agentId, peerId)) return refuse(peerId, f.dmId, "unavailable");
     const k = key(peerId, agentId);
     const l = lines.get(k) ?? { peerId, agentId, queue: [] };
     unstick(k, l);

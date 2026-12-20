@@ -123,6 +123,8 @@ export interface RouterDeps {
   providerSignedOut?: ((agentId: string) => boolean) | undefined;
   /** V 1b (07.3): the workspace's grantable secrets for this agent's turn; read once as each turn starts. None: nothing to redact. */
   redactionFor?: ((agentId: string) => readonly RedactSecret[]) | undefined;
+  /** C3 (D82): what a turn just cost, as it is charged (priced tokens, actions), so a pairing's peer turns can be counted on their own. */
+  turnCharged?: ((agentId: string, conversationId: string, day: string, tokens: number, actions: number) => void) | undefined;
 }
 
 export interface Router {
@@ -144,6 +146,8 @@ export interface Router {
    * messages stay unseen, so the next turn gets them again. Returns whether anything was running.
    */
   stop(agentId: string): boolean;
+  /** Cancels the agent's running turn in one conversation and drops its queued follow-up there; its other conversations go on. Returns whether a turn was running. */
+  stopIn(agentId: string, conversationId: string): boolean;
   /**
    * "working" while any turn of the agent runs (web-ui design §8.2); else `provider_signed_out` while its provider isn't signed
    * in, paused or not (lead's ruling: the page shows the pause first, from the pause state); else "idle".
@@ -230,6 +234,7 @@ export function createRouter(d: RouterDeps): Router {
     d.store.publishEvent({ type: "agent", agentId, status: statusOf(agentId), workingIn: workingIn(agentId) });
   };
   const aborts = new Map<string, Set<AbortController>>(); // agent -> its running turns, for Stop
+  const abortConv = new WeakMap<AbortController, string>(); // a running turn's conversation, for stopIn
   const held = new Set<string>(); // agents being laid off: no turn starts, nothing is posted
   // D100: agents switching provider: no turn starts; running ones finish. `entered` counts turns from their first check to their
   // end (wider than `running`, which starts after the provider lookup), so a switch never restarts a container under a turn.
@@ -460,6 +465,7 @@ export function createRouter(d: RouterDeps): Router {
     const abort = new AbortController();
     if (!aborts.has(agentId)) aborts.set(agentId, new Set());
     aborts.get(agentId)!.add(abort);
+    abortConv.set(abort, conversationId);
     if (!running.has(agentId)) running.set(agentId, new Map());
     const here = running.get(agentId)!;
     here.set(conversationId, (here.get(conversationId) ?? 0) + 1);
@@ -601,7 +607,7 @@ export function createRouter(d: RouterDeps): Router {
         const wantT = Math.max(0, ownT - priorT), wantA = Math.max(0, ownA - priorA);
         const dt = wantT - paidT, da = wantA - paidA;
         paidT = wantT; paidA = wantA;
-        if (dt > 0 || da > 0) d.control?.addUsage(agentId, day, dt, da);
+        if (dt > 0 || da > 0) { d.control?.addUsage(agentId, day, dt, da); d.turnCharged?.(agentId, conversationId, day, dt, da); }
         d.turns?.update(turnKey, { chargedTokens: Math.max(priorT, ownT), chargedActions: Math.max(priorA, ownA) });
       };
       const cancelForActions = () => { if (!abort.signal.aborted) { abort.abort(); limitNotice(agentId, "actions"); } };
@@ -1049,6 +1055,12 @@ export function createRouter(d: RouterDeps): Router {
       const live = [...(aborts.get(agentId) ?? [])];
       for (const a of live) a.abort();
       d.audit.record({ kind: "agent.stopped", agentId, detail: live.length > 0 ? `cancelled ${live.length} turn(s)` : "nothing was running" }, d.clock.now());
+      return live.length > 0;
+    },
+    stopIn(agentId, conversationId) {
+      scheduler.cancelIn(agentId, conversationId);
+      const live = [...(aborts.get(agentId) ?? [])].filter((a) => abortConv.get(a) === conversationId);
+      for (const a of live) a.abort();
       return live.length > 0;
     },
     status: statusOf,

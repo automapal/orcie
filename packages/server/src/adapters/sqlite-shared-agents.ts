@@ -26,6 +26,10 @@ export interface SharedAgentStore {
   /** This agent's total cap for all peers' turns together, in percent of its daily budget. */
   totalPct(agentId: string): number;
   setTotalPct(agentId: string, pct: number): void;
+  /** Peer turns' cost on one UTC day, per agent and pairing (the router adds it as each turn is charged). Older days are pruned. */
+  addPeerUsage(agentId: string, peerId: string, day: string, tokens: number, actions: number): void;
+  /** One pairing's peer usage for the day (`peerId` given) or all pairings' together. */
+  peerUsage(agentId: string, day: string, peerId?: string): { tokens: number; actions: number };
 }
 
 const newRef = () => randomBytes(12).toString("base64url");
@@ -40,6 +44,8 @@ export function openSqliteSharedAgents(dataDir: string, workspaceId: string): Sh
       shared_at TEXT NOT NULL, budget_pct INTEGER NOT NULL, PRIMARY KEY (workspace_id, peer_id, agent_id));
     CREATE UNIQUE INDEX IF NOT EXISTS peer_shared_agents_ref ON peer_shared_agents (workspace_id, ref);
     CREATE TABLE IF NOT EXISTS agent_peer_budget (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, total_pct INTEGER NOT NULL, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS peer_turn_usage (workspace_id TEXT NOT NULL, day TEXT NOT NULL, agent_id TEXT NOT NULL, peer_id TEXT NOT NULL,
+      tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, day, agent_id, peer_id));
   `);
   const q = (sql: string) => db.prepare(sql);
   type R = { peer_id: string; agent_id: string; ref: string; shared_at: string; budget_pct: number };
@@ -63,6 +69,16 @@ export function openSqliteSharedAgents(dataDir: string, workspaceId: string): Sh
     dropPeer: (peerId) => Number(q("DELETE FROM peer_shared_agents WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId).changes),
     totalPct: (agentId) => (q("SELECT total_pct FROM agent_peer_budget WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { total_pct: number } | undefined)?.total_pct ?? SHARED_AGENT_LIMITS.peerBudgetTotalPctDefault,
     setTotalPct(agentId, pct) { q("INSERT INTO agent_peer_budget (workspace_id, agent_id, total_pct) VALUES (?,?,?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET total_pct=excluded.total_pct").run(workspaceId, agentId, pct); },
+    addPeerUsage(agentId, peerId, day, tokens, actions) {
+      q("DELETE FROM peer_turn_usage WHERE workspace_id=? AND day<?").run(workspaceId, day);
+      q("INSERT INTO peer_turn_usage (workspace_id, day, agent_id, peer_id, tokens, actions) VALUES (?,?,?,?,?,?) ON CONFLICT (workspace_id, day, agent_id, peer_id) DO UPDATE SET tokens=tokens+excluded.tokens, actions=actions+excluded.actions").run(workspaceId, day, agentId, peerId, tokens, actions);
+    },
+    peerUsage(agentId, day, peerId) {
+      const r = (peerId === undefined
+        ? q("SELECT COALESCE(SUM(tokens),0) AS t, COALESCE(SUM(actions),0) AS a FROM peer_turn_usage WHERE workspace_id=? AND day=? AND agent_id=?").get(workspaceId, day, agentId)
+        : q("SELECT COALESCE(SUM(tokens),0) AS t, COALESCE(SUM(actions),0) AS a FROM peer_turn_usage WHERE workspace_id=? AND day=? AND agent_id=? AND peer_id=?").get(workspaceId, day, agentId, peerId)) as { t: number; a: number };
+      return { tokens: Number(r.t), actions: Number(r.a) };
+    },
     close: () => db.close(),
   };
 }
