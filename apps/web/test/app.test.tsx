@@ -193,6 +193,20 @@ describe("App unread badges", () => {
     await screen.findByText("hello there");
     expect(screen.getByTestId("unread-total")).toHaveTextContent("2");
   });
+  it("reads conversations again when the stream first opens, so a reply in the load gap shows up", async () => {
+    window.history.pushState({}, "", "/");
+    let reads = 0;
+    const conversations = vi.fn(async () => (++reads === 1 ? convs : withUnread));
+    const esBefore = FakeES.last;
+    render(<App api={fakeApi({ conversations })} EventSourceImpl={FakeES as never} pollMs={0} />);
+    await screen.findByTestId("conversation-list");
+    const row = () => screen.getAllByTestId("conversation-item").find((i) => i.getAttribute("data-id") === "dm-echo")!;
+    expect(row()).not.toHaveAttribute("data-unread");
+    const es = await newStream(esBefore);
+    (es as unknown as { onopen?: () => void }).onopen?.();
+    await waitFor(() => expect(row()).toHaveAttribute("data-unread", "true"));
+    expect(row().querySelector(".badge")).toHaveTextContent("3");
+  });
 });
 
 describe("App create room", () => {

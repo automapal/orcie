@@ -21,7 +21,7 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
     await expect(page.getByTestId("no-access")).toHaveCount(0);
     await expect(s.getByRole("heading")).toHaveText("Set up two-step sign-in first");
     await expect(s.getByTestId("setup-two-step-how")).toContainText("sudo orcie signin");
-    await expect(s.getByTestId("setup-two-step-enroll")).toHaveCount(0);
+    await expect(s.getByText(/orcie 2fa enroll/)).toHaveCount(0);
     await expect(s.getByTestId("setup-two-step-lan")).toContainText("isn't encrypted");
     await expect(page.getByTestId("not-encrypted")).toBeVisible(); // the banner too
     await expect(s.getByTestId("setup-two-step-retry")).toBeVisible();

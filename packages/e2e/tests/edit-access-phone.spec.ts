@@ -39,7 +39,9 @@ test("the owner can open Edit access for a person on a phone, change it, and see
   expect(saved).toHaveProperty("agents", []);
 });
 
-test("the header subtitle is cut with an ellipsis on its own text, and the status line around it is not clipped", async ({ page }) => {
+// #284 (owner report on HR's DM) changed the agent status line on purpose: it now takes its own line and wraps in full instead
+// of being cut with an ellipsis, so this checks the current contract: the subtitle wraps and neither it nor the line clips.
+test("the header subtitle wraps in full on a phone, and the status line around it is not clipped", async ({ page }) => {
   await signInAsOwner(page.request);
   const list = (await (await page.request.get("/api/conversations")).json()) as { conversations: { id: string; kind: string }[] };
   const room = list.conversations.find((c) => c.kind === "room");
@@ -52,6 +54,8 @@ test("the header subtitle is cut with an ellipsis on its own text, and the statu
   const css = async (l: typeof status, prop: string) => l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
   expect(await css(status, "overflow")).not.toBe("hidden");
   expect(await css(status, "white-space")).not.toBe("nowrap");
-  expect(await css(line, "text-overflow")).toBe("ellipsis");
-  expect(await css(line, "overflow")).toBe("hidden");
+  expect(await css(line, "white-space")).toBe("normal");
+  expect(await css(line, "overflow")).not.toBe("hidden");
+  expect(await css(line, "text-overflow")).toBe("clip");
+  expect(await css(line, "overflow-wrap")).toBe("anywhere");
 });

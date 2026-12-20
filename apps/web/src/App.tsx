@@ -427,9 +427,11 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       // had and take current status from the server.
       if (wasDown.current) {
         wasDown.current = false; dispatch({ type: "clear-live" }); void loadAgentsRef.current();
-        // C4 #359: live remote-agent state isn't replayed; fetch the lists again so a room shows the state the server holds now.
-        void api.conversations().then((l) => setConversations(l)).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
       }
+      // The initial list read happens before this stream opens, and the server does not replay events before it: read the
+      // conversations on every open (a first open too) so a reply in that gap still shows its unread count and preview.
+      // C4 #359: live remote-agent state isn't replayed either, so a reconnect's rooms show the state the server holds now.
+      void api.conversations().then((l) => setConversations(l)).catch((e) => { if (e instanceof SignedOutError) goSignedOut(); });
     }, onEvent: (ev) => {
       setLive(true);
       if (ev.type === "session-revoked") { goSignedOut(); return; }
