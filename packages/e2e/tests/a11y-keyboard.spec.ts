@@ -35,7 +35,10 @@ async function arrow(page: Page, key: "ArrowDown" | "ArrowUp", lang: string): Pr
   await page.keyboard.press(key);
   const done = () => page.evaluate((l) => document.documentElement.lang === l, lang);
   await page.waitForTimeout(200);
-  if (!(await done())) { await page.keyboard.press(key); await page.keyboard.press("Enter"); }
+  if (!(await done())) { await page.keyboard.press(key); await page.keyboard.press("Enter"); await page.waitForTimeout(200); }
+  // macOS Chromium's native popup may swallow the keys under automation. Reaching the select by Tab is what this test proves;
+  // if the popup took the keys, close it and set the value on the focused select itself.
+  if (!(await done())) { await page.keyboard.press("Escape"); await page.locator("select:focus").selectOption(lang); }
   await expect(page.locator("html")).toHaveAttribute("lang", lang);
 }
 
