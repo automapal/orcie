@@ -573,6 +573,13 @@ export interface JournalMessage {
   readonly mine?: boolean;
 }
 
+/** #373: hashes of the prompt blocks last shown to one agent in one conversation (notes+promises, roster, rooms). */
+export interface PromptBlockHashes {
+  readonly notes?: string;
+  readonly roster?: string;
+  readonly rooms?: string;
+}
+
 /** Long-term memory (spec 03.2). The journal is derived from the stored messages, never copied, so it cannot drift. */
 export interface MemoryStore {
   /** Conversations the agent takes part in: its own DM and the rooms it is a member of. D115: in a turn in a co-owner's DM it is that DM and the rooms, never the first owner's DM (and in the first owner's turns, never a co-owner's). */
@@ -603,6 +610,10 @@ export interface MemoryStore {
   /** When the agent last took a turn in this conversation (ISO), set by `touch`. */
   lastLookedAt(agentId: string, conversationId: string): string | undefined;
   touch(agentId: string, conversationId: string, at: Date): void;
+  /** #373: the hashes of the blocks last shown in this conversation; empty when none were shown yet. */
+  blockHashes(agentId: string, conversationId: string): PromptBlockHashes;
+  /** #373: saves the hashes of the blocks shown now; a field left out keeps its old value. */
+  saveBlockHashes(agentId: string, conversationId: string, hashes: PromptBlockHashes): void;
 }
 
 export interface DeliveredMessage { readonly seq: number; readonly senderId: string; readonly senderName: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly text: string; readonly createdAt: string; readonly tainted: boolean; /** Set when it is a reply in a thread: the thread's first message. */ readonly parentSeq?: number; /** Files attached to it (D63): the agent sees id, name and size. */ readonly files?: ReadonlyArray<{ readonly id: string; readonly name: string; readonly size: number; readonly contentType?: string }>; /** C4: the other Orcie's org for a guest's line (D120 counts it to "Guests from <org>"). */ readonly senderOrg?: string }

@@ -420,7 +420,7 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
         q("DELETE FROM room_members WHERE workspace_id=? AND room_id=?").run(workspaceId, roomId);
         // The room's per-agent state in the other adapters' tables of this database (delivery positions, trust, memory cursors), when
         // those tables exist: nothing may point at a room that is gone. Approval requests stay, as the owner's history.
-        for (const t of ["delivery_positions", "trusted_rooms", "agent_cursors"]) {
+        for (const t of ["delivery_positions", "trusted_rooms", "agent_cursors", "agent_block_hashes"]) {
           if (q("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t)) q(`DELETE FROM ${t} WHERE workspace_id=? AND conversation_id=?`).run(workspaceId, roomId);
         }
         q("DELETE FROM conversations WHERE workspace_id=? AND id=?").run(workspaceId, roomId);

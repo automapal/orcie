@@ -108,8 +108,8 @@ describe("turn text", () => {
     expect(l.split("\n").filter((x) => !x.startsWith("    | ") && !x.startsWith("#6 "))).toEqual([]); // no line starts any other way
   });
   it("says why the agent was woken and where the answer goes", () => {
-    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain("one post per result, at most 5 lines");
-    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "owner-dm", asked: true })).not.toContain("one post per result");
+    expect(platformRules("Ada")).toContain("one post per result, at most 5 lines");
+    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).not.toContain("one post per result");
     expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain('You were asked something in the room "Team"');
     const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: false });
     expect(n).toContain("nobody asked you directly"); expect(n).toContain("NO_REPLY");
@@ -502,12 +502,11 @@ describe("no loop guard (owner decision 2026-12-18)", () => {
 // is exactly NO_REPLY or a bare acknowledgement; (3) the loop guard still ends a chain, with one notice that says how to go on.
 // `it.fails` marks behaviour the fix adds: each passes today because it fails, and the fix must turn it into `it`.
 describe("wake rules (Test Room bug)", () => {
-  it("the turn note tells agents that only @name (or a leading 'name,') wakes another agent", () => {
-    for (const kind of ["room", "agent-pair"] as const) {
-      const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind, asked: true });
-      expect(n).toMatch(/@name/);
-      expect(n).toMatch(/without @[^.]*does not wake|does not wake[^.]*without @/i);
-    }
+  it("platform rules tell agents that only @name (or a leading 'name,') wakes another agent; the turn note does not repeat it", () => {
+    const rules = platformRules("Ada");
+    expect(rules).toMatch(/@name/);
+    expect(rules).toMatch(/without @[^.]*does not wake|does not wake[^.]*without @/i);
+    for (const kind of ["room", "agent-pair"] as const) expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind, asked: true })).not.toMatch(/@name/);
   });
   it("today: a bare name from an agent is only a mention and wakes nobody ('Hi Ada! ... your turn')", async () => {
     const { room } = world();
@@ -1357,15 +1356,16 @@ describe("session taint (spec 04.5, D30; P0)", () => {
     await router.idle();
     expect(deniedCount()).toBe(4);
   });
-  it("nothing else clears it: a profile edit (fresh session), an ended session, the provider's sessions ended", async () => {
+  it("nothing else clears it: a profile edit (session kept), an ended session, the provider's sessions ended", async () => {
     const { ada, room } = world();
     script = () => "ok then sure";
     member(room.id, INJECT); await router.idle();
     store.updateProfile(ada.id, { role: "Critic" });
     script = recallScript;
     cleanAgent(room.id); await router.idle();
-    expect(adaTurns()[1]!.session).toBeUndefined(); // the profile edit starts a fresh session...
-    expect(deniedCount()).toBe(1);                   // ...that is still tainted
+    expect(adaTurns()[1]!.session).toBeDefined(); // #373: the profile edit keeps the session...
+    expect(adaTurns()[1]!.system).toContain('role: "Critic"'); // ...and the new profile still applies
+    expect(deniedCount()).toBe(1);                // and it is still tainted
     const s = openSqliteSessions(dir, "w"); handles.push(s);
     s.end(ada.id, room.id);
     expect(s.get(ada.id, room.id, "scripted")).toEqual({ taintFresh: true, profileHash: expect.any(String) }); // no session, taint kept
@@ -1490,25 +1490,84 @@ describe("agent profiles in turns (spec 02.3)", () => {
     expect(a.prompt).not.toContain("forged line");
     expect(b.system).toBe(platformRules("Bo")); // an empty profile still gets the platform room rules (owner, 2026-12-09)
   });
-  it("starts a fresh session after a profile edit, for that agent only; an unchanged profile resumes", async () => {
+  it("keeps the session across profile edits, with the new profile applied, for that agent only; an unchanged profile resumes", async () => {
     const { ada, bo } = world();
     store.updateProfile(ada.id, { role: "Writer" });
     script = () => "ok then sure";
     owner(ada.dmId, "one"); owner(bo.dmId, "one"); await router.idle();
     owner(ada.dmId, "two"); owner(bo.dmId, "two"); await router.idle();
     const turns = (id: string) => calls.filter((c) => c.agentId === id);
-    expect(turns("ada")[1]!.session).toBeDefined(); // unchanged: resumes
+    const first = turns("ada")[1]!.session;
+    expect(first).toBeDefined(); // unchanged: resumes
     store.updateProfile(ada.id, { role: "Critic" });
     owner(ada.dmId, "three"); owner(bo.dmId, "three"); await router.idle();
-    expect(turns("ada")[2]!.session).toBeUndefined(); // edited: fresh session
+    expect(turns("ada")[2]!.session).toEqual(first); // edited: keeps resuming the same session
     expect(turns("ada")[2]!.system).toContain('role: "Critic"');
-    expect(turns("bo")[2]!.session).toBeDefined(); // others still resume
+    expect(turns("bo")[2]!.session).toBeDefined(); // others still resume their own
     owner(ada.dmId, "four"); await router.idle();
-    expect(turns("ada")[3]!.session).toBeDefined(); // and the new session resumes after that
+    expect(turns("ada")[3]!.session).toEqual(first); // and it keeps resuming after that
     store.updateProfile(ada.id, { role: "" });
     owner(ada.dmId, "five"); await router.idle();
-    expect(turns("ada")[4]!.session).toBeUndefined(); // a removed profile also starts fresh
+    expect(turns("ada")[4]!.session).toEqual(first); // a removed profile keeps the session too
     expect(turns("ada")[4]!.system).toBe(platformRules("Ada"));
+  });
+});
+
+describe("#373 prompt efficiency: legacy-shaped per-turn prompt and session kept across profile edits", () => {
+  it("standing rules ride in the system frame once; the per-turn note keeps only why the agent was woken and where its reply goes", async () => {
+    const { room } = world();
+    script = () => "ok then";
+    owner(room.id, "Ada, status?"); await router.idle();
+    const c = calls.find((x) => x.agentId === "ada")!;
+    for (const s of ["Every owner is your boss", "write @name", "A thread reply wakes only", "Reply as a normal chat message", "one post per result, at most 5 lines"]) expect(c.system, s).toContain(s);
+    for (const s of ["Every owner is your boss", "write @name", "A thread reply wakes only", "one post per result, at most 5 lines"]) expect(c.prompt, s).not.toContain(s);
+    expect(c.prompt).toContain('You were asked something in the room "Team". Your reply is posted there.');
+    expect(c.prompt).toMatch(/^\[platform note for Ada\] You were asked something/);
+  });
+  it("roster and rooms blocks are sent on a new session or when they changed, not on every turn", async () => {
+    const { ada, room } = world();
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }];
+    script = () => "ok then";
+    owner(room.id, "Ada, one"); await router.idle(); // a new session: both blocks
+    const first = calls.at(-1)!.prompt;
+    expect(first).toContain("[roster:"); expect(first).toContain("[your rooms");
+    owner(room.id, "Ada, two"); await router.idle(); // resumed, unchanged: neither block
+    const second = calls.at(-1)!.prompt;
+    expect(second).not.toContain("[roster:"); expect(second).not.toContain("[your rooms");
+    const side = store.createRoom({ title: "Side", agentIds: [ada.id] });
+    if (side === "no-agent") throw new Error("room");
+    owner(room.id, "Ada, three"); await router.idle(); // the rooms changed: only the rooms block comes back
+    const third = calls.at(-1)!.prompt;
+    expect(third).toContain("[your rooms"); expect(third).toContain(`- #Side (id ${side.id}): agents Ada`);
+    expect(third).not.toContain("[roster:");
+    rosterFor = () => [{ id: "owner", name: "Owner", role: "owner" }, { id: "p_mia", name: "Mia", role: "member" }, { id: "p_sam", name: "Sam", role: "viewer" }];
+    owner(room.id, "Ada, four"); await router.idle(); // the roster changed: only the roster comes back
+    const fourth = calls.at(-1)!.prompt;
+    expect(fourth).toContain("[roster:"); expect(fourth).toContain("p_sam: Sam (viewer)");
+    expect(fourth).not.toContain("[your rooms");
+    const s = openSqliteSessions(dir, "w"); handles.push(s); s.end(ada.id, room.id);
+    owner(room.id, "Ada, five"); await router.idle(); // a new session gets both again, even unchanged
+    const fifth = calls.at(-1)!.prompt;
+    expect(fifth).toContain("[roster:"); expect(fifth).toContain("[your rooms");
+    rosterFor = () => [];
+  });
+  it("notes and open promises are one memory block, shown on a new session or when the blob changed, not every turn", async () => {
+    const { ada } = world();
+    const open = [{ id: "p1", agentId: ada.id, text: "send the report", createdAt: "2026-12-03T00:00:00.000Z", state: "open" as const, overdue: false }];
+    promisesFor = () => open;
+    script = () => "ok then sure";
+    owner(ada.dmId, "one"); await router.idle();
+    const first = calls.at(-1)!.prompt;
+    expect(first).toContain("Your open promises"); expect(first).toContain("send the report");
+    owner(ada.dmId, "two"); await router.idle(); // resumed, unchanged: no per-turn promises block
+    expect(calls.at(-1)!.prompt).not.toContain("send the report");
+    promisesFor = () => [...open, { ...open[0]!, id: "p2", text: "book the room" }];
+    owner(ada.dmId, "three"); await router.idle(); // the blob changed: shown again
+    const third = calls.at(-1)!.prompt;
+    expect(third).toContain("Your open promises"); expect(third).toContain("book the room");
+    const s = openSqliteSessions(dir, "w"); handles.push(s); s.end(ada.id, ada.dmId);
+    owner(ada.dmId, "four"); await router.idle(); // a new session shows the same block again
+    expect(calls.at(-1)!.prompt).toContain("book the room");
   });
 });
 

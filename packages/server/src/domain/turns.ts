@@ -41,7 +41,13 @@ const sizeText = (n: number) => (n >= 1024 * 1024 ? `${(n / (1024 * 1024)).toFix
 export const ROOM_WAKE_RULE = `Reply as a normal chat message, or exactly ${NO_REPLY} if you have nothing to add: a post needs a result, a link to your work or a blocking question; never noted, thanks or a restated plan; one post per result, at most 5 lines.`;
 
 /** D115: there can be several owners; each is your boss, and a named owner's line says who wrote it. */
-export const OWNERS_NOTE = " Every owner is your boss. Lines from owners can carry their name and id, like user \"Ann (owner)\" [id p-1]: tell owners apart and say who asked.";
+export const OWNERS_NOTE = "Every owner is your boss. Lines from owners can carry their name and id, like user \"Ann (owner)\" [id p-1]: tell owners apart and say who asked.";
+
+/** #373: standing wake rule (Test Room bug); moved from every turn's note into platformRules in the system frame. */
+export const WAKE_RULE = "To get another agent to answer, write @name (or begin with \"name,\"); a name without @ does not wake them. A reply to an agent that asked you wakes it.";
+
+/** #373: standing thread rule; moved from every turn's note into platformRules. */
+export const THREAD_RULE = "A thread reply wakes only the people involved in it; @name anyone else you need.";
 
 /** The platform's note at the top of every turn: why the agent was woken and where its answer goes (spec 01.3). */
 /** `retry` (G4): the server's retry line, built by retryLine() from quoted data, placed first so the agent reads it before anything. */
@@ -52,13 +58,11 @@ export function wakeNote(input: { agentName: string; conversationTitle: string; 
     : `New messages arrived in ${where}; nobody asked you directly. Your reply is posted there. If you have nothing useful to add, reply with exactly ${NO_REPLY}.`;
   // In a chat with another agent, its answer stays there: say how to reach the owner, and that small talk is not needed.
   const pair = input.kind === "agent-pair" ? " The owner does not read this chat as you work: to tell them something, use send_message with to \"owner\". Don't reply only to thank or say goodbye." : "";
-  // Wake rule (Test Room bug): agents named another agent without @ and the chain stopped after one message each.
-  const wake = input.kind === "owner-dm" || input.kind === "member-dm" || input.kind === "peerdm" ? "" : " To get another agent to answer, write @name (or begin with \"name,\"); a name without @ does not wake them. A reply to an agent that asked you wakes it.";
   // Owner's thread report: the last message is a reply in a thread, so the answer goes into that thread, not the main chat.
-  const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread. A thread reply wakes only the people involved in it; @name anyone else you need.` : "";
-  // Room discipline (owner, 2026-12-09): the one-line reminder legacy adds to every room wake.
-  const rules = input.kind === "room" ? ` ${ROOM_WAKE_RULE}` : "";
-  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${wake}${pair}${rules}${OWNERS_NOTE}`;
+  const thread = input.thread !== undefined && Number.isSafeInteger(input.thread) ? ` The last message is a reply in the thread on #${input.thread}, so your reply is posted in that thread.` : "";
+  // #373: the per-turn note keeps only why the agent was woken and where its reply goes; the standing rules (owners note, @name
+  // wake rule, thread rule, room wake rule) are in platformRules in the system frame once.
+  const note = `[platform note for ${neutralize(flatten(input.agentName)).slice(0, 60)}] ${why}${thread}${pair}`;
   return input.retry ? `${input.retry}\n\n${note}` : note;
 }
 
