@@ -124,6 +124,10 @@ export async function startLocalCloud(o: { /** Slice 3: the cloud orders certifi
         const c = (await (await request.get("/api/cloud")).json()) as { registered?: boolean; nameState?: string; tunnel?: string };
         return `${c.registered}/${c.nameState}/${c.tunnel}`;
       }, { timeout: 30_000 }).toBe("true/active/ready");
+      // #388: the cloud address is off until the owner turns it on, and with it off the tunnel refuses a peer's stream too. These
+      // tests use the address (peers, visits), so the owner's switch goes on here.
+      const on = await request.put("/api/cloud/access", { data: { on: true }, headers: { "x-csrf-token": csrf } });
+      expect(on.status(), await on.text()).toBe(200);
     },
     async stop() {
       relay.close();
