@@ -15,8 +15,8 @@ export interface AgentActivityRow {
   readonly actions: number;
   /** Tasks it finished as done. */
   readonly tasksDone: number;
-  /** Distinct pull requests it opened: links ending /pull/<n> in its posts or task evidence. null when it has no code-host link. */
-  readonly prsOpened: number | null;
+  /** Distinct pull requests it linked (opened, reviewed or mentioned; the code host is not asked who authored them): links ending /pull/<n> in its posts or task evidence. null when it has no code-host link. */
+  readonly prsLinked: number | null;
 }
 
 export interface AgentActivityView {

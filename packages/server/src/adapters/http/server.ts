@@ -5050,7 +5050,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             const k = known.get(id);
             if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
             return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
-              prsOpened: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
+              prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
           }).sort((x, y) => (y.messages + y.turns + y.actions + y.tasksDone) - (x.messages + x.turns + x.actions + x.tasksDone) || x.name.localeCompare(y.name));
           return send(res, 200, { range: r, from, agents: rows });
         }

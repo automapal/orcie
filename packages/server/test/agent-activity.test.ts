@@ -1,4 +1,4 @@
-// #393: GET /api/agents/activity, one test per count (messages, turns, actions, tasks finished, PRs opened), plus the range, the
+// #393: GET /api/agents/activity, one test per count (messages, turns, actions, tasks finished, PRs linked), plus the range, the
 // retired agent, owners only and the bad range. Seeds the stores beside the running server; messages and turns come from real fake-provider
 // turns. Author: automapal-orcie-be.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -80,27 +80,27 @@ describe("#393 GET /api/agents/activity", () => {
     expect((await r.row(a.id)).tasksDone).toBe(2);
   });
 
-  it("PRs opened: null without a code-host link; with one, distinct pull-request links in its posts and task evidence", async () => {
+  it("PRs linked: null without a code-host link; with one, distinct pull-request links in its posts and task evidence", async () => {
     const r = await rig();
     const a = await r.hire("Coder-1"), b = await r.hire("Plain");
     const pr = (n: number) => `https://github.com/acme/app/pull/${n}`;
     await r.say(b, "x", [`I opened ${pr(1)}`]);
-    expect((await r.row(b.id)).prsOpened).toBeNull();
+    expect((await r.row(b.id)).prsLinked).toBeNull();
     await r.link("Coder-");
-    expect((await r.row(b.id)).prsOpened).toBeNull(); // the grant is by name
+    expect((await r.row(b.id)).prsLinked).toBeNull(); // the grant is by name
     await r.say(a, "x", [`opened ${pr(7)} and ${pr(8)}, and again ${pr(7)}`]);
     r.done(a.id, `evidence ${pr(8)} ${pr(9)}`, `see ${pr(10)}`);
-    expect((await r.row(a.id)).prsOpened).toBe(4); // 7, 8, 9, 10
+    expect((await r.row(a.id)).prsLinked).toBe(4); // 7, 8, 9, 10
     await r.say(a, "y", ["https://github.com/acme/app/issues/3 is not a PR"]);
-    expect((await r.row(a.id)).prsOpened).toBe(4);
+    expect((await r.row(a.id)).prsLinked).toBe(4);
   });
 
-  it("a linked agent with nothing opened is 0, not null", async () => {
+  it("a linked agent with nothing linked is 0, not null", async () => {
     const r = await rig();
     await r.link("Coder-");
     const a = await r.hire("Coder-2");
     await r.say(a, "hi");
-    expect((await r.row(a.id)).prsOpened).toBe(0);
+    expect((await r.row(a.id)).prsLinked).toBe(0);
   });
 
   it("a laid-off agent still active in the range is listed as retired; most active first", async () => {
