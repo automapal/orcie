@@ -82,6 +82,8 @@ export interface Deps {
   /** D142: a server install (ORCIE_SERVER_MODE=1): the system unit starts the server, a moment after `systemctl restart` returns. */
   readonly serverMode?: boolean;
   readonly nodeVersion: string;
+  /** The npm next to Node.js, when known. Used by doctor for bundled Linux releases. */
+  readonly npmBin?: string;
   readonly credentials: CredentialStore;
   readonly runtime: ContainerRuntime;
   /** `paste`: skip the Claude tool and ask for the token directly. */
@@ -277,7 +279,10 @@ export interface Check { readonly name: string; readonly ok: boolean; readonly d
 
 export async function checkPrerequisites(d: Deps, mode: "docker" | "fake"): Promise<Check[]> {
   const major = Number(d.nodeVersion.replace(/^v/, "").split(".")[0]);
-  const out: Check[] = [{ name: "Node.js 22 or newer", ok: major >= 22, detail: d.nodeVersion, fix: "Install Node.js 22 or newer from nodejs.org (or your version manager) and open a new terminal.", required: true }];
+  const nodeFix = d.prebuilt && d.os === "linux"
+    ? "Orcie's bundled Node.js is too old. Reinstall Orcie with its installer to restore the supported version."
+    : "Install Node.js 22 or newer from nodejs.org (or your version manager) and open a new terminal.";
+  const out: Check[] = [{ name: "Node.js 22 or newer", ok: major >= 22, detail: d.nodeVersion, fix: nodeFix, required: true }];
   const probe = async (name: string, cmd: string, args: string[], fix: string, required: boolean) => {
     const r = await d.run(cmd, args).catch(() => ({ code: 127, stdout: "", stderr: "" }));
     out.push({ name, ok: r.code === 0, detail: r.code === 0 ? r.stdout.trim().split("\n")[0] ?? "" : "not found or not running", fix, required });

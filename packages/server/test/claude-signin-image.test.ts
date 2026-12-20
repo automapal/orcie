@@ -4,7 +4,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createClaudeProvider, signInCommand } from "../src/adapters/claude-provider.js";
+import { createClaudeProvider, locateBin, signInCommand } from "../src/adapters/claude-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 let dir = "";
@@ -13,9 +13,18 @@ const TOKEN = `sk-ant-oat01-${"Zq9".repeat(20)}`;
 
 describe("claude sign-in where the CLI is missing", () => {
   it("uses the host CLI when there is one, the agent image when not, nothing when neither", () => {
-    expect(signInCommand({ claudeOnPath: true, image: "orcie-agent:1" })).toEqual({ cmd: "claude", args: ["setup-token"] });
-    expect(signInCommand({ claudeOnPath: false, image: "orcie-agent:0.1.123" })).toEqual({ cmd: "docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
-    expect(signInCommand({ claudeOnPath: false })).toBeUndefined();
+    expect(signInCommand({ claudeBin: "/home/u/.local/bin/claude", image: "orcie-agent:1" })).toEqual({ cmd: "/home/u/.local/bin/claude", args: ["setup-token"] });
+    expect(signInCommand({ dockerBin: "/usr/bin/docker", image: "orcie-agent:0.1.123" })).toEqual({ cmd: "/usr/bin/docker", args: ["run", "--rm", "-it", "--entrypoint", "claude", "orcie-agent:0.1.123", "setup-token"] });
+    expect(signInCommand({})).toBeUndefined();
+  });
+
+  it("finds claude and docker by absolute path when PATH is root's minimal one (#213)", () => {
+    const have = new Set(["/home/ann/.local/bin/claude", "/usr/bin/docker", "/opt/orcie/node/bin/npm"]);
+    const o = { env: { PATH: "/usr/bin:/bin", SUDO_USER: "ann" } as NodeJS.ProcessEnv, nodeDir: "/opt/orcie/node/bin", exists: (p: string) => have.has(p) };
+    expect(locateBin("claude", o)).toBe("/home/ann/.local/bin/claude");
+    expect(locateBin("docker", o)).toBe("/usr/bin/docker");
+    expect(locateBin("claude", { ...o, override: "/x/claude", exists: (p) => p === "/x/claude" })).toBe("/x/claude");
+    expect(locateBin("claude", { ...o, exists: () => false })).toBeUndefined();
   });
 
   it("runs the stub image's setup-token, stores the token it prints, and the token is never logged by Orcie", async () => {
@@ -27,7 +36,7 @@ describe("claude sign-in where the CLI is missing", () => {
     const credentials = openFileCredentials(dir, "default");
     const logged: string[] = [];
     for (const m of ["log", "error", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation((...a: unknown[]) => { logged.push(a.map(String).join(" ")); });
-    const plan = signInCommand({ claudeOnPath: false, image: "orcie-agent:test" })!;
+    const plan = signInCommand({ image: "orcie-agent:test" })!;
     // The stub stands in for the docker binary: same arguments, found by path.
     await createClaudeProvider({ runtime: {} as never, credentials, agentToken: () => undefined, signInCmd: { cmd: stub, args: plan.args } }).signIn();
     expect(credentials.get("provider", "claude")).toBe(TOKEN);

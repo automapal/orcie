@@ -146,6 +146,12 @@ export async function doctor(d: Deps): Promise<number> {
     for (const c of await checkPrerequisites(d, s.mode)) {
       add({ name: c.name, level: c.ok ? "ok" : c.required ? "fail" : "warn", detail: c.detail, ...(c.ok ? {} : { fix: c.fix }) });
     }
+    if (d.prebuilt && os === "linux" && d.npmBin) {
+      const npm = await d.run(d.npmBin, ["--version"]).catch(() => ({ code: 127, stdout: "", stderr: "" }));
+      add(npm.code === 0
+        ? { name: "Bundled npm", level: "ok", detail: `version ${npm.stdout.trim().split("\n")[0] || "unknown"}` }
+        : { name: "Bundled npm", level: "warn", detail: "Orcie's bundled npm is missing or does not run", fix: "Reinstall Orcie with its installer to restore its bundled Node.js and npm. Server setup and Claude sign-in do not need a system npm or Claude CLI." });
+    }
     const st = await status(d);
     if (!st.running) add({ name: "Server", level: "fail", detail: `not running on port ${s.port}`, fix: "Run `orcie up`." });
     else {
