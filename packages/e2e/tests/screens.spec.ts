@@ -38,7 +38,16 @@ async function inspect(page: Page, phone: boolean): Promise<Finding[]> {
       if (s.textOverflow === "ellipsis") continue; // an intended ellipsis, not a cut
       const clipsX = s.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 1;
       const r = el.getBoundingClientRect();
-      const offScreen = (r.right > vw + 1 || r.left < -1) && s.position !== "fixed";
+      // Text inside a box that scrolls sideways (a code block's <pre>) is reached by scrolling that box, so it isn't off screen.
+      let inScroller = false;
+      // Only counts if the scroller's own box sits inside the viewport; a popover hanging off screen is still cut off.
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowX;
+        if (o !== "auto" && o !== "scroll") continue;
+        const pr = p.getBoundingClientRect();
+        if (pr.left >= -1 && pr.right <= vw + 1) { inScroller = true; break; }
+      }
+      const offScreen = (r.right > vw + 1 || r.left < -1) && s.position !== "fixed" && !inScroller;
       // Text wider than a box that doesn't clip it spills past the box's edge (the Tasks details link at 390 px, #24): the page
       // may not scroll and nothing is cut, yet the words run over the card's border. Inline boxes size to their text, so skip them.
       const spills = s.overflowX === "visible" && s.display !== "inline" && el.scrollWidth > el.clientWidth + 1;
@@ -110,6 +119,19 @@ test("inspect() reports text that spills out of its box", async ({ page }) => {
   expect((await inspect(page, false)).filter((f) => f.rule === "clip").map((f) => f.detail)).toEqual([expect.stringContaining("text spills")]);
   await page.setContent(`<div style="width:200px;border:1px solid"><p style="overflow-wrap:anywhere">${long}</p></div>`);
   expect((await inspect(page, false)).filter((f) => f.rule === "clip")).toEqual([]);
+});
+
+// A long line inside a sideways-scrolling box (a code block) is not clipped; the same line with no scroller is.
+test("inspect() lets text run long inside a scrolling box", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const code = "x".repeat(120);
+  await page.setContent(`<pre style="width:200px;overflow-x:auto;margin:0"><code>${code}</code></pre>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip")).toEqual([]);
+  await page.setContent(`<div style="width:200px;overflow:hidden;margin-left:300px"><p>${code}</p></div>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip").length).toBeGreaterThan(0);
+  // A scroller that itself sits past the viewport edge is still a clip.
+  await page.setContent(`<pre style="position:absolute;left:300px;width:200px;overflow-x:auto;margin:0"><code>${code}</code></pre>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip").length).toBeGreaterThan(0);
 });
 
 // A route that is on but fails must still be seen: forced 500s reach the console (the browser's own line), not swallowed.

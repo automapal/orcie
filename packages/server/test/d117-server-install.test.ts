@@ -16,7 +16,7 @@ import { NO_LAN_INTERFACE } from "../src/domain/lan-net.js";
 
 const UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="24.04"\n';
 function world(o: Partial<ServerIo> & { files?: Record<string, string>; users?: Set<string>; fail?: (cmd: string, args: readonly string[]) => boolean; typed?: string; lanLink?: string; lanLinkRun?: { code: number; stdout: string } } = {}) {
-  const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", ...(o.files ?? {}) }));
+  const files = new Map(Object.entries({ "/etc/os-release": UBUNTU, "/run/systemd/system": "", "/dev/loop-control": "", ...(o.files ?? {}) }));
   const out: string[] = []; const ran: string[] = []; const modes = new Map<string, number>(); const groups = new Set<string>(); const users = o.users ?? new Set<string>();
   const io: ServerIo = {
     platform: "linux", arch: "x64", uid: 0, interactive: true, launcher: "/opt/orcie/orcie", root: "/opt/orcie", path: "/usr/local/bin:/usr/bin:/bin",
@@ -82,6 +82,24 @@ describe("D117 sudo orcie setup --headless --server", () => {
     expect(w.ran.filter((c) => !c.startsWith("runuser")).at(-1)).toBe("systemctl enable --now orcie.service"); // then wait and signin as orcie (#187)
     expect(w.out.join("\n")).toMatch(/docker group is root-equivalent/);
     expect(w.out.join("\n")).toMatch(/Open this on any device on your network: http/); // #187
+  });
+  it("#194: the disk limit stays on (no env line) with loop support, and is set off, with a note, without it or on rootless Docker", async () => {
+    const on = world();
+    await serverSetup(on.io, { yes: true });
+    expect(on.files.get(SERVER_ENV_FILE)).not.toContain("ORCIE_DISK_LIMIT");
+    const bare = world();
+    bare.files.delete("/dev/loop-control");
+    await serverSetup(bare.io, { yes: true });
+    expect(bare.ran).toContain("modprobe loop");
+    expect(bare.files.get(SERVER_ENV_FILE)).toBe(serverEnvFile(8088, "default", false));
+    expect(bare.files.get(SERVER_ENV_FILE)).toContain("ORCIE_DISK_LIMIT=0\n");
+    expect(bare.out.join("\n")).toMatch(/per-agent disk limits are off: this kernel has no loop device/);
+    const rootless = world();
+    const run = rootless.io.run;
+    (rootless.io as { run: ServerIo["run"] }).run = async (c, a) => c === "docker" && a[0] === "info" ? { code: 0, stdout: '["name=seccomp","name=rootless"]', stderr: "" } : run(c, a);
+    await serverSetup(rootless.io, { yes: true });
+    expect(rootless.files.get(SERVER_ENV_FILE)).toContain("ORCIE_DISK_LIMIT=0");
+    expect(rootless.out.join("\n")).toMatch(/rootless/);
   });
   it("ends with no owner-stopped mark, so the watchdog the unit starts brings the server up", async () => {
     const w = world();

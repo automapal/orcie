@@ -27,6 +27,8 @@ export const SHARED_AGENT_LIMITS = {
   listCacheMs: 30_000,
   /** `agent.dm` frames per minute, all agents of one peer together. */
   dmPerMinutePerPeer: 20,
+  /** Refusals to one pairing in a minute that are audited as peer.abuse (Q5: audit only). */
+  abuseRefusalsPerMinute: 10,
   concurrentTurnsPerPeerAgent: 1,
   queuedTurnsPerPeerAgent: 3,
   sharesPerPeerMax: 20,

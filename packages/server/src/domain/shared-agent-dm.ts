@@ -13,8 +13,8 @@ export interface PeerDmDeskDeps {
   readonly peerState: (peerId: string) => string | undefined;
   /** The agent behind a ref shared with this pairing; undefined for an unknown or unshared ref. */
   readonly agentOf: (peerId: string, ref: string) => string | undefined;
-  /** False when the agent can't take a turn now (paused); the peer gets `unavailable` and no turn starts. */
-  readonly available: (agentId: string) => boolean;
+  /** False when the agent can't take a turn for this pairing now (paused, or a budget cap reached); the peer gets `unavailable` and no turn starts. */
+  readonly available: (agentId: string, peerId: string) => boolean;
   /** Stores the pairing's message in its peerdm conversation with the agent and wakes the agent there. The conversation id, or undefined. */
   readonly deliver: (peerId: string, agentId: string, text: string) => string | undefined;
   readonly audit: (kind: string, detail: string) => void;
@@ -46,9 +46,20 @@ export function createPeerDmDesk(d: PeerDmDeskDeps): PeerDmDesk {
   const recent = new Map<string, number[]>(); // peerId -> accepted DM times in the last minute
   const giveUp = d.turnGiveUpMs ?? 15 * 60_000;
   const key = (peerId: string, agentId: string) => `${peerId}\n${agentId}`;
+  const refusals = new Map<string, number[]>(); // peerId -> refusal times in the last minute
+  const abuseAt = new Map<string, number>(); // peerId -> when peer.abuse was last audited
   const refuse = (peerId: string, dmId: string, reason: SharedAgentRefusal) => {
     d.send(peerId, "agent.refused", { dmId, reason });
     d.audit("peer.dm_refused", `pairing ${peerId}: a message was refused (${reason})`);
+    // Q5: ten refusals in a minute are audited once (again only after another quiet minute); the link stays up, the owner decides.
+    const now = d.now(), ts = (refusals.get(peerId) ?? []).filter((t) => now - t < 60_000);
+    ts.push(now);
+    refusals.set(peerId, ts);
+    const last = abuseAt.get(peerId);
+    if (ts.length >= SHARED_AGENT_LIMITS.abuseRefusalsPerMinute && (last === undefined || now - last >= 60_000)) {
+      abuseAt.set(peerId, now);
+      d.audit("peer.abuse", `pairing ${peerId}: ${ts.length} messages refused in a minute`);
+    }
   };
 
   const start = (k: string, l: Line, dm: Dm): void => {
@@ -93,7 +104,7 @@ export function createPeerDmDesk(d: PeerDmDeskDeps): PeerDmDesk {
     if (times.length >= SHARED_AGENT_LIMITS.dmPerMinutePerPeer) return refuse(peerId, f.dmId, "slow_down");
     const agentId = d.agentOf(peerId, f.ref);
     if (agentId === undefined) return refuse(peerId, f.dmId, "not_shared");
-    if (!d.available(agentId)) return refuse(peerId, f.dmId, "unavailable");
+    if (!d.available(agentId, peerId)) return refuse(peerId, f.dmId, "unavailable");
     const k = key(peerId, agentId);
     const l = lines.get(k) ?? { peerId, agentId, queue: [] };
     unstick(k, l);
@@ -131,7 +142,7 @@ export function createPeerDmDesk(d: PeerDmDeskDeps): PeerDmDesk {
         if (l.current?.conversationId !== undefined) { byConversation.delete(l.current.conversationId); out.push(l.current.conversationId); }
         lines.delete(k);
       }
-      if (agentId === undefined) recent.delete(peerId);
+      if (agentId === undefined) { recent.delete(peerId); refusals.delete(peerId); abuseAt.delete(peerId); }
       return out;
     },
   };
