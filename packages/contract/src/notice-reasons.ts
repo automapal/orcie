@@ -25,7 +25,7 @@ export const NOTICE_REASONS = [
   // Rooms, shared rooms (mirrors) and guests
   "room.agent_joined", "room.agent_left", "room.name_clash", "room.shared_from", "room.shared_with_org", "room.removed_by_host",
   "room.agent_removed_by_host", "room.pairing_cut", "room.guest_joined", "room.guest_left",
-  "guest.cannot_answer", "guest.owner_cannot_answer",
+  "guest.cannot_answer", "guest.owner_cannot_answer", "agents.chat_paused",
 ] as const;
 export type NoticeReason = (typeof NOTICE_REASONS)[number];
 export type NoticeParams = Readonly<Record<string, string | number>>;

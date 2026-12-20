@@ -5077,12 +5077,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const prUrl = /https?:\/\/[^\s)>\]"']+\/pull\/\d+/g;
           for (const m of store.agentPostsContaining(sinceIso, "/pull/")) for (const u of m.text.match(prUrl) ?? []) at(m.agentId).prs.add(u);
           for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
+          const rs = router.replyStats(from);
           const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
           const rows = [...sum].flatMap(([id, e]) => {
             const k = known.get(id);
             if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
             return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
-              prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
+              noReplyTurns: rs.get(id)?.noReply ?? 0, replyTurns: rs.get(id)?.turns ?? 0, noReplyRate: rs.get(id)?.turns ? rs.get(id)!.noReply / rs.get(id)!.turns : null,
+              agentOnlyRuns: rs.get(id)?.runs ?? 0, chatsPaused: rs.get(id)?.paused ?? 0, prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
           }).sort((x, y) => (y.messages + y.turns + y.actions + y.tasksDone) - (x.messages + x.turns + x.actions + x.tasksDone) || x.name.localeCompare(y.name));
           return send(res, 200, { range: r, from, agents: rows });
         }

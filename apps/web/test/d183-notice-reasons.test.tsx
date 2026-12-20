@@ -29,7 +29,7 @@ const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = 
   "room.agent_joined": A, "room.agent_left": A, "room.name_clash": { name: "Ada", org: "Acme" }, "room.shared_from": { org: "Acme" },
   "room.shared_with_org": { host: "Acme", org: "Beta" }, "room.removed_by_host": { host: "Acme" }, "room.agent_removed_by_host": { host: "Acme", agent: "Ada" },
   "room.pairing_cut": {}, "room.guest_joined": { name: "Kim", org: "Acme" }, "room.guest_left": { name: "Kim", org: "Acme" },
-  "guest.cannot_answer": A, "guest.owner_cannot_answer": { ...A, room: "design" },
+  "guest.cannot_answer": A, "guest.owner_cannot_answer": { ...A, room: "design" }, "agents.chat_paused": {},
 };
 const SERVER = "The server's English.";
 const zh = catalogs["zh-CN"] as Record<string, unknown>;
