@@ -58,8 +58,8 @@ export const HARDENING = ["NoNewPrivileges=yes", "ProtectSystem=strict", `ReadWr
 const unsafeForUnit = (v: string) => /["\\$%`\s]/.test(v);
 
 /** The env file: only where the data is, which workspace and the port. Never a secret (the token and keys stay in the data folder). */
-export function serverEnvFile(port: number, workspace = "default"): string {
-  return `ORCIE_DATA_DIR=${SERVER_DATA}\nORCIE_WORKSPACE=${workspace}\nORCIE_PORT=${port}\nORCIE_SERVER_MODE=1\n`;
+export function serverEnvFile(port: number, workspace = "default", diskLimit = true): string {
+  return `ORCIE_DATA_DIR=${SERVER_DATA}\nORCIE_WORKSPACE=${workspace}\nORCIE_PORT=${port}\nORCIE_SERVER_MODE=1\n${diskLimit ? "" : "ORCIE_DISK_LIMIT=0\n"}`;
 }
 
 /** The system unit: `orcie watch` as the service user from boot, restarted whenever it exits, logging to journald. */
@@ -110,6 +110,15 @@ export function rootMeansServer(platform: string, uid: number | undefined): bool
   return platform === "linux" && uid === 0;
 }
 
+/** #194: why this box can't give each agent a size-limited disk (a loop-mounted ext4 file), or undefined when it can. */
+export async function diskLimitUnsupported(io: ServerIo): Promise<string | undefined> {
+  const info = await io.run("docker", ["info", "--format", "{{json .SecurityOptions}}"]);
+  if (info.code === 0 && /rootless/.test(info.stdout)) return "Docker runs rootless here, so it can't attach a loop device.";
+  if (!io.exists("/dev/loop-control")) await io.run("modprobe", ["loop"]);
+  if (!io.exists("/dev/loop-control")) return "this kernel has no loop device support (/dev/loop-control).";
+  return undefined;
+}
+
 export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promise<number> {
   const say = io.log;
   if (io.platform === "darwin") { say("--server is for a Linux box. On a Mac, run `orcie setup`. Nothing changed."); return 1; }
@@ -157,7 +166,11 @@ export async function serverSetup(io: ServerIo, flags: ServerFlags = {}): Promis
     }
     return true;
   }))) return 1;
-  const env = serverEnvFile(port);
+  // #194: the per-agent disk limit is on by default, as on Colima. It needs the engine to attach a loop device; where it can't
+  // (rootless Docker, no loop module) every agent start would fail, so say so and leave the limit off, in the env file.
+  const noDisk = await diskLimitUnsupported(io);
+  if (noDisk !== undefined) say(`Note: per-agent disk limits are off: ${noDisk} Agents share the data folder's space. Fix it and run setup again to turn them on.`);
+  const env = serverEnvFile(port, "default", noDisk === undefined);
   if (!(await step(`env file ${SERVER_ENV_FILE} (0600, ${SERVER_USER})`, async () => {
     if (io.read(SERVER_ENV_FILE) === env) return "kept  ";
     io.mkdir(dirname(SERVER_ENV_FILE), 0o755);
