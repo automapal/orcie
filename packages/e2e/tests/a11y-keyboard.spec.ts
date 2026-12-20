@@ -29,6 +29,16 @@ async function tabTo(page: Page, testId: string, { back = false, max = 120 }: { 
   throw new Error(`${testId} can't be reached with ${back ? "Shift+Tab" : "Tab"}. Focus went: ${path.join(" → ")}`);
 }
 
+/** Moves a native select one option. Linux Chromium changes it on the arrow; macOS Chromium opens its list on the first arrow,
+ *  so a second arrow moves in the list and Enter picks (harmless where the value already changed). */
+async function arrow(page: Page, key: "ArrowDown" | "ArrowUp", lang: string): Promise<void> {
+  await page.keyboard.press(key);
+  const done = () => page.evaluate((l) => document.documentElement.lang === l, lang);
+  await page.waitForTimeout(200);
+  if (!(await done())) { await page.keyboard.press(key); await page.keyboard.press("Enter"); }
+  await expect(page.locator("html")).toHaveAttribute("lang", lang);
+}
+
 /** From a fresh load, focus starts at the top of the page. */
 async function fresh(page: Page, path: string, ready: string): Promise<void> {
   await page.goto(path);
@@ -125,10 +135,8 @@ for (const vp of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone"
         await page.keyboard.press("Enter");
       }
       await tabTo(page, "settings-language");
-      await page.keyboard.press("ArrowDown");
-      await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
-      await page.keyboard.press("ArrowUp");
-      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      await arrow(page, "ArrowDown", "zh-CN");
+      await arrow(page, "ArrowUp", "en");
     });
   });
 }

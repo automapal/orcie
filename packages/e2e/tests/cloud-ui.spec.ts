@@ -59,7 +59,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
       await page.screenshot({ path: test.info().outputPath(`cloud-${width}.png`) });
     });
   }
-  // Disconnect (after both connects): asks first with the 30-day words, then the section is back at Connect, and the in-process
+  // Disconnect (after both connects): asks first (the name is held for this Google account), then the section is back at Connect, and the in-process
   // cloud has the delete route, so it reads Disconnected (pending only when the cloud hasn't confirmed). Phone size.
   test("disconnect from Settings (390)", async ({ page }) => {
     const { cookies } = await srv.owner();
@@ -70,7 +70,7 @@ test.describe("Settings: connect to the Automapal cloud", () => {
     const open = page.getByTestId("cloud-disconnect");
     expect((await open.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await open.click();
-    await expect(page.getByTestId("cloud-disconnect-confirm")).toContainText("The name stays reserved for you for 30 days.");
+    await expect(page.getByTestId("cloud-disconnect-confirm")).toContainText("your name is held for this Google account");
     await page.screenshot({ path: test.info().outputPath("cloud-disconnect-390.png") });
     await page.getByTestId("cloud-disconnect-yes").click();
     await expect(page.getByTestId("cloud-disconnected").or(page.getByTestId("cloud-disconnect-pending"))).toBeVisible({ timeout: 15_000 });
