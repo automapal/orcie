@@ -2240,6 +2240,8 @@
  "limits.state.overTokens": "{name} 已达到每日令牌限额，将停止到 {reset}，或直到你提高限额。",
  "limits.state.overActions": "{name} 已达到每日操作限额，将停止到 {reset}，或直到你提高限额。",
  "limits.state.normal": "{name} 正常工作中。限额在 {reset}（UTC 00:00）重置。",
+ "limits.state.off": "每日限额目前已关闭，{name} 不会因用量而停止。用量仍会统计。",
+ "limits.usageOff": "今日（UTC）：{tokens} 个令牌，{actions} 次操作（工具调用）。",
  "limits.tokensToday": "今日令牌：{used} / {max}",
  "limits.tokensBar": "今日已用令牌",
  "limits.actionsToday": "今日操作：{used} / {max}",

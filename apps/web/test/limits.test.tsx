@@ -38,6 +38,14 @@ describe("Pause and daily limits (spec 06.2)", () => {
     render(<LimitsDialog name="Ada" load={async () => view({ autonomy: "off" })} onSave={async () => view()} onPause={onPause} onClose={() => undefined} />);
     expect(await screen.findByTestId("limits-pause")).toBeEnabled();
   });
+  it("#421: with limits off it shows today's usage, no limit boxes and no Save; pause still works", async () => {
+    render(<LimitsDialog name="Ada" load={async () => view({ limitsOff: true })} onSave={async () => view()} onPause={async () => view()} onClose={() => undefined} />);
+    expect(await screen.findByTestId("limits-usage-off")).toHaveTextContent("Today (UTC): 1,234 tokens, 7 actions (tool calls).");
+    expect(screen.getByTestId("limits-state")).toHaveTextContent("Daily limits are off for now");
+    expect(screen.queryByTestId("limits-tokens")).toBeNull();
+    expect(screen.queryByTestId("limits-save")).toBeNull();
+    expect(screen.getByTestId("limits-pause")).toBeEnabled();
+  });
   it("words refusals", () => {
     expect(limitsErrorText(new ApiError(400, "bad_limits"))).toMatch(/whole numbers/);
   });

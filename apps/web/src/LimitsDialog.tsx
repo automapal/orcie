@@ -92,9 +92,13 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
           <>
             <p className="admin-note" data-testid="limits-state">
               {v.paused ? tr("limits.state.paused", { name })
+                : v.limitsOff ? tr("limits.state.off", { name })
                 : v.overLimit ? tr(v.overLimit === "tokens" ? "limits.state.overTokens" : "limits.state.overActions", { name, reset })
                 : tr("limits.state.normal", { name, reset })}
             </p>
+            {v.limitsOff ? (
+              <p className="lim-usage" data-testid="limits-usage-off">{tr("limits.usageOff", { tokens: num(v.usedTokens), actions: num(v.usedActions) })}</p>
+            ) : (<>
             <div className="lim-usage">
               <span>{tr("limits.tokensToday", { used: num(v.usedTokens), max: num(v.effectiveDailyTokens) })}</span>
               <progress data-testid="limits-tokens-bar" max={v.effectiveDailyTokens} value={Math.min(v.usedTokens, v.effectiveDailyTokens)} aria-label={tr("limits.tokensBar")} />
@@ -112,6 +116,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
                 onChange={(e) => setActions(e.target.value)} disabled={busy} aria-invalid={!aOk} />
             </label>
             <p className="res-note">{tr("limits.note")}</p>
+            </>)}
             {!tOk || !aOk ? <p className="error" data-testid="limits-invalid">{tr("limits.invalid")}</p> : null}
           </>
         ) : null}
@@ -124,7 +129,7 @@ export function LimitsDialog({ name, load, onSave, onPause, onClose, returnFocus
           ) : null}
           <span className="lim-spacer" />
           <button type="button" data-testid="limits-close" onClick={onClose} disabled={busy}>{tr("limits.close")}</button>
-          <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{tr(busy ? "limits.saving" : "limits.save")}</button>
+          {v?.limitsOff ? null : <button type="submit" className="primary" data-testid="limits-save" disabled={!v || !tOk || !aOk || !changed || busy}>{tr(busy ? "limits.saving" : "limits.save")}</button>}
         </div>
       </form>
     </div>

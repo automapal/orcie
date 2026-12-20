@@ -184,6 +184,8 @@ export interface ServerOptions {
   /** Windows audit B3: `POST /api/local/stop` (service token, local) calls this after answering; main.ts stops the process. */
   readonly onStopRequest?: () => void;
   readonly host?: string;
+  /** #421: enforce the daily token and action limits (off by default until per-agent token tracking is solid; ORCIE_DAILY_LIMITS=1 turns it on). */
+  readonly enforceDailyLimits?: boolean;
   readonly dataDir: string;
   /** D97(a): where the instance's TLS key and certificate are (default: beside the server key). Tests set it. */
   readonly instanceTlsDir?: string;
@@ -530,6 +532,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const starts = given.containers ? trackStarts(given.containers) : undefined;
   const opts: ServerOptions = starts ? { ...given, containers: starts.containers } : given;
   const host = opts.host ?? "127.0.0.1";
+  const limitsOn = opts.enforceDailyLimits ?? process.env["ORCIE_DAILY_LIMITS"] === "1"; // #421: off by default for now
   if (!LOOPBACK_BIND.has(host)) throw new Error(`refusing to bind ${host}: only a loopback address is allowed until auth lands (M3)`);
   /** The public name: fixed by ORCIE_PUBLIC_HOST (L2.5), or set at run time by C1 when the cloud confirms this instance's name. */
   let publicHost = opts.publicHost?.toLowerCase();
@@ -1695,10 +1698,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const now = clock.now();
     const own = control.agentLimits(a.id), lim = effectiveLimits(own), used = control.usage(a.id, utcDay(now));
     const level = control.autonomy(a.id), since = control.agentPausedSince(a.id);
-    const over = overLimit(used, lim);
+    const over = limitsOn ? overLimit(used, lim) : undefined; // #421
     return { agentId: a.id, autonomy: level, paused: since !== undefined, ...(since ? { pausedSince: since } : {}),
       dailyTokens: own.dailyTokens, dailyActions: own.dailyActions, effectiveDailyTokens: lim.tokens, effectiveDailyActions: lim.actions,
-      usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}) };
+      usedTokens: used.tokens, usedActions: used.actions, resetsAt: nextReset(now), ...(over ? { overLimit: over } : {}), ...(limitsOn ? {} : { limitsOff: true as const }) };
   };
   /** A system line in a room (member joined or left): stored and streamed, wakes nobody, not unread. */
   const roomLine = (roomId: string, text: string, reason: NoticeReasonOf, tainted = false) => { store.append({ conversationId: roomId, senderId: "system", senderName: "System", senderRole: "system", ...reasonFields(reason), text, ...(tainted ? { tainted: true } : {}) }); };
@@ -1803,7 +1806,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (!l.ok || await syncBrowserHold(agentId)) return l;
     l.release(); return { ok: false, release: () => undefined }; // D69: a sidecar that can't be told the hold stays closed; no browser
   } : undefined, browserForProvider: (agentId) => opts.containers?.hasBrowser?.(agentId) !== false,
-    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, activity, turns, providerSignedOut,
+    ...(opts.containers ? { browserCalls: async (agentId: string) => (await opts.containers!.browserControl(agentId, { cmd: "calls" }, BROWSER_CALLS_MS))?.["calls"] } : {}), relaxed: (cid, aid) => relaxedFor(cid, aid), reminders, control, enforceDailyLimits: limitsOn, activity, turns, providerSignedOut,
     // V 1b (07.3): every grantable secret, opened as each turn starts; a vault error fails the turn rather than skip redaction.
     redactionFor: (id) => vault?.redactionSecrets(id) ?? [],
     containsLiveToken: (t) => external.containsLiveToken(t), onError: (e) => console.error("agent turn failed:", e instanceof Error ? e.message : "unknown error"),

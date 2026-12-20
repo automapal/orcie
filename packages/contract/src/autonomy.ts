@@ -58,6 +58,8 @@ export interface AgentLimitsView {
   readonly usedActions: number;
   readonly resetsAt: string;
   readonly overLimit?: "tokens" | "actions";
+  /** #421: daily limits are not enforced on this server for now; usage is still counted and shown. */
+  readonly limitsOff?: true;
 }
 
 /**
