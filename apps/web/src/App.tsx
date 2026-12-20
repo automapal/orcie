@@ -34,6 +34,7 @@ import { memberDmOwnersLine } from "./Sidebar";
 import { HireForm, type HostHire } from "./HireForm";
 import { AddExternalDialog } from "./ExternalAgent";
 import { NeedsPage } from "./NeedsPage";
+import { AgentsOverview } from "./AgentsOverview";
 import { TasksPage } from "./TasksPage";
 import { BrowserPanel } from "./browser/BrowserPanel";
 import { BrowserHelpNotice, type HelpAsk } from "./browser/HelpNotice";
@@ -1094,6 +1095,12 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     window.history.pushState({}, "", formatLocation({ kind: "tasks" }));
     setLocation({ kind: "tasks" });
   }
+  const agentsOpen = location.kind === "agents";
+  function openAgents() {
+    setPanel("none");
+    window.history.pushState({}, "", formatLocation({ kind: "agents" }));
+    setLocation({ kind: "agents" });
+  }
   const remindersOpen = location.kind === "reminders";
   function openReminders(agentId?: string) {
     setPanel("none");
@@ -1258,13 +1265,13 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   return (
     <DetailLoader.Provider value={detailLoader}>
     <MentionNames.Provider value={mentionHere}>
-    <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || needsOpen ? " has-selection" : ""}`}>
+    <div className={`app${selected || page !== undefined || panel !== "none" || (homeOnPhone && location.kind === "home") || location.kind === "twofa" || passwordsOpen || orgOpen || auditOpen || remindersOpen || tasksOpen || agentsOpen || needsOpen ? " has-selection" : ""}`}>
       {/* #463: the first Tab stop on a chat; shown only on focus. By keyboard the message box was ~29 Tabs in at 1280. */}
       {selected ? <a className="skip-link" href="#message-box" data-testid="skip-to-composer" onClick={(e) => {
         e.preventDefault();
         document.querySelector<HTMLTextAreaElement>("main .mbox-input:not(:disabled)")?.focus();
       }}>{tr("app.skipToComposer")}</a> : null}
-      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
+      <Sidebar me={account.me} switcher={switcher} agentsLoaded={agentsLoaded} version={version ?? undefined} onReload={stale ? () => window.location.reload() : undefined} conversations={shown} selectedId={selectedId} onSelect={open} hrDmId={hrDmId} agents={agentsLive} workingIn={workingIn} helpAgents={helpAgents} live={live} onSetUpTwoFactor={isOwner ? onSetUpTwoFactor : undefined} onOpenPage={isOwner && ownerPages ? openPage : undefined} onSignOut={() => { noteSignedOutByHand(); void api.logout().catch(() => null).then((next) => (next ? reloadInto() : goSignedOut())); }} page={page} memberView={!isOwner} onChangePassword={isOwner ? undefined : (c: string, n: string) => api.changePassword(c, n)} onNewAgent={isOwner && hrDmId ? hire : undefined} onNewRoom={isOwner ? () => void showRoomForm() : undefined} onOpenOrg={isOwner ? openOrg : undefined} orgOpen={orgOpen} onOpenAudit={isOwner && ownerPages ? openAudit : undefined} auditOpen={auditOpen} onOpenReminders={isOwner && ownerPages ? () => openReminders() : undefined} remindersOpen={remindersOpen} onOpenTasks={isOwner && ownerPages ? openTasks : undefined} tasksOpen={tasksOpen} onOpenAgents={isOwner && ownerPages ? openAgents : undefined} agentsOpen={agentsOpen} onOpenPasswords={isOwner && ownerPages ? openPasswords : undefined} passwordsOpen={passwordsOpen}
         onOpenNeeds={isOwner && ownerPages && requestsOk ? openNeeds : undefined} needsOpen={needsOpen} needsCount={needsCount + accessCount + noticesCount + invitesCount}
         onQuickSwitch={openSwitcher} onOpenHome={isOwner ? goHome : undefined} homeOpen={location.kind === "home" && panel === "none"}
         onAddExternal={isOwner && ownerPages ? () => setExternalOpen(true) : undefined}
@@ -1316,6 +1323,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
         {panel === "none" && location.kind === "home" && isOwner ? <GetStarted state={getStarted} health={<DoctorHomeBanner api={api} onSignedOut={goSignedOut} onOpenProviders={ownerPages ? openProviders : undefined} />} onBack={homeOnPhone ? () => setHomeOnPhone(false) : undefined} actions={{ onSetUpTwoFactor, onSignInClaude: signInClaude, onOpenProviders: ownerPages ? openProviders : undefined, onOpenFirstChat: firstChat ? () => openDm(firstChat.dm!.id) : undefined, onHire: hrDmId ? hire : undefined, onNewRoom: () => void showRoomForm(), onOpenRoom: openFirstRoom, onOpenOrg: openOrg }} /> : null}
         {panel === "none" && location.kind === "reminders" && isOwner ? <RemindersPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} agentId={location.agentId}
           onPickAgent={(id) => { const loc = { kind: "reminders" as const, agentId: id }; window.history.replaceState({}, "", formatLocation(loc)); setLocation(loc); }} onSignedOut={goSignedOut} onBack={goHome} /> : null}
+        {panel === "none" && agentsOpen && isOwner ? <AgentsOverview api={api} agents={allAgents} onSet={setResources} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && tasksOpen && isOwner ? <TasksPage api={api} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} onSignedOut={goSignedOut} onBack={goHome} /> : null}
         {panel === "none" && needsOpen && isOwner && requestsOk ? <NeedsPage api={api} onAddPassword={(r) => { openPasswords(); setPasswordAsk(r); }} agents={allAgents.map((a) => ({ id: a.id, name: a.name, org: a.org }))} changes={state.needs?.changes ?? 0} rooms={unarchived(conversations).filter((c) => c.kind === "room").map((c) => ({ id: c.id, title: c.title, agentIds: ((c as { memberIds?: readonly string[] }).memberIds ?? []).filter((m) => allAgents.some((a) => a.id === m)) }))} accessChanges={state.access?.changes ?? 0} onAccessCount={setAccessCount} noticesChanges={state.notices?.changes ?? 0} onNoticesCount={setNoticesCount} invitesChanges={state.invites?.changes ?? 0} onInvitesCount={invitesOk ? setInvitesCount : undefined}
           onOpenConversation={openById} onSignedOut={goSignedOut} onBack={goHome} onCount={setNeedsCount} /> : null}

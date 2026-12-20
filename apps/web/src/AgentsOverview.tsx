@@ -1,0 +1,142 @@
+// #393: the Agents overview, owner only. One row per agent (active first, then retired ones that used tokens in the range): its
+// provider and model with an inline switch (the same PUT /resources, confirmation and errors as the agent's settings), paused or
+// running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
+// activity endpoint. Counts only. Author: automapal-orcie-frontend.
+import { useEffect, useMemo, useState } from "react";
+import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
+import { USAGE_RANGES, type UsageRange } from "./contract";
+import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
+import { compact, totalTokensText, USAGE_TEXT } from "./UsageSection";
+import { t, useT } from "./i18n";
+
+export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined }
+export interface OverviewRow { readonly key: string; readonly name: string; readonly agent?: OverviewAgent; readonly lines: Partial<Record<UsageRange, UsageLine>> }
+
+const priced = (l: UsageLine | undefined) => l?.pricedTokens ?? 0;
+/** Active agents first (each with its usage, or none), then the retired ones that used tokens in any range. Both sorted by 30-day priced use. */
+export function overviewRows(agents: readonly OverviewAgent[], reports: Partial<Record<UsageRange, UsageReport>>): OverviewRow[] {
+  const line = (r: UsageRange, key: string) => reports[r]?.agents.find((l) => l.key === key);
+  const lines = (key: string) => Object.fromEntries(USAGE_RANGES.flatMap((r) => { const l = line(r, key); return l ? [[r, l] as const] : []; })) as OverviewRow["lines"];
+  const byUse = (a: OverviewRow, b: OverviewRow) => priced(b.lines["30d"]) - priced(a.lines["30d"]) || priced(b.lines["7d"]) - priced(a.lines["7d"]) || a.name.localeCompare(b.name);
+  const ids = new Set(agents.map((a) => a.id));
+  const active = agents.map((a): OverviewRow => ({ key: a.id, name: a.name, agent: a, lines: lines(a.id) })).sort(byUse);
+  const keys = new Set(USAGE_RANGES.flatMap((r) => (reports[r]?.agents ?? []).map((l) => l.key)));
+  const retired = [...keys].filter((k) => !ids.has(k)).map((k): OverviewRow => ({ key: k, name: USAGE_RANGES.map((r) => line(r, k)?.name).find(Boolean) ?? k, lines: lines(k) })).sort(byUse);
+  return [...active, ...retired];
+}
+
+/** The per-day priced tokens as bars, oldest first; nothing when the server sends no daily series. */
+export function Sparkline({ days, label }: { days: readonly { day: string; pricedTokens: number }[] | undefined; label: string }) {
+  if (!days || days.length === 0) return null;
+  const max = Math.max(1, ...days.map((d) => d.pricedTokens));
+  const w = 4, gap = 1, h = 24, n = days.length;
+  return (
+    <svg className="spark" viewBox={`0 0 ${n * (w + gap) - gap} ${h}`} width={n * (w + gap) - gap} height={h} role="img" aria-label={label} data-testid="overview-spark">
+      {days.map((d, i) => { const bh = d.pricedTokens === 0 ? 1 : Math.max(2, Math.round((d.pricedTokens / max) * h)); return <rect key={d.day} x={i * (w + gap)} y={h - bh} width={w} height={bh} rx={1}><title>{`${d.day}: ${compact(d.pricedTokens)}`}</title></rect>; })}
+    </svg>
+  );
+}
+
+const split = (v: string): [string, string] => { const i = v.indexOf("/"); return [v.slice(0, i), v.slice(i + 1)]; };
+
+function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: OverviewAgent; providers: readonly ProviderModels[]; onSet: (id: string, c: SizeChange) => Promise<unknown>; onSignedOut: () => void }) {
+  const tr = useT();
+  const own = agent.providerId ?? "claude";
+  const current = `${own}/${agent.model ?? ""}`;
+  const [pick, setPick] = useState(current);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
+  useEffect(() => { setPick(current); }, [current]);
+  const list = ownThenSignedIn(providers, own);
+  const [pp, pm] = split(pick);
+  const moving = pp !== own;
+  const to = providers.find((p) => p.id === pp)?.name ?? pp;
+  async function save() {
+    setBusy(true); setError(undefined);
+    try { await onSet(agent.id, moving ? { providerId: pp, model: pm } : { model: pm }); }
+    catch (e) { if (e instanceof SignedOutError) { onSignedOut(); return; } setError(resourcesErrorText(e)); setPick(current); }
+    finally { setBusy(false); }
+  }
+  const known = list.some((p) => p.id === own && p.models.includes(agent.model ?? ""));
+  return (
+    <div className="ov-model">
+      <select data-testid={`overview-model-${agent.id}`} aria-label={tr("overview.modelFor", { name: agent.name })} value={pick} disabled={busy || list.length === 0} onChange={(e) => { setPick(e.target.value); setError(undefined); }}>
+        {!known && agent.model ? <option value={current}>{modelLabel(agent.model)}</option> : null}
+        {list.map((p) => (
+          <optgroup key={p.id} label={p.signedIn || p.id === own ? p.name : `${p.name} ${tr("overview.signInFirst")}`}>
+            {p.models.map((m) => <option key={m} value={`${p.id}/${m}`} disabled={!p.signedIn && p.id !== own}>{modelLabel(m)}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      {pick !== current ? (
+        <div className="ov-confirm" data-testid={`overview-confirm-${agent.id}`}>
+          {moving ? <p className="res-note">{tr("res.move", { name: agent.name, to })}</p> : null}
+          <div className="row">
+            <button type="button" className="primary" data-testid={`overview-save-${agent.id}`} disabled={busy} onClick={() => void save()}>{busy ? tr("res.saving") : tr("res.save")}</button>
+            <button type="button" disabled={busy} onClick={() => setPick(current)}>{tr("common.cancel")}</button>
+          </div>
+        </div>
+      ) : null}
+      {error ? <p className="error" role="alert" data-testid={`overview-error-${agent.id}`}>{error}</p> : null}
+    </div>
+  );
+}
+
+export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
+  api: Api; agents: readonly OverviewAgent[]; onSet: (id: string, c: SizeChange) => Promise<unknown>; onSignedOut: () => void; onBack?: (() => void) | undefined;
+}) {
+  const tr = useT();
+  const [reports, setReports] = useState<Partial<Record<UsageRange, UsageReport>> | null | undefined>(null); // null: loading; undefined: failed
+  const [providers, setProviders] = useState<readonly ProviderModels[]>([]);
+  useEffect(() => {
+    let live = true;
+    Promise.all(USAGE_RANGES.map((r) => api.usage(r))).then((all) => { if (live) setReports(Object.fromEntries(USAGE_RANGES.map((r, i) => [r, all[i]]))); },
+      (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setReports(undefined); });
+    api.modelsByProvider().then((p) => { if (live) setProviders(p); }, (e) => { if (e instanceof SignedOutError && live) onSignedOut(); });
+    return () => { live = false; };
+  }, [api, onSignedOut]);
+  const rows = useMemo(() => (reports ? overviewRows(agents, reports) : []), [agents, reports]);
+  const shown = (r: OverviewRow) => r.agent !== undefined || USAGE_RANGES.some((x) => priced(r.lines[x]) > 0 || (r.lines[x]?.turns ?? 0) > 0);
+  return (
+    <section className="admin plans-page agents-overview" data-testid="agents-overview" aria-label={tr("side.agents")}>
+      <h1 className="org-title">
+        {onBack ? <button type="button" className="back" data-testid="back" onClick={onBack} aria-label={tr("gs.back")}>‹</button> : null}
+        {tr("side.agents")}
+      </h1>
+      <p className="admin-sub page-lead">{tr("overview.lead")}</p>
+      {reports === null ? <p className="admin-sub" role="status">{tr("settings.usage.loading")}</p> : null}
+      {reports === undefined ? <p className="error" role="alert" data-testid="overview-failed">{USAGE_TEXT.failed}</p> : null}
+      {reports ? (
+        <ul className="ov-list" data-testid="overview-list">
+          {rows.filter(shown).map((r) => {
+            const a = r.agent;
+            const week = r.lines["7d"];
+            return (
+              <li key={r.key} className={`ov-row${a ? "" : " retired"}`} data-testid={`overview-row-${r.key}`}>
+                <div className="ov-who">
+                  <strong className="ov-name">{r.name}</strong>
+                  {a ? <span className={`tag${a.paused ? " paused-agent-tag" : ""}`} data-testid={`overview-state-${r.key}`}>{a.paused ? tr("header.paused") : tr("tasks.state.running")}</span>
+                    : <span className="tag" data-testid={`overview-state-${r.key}`}>{tr("overview.retired")}</span>}
+                  {a ? <ModelSwitch agent={a} providers={providers} onSet={onSet} onSignedOut={onSignedOut} /> : null}
+                </div>
+                <dl className="ov-usage" data-testid={`overview-usage-${r.key}`}>
+                  {USAGE_RANGES.map((x) => {
+                    const l = r.lines[x];
+                    return (
+                      <div key={x} className="ov-range" data-testid={`overview-usage-${r.key}-${x}`}>
+                        <dt>{USAGE_TEXT.ranges[x]}</dt>
+                        <dd>{l ? <><span className="ov-total">{totalTokensText(l.legacyTokens, l.estTurns)}</span> <span className="ov-priced" title={USAGE_TEXT.pricedHint}>{USAGE_TEXT.priced} {compact(l.pricedTokens)}</span></> : "—"}</dd>
+                      </div>
+                    );
+                  })}
+                  {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
+                </dl>
+                <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> <span className="muted">{tr("overview.work.soon")}</span></div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
