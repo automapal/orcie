@@ -172,3 +172,28 @@ describe("#195 the real wiring passes the attention calls through (commander's w
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe("#195 through the real server: a refused turn shows on the agent and in the audit log", () => {
+  it("a linked session that stops running Claude flags not_claude on the agent view and audits it", async () => {
+    dir = mkdtempSync(join(tmpdir(), "d195s-")); home = mkdtempSync(join(tmpdir(), "d195sh-"));
+    mkdirSync(join(home, "site"), { recursive: true });
+    const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+    openFileCredentials(dir, "default").put("provider", "claude", "test-login-not-a-secret");
+    const f = fakeTmux(["work"]);
+    const live = [{ name: "work", windows: 1, attached: true, command: "claude", folder: join(home, "site") }];
+    srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hostHome: home,
+      hostAgents: { claude: "/opt/claude", node: "/opt/node", tmux: "tmux", runner: f.runner }, hostTmux: { list: async () => live } });
+    const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+    const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    expect((await call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const a = await (await call("POST", "/api/host/links", { session: "work", name: "Mac" })).json() as { id: string; dmId: string };
+    const view = async () => ((await (await call("GET", "/api/agents")).json()) as { agents: Array<{ id: string; host?: { attention?: string } }> }).agents.find((x) => x.id === a.id)?.host;
+    expect((await view())?.attention).toBeUndefined();
+    f.cmd.quitAfter = f.cmd.n + 1; // start sees Claude once, then the owner has quit it before the paste
+    expect((await call("POST", `/api/conversations/${a.dmId}/messages`, { text: "hi", clientMessageId: "m1" })).status).toBe(201);
+    const end = Date.now() + 10_000;
+    while (Date.now() < end && (await view())?.attention !== "not_claude") await new Promise((r) => setTimeout(r, 100));
+    expect((await view())?.attention).toBe("not_claude");
+    expect(((await (await call("GET", "/api/audit?kind=host.not_claude")).json()) as { entries: unknown[] }).entries.length).toBeGreaterThan(0);
+  }, 30_000);
+});
