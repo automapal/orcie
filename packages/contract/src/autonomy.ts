@@ -73,8 +73,9 @@ export interface SetAgentLimitsBody { readonly dailyTokens?: number | null; read
 // POST /api/agents/:id/resume {} owner only, CSRF -> AgentLimitsView. Wakes the agent once in each conversation with unread
 //   messages (reminder notes that came due while paused are among them). Does nothing while Pause all is on, and a global resume
 //   never lifts a per-agent pause. Audited as agent.resume.
-// Limits: tokens = input + output as reported by the runtime, else estimated at 4 characters per token; an action is one tool
-//   call. At or over a limit no turn starts and one system notice goes to the agent's DM naming the limit and the reset; actions
+// Limits: tokens = priced tokens (input + output + 1.25*cacheWrite + 0.1*cacheRead) as reported by the runtime, the estimated
+//   fallback (4 characters per token) counted as input; an action is one tool call. At or over a limit no turn starts and one
+//   system notice goes to the agent's DM naming the limit and the reset; actions
 //   are also checked mid-turn (the turn is cancelled, nothing posted, the message stays unread). A new UTC day, a raised limit or
 //   resume wakes the agent. The token check is at turn start only, so a turn can overshoot; the action cap is the reliable one.
 // Audit kinds: agent.pause, agent.resume, agent.limits.

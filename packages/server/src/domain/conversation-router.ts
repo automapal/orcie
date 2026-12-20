@@ -1,8 +1,8 @@
-import { modelNotSupportedText, modelSupported, PROVIDERS, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
+import { modelNotSupportedText, modelSupported, PROVIDERS, usagePricedTokens, VAULT_DETAIL_WITHHELD, type ActivityEndReason, type NoticeCode, type NoticeParams, type NoticeReason, type ReminderView } from "@orcie/contract";
 import { scrubTokens } from "./scrub-tokens.js";
 import { roomLines } from "./agent-tools.js";
 import type { VaultEgress } from "./vault-egress.js";
-import type { UsageCounter } from "./usage.js";
+import { fitUsageBuckets, type UsageCounter } from "./usage.js";
 import { effectiveLimits, estimateTokens, overLimit, utcDay } from "./budget.js";
 import { ProviderTurnError, reasonFields, type NoticeReasonOf } from "../ports.js";
 import type { ActivityLog, AgentRow, AuditLog, Clock, ControlStore, DeliveryStore, FileIO, MemoryStore, PromptBlockHashes, ProviderRegistry, ReminderStore, SessionStore, Store, ToolContext, ToolHandler, TurnLog, TurnRow } from "../ports.js";
@@ -579,13 +579,17 @@ export function createRouter(d: RouterDeps): Router {
       // One redaction stream for the whole turn, as before: a secret split across events is still caught. Text a secret's prefix held
       // back comes out with the next event, so a block can carry a few characters from the one before; nothing unredacted is kept.
       const replyStream = redactor.stream();
-      // Usage (spec 06.2): tokens as the runtime reports them, else estimated; one action per tool call, checked as it happens.
+      // Usage (spec 06.2, #374): four token buckets as the runtime reports them, else estimated (all in inputTokens); daily
+      // gating charges pricedTokens (input + output + 1.25*cacheWrite + 0.1*cacheRead). One action per tool call.
       const day = utcDay(d.clock.now());
       let sawUsage = false;
-      // D120: who this turn counts to, and its input and output tokens as the provider reports them.
+      let usageEstimated = false;
+      // D120: who this turn counts to, and its four token buckets as the provider reports them.
       const payer = d.usage?.payer(conversationId, unseen) ?? "system";
       d.usage?.started(agentId, conversationId, payer);
-      let usageIn = 0, usageOut = 0;
+      const usage = { inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 };
+      let usagePriced = 0;
+      const countTokens = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
       // A batch is charged once (lead, G4): what earlier attempts charged is on the row, and a retry adds only what goes beyond it.
       const priorT = retry?.chargedTokens ?? 0, priorA = retry?.chargedActions ?? 0;
       let ownT = 0, ownA = 0, paidT = 0, paidA = 0;
@@ -771,7 +775,17 @@ export function createRouter(d: RouterDeps): Router {
               streamItem = id;
             }
           }
-          else if (ev.type === "usage") { sawUsage = true; usageIn += ev.inputTokens || 0; usageOut += ev.outputTokens || 0; charge((ev.inputTokens || 0) + (ev.outputTokens || 0), 0); }
+          else if (ev.type === "usage") {
+            sawUsage = true;
+            if (ev.estimated === true) usageEstimated = true;
+            usage.inputTokens += countTokens(ev.inputTokens);
+            usage.cacheWriteTokens += countTokens(ev.cacheWriteTokens);
+            usage.cacheReadTokens += countTokens(ev.cacheReadTokens);
+            usage.outputTokens += countTokens(ev.outputTokens);
+            const priced = usagePricedTokens(usage);
+            charge(priced - usagePriced, 0);
+            usagePriced = priced;
+          }
           else if (ev.type === "tool") {
             usedTools = true;
             if (!isPlatformToolEvent(ev.name) && !NO_ACTION_TOOLS.has(ev.name)) countRanAction();
@@ -808,13 +822,16 @@ export function createRouter(d: RouterDeps): Router {
         const hits = redactor.counts();
         if (hits.ungranted > 0) d.audit.record({ kind: "vault.redacted_ungranted", agentId, conversationId, detail: `${hits.ungranted}` }, d.clock.now());
         if (hits.granted > 0) d.audit.record({ kind: "vault.redacted", agentId, conversationId, detail: `${hits.granted}` }, d.clock.now());
-        if (!sawUsage) charge(estimateTokens(prompt.length + text.length), 0);
+        if (!sawUsage) {
+          usage.inputTokens = estimateTokens(prompt.length + text.length); // #374: the whole estimated fallback goes to inputTokens
+          usagePriced = usagePricedTokens(usage);
+          charge(usagePriced, 0);
+          usageEstimated = true;
+        }
         // A batch counts once, as agent_usage charges it (backend on d43bb5eb): max(earlier attempts, this one). A retry only follows a
         // kill, and a killed attempt never reached this line, so the batch's turn and the tokens it charged are counted here, once.
-        const inT = sawUsage ? usageIn : estimateTokens(prompt.length), outT = sawUsage ? usageOut : estimateTokens(text.length);
-        const total = Math.max(priorT, inT + outT), scale = inT + outT > 0 ? total / (inT + outT) : 0;
-        const inC = inT + outT > 0 ? Math.round(inT * scale) : total;
-        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, inputTokens: inC, outputTokens: total - inC, estimated: !sawUsage, turn: true });
+        const counted = fitUsageBuckets(usage, Math.max(priorT, usagePriced));
+        d.usage?.count({ agentId, providerId: agent.providerId, model: agent.model, payer, ...counted, estimated: !sawUsage || usageEstimated, turn: true });
         d.usage?.ended(agentId, conversationId);
         if (lateCounted) taintedInFlight.set(agentId, (taintedInFlight.get(agentId) ?? 1) - 1);
         // Stopped or failed while tainted: the provider may have kept part of the turn in the old session, so it stays marked.

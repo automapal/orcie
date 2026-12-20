@@ -11,7 +11,7 @@ export function overLimit(used: { tokens: number; actions: number }, lim: { toke
   if (used.tokens >= lim.tokens) return "tokens";
   return undefined;
 }
-/** Estimate when the runtime reports no usage: 4 characters per token. */
+/** Estimate when the runtime reports no usage: 4 characters per token, counted in the inputTokens bucket (#374). */
 export const estimateTokens = (chars: number) => Math.ceil(Math.max(0, chars) / 4);
 
 export type CheckedLimits = { ok: true; value: { dailyTokens?: number | null; dailyActions?: number | null } } | { ok: false; error: string };

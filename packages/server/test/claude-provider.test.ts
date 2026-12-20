@@ -202,12 +202,21 @@ describe("claude provider", () => {
   it("runs a turn through the agent's own container with its own token and resumes the session", async () => {
     const { provider, calls, runtime } = await setup(() => ndjson({ type: "session", id: "s-1" }, { type: "text", text: "hello" }, { type: "usage", inputTokens: 2, outputTokens: 3 }));
     const t = provider.runTurn({ agentId: "alice", sessionRef: { providerId: "claude", value: "s-0" }, prompt: "hi", model: "sonnet" });
-    expect(await drain(t)).toEqual([{ type: "text", text: "hello" }, { type: "usage", inputTokens: 2, outputTokens: 3 }]);
+    expect(await drain(t)).toEqual([{ type: "text", text: "hello" }, { type: "usage", inputTokens: 2, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 3 }]);
     expect(await t.session).toEqual({ providerId: "claude", value: "s-1" });
     const port = (await runtime.inspect("alice")).hostPort;
     expect(calls[0]!.url).toBe(`http://127.0.0.1:${port}/turn`);
     expect((calls[0]!.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer agent-token-1234567890");
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ prompt: "hi", model: "sonnet", sessionId: "s-0", web: false, browser: false, serverDecides: true });
+  });
+  it("#374: passes the four usage buckets and estimated flag through from the agent service", async () => {
+    const { provider, credentials } = await setup(() => ndjson(
+      { type: "session", id: "s-1" },
+      { type: "usage", inputTokens: 10, cacheWriteTokens: 20, cacheReadTokens: 30, outputTokens: 40, estimated: true },
+    ));
+    credentials.put("provider", "claude", OAUTH);
+    const out = await drain(provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }));
+    expect(out).toEqual([{ type: "usage", inputTokens: 10, cacheWriteTokens: 20, cacheReadTokens: 30, outputTokens: 40, estimated: true }]);
   });
   it("commander 3b: a container that isn't running or doesn't take the connection fails the turn as container_down", async () => {
     const { provider, runtime } = await setup(() => ndjson());

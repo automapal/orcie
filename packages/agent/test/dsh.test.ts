@@ -80,7 +80,7 @@ describe("D150 dsh session event mapping", () => {
       message: { role: "assistant", content: [{ type: "reasoning", text: "thinking" }, { type: "text", text: "answer" }, { type: "text", text: "" }] },
       usage: { inputTokens: 5, outputTokens: 2, cacheReadTokens: 3 },
     } };
-    expect(parseDshEvent(event)).toEqual([{ type: "thinking", text: "thinking" }, { type: "text", text: "answer" }, { type: "usage", inputTokens: 6, outputTokens: 2 }]);
+    expect(parseDshEvent(event)).toEqual([{ type: "thinking", text: "thinking" }, { type: "text", text: "answer" }, { type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 3, outputTokens: 2 }]);
   });
 
   it("maps a tool call (parsed arguments, safe id) and its result", () => {
@@ -262,7 +262,7 @@ describe("D150 the dsh runner over the SDK stdio protocol (fake dsh)", () => {
     expect(sess).toHaveLength(1);
     expect(String(sess[0]!["id"])).toMatch(/^session-[a-f0-9]{32}$/);
     expect(lines).toContainEqual({ type: "text", text: "hello from fake" });
-    expect(lines).toContainEqual({ type: "usage", inputTokens: 5, outputTokens: 2 });
+    expect(lines).toContainEqual({ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 2 });
     expect(log.map((l) => l.method)).toEqual(["initialize", "session/prompt", "session/wait", "shutdown"]);
     expect(log[0]!.params).toMatchObject({ provider: "deepseek-official", model: "deepseek-flash", maxTokens: DSH_MAX_TOKENS });
     expect(log[1]!.params["sessionId"]).toBe(sess[0]!["id"]);
