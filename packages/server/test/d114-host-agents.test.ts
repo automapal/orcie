@@ -31,7 +31,7 @@ function fakeTmux() {
   const calls: string[][] = []; const sessions = new Set<string>(); const screens = new Map<string, string[]>(); const buffers = new Map<string, string>();
   const files = new Map<string, string>(); let n = 0;
   const runner: HostRunner = {
-    async run(cmd, args) {
+    async run(cmd, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0;
       calls.push([cmd, ...args]);
       const a = [...args]; const flag = (f: string) => a[a.indexOf(f) + 1]!;
       const sess = (tg: string) => tg.replace(/^=/, "").replace(/:$/, "");
@@ -80,7 +80,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     // A TUI that, like Claude Code, shows a long paste as a placeholder and takes an Enter that comes too soon as part of it.
     const calls: string[] = []; let screen = "Starting\u2026"; let looks = 0; let submitted = ""; let input = "";
     let swallow = 0; let readyAfter = 3; let rendering = 0; let early = false; let lines = 16;
-    const runner: HostRunner = { async run(_c, args) {
+    const runner: HostRunner = { async run(_c, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0;
       const a = [...args]; calls.push(a[0]!);
       switch (a[0]) {
         case "load-buffer": return { code: 0, stdout: "", stderr: "" };
@@ -111,7 +111,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(calls).not.toContain("paste-buffer");
     // a paste that keeps swallowing every Enter fails the type (the turn says so) rather than hanging
     looks = 0; readyAfter = 0; screen = "> "; swallow = 0;
-    const stuck: HostRunner = { run: async (c, args) => { const r = await runner.run(c, args); if (args[0] === "paste-buffer") swallow = 99; return r; } };
+    const stuck: HostRunner = { run: async (c, args) => { const r = await runner.run(c, args); if (args.includes("paste-buffer")) swallow = 99; return r; } };
     expect(await createTmuxBridge({ runner: stuck, tempFile, sleep: async () => undefined, typeStepMs: 10 }).type("ag", "x\ny")).toBe(false);
   });
   it("commander's real pane (Claude Code 2.1.346): the input line between the last two rules, with \u276f and a no-break space", async () => {
@@ -141,7 +141,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
   });
   it("commander's walk on 0553373d: stop waits for Claude Code to exit (it writes its config as it goes), and kills it if it won't", async () => {
     const order: string[] = []; let lives = 3; const killed: string[] = [];
-    const runner: HostRunner = { async run(_c, args) {
+    const runner: HostRunner = { async run(_c, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0;
       order.push(args[0]!);
       if (args[0] === "display-message") return { code: 0, stdout: "4242\n", stderr: "" };
       return { code: 0, stdout: "", stderr: "" };
@@ -160,7 +160,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
   it("commander's walk on 0553373d: a first-run dialog on screen is never typed into; the session is ended instead", async () => {
     const calls: string[] = [];
     const dialog = "Detected a custom API key in your environment\n\u276f 1. Yes\n  2. No (recommended)";
-    const runner: HostRunner = { async run(_c, args) { calls.push(args[0]!); return { code: 0, stdout: args[0] === "capture-pane" ? dialog : "", stderr: "" }; } };
+    const runner: HostRunner = { async run(_c, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0; calls.push(args[0]!); return { code: 0, stdout: args[0] === "capture-pane" ? dialog : "", stderr: "" }; } };
     const b = createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 });
     expect(await b.type("ag", "hi")).toBe(false);
     expect(calls).not.toContain("paste-buffer");
@@ -169,7 +169,7 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
   });
   it("QA on 1b7c2b1f: the dialog's words in the transcript over a ready prompt don't end the session; the message is typed", async () => {
     const rule = "\u2500".repeat(80); const calls: string[] = []; let screen = ["\u23fa you'd see \"use this API key?\" and \"trust this folder\"", rule, "\u276f\u00a0", rule, "  footer"].join("\n");
-    const runner: HostRunner = { async run(_c, args) {
+    const runner: HostRunner = { async run(_c, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0;
       calls.push(args[0]!);
       if (args[0] === "paste-buffer") screen = screen.replace("\u276f\u00a0", "\u276f [Pasted text #1 +2 lines]");
       if (args[0] === "send-keys") screen = screen.replace("\u276f [Pasted text #1 +2 lines]", `\u276f\u00a0\n${BUSY_MARK}`);

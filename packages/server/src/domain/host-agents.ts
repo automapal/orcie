@@ -128,7 +128,7 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
   const target = (agentId: string) => `=${d.sessionOf?.(agentId) ?? sessionName(agentId)}`;
   /** A pane target: tmux wants `=name:` for a window or pane of an exact-named session. */
   const pane = (agentId: string) => `${target(agentId)}:`;
-  const t = (args: readonly string[]) => d.runner.run(tmux, args);
+  const t = (args: readonly string[]) => d.runner.run(tmux, ["-u", ...args]); // -u: UTF-8 even with no LANG (launchd)
   const bridge: TmuxBridge = {
     async alive(agentId) { return (await t(["has-session", "-t", target(agentId)])).code === 0; },
     async start(agentId, folder, command, env) {
@@ -401,10 +401,13 @@ export const linkableName = (name: string): boolean => LINK_NAME.test(name) && !
 
 /** The owner's running tmux sessions, without Orcie's own and without names that can't be linked. No tmux server: none. */
 export async function listTmuxSessions(runner: HostRunner, tmux = "tmux"): Promise<TmuxSessionInfo[]> {
-  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}|#{session_windows}|#{session_attached}|#{pane_current_command}|#{pane_current_path}"]);
+  const r = await runner.run(tmux, ["-u", "list-sessions", "-F", "#{session_name}|#{session_windows}|#{session_attached}|#{pane_current_command}|#{pane_current_path}"]);
   if (r.code !== 0) return [];
   const out: TmuxSessionInfo[] = [];
-  for (const line of r.stdout.split("\n")) {
+  const lines = r.stdout.split("\n").filter((l) => l.trim());
+  // Output that isn't in the format we asked for is an error, not "no sessions" (a mangled separator once emptied the list silently).
+  if (lines.length > 0 && !lines.some((l) => l.split("|").length >= 5)) throw new Error("tmux list-sessions output not in the expected format");
+  for (const line of lines) {
     const [name, windows, attached, command = "", ...folder] = line.split("|"); // not a tab: tmux without a UTF-8 locale (launchd has no LANG) prints a tab in -F as "_"
     if (!name || !linkableName(name)) continue;
     out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, command, folder: folder.join("|") });

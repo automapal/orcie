@@ -16,9 +16,9 @@ const no = { code: 1, stdout: "", stderr: "" };
 
 function fakeTmux(live: string[]) {
   const pane = { v: "claude", n: 0, quitAfter: Infinity };
-  const calls: string[][] = []; const sessions = new Set(live);
+  const raw: string[] = []; const calls: string[][] = []; const sessions = new Set(live);
   const runner: HostRunner = {
-    async run(cmd, args) {
+    async run(cmd, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0; raw.push(args0[0] ?? "");
       calls.push([cmd, ...args]);
       const a = [...args]; const name = (a[a.indexOf("-t") + 1] ?? "").replace(/^=/, "").replace(/:$/, "");
       if (a[0] === "has-session") return sessions.has(name) ? ok() : no;
@@ -29,7 +29,7 @@ function fakeTmux(live: string[]) {
       return no;
     },
   };
-  return { runner, calls, sessions, cmd: pane };
+  return { runner, calls, raw, sessions, cmd: pane };
 }
 const tempFile = { write: () => "/tmp/x", remove: () => undefined };
 
@@ -39,6 +39,16 @@ describe("#195 link a tmux session: domain", () => {
     expect((await listTmuxSessions(f.runner)).map((s) => s.name)).toEqual(["work", "dev.2"]);
     expect(await listTmuxSessions(fakeTmux([]).runner)).toEqual([]);
     expect([linkableName("work"), linkableName("orcie-x"), linkableName("a;b"), linkableName("=x"), linkableName("")]).toEqual([true, false, false, false, false]);
+  });
+  it("every tmux call passes -u (UTF-8 without LANG), and output in the wrong format fails loudly instead of listing nothing", async () => {
+    const f = fakeTmux(["work"]);
+    expect((await listTmuxSessions(f.runner)).map((s) => s.name)).toEqual(["work"]);
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work", readyMs: 50 });
+    await bridge.alive("ag"); await bridge.type("ag", "hi");
+    expect(f.raw.length).toBeGreaterThan(2);
+    expect(f.raw.every((x) => x === "-u")).toBe(true);
+    const bad: HostRunner = { async run() { return ok("work_2_1_claude_/Users/o/work\n"); } };
+    await expect(listTmuxSessions(bad)).rejects.toThrow(/expected format/);
   });
   it("isClaudeCommand takes claude, node and a bare version, and refuses shells", () => {
     expect(["claude", "node", "2.0.14", "claude\n"].map(isClaudeCommand)).toEqual([true, true, true, true]);
