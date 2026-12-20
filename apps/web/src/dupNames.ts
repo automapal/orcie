@@ -2,6 +2,7 @@
 // theirs. The server decides who is woken; the page only offers both in the @ list and labels both sides' posts.
 import type { MessageView } from "./contract";
 import type { Mentionable } from "./mentions";
+import { t } from "./i18n";
 
 /** Names compare as the server compares them: trimmed, spaces collapsed, NFC, case-folded. */
 export const nameKey = (s: string): string => s.trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
@@ -15,7 +16,7 @@ export function clashKeys(ours: readonly string[], theirs: readonly string[]): S
 /** Another Orcie's agent in the @ list: `@name@<org>` when one of ours has the name, else a plain `@name`. */
 export function remoteMentionable(id: string, name: string, org: string, clash: ReadonlySet<string>): Mentionable {
   const clashing = clash.has(nameKey(name));
-  return { id, name, role: `from ${org}`, ...(clashing ? { insert: `${name}@${org}` } : {}) };
+  return { id, name, role: t("mention.from", { org }), ...(clashing ? { insert: `${name}@${org}` } : {}) };
 }
 
 /** The org label to show beside one of our own agents' posts: only in a room with a clash, only for a clashing name. */

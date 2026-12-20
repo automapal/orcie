@@ -2517,5 +2517,7 @@
  "browserProblem.start_failed": "The browser didn't start. It will try again next time.",
  "browserProblem.no_capacity": "No room for another browser right now; it will start when one frees up.",
  "peer.unnamed": "Unnamed Orcie",
+ "mention.from": "from {org}",
+ "mention.yours": "yours",
  "version.dev": "development build"
 }

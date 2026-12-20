@@ -7,6 +7,7 @@ import type { Api } from "../src/api";
 import { MessageBox } from "../src/MessageBox";
 import { MessageItem } from "../src/MessageItem";
 import { clashKeys, nameKey, ownOrgOf, remoteMentionable } from "../src/dupNames";
+import { setLocale } from "../src/i18n";
 import type { MessageView } from "../src/contract";
 
 const msg = (over: Partial<MessageView>): MessageView => ({ seq: 1, conversationId: "r1", senderId: "hr", senderName: "HR", senderRole: "agent", text: "hello", createdAt: "2026-12-13T10:00:00.000Z", attachments: [], ...over } as MessageView);
@@ -21,6 +22,10 @@ describe("D111 helpers", () => {
     const clash = new Set(["hr"]);
     expect(remoteMentionable("remote:x", "HR", "acme", clash)).toEqual({ id: "remote:x", name: "HR", role: "from acme", insert: "HR@acme" });
     expect(remoteMentionable("remote:y", "Bo", "acme", clash)).toEqual({ id: "remote:y", name: "Bo", role: "from acme" });
+  });
+  it("#357: the 'from <org>' label follows the language", () => {
+    setLocale("zh-CN", { keep: false });
+    try { expect(remoteMentionable("remote:y", "Bo", "acme", new Set()).role).toBe("来自 acme"); } finally { setLocale("en", { keep: false }); }
   });
   it("our label goes only on our own agents' posts of a clashing name", () => {
     const clash = new Set(["hr"]);

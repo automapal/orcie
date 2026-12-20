@@ -2476,5 +2476,7 @@
  "browserProblem.start_failed": "浏览器没有启动。下次会再试。",
  "browserProblem.no_capacity": "现在没有空间再开一个浏览器；有空位时它会启动。",
  "peer.unnamed": "未命名的 Orcie",
+ "mention.from": "来自 {org}",
+ "mention.yours": "你的",
  "version.dev": "开发版本"
 }
