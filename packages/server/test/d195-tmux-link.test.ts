@@ -24,7 +24,8 @@ function fakeTmux(live: string[]) {
       if (a[0] === "has-session") return sessions.has(name) ? ok() : no;
       if (a[0] === "capture-pane") return ok("\u276f \n");
       if (a[0] === "display-message") return ok((++pane.n > pane.quitAfter ? "zsh" : pane.v) + "\n");
-      if (a[0] === "list-sessions") return ok([...sessions].map((s) => `${s}\t2\t1\tclaude\t/Users/o/${s}`).join("\n"));
+      // tmux without a UTF-8 locale (launchd gives the server no LANG) prints a tab in -F as "_": mimic it, so a tab separator fails here too.
+      if (a[0] === "list-sessions") return ok([...sessions].map((s) => a[a.indexOf("-F") + 1]!.replace("#{session_name}", s).replace("#{session_windows}", "2").replace("#{session_attached}", "1").replace("#{pane_current_command}", "claude").replace("#{pane_current_path}", `/Users/o/${s}`).replace(/\t/g, "_")).join("\n"));
       return no;
     },
   };

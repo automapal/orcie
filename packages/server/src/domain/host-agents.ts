@@ -401,13 +401,13 @@ export const linkableName = (name: string): boolean => LINK_NAME.test(name) && !
 
 /** The owner's running tmux sessions, without Orcie's own and without names that can't be linked. No tmux server: none. */
 export async function listTmuxSessions(runner: HostRunner, tmux = "tmux"): Promise<TmuxSessionInfo[]> {
-  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]);
+  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}|#{session_windows}|#{session_attached}|#{pane_current_command}|#{pane_current_path}"]);
   if (r.code !== 0) return [];
   const out: TmuxSessionInfo[] = [];
   for (const line of r.stdout.split("\n")) {
-    const [name, windows, attached, command = "", ...folder] = line.split("\t");
+    const [name, windows, attached, command = "", ...folder] = line.split("|"); // not a tab: tmux without a UTF-8 locale (launchd has no LANG) prints a tab in -F as "_"
     if (!name || !linkableName(name)) continue;
-    out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, command, folder: folder.join("\t") });
+    out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, command, folder: folder.join("|") });
   }
   return out;
 }
