@@ -1,14 +1,14 @@
 // Sidebar colour themes (U1), adapted from the earlier Orcie client (D38): the same eight palettes, applied as a
 // data-theme attribute on <html> so the stylesheet does the rest (no inline styles, CSP 'self').
 export const THEMES = [
-  { id: "aubergine", name: "Aubergine" },
-  { id: "ocean", name: "Ocean" },
-  { id: "monument", name: "Monument" },
-  { id: "forest", name: "Forest" },
-  { id: "berry", name: "Berry" },
-  { id: "indigo", name: "Indigo" },
-  { id: "graphite", name: "Graphite" },
-  { id: "hoth", name: "Hoth (light)" },
+  { id: "aubergine" },
+  { id: "ocean" },
+  { id: "monument" },
+  { id: "forest" },
+  { id: "berry" },
+  { id: "indigo" },
+  { id: "graphite" },
+  { id: "hoth" },
 ] as const;
 export type ThemeId = (typeof THEMES)[number]["id"];
 const KEY = "orcie.theme";
