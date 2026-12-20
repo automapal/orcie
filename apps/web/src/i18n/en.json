@@ -460,6 +460,7 @@
  "overview.sparkLabel": "{name}: priced tokens per day, last 7 days",
  "overview.work": "Work done",
  "overview.work.soon": "Not available yet",
+ "overview.work.counts": "Last 7 days: {messages} messages · {turns} turns · {actions} actions · {tasks} tasks done · {prs} PRs opened",
  "side.org": "Org chart",
  "side.org.hint": "Who reports to whom",
  "side.passwords": "Passwords",

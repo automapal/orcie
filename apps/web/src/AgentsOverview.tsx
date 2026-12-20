@@ -3,7 +3,7 @@
 // running, token use for today / 7 days / 30 days with a per-day sparkline, and a "Work done" column that waits for the
 // activity endpoint. Counts only. Author: automapal-orcie-frontend.
 import { useEffect, useMemo, useState } from "react";
-import { SignedOutError, type Api, type ProviderModels, type UsageLine, type UsageReport } from "./api";
+import { SignedOutError, type Api, type AgentActivity, type ProviderModels, type UsageLine, type UsageReport } from "./api";
 import { USAGE_RANGES, type UsageRange } from "./contract";
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
 import { compact, totalTokensText, USAGE_TEXT } from "./UsageSection";
@@ -82,16 +82,29 @@ function ModelSwitch({ agent, providers, onSet, onSignedOut }: { agent: Overview
   );
 }
 
+type Tr = ReturnType<typeof useT>;
+/** The 7-day counts for one agent: "12 messages · 4 turns · 9 actions · 3 tasks · PRs —"; zero everywhere when it did nothing; unavailable when the server has no activity. */
+function workText(work: ReadonlyMap<string, AgentActivity> | null | undefined, key: string, tr: Tr) {
+  if (work === null) return <span className="muted">…</span>;
+  if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
+  const a = work.get(key);
+  const n = (x: number) => String(x);
+  return <span data-testid={`overview-work-text-${key}`}>{tr("overview.work.counts", { messages: n(a?.messages ?? 0), turns: n(a?.turns ?? 0), actions: n(a?.actions ?? 0), tasks: n(a?.tasksDone ?? 0), prs: a?.prsOpened == null ? "—" : n(a.prsOpened) })}</span>;
+}
+
 export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
   api: Api; agents: readonly OverviewAgent[]; onSet: (id: string, c: SizeChange) => Promise<unknown>; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
   const tr = useT();
   const [reports, setReports] = useState<Partial<Record<UsageRange, UsageReport>> | null | undefined>(null); // null: loading; undefined: failed
+  const [work, setWork] = useState<ReadonlyMap<string, AgentActivity> | null | undefined>(null); // null: loading; undefined: the server has no activity yet
   const [providers, setProviders] = useState<readonly ProviderModels[]>([]);
   useEffect(() => {
     let live = true;
     Promise.all(USAGE_RANGES.map((r) => api.usage(r))).then((all) => { if (live) setReports(Object.fromEntries(USAGE_RANGES.map((r, i) => [r, all[i]]))); },
       (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setReports(undefined); });
+    api.agentActivity("7d").then((l) => { if (live) setWork(new Map(l.map((a) => [a.agentId, a]))); },
+      (e) => { if (!live) return; if (e instanceof SignedOutError) onSignedOut(); else setWork(undefined); });
     api.modelsByProvider().then((p) => { if (live) setProviders(p); }, (e) => { if (e instanceof SignedOutError && live) onSignedOut(); });
     return () => { live = false; };
   }, [api, onSignedOut]);
@@ -131,7 +144,7 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                   })}
                   {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
                 </dl>
-                <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> <span className="muted">{tr("overview.work.soon")}</span></div>
+                <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> {workText(work, r.key, tr)}</div>
               </li>
             );
           })}

@@ -248,6 +248,18 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 /** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
  * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
 export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
+/** #393: one agent's counts of work done in a range; prsOpened is null when the agent has no code-host link. */
+export interface AgentActivity { readonly agentId: string; readonly name: string; readonly retired: boolean; readonly messages: number; readonly turns: number; readonly actions: number; readonly tasksDone: number; readonly prsOpened: number | null }
+export function agentActivityOf(v: unknown): AgentActivity[] {
+  const list = (v as { agents?: unknown } | null)?.agents;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((x): AgentActivity[] => {
+    const o = x as Record<string, unknown> | null;
+    if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
+    return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
+      prsOpened: typeof o.prsOpened === "number" && Number.isFinite(o.prsOpened) && o.prsOpened >= 0 ? Math.floor(o.prsOpened) : null }];
+  });
+}
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
 export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
@@ -1485,6 +1497,11 @@ export class Api {
   async usage(range: UsageRange): Promise<UsageReport> {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
+  }
+  /** #393, owners only: what each agent got done in a range. Local type until the contract's AgentActivity lands; anything malformed is dropped. */
+  async agentActivity(range: UsageRange): Promise<AgentActivity[]> {
+    if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
+    return agentActivityOf(await this.call<unknown>("GET", `/api/agents/activity?range=${range}`));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");

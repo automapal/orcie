@@ -3,7 +3,7 @@
 // Author: automapal-orcie-frontend.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, usageReportOf, type ProviderModels, type UsageLine, type UsageReport } from "../src/api";
+import { agentActivityOf, ApiError, usageReportOf, type ProviderModels, type UsageLine, type UsageReport } from "../src/api";
 import { AgentsOverview, overviewRows, Sparkline, type OverviewAgent } from "../src/AgentsOverview";
 import { setLocale } from "../src/i18n";
 import { parseLocation, formatLocation } from "../src/routes";
@@ -21,10 +21,12 @@ const AGENTS: OverviewAgent[] = [
   { id: "a2", name: "Bo", providerId: "openai", model: "gpt-5.5", paused: true },
 ];
 const days = ["2026-12-14", "2026-12-15", "2026-12-16"].map((day, i) => ({ day, pricedTokens: i * 1000 }));
+const ACTIVITY = [{ agentId: "a1", name: "Ada", retired: false, messages: 12, turns: 4, actions: 9, tasksDone: 3, prsOpened: null }, { agentId: "a2", name: "Bo", retired: false, messages: 1, turns: 1, actions: 0, tasksDone: 0, prsOpened: 2 }];
 function setup(onSet = vi.fn(async () => undefined), agents = AGENTS) {
   const api = {
     usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "30d" ? [line("a1", "Ada", 9000), line("a2", "Bo", 100), line("gone", "Old", 50)] : r === "7d" ? [line("a1", "Ada", 3000, days)] : [])),
     modelsByProvider: vi.fn(async () => PROVIDERS),
+    agentActivity: vi.fn(async () => ACTIVITY),
   };
   const onSignedOut = vi.fn();
   render(<AgentsOverview api={api as never} agents={agents} onSet={onSet} onSignedOut={onSignedOut} />);
@@ -52,6 +54,23 @@ describe("the page", () => {
     expect(screen.getByTestId("overview-work-a1")).toBeInTheDocument();
     expect(within(screen.getByTestId("overview-row-a1")).getAllByTestId("overview-spark")).toHaveLength(1);
     expect(within(screen.getByTestId("overview-row-a2")).queryByTestId("overview-spark")).toBeNull();
+  });
+  it("Work done: the 7-day counts per agent, a dash for no PR link, zeros for no activity, unavailable when the server has none", async () => {
+    const { api } = setup();
+    await screen.findByTestId("overview-row-a1");
+    expect(api.agentActivity).toHaveBeenCalledWith("7d");
+    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: 12 messages · 4 turns · 9 actions · 3 tasks done · — PRs opened");
+    expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("1 messages · 1 turns · 0 actions · 0 tasks done · 2 PRs opened");
+    expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("0 messages");
+  });
+  it("Work done says not available yet when the activity request fails", async () => {
+    const api = { usage: vi.fn(async (r: UsageReport["range"]) => report(r, [])), modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => { throw new ApiError(404, "not_found"); }) };
+    render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn()} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-work-a1")).toHaveTextContent("Not available yet");
+  });
+  it("agentActivityOf keeps well-formed rows and whole numbers, null for a missing PR count", () => {
+    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsOpened: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, prsOpened: 0 }]);
+    expect(agentActivityOf("nope")).toEqual([]);
   });
   it("a model in the same provider saves {model} after Save", async () => {
     const { onSet } = setup();
@@ -86,7 +105,7 @@ describe("the page", () => {
     expect(screen.getByTestId("overview-work-a1")).toHaveTextContent(/[一-鿿]/);
   });
   it("a usage failure says so", async () => {
-    const api = { usage: vi.fn(async () => { throw new Error("x"); }), modelsByProvider: vi.fn(async () => PROVIDERS) };
+    const api = { agentActivity: vi.fn(async () => []), usage: vi.fn(async () => { throw new Error("x"); }), modelsByProvider: vi.fn(async () => PROVIDERS) };
     render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn()} onSignedOut={vi.fn()} />);
     expect(await screen.findByTestId("overview-failed")).toBeInTheDocument();
   });
