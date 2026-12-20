@@ -8,7 +8,7 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange } from "./contract";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
-import type { AgentBrowserStatus } from "./contract";
+import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
@@ -248,12 +248,10 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 /** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
  * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
 export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
-/** #393: one agent's counts of work done in a range; prsLinked is null when the agent has no code-host link. */
-export interface AgentActivity { readonly agentId: string; readonly name: string; readonly retired: boolean; readonly messages: number; readonly turns: number; readonly actions: number; readonly tasksDone: number; readonly prsLinked: number | null }
-export function agentActivityOf(v: unknown): AgentActivity[] {
-  const list = (v as { agents?: unknown } | null)?.agents;
+export function agentActivityOf(v: unknown): AgentActivityRow[] {
+  const list: unknown = (v as Partial<AgentActivityView> | null)?.agents;
   if (!Array.isArray(list)) throw new Error("invalid agent activity"); // the page then says "Not available yet", not zeros
-  return list.flatMap((x): AgentActivity[] => {
+  return list.flatMap((x): AgentActivityRow[] => {
     const o = x as Record<string, unknown> | null;
     if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
     return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
@@ -1498,8 +1496,8 @@ export class Api {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
   }
-  /** #393, owners only: what each agent got done in a range. Local type until the contract's AgentActivity lands; anything malformed is dropped. */
-  async agentActivity(range: UsageRange): Promise<AgentActivity[]> {
+  /** #393, owners only: the rows of the contract's AgentActivityView; a malformed row is dropped, a reply without `agents` throws. */
+  async agentActivity(range: UsageRange): Promise<AgentActivityRow[]> {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return agentActivityOf(await this.call<unknown>("GET", `/api/agents/activity?range=${range}`));
   }
