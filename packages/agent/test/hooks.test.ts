@@ -194,14 +194,15 @@ describe("D39 hook endpoints on the agent service", () => {
     const vault = ["mcp__orcie__vault_list", "mcp__orcie__vault_get"], browser = ["mcp__browser__browser_navigate", "mcp__orcie__request_browser_help"];
     const offered = (i: Parameters<typeof claudeArgs>[0]) => { const a = claudeArgs(i); return a[a.indexOf("--allowedTools") + 1]!.split(","); };
     const base = { prompt: "p", model: "openai/gpt-5", web: true, browser: true, tools: { url: "http://127.0.0.1:1/tool", token: "t" } };
-    // What the model is offered:
+    // What the model is offered (the platform tools other than the vault are CLI commands now, #372, so only the vault and browser are MCP):
     for (const t of [...vault, ...browser]) expect(offered({ ...base, limited: true })).not.toContain(t);
-    expect(offered({ ...base, limited: true })).toContain("mcp__orcie__remember");
-    expect(offered({ ...base })).toEqual(expect.arrayContaining([...vault, ...browser])); // an ordinary Claude turn still has them
-    expect(offered({ ...base, limited: true, relaxed: true })).toEqual(expect.arrayContaining([...vault, ...browser]));
+    expect(offered({ ...base, limited: true })).toContain("Bash");
+    expect(offered({ ...base, limited: true })).not.toContain("mcp__orcie__remember");
+    expect(offered({ ...base })).toEqual(expect.arrayContaining([...vault, ...browser.filter((t) => t !== "mcp__orcie__request_browser_help")])); // an ordinary Claude turn still has them
+    expect(offered({ ...base, limited: true, relaxed: true })).toEqual(expect.arrayContaining([...vault, ...browser.filter((t) => t !== "mcp__orcie__request_browser_help")]));
     const a = claudeArgs({ ...base, limited: true });
     expect(a[a.indexOf("--disallowedTools") + 1]).toContain("mcp__orcie__vault_get");
-    expect(JSON.parse(a[a.indexOf("--mcp-config") + 1]!).mcpServers.browser).toBeUndefined();
+    expect(a).not.toContain("--mcp-config"); // held: no vault MCP server, no browser server
     expect(JSON.parse(claudeArgs({ ...base, limited: true, relaxed: true })[claudeArgs({ ...base, limited: true, relaxed: true }).indexOf("--mcp-config") + 1]!).mcpServers.browser).toBeDefined();
     // The hook's rule, through the service:
     const run = async (body: Record<string, unknown>, tools: string[]) => {

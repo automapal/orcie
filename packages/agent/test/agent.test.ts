@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { ALLOWED_TOOLS, claudeArgs, toolAllowed, claudeEnv, ioDetailTool, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
+import { ALLOWED_TOOLS, CLAUDE_BUILTIN_TOOLS, CLAUDE_MCP_TOOLS, CLI_TOOLS_NOTE, claudeArgs, toolAllowed, claudeEnv, ioDetailTool, parseClaudeLine, programName, TOOL_DETAIL_MAX, toolDetail, validModel, validSession, type TurnFn, withDecide, type TurnLine } from "../src/claude.js";
 import { TOOLS, VAULT_FILL_ENABLED } from "../src/tools.js";
 import { createAgentService, tokenMatches } from "../src/service.js";
 
@@ -57,8 +57,30 @@ describe("claude invocation", () => {
       "mcp__orcie__hire_agent", "mcp__orcie__create_room", "mcp__orcie__propose_plan", "mcp__orcie__set_agent_org", "mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__orcie__vault_request"]); // vault_fill: off (VAULT_FILL_ENABLED)
     for (const t of ALLOWED_TOOLS) expect(t).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/); // exact names, no patterns or wildcards
     const args = claudeArgs({ prompt: "p", model: "sonnet" });
-    expect(args[args.indexOf("--allowedTools") + 1]).toBe(ALLOWED_TOOLS.join(","));
+    // #372: the Claude CLI gets the built-ins plus the vault tools only; every other platform tool is a shell command (orcie-tool).
+    expect(args[args.indexOf("--allowedTools") + 1]).toBe([...CLAUDE_BUILTIN_TOOLS, ...CLAUDE_MCP_TOOLS].join(","));
+    expect([...CLAUDE_BUILTIN_TOOLS, ...CLAUDE_MCP_TOOLS]).toEqual(ALLOWED_TOOLS.filter((t) => !t.startsWith("mcp__orcie__") || t.includes("vault_")));
     expect(args.join(" ")).not.toMatch(/bypass|skip-permissions|acceptEdits|permission-mode/i);
+  });
+  it("#372: with platform tools the Claude CLI gets only the vault tools on MCP and a one-line CLI note in its system prompt", () => {
+    const tools = { url: "http://127.0.0.1:7000/tool", token: "t" };
+    const args = claudeArgs({ prompt: "p", model: "sonnet", tools, system: "base rules" });
+    const mcp = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
+    expect(Object.keys(mcp.mcpServers)).toEqual(["orcie"]);
+    expect(mcp.mcpServers.orcie.env.ORCIE_TOOL_ALLOW).toBe("vault_list,vault_get,vault_request");
+    const sys = args[args.indexOf("--append-system-prompt") + 1]!;
+    expect(sys.startsWith("base rules\n\n")).toBe(true);
+    expect(sys).toContain(CLI_TOOLS_NOTE);
+    for (const c of ["remember", "read_room", "send_message", "request_browser_help", "hire_agent"]) expect(CLI_TOOLS_NOTE).toContain(c);
+    expect(CLI_TOOLS_NOTE).toContain("mcp__orcie__vault_get");
+    const env = claudeEnv({ PATH: "/bin" }, undefined, undefined, undefined, tools);
+    expect(env.ORCIE_TOOL_URL).toBe("http://127.0.0.1:7000/tool");
+    expect(env.ORCIE_TURN_TOKEN).toBe("t");
+    expect(claudeEnv({ PATH: "/bin" })).not.toHaveProperty("ORCIE_TURN_TOKEN");
+    // A limited (held) turn gets no orcie MCP server at all; the vault stays denied.
+    const held = claudeArgs({ prompt: "p", model: "openai/gpt-5", tools, limited: true });
+    expect(held).not.toContain("--mcp-config");
+    expect(held[held.indexOf("--allowedTools") + 1]!.split(",")).not.toContain("mcp__orcie__vault_get");
   });
   it("passes the prompt by stdin and validates model and session against flag injection", () => {
     expect(claudeArgs({ prompt: "p", model: "sonnet" })).not.toContain("p");
@@ -80,8 +102,8 @@ describe("claude invocation", () => {
     expect(allowed(br)).not.toContain("mcp__browser__browser_run_code_unsafe");
     expect(br[br.indexOf("--disallowedTools") + 1]!.split(",")).toEqual(["mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "mcp__browser__browser_drop"]);
     expect(JSON.parse(br[br.indexOf("--mcp-config") + 1]!).mcpServers.browser).toEqual({ command: process.execPath, args: ["/app/dist/browser-pipe.js"] });
-    // B4: asking the owner for help comes with the browser, and only with it.
-    expect(allowed(br)).toContain("mcp__orcie__request_browser_help");
+    // B4: asking the owner for help is a CLI command now (request_browser_help), listed in the CLI note, not an MCP tool.
+    expect(allowed(br)).not.toContain("mcp__orcie__request_browser_help");
     expect(toolAllowed("mcp__orcie__request_browser_help", true, true)).toBe(true);
     expect(toolAllowed("mcp__orcie__request_browser_help", true, false)).toBe(false);
     expect(toolAllowed("mcp__orcie__request_browser_help", false, true)).toBe(false);

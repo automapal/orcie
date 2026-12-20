@@ -217,6 +217,12 @@ export const ALLOWED_TOOLS: readonly string[] = [
   ...(VAULT_FILL_ENABLED ? ["mcp__orcie__vault_fill"] : []),
 ];
 export const VAULT_TOOL_NAMES: readonly string[] = ["mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__orcie__vault_request"];
+/** #372: the vault tools the Claude runner keeps as MCP tools (D69: the vault kill removes anything started from Bash). */
+export const CLAUDE_MCP_TOOLS: readonly string[] = [...VAULT_TOOL_NAMES, ...(VAULT_FILL_ENABLED ? ["mcp__orcie__vault_fill"] : [])];
+/** #372: the CLI's own built-in tools; every other platform tool is a shell command (orcie-tool), so no schema rides in the session. */
+export const CLAUDE_BUILTIN_TOOLS: readonly string[] = ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "ToolSearch"];
+/** #372: one-line list of the shell commands the Claude runner offers, appended to its system prompt (legacy harness/orcie-tool way). */
+export const CLI_TOOLS_NOTE = "Platform tools are shell commands in your PATH (not MCP tools): remember, recall, list_rooms, read_room, send_message, remind_me, still_working, task_next, task_add, task_finish, list_reminders, cancel_reminder, promise_add, promise_list, promise_done, promise_cancel, ask_owner, check_request, use_approval, report_status, fetch_file, share_file, request_browser_help, hire_agent, propose_plan, set_agent_org, create_room. Run `orcie-tool` for every command's usage, or `<command> --help` for one (e.g. remember \"a durable note\", read_room \"#room\", send_message owner \"text\"). Vault tools stay MCP tools: mcp__orcie__vault_list, mcp__orcie__vault_get, mcp__orcie__vault_request.";
 
 /** The CLI's web tools, added to the allowlist only for an agent whose profile has web on (agent-browser B1). */
 export const WEB_TOOLS: readonly string[] = ["WebSearch", "WebFetch"];
@@ -306,12 +312,14 @@ export const NODE_BIN = process.execPath;
  * with the turn's model key. No provider credential is ever passed on: the container has none, and any key or token in the
  * service's own environment is dropped.
  */
-export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess, only?: string): NodeJS.ProcessEnv {
+export function claudeEnv(src: NodeJS.ProcessEnv, hook?: HookAccess, model?: ModelAccess, only?: string, tools?: ToolAccess): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const k of ["PATH", "HOME", "LANG", "TERM", "GIT_TERMINAL_PROMPT"]) if (src[k] !== undefined) env[k] = src[k];
   if (env["PATH"] !== undefined) env["PATH"] = agentPath(env["PATH"]);
   Object.assign(env, installEnv(src));
   if (hook) { env["AGENT_PORT"] = String(hook.port); env["ORCIE_HOOK_TOKEN"] = hook.token; }
+  // #372: the orcie-tool CLI in Bash reads these two, as the MCP server did from its own config.
+  if (tools) { env["ORCIE_TOOL_URL"] = tools.url; env["ORCIE_TURN_TOKEN"] = tools.token; }
   if (model) { env["ANTHROPIC_BASE_URL"] = `${model.root}/anthropic`; env["ANTHROPIC_API_KEY"] = model.key; }
   // D112: on another provider's models the CLI's own family names (and its small model for titles) all mean the hired model: the tunnel allows no other.
   if (only !== undefined) for (const k of ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"]) env[k] = only;
@@ -356,19 +364,21 @@ export function claudeArgs(input: RunInput): string[] {
   const held = input.limited === true && input.relaxed !== true; // D112: a limited turn outside relaxed mode has no vault and no browser
   const browser = input.web === true && input.browser === true && !held;
   const denied = [...(input.web === true ? [] : WEB_TOOLS), ...(browser ? BROWSER_DENIED : [BROWSER_SERVER]), ...(held ? VAULT_TOOL_NAMES : [])];
+  // #372: the orcie MCP server now carries only the vault tools (D69); the rest are shell commands (orcie-tool) in the CLI's PATH.
+  const mcpAllow = CLAUDE_MCP_TOOLS.map((t) => t.slice("mcp__orcie__".length));
   const servers: Record<string, unknown> = {
-    ...(input.tools ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token } } } : {}),
+    ...(input.tools && !held ? { orcie: { command: NODE_BIN, args: [MCP_SERVER_PATH], env: { ORCIE_TOOL_URL: input.tools.url, ORCIE_TURN_TOKEN: input.tools.token, ORCIE_TOOL_ALLOW: mcpAllow.join(",") } } } : {}),
     ...(browser ? { browser: { command: NODE_BIN, args: [BROWSER_PIPE_PATH] } } : {}),
   };
   return ["-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "",
     // Bound the re-sent cached transcript: only Anthropic's own models compact here (DeepSeek/OpenRouter, `limited`, keep their
     // own larger windows and default compaction). The CLI's minimum is 100k tokens.
     ...(input.limited !== true ? ["--autocompact", String(CLAUDE_AUTOCOMPACT_TOKENS)] : []),
-    "--allowedTools", [...ALLOWED_TOOLS.filter((t) => !(held && VAULT_TOOL_NAMES.includes(t))), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? [...BROWSER_TOOLS, BROWSER_HELP_TOOL] : [])].join(","),
+    "--allowedTools", [...CLAUDE_BUILTIN_TOOLS, ...(held ? [] : CLAUDE_MCP_TOOLS), ...(input.web === true ? WEB_TOOLS : []), ...(browser ? BROWSER_TOOLS : [])].join(","),
     ...(denied.length ? ["--disallowedTools", denied.join(",")] : []), "--model", input.model,
     ...(input.sessionId ? ["--resume", input.sessionId] : []),
     // Appended on every call, resumed ones too, so the current profile always applies. argv without a shell: no quoting issues.
-    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.system] : (() => { throw new Error("invalid system text"); })()) : []),
+    ...(input.system !== undefined ? (validSystem(input.system) ? ["--append-system-prompt", input.tools ? `${input.system}\n\n${CLI_TOOLS_NOTE}` : input.system] : (() => { throw new Error("invalid system text"); })()) : []),
     ...(Object.keys(servers).length ? ["--mcp-config", JSON.stringify({ mcpServers: servers })] : [])];
 }
 
@@ -464,7 +474,7 @@ export function createClaudeRunner(opts: { bin?: string; cwd?: string; env?: Nod
   return withDecide(async function* (input, signal) {
     // A restricted turn runs in a fresh empty folder: no CLAUDE.md, .mcp.json or notes of the agent's workspace can reach it.
     const emptyDir = input.restricted === true ? mkdtempSync(join(tmpdir(), "orcie-restricted-")) : undefined;
-    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess, input.limited === true ? input.model : undefined), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(opts.bin ?? "claude", [...claudeArgs(input), ...(opts.extraArgs ?? [])], { cwd: emptyDir ?? opts.cwd, env: claudeEnv(opts.env ?? process.env, input.hook, input.modelAccess, input.limited === true ? input.model : undefined, input.tools), stdio: ["pipe", "pipe", "pipe"] });
     if (child.pid !== undefined) input.hook?.onPid?.(child.pid);
     // SIGTERM, then SIGKILL after a short grace if the CLI hasn't closed: a stop from the caller (the service aborts when the
     // server drops the request) and our own limits both end a CLI that ignores SIGTERM.

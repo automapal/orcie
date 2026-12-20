@@ -33,7 +33,7 @@ describe("tool catalogue", () => {
   it("is passed to the CLI as an mcp config with the per-turn token", () => {
     const args = claudeArgs({ prompt: "p", model: "m", tools: { url: "http://127.0.0.1:7000/tool", token: "turn-tok" } });
     const cfg = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
-    expect(cfg.mcpServers.orcie.env).toEqual({ ORCIE_TOOL_URL: "http://127.0.0.1:7000/tool", ORCIE_TURN_TOKEN: "turn-tok" });
+    expect(cfg.mcpServers.orcie.env).toEqual({ ORCIE_TOOL_URL: "http://127.0.0.1:7000/tool", ORCIE_TURN_TOKEN: "turn-tok", ORCIE_TOOL_ALLOW: "vault_list,vault_get,vault_request" });
     expect(claudeArgs({ prompt: "p", model: "m" })).not.toContain("--mcp-config");
   });
 });
