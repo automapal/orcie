@@ -117,6 +117,10 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     };
     const off = await ask("@Bella what is Judy's favourite gift?", "w1");
     expect(off.restricted).toBe(true); expect(off.prompt).not.toContain("Bluefin-D104");
+    // Alvin's mirrored answer to w1 wakes Bella too, over the relay and a moment later. If that turn starts after the switch is on it
+    // is the unrelaxed turn that sees the fact (and saves the session, so w2 resumes without it: #373). Let it end before the switch.
+    await expect.poll(async () => (await tB()).some((t) => t.agentId === bella.id && t.prompt.includes("echo: @Bella what is Judy's favourite gift?")), { timeout: 30_000 }).toBe(true);
+    await settle();
     expect((await B.request.put("/api/safety/relaxed", { data: { on: true }, headers: { "x-csrf-token": B.csrf } })).status()).toBe(200);
     const on = await ask("@Bella and now, Judy's favourite gift?", "w2");
     expect(on.restricted).toBe(false); expect(on.prompt).toContain("Bluefin-D104");
@@ -230,7 +234,7 @@ test.describe("D101 walk: link by name, then a shared room with an agent from ea
     await page.reload();
     await expect(input).toHaveValue("Sam Guest");
     await page.getByTestId("shared-name-clear").click();
-    await expect(page.getByTestId("shared-name-note")).toHaveText('Cleared. You show as "Owner" in shared rooms.');
+    await expect(page.getByTestId("shared-name-note")).toHaveText("Cleared. Your posts in shared rooms use your own name in this Orcie.");
     await expect(input).toHaveValue("");
     expect((await post(B, `/api/conversations/${mirror}/messages`, { text: "Unnamed post", clientMessageId: "w-name-2" })).status()).toBe(201);
     expect(await hostCopy("Unnamed post")).toEqual({ name: "Owner", org: "d101-bravo" });
