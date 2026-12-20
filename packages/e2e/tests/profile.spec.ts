@@ -88,7 +88,7 @@ test("PATCH needs the owner's anti-forgery token, takes only the profile, and re
   expect([401, 403, 404]).toContain((await raw("PATCH", url, { origin: "http://127.0.0.1", [CSRF]: csrf }, JSON.stringify({ profile: { role: "x" } }))).status);
 });
 
-test("an edit starts a fresh session on the next turn; no edit resumes; other agents are unaffected", async ({ request }) => {
+test("an edit keeps the session (#373) and the new profile reaches the next turn; other agents are unaffected", async ({ request }) => {
   const name = `Ses${letters()}`;
   const a = (await (await request.post("/api/agents", { data: { name, providerId: "fake", profile: { role: "First role" } }, headers: { [CSRF]: csrf } })).json()) as Agent;
   await post(request, a.dmId, "one");
@@ -105,12 +105,12 @@ test("an edit starts a fresh session on the next turn; no edit resumes; other ag
   expect((await request.patch(`/api/agents/${a.id}`, { data: { profile: { role: edited } }, headers: { [CSRF]: csrf } })).status()).toBe(200);
   await post(request, a.dmId, "three");
   const t3 = await nextTurn(4);
-  expect(t3.sessionIn, "an edit starts a fresh session").toBeNull();
+  expect(t3.sessionIn, "an edit keeps the session (#373)").toBe(t2.sessionOut);
   expect(t3.system).toContain(edited);
   expect(t3.system).not.toContain("First role");
   await post(request, a.dmId, "four");
   const t4 = await nextTurn(5);
-  expect(t4.sessionIn, "and then resumes that one").toBe(t3.sessionOut);
+  expect(t4.sessionIn, "and the next turn resumes it too").toBe(t3.sessionOut);
   await post(request, other.dmId, "echo two");
   const e2 = await nextTurn(6);
   expect(e2.sessionIn, "another agent keeps its session").toBe(e1.sessionOut);

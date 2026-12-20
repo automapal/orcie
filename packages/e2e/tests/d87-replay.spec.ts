@@ -113,15 +113,15 @@ test("D87 replay: after a web (tainted) turn, try again / what did I just say / 
   for (const m of agent) expect(m.text, "no reply says it lacks the earlier part").not.toMatch(LOST);
 });
 
-test("D87 replay: a reset session (profile edit) still sees the history, and answers once", async ({ request }) => {
+test("D87 replay: after a profile edit (the session is kept since #373) the agent still sees the history, and answers once", async ({ request }) => {
   const a = await shopper(request);
   const c = { h1: `SHOES${letters()}`, h2: `SIZE${letters()}`, h3: `COLOR${letters()}`, h4: `STORE${letters()}` };
   await script(["ok 1", "ok 2", "ok 3", "ok 4", "You said the store."]);
   for (const h of [c.h1, c.h2, c.h3, c.h4]) await say(request, a.dmId, `note ${h}`);
   const prev = (await turns()).at(-1)!;
-  expect((await request.patch(`/api/agents/${a.id}`, { data: { profile: { role: "Shopper", description: `reset ${letters()}` } }, headers: { [CSRF]: csrf } })).status(), "a profile edit resets the session").toBe(200);
+  expect((await request.patch(`/api/agents/${a.id}`, { data: { profile: { role: "Shopper", description: `reset ${letters()}` } }, headers: { [CSRF]: csrf } })).status(), "a profile edit is accepted").toBe(200);
   const after = await say(request, a.dmId, "what did I just say?");
-  expect(after.turn.sessionIn, "the session was reset, not resumed").not.toBe(prev.sessionOut);
-  await sees(after.turn, [c.h4, c.h3, c.h2, c.h1], "after reset");
+  expect(after.turn.sessionIn, "the session is kept across a profile edit (#373)").toBe(prev.sessionOut);
+  await sees(after.turn, [c.h4, c.h3, c.h2, c.h1], "after the edit");
   for (const m of await messages(request, a.dmId)) if (m.senderRole === "agent") expect(m.text).not.toMatch(LOST);
 });
