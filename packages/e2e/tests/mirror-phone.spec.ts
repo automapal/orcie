@@ -31,7 +31,8 @@ test("a mirror has a message box, a tappable Add my agent and Leave, and no side
   await page.route(`**/api/conversations/${room.id}/mirror/agents`, async (r) => { added = r.request().postDataJSON(); m = { ...m, agents: [{ agentId: mine.id, name: mine.name }] }; await r.fulfill({ json: {} }); });
   await page.route(`**/api/conversations/${room.id}/mirror/agents/${mine.id}`, async (r) => { removed = r.request().method() === "DELETE"; m = { ...m, agents: [] }; await r.fulfill({ json: {} }); });
   let posted: Record<string, unknown> | undefined;
-  await page.route(`**/api/conversations/${room.id}/messages`, async (r) => {
+  await page.route(`**/api/conversations/${room.id}/messages**`, async (r) => {
+    if (r.request().method() === "GET") return r.fulfill({ json: { messages: [] } }); // an empty mirror, whatever earlier specs posted in this room
     if (r.request().method() !== "POST") return r.fallback();
     posted = r.request().postDataJSON() as Record<string, unknown>;
     await r.fulfill({ status: 409, json: { error: "x", code: "room_post_rate" } });
