@@ -232,7 +232,7 @@
  "notice.reason.turn.no_provider_signed_in": "Sign in to an AI provider to start.",
  "notice.reason.turn.model_not_supported": "{agent} cannot answer: {provider}'s {model} isn't supported in Orcie yet: the platform hasn't checked what its requests look like. Pick {supported}. Change its model under Resources.",
  "notice.reason.turn.codex_model_not_supported": "{agent} could not answer: the '{model}' model is not supported when using Codex with a ChatGPT account. Choose another model in its Resources, then send the message again.",
- "notice.reason.turn.container_down": "{agent} could not answer: its container isn't running. Restart it, then send the message again.",
+ "notice.reason.turn.container_down": "{agent} could not answer: {cause}. Restart it, then send the message again. If it keeps happening, run `orcie doctor`.",
  "notice.reason.turn.provider_limit": "{agent} could not answer: its AI provider's usage limit was reached. Try again later.",
  "notice.reason.turn.images_building": "{agent} could not answer yet: Orcie is still building its agent images after an update (a few minutes). Send the message again then.",
  "notice.reason.turn.failed": "{agent} could not answer. Send the message again or try later.",

@@ -14,7 +14,7 @@ const A = { agent: "Ada" };
 const PARAMS: Readonly<Record<NoticeReason, Record<string, string | number>>> = {
   "turn.provider_unavailable": { ...A, provider: "claude" }, "turn.provider_signed_out": { ...A, provider: "claude" }, "turn.no_provider_signed_in": {},
   "turn.model_not_supported": { ...A, provider: "openai", model: "gpt-x" }, "turn.codex_model_not_supported": { ...A, model: "gpt-x" },
-  "turn.container_down": A, "turn.provider_limit": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
+  "turn.container_down": { ...A, cause: "its container isn't running" }, "turn.provider_limit": A, "turn.images_building": A, "turn.failed": A, "turn.no_answer": A,
   "turn.stopped_vault": A, "turn.restart_gave_up": { ...A, count: 3 }, "turn.model_reset": { ...A, model: "m2" },
   "limit.daily_reached": { ...A, kind: "tokens", limit: 1000000, day: "2026-12-18" }, "wake.cap_in_a_row": { ...A, count: 5 },
   "wake.cap_today": A, "wake.missed_while_away": A, "guest.tools_refused": A,
@@ -52,8 +52,8 @@ describe("#183 notice reasons on the web", () => {
 
   it("the owner sees the Chinese sentence in a system message; members keep the fixed text", () => {
     act(() => setLocale("zh-CN"));
-    const m = { text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: "Ada" }, noticeCode: "agent-container-down" };
-    expect(systemText(m, true)).toBe("Ada 无法回复：它的容器没有运行。请重启它，然后重新发送消息。");
+    const m = { text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: "Ada", cause: "the agent answered the server with HTTP 500" }, noticeCode: "agent-container-down" };
+    expect(systemText(m, true)).toBe("Ada 无法回复：the agent answered the server with HTTP 500。请重启它，然后重新发送消息。如果仍然如此，请运行 `orcie doctor`。");
     expect(systemText(m, false)).toBe("有个智能体无法回复，因为它的容器没有运行。");
     expect(systemText({ text: SERVER, noticeReason: "agent.switch_failed", noticeParams: { agent: "Ada", provider: "openai", from: "claude", model: "m1", error: "no such image" } }, true))
       .toBe("Ada 无法在 OpenAI 上启动，所以继续使用 Claude（m1）。容器错误：no such image。");

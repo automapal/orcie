@@ -309,7 +309,7 @@ export interface SessionRef {
 
 /** A turn the provider ended with its own structured error code (P0b); any other failure is a plain Error. */
 export class ProviderTurnError extends Error {
-  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit") { super(message); }
+  constructor(message: string, readonly code: "model_not_found" | "stopped_vault" | "container_down" | "provider_limit", /** For container_down: why the server couldn't reach the container, in plain words (the doctor row's causes). */ readonly cause?: string) { super(message); }
 }
 
 export type TurnEvent =

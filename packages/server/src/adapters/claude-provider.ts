@@ -171,7 +171,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
     if (input.signal?.aborted) abort.abort(); else input.signal?.addEventListener("abort", onStop, { once: true });
     try {
       const info = await t.runtime.inspect(input.agentId);
-      if (info.state !== "running" || !info.hostPort) throw new ProviderTurnError("agent container is not running", "container_down");
+      if (info.state !== "running") throw new ProviderTurnError("agent container is not running", "container_down", "its container isn't running");
+      if (!info.hostPort) throw new ProviderTurnError("agent container has no published port", "container_down", "Docker published no port the server can call");
       const token = t.agentToken(input.agentId);
       if (!token) throw new Error("agent has no token");
       // C3 (QA): before any restricted prompt leaves the server, ask the image whether it really runs restricted turns. Asked every
@@ -187,8 +188,8 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         signal: abort.signal,
         body: JSON.stringify({ prompt: input.prompt, model: input.model, ...(input.images && input.images.length > 0 ? { images: input.images } : {}), ...(input.sessionRef ? { sessionId: input.sessionRef.value } : {}), ...(input.system ? { system: input.system } : {}), web: input.web === true, browser: input.browser === true, serverDecides: true, ...(t.providerId !== CLAUDE_PROVIDER_ID ? { limited: true } : {}), ...(input.restricted === true ? { restricted: true } : {}), ...(input.relaxed === true && input.restricted !== true ? { relaxed: true } : {}), ...(t.agentRuntime !== undefined ? { runtime: t.agentRuntime } : {}) }),
-      }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down"); });
-      if (!r.ok || !r.body) throw new Error(`agent service answered ${r.status}`);
+      }).catch((e: unknown) => { throw abort.signal.aborted ? e : new ProviderTurnError("the agent container did not answer", "container_down", `the server couldn't connect to it on 127.0.0.1:${info.hostPort}`); });
+      if (!r.ok || !r.body) throw new ProviderTurnError(`agent service answered ${r.status}`, "container_down", `the agent answered the server with HTTP ${r.status}`);
       // Second check: the stream itself must say it ran restricted (the header comes from the same code path that dropped the tools).
       if (input.restricted === true && r.headers.get("x-orcie-restricted") !== "1") { abort.abort(); throw new Error(RESTRICTED_UNSUPPORTED); }
       let sessionValue = input.sessionRef?.value;
