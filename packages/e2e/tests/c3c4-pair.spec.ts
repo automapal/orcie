@@ -146,8 +146,6 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     expect((await B.req("POST", `/api/conversations/${room}/mirror/agents`, { agentId: "echo" })).status).toBeLessThan(300);
     await expect(pa.getByText("echo (Beta) joined the room.")).toBeVisible();
     await expect(status(pa)).toContainText("2 members");
-    // The guest page does not poll its own mirror list after a change made outside it, so reload before reading the header.
-    await pb.reload();
     await expect(status(pb)).toContainText("your agents: echo");
     await post(A, room, "hello from A"); await post(B, room, "hello from B");
     for (const p of [pa, pb]) {
@@ -160,7 +158,6 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     await sleepUntilMirror(B, room, "ended");
     await expect(pa.getByText("echo (Beta) left the room.")).toBeVisible();
     await expect(status(pa)).toContainText("1 member");
-    await pb.reload(); // the guest page does not live-refresh a mirror change made outside it
     await expect(status(pb)).toHaveText("Shared from Alpha (ended)");
     await expect(status(pb).getByTestId("status-dot")).toHaveCount(0);
     await expect(pb.getByTestId("mirror-line")).toContainText("You left this shared room");
@@ -178,9 +175,7 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     const cut = await A.req("DELETE", `/api/conversations/${room}/peers/${aPeer}`);
     expect(cut.status, cut.text).toBeLessThan(300);
     await sleepUntilMirror(B, room, "ended");
-    await pa.reload();
     await expect(status(pa)).toContainText("1 member");
-    await pb.reload(); // the guest page does not live-refresh a mirror change made outside it
     await expect(status(pb)).toHaveText("Shared from Alpha (ended)");
     await expect(pb.getByText("Removed by Alpha")).toBeVisible();
     await expect(pb.getByTestId("mirror-line")).toContainText("The host removed your Orcie");

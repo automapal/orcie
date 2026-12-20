@@ -32,6 +32,8 @@ export interface RoomGuestDeps {
   /** A system line in the mirror ("<agent> was removed by <org>", "Removed by <org>", "Pairing cut"). */
   /** #183: `reason` is which sentence `text` is, with its words. */
   notice(conversationId: string, text: string, reason: NoticeReasonOf): void;
+  /** The mirror changed (it ended: left, or the pairing was cut); the owner's pages refetch. */
+  changed?(conversationId: string): void;
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
   now(): Date;
@@ -311,6 +313,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       if (!d.send(byId.peerId, "room.agents", { roomId: byId.roomId, add: [{ agentId, displayName: cleanPeerName(agent.name).slice(0, ROOM_LIMITS.labelMax) }] })) return refusal("peer_unreachable");
       d.store.addAgent(conversationId, agentId);
       d.audit("room.agent_added", `mirror ${conversationId}: agent ${agentId} added`);
+      d.changed?.(conversationId);
       return { ok: true };
     },
     removeAgent(conversationId, agentId) {
@@ -320,6 +323,7 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       d.store.removeAgent(conversationId, agentId);
       d.send(m.peerId, "room.agents", { roomId: m.roomId, remove: [agentId] });
       d.audit("room.agent_removed", `mirror ${conversationId}: agent ${agentId} removed`);
+      d.changed?.(conversationId);
       return { ok: true };
     },
     leave(conversationId) {
@@ -331,10 +335,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
       endPosts(conversationId);
       d.send(m.peerId, "room.leave", { roomId: m.roomId });
       d.audit("room.left", `mirror ${conversationId}: left`);
+      d.changed?.(conversationId);
       return { ok: true };
     },
     peerCut(peerId) {
-      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); }
+      for (const m of d.store.ofPeer(peerId)) if (m.state === "active" && d.store.end(m.conversationId, "pairing_cut")) { endPosts(m.conversationId); d.notice(m.conversationId, "Ended: pairing cut", ["room.pairing_cut"]); d.changed?.(m.conversationId); }
       d.activity?.peerCut(peerId);
       turns.delete(peerId);
     },

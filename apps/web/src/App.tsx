@@ -463,7 +463,8 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
       }
       // C4: a system line (an agent joined or left, a share ended) can change who is in the room, and a host ending a shared room
       // sends the guest nothing else; refetch the list once so the header, the avatars and the mirror bar follow without a reload.
-      else if (ev.type === "message" && ev.message.senderRole === "system" && !listsRefreshing.current) {
+      // A guest left or the host cut or removed someone (room_changed) says the same without a line in the room.
+      else if (((ev.type === "message" && ev.message.senderRole === "system") || ev.type === "room_changed") && !listsRefreshing.current) {
         listsRefreshing.current = true;
         void api.conversations().then((l) => setConversations(l))
           .catch((e) => { if (e instanceof SignedOutError) goSignedOut(); })

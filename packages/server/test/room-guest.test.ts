@@ -50,6 +50,18 @@ describe("C4 guest: a shared room", () => {
     expect(turns).toEqual([]); expect(shown).toEqual([]); expect(sent).toEqual([]);
   });
 
+  it("the owner's pages are told when a mirror changes: add and remove an agent, leave, and a pairing cut", async () => {
+    const changed: string[] = [];
+    const g = createRoomGuest({ ...deps(), store: mirrors!, ownAgent: (id) => own[id], createMirrorConversation: () => `conv_${++convN}`, notify: () => {}, show: () => {},
+      notice: () => {}, selfOrg: () => "Home Org", notifyOrgAdded: () => {}, changed: (c) => { changed.push(c); } });
+    await g.hooks.invited(invite()); await g.hooks.invited(invite("pH", "room2"));
+    expect(g.addAgent("conv_1", "me1")).toEqual({ ok: true }); expect(g.removeAgent("conv_1", "me1")).toEqual({ ok: true });
+    expect(g.leave("conv_1")).toEqual({ ok: true });
+    g.peerCut("pH");
+    expect(changed).toEqual(["conv_1", "conv_1", "conv_1", "conv_2"]);
+    expect(g.addAgent("conv_1", "me1")).toMatchObject({ ok: false }); expect(changed).toHaveLength(4); // a refused change tells nobody
+  });
+
   it("a second share of the same room is refused; the same room id from another pairing is another mirror", async () => {
     const g = guest();
     await g.hooks.invited(invite());
