@@ -179,6 +179,9 @@ export type StreamEvent =
   /** D98: an Orcie-to-Orcie invite was added or changed state (GET /api/peers/invites is the list). `waiting` = incoming invites showing
    *  their code, waiting for the owner's Accept or Decline. Owner only. */
   | (Base & { readonly type: "invites"; readonly waiting: number })
+  /** C4 r2: a room application or invite was added or answered (GET /api/peers/rooms/pending is the list). `waiting` = incoming ones
+   *  the owner has not answered. Owner only. */
+  | (Base & { readonly type: "room_pending"; readonly waiting: number })
   /** D94: a security notice (GET /api/notices) was added or dismissed; `open` = how many are open. Owner only. */
   | (Base & { readonly type: "notices"; readonly open: number })
   /** C3 (D82): a reply or refusal arrived for the owner's own remote DM to a peer's shared agent (REMOTE_DM_EVENT). The page

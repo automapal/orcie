@@ -6,6 +6,11 @@
 //   DELETE /api/conversations/:id/peers/:peerId                          take that Orcie out of this room: room.leave (no agentId)
 //   DELETE /api/conversations/:id/remote-members/:peerId/:agentId        take one of its agents out: room.leave {agentId}; final
 // Guest (the Orcie it was shared with), owner only, 2FA + CSRF:
+//   POST   /api/peers/rooms/apply                              {identifier, roomId}  C4 r2: ask the host of a room to let this Orcie in: room.apply
+//        -> 202 {id}. 400 bad_identifier (before any fetch), 429 too_many, 403 refused (an unknown or not-offered room answers like any refusal),
+//        409 name_changed, 503 name_unavailable (see RoomApplyError).
+//   GET    /api/peers/rooms/pending                            -> {pending: RoomPendingItem[]}  both directions, like /api/peers/invites
+//   POST   /api/peers/rooms/pending/:id/accept|decline         -> the RoomPendingItem; 409 not_open
 //   POST   /api/conversations/:id/mirror/agents                {agentId} add one of the guest's own agents: room.agents {add}
 //   DELETE /api/conversations/:id/mirror/agents/:agentId                 take it out again: room.agents {remove}
 //   POST   /api/conversations/:id/mirror/leave                 {}        leave the room: room.leave (no agentId); final
@@ -20,6 +25,7 @@
 //
 // C4 #359: live status of the other Orcie's agents (`room.activity`). It is ephemeral display data only: held in memory for
 // at most ROOM_LIMITS.activityTtlMs, never stored and never given to agents. The views below expose it; absent means idle.
+import { parseOrcieIdentifier } from "./names.js";
 import type { RoomActivityState, RoomRosterEntry } from "./room-frames.js";
 
 /** C4 #359: one remote agent's live status in a shared room. */
@@ -115,9 +121,35 @@ const exactly = (v: Record<string, unknown>, keys: readonly string[]) => Object.
 export function parseSharePeerBody(v: unknown): SharePeerBody | undefined {
   return isObj(v) && exactly(v, ["peerId"]) && typeof v["peerId"] === "string" && ID.test(v["peerId"]) ? { peerId: v["peerId"] } : undefined;
 }
+/** C4 r2: `POST /api/peers/rooms/apply`. `name` is the identifier's label, already checked (400 `bad_identifier` otherwise, before any fetch). */
+export interface ApplyBody { identifier: string; name: string; roomId: string }
+export function parseApplyBody(v: unknown): ApplyBody | undefined {
+  if (!isObj(v) || !exactly(v, ["identifier", "roomId"])) return undefined;
+  const name = parseOrcieIdentifier(v["identifier"]);
+  return name === undefined || typeof v["roomId"] !== "string" || !ID.test(v["roomId"]) ? undefined : { identifier: v["identifier"] as string, name, roomId: v["roomId"] };
+}
 export function parseMirrorAddAgentBody(v: unknown): MirrorAddAgentBody | undefined {
   return isObj(v) && exactly(v, ["agentId"]) && typeof v["agentId"] === "string" && ID.test(v["agentId"]) ? { agentId: v["agentId"] } : undefined;
 }
 export function parseMirrorLeaveBody(v: unknown): MirrorLeaveBody | undefined {
   return isObj(v) && Object.keys(v).length === 0 ? {} : undefined;
 }
+
+/** C4 r2: every refusal code of POST /api/peers/rooms/apply and the pending answers. */
+export const ROOM_PENDING_ERRORS = ["bad_identifier", "too_many", "refused", "name_changed", "name_unavailable", "not_open"] as const;
+export type RoomPendingError = (typeof ROOM_PENDING_ERRORS)[number];
+/** C4 r2: one open application or invite (`in` = another Orcie sent it to us, `out` = we sent it). `fingerprint` is the other Orcie's pairing fingerprint. */
+export interface RoomPendingItem {
+  id: string;
+  dir: "in" | "out";
+  kind: "apply" | "invite";
+  org: string;
+  identifier: string;
+  roomId: string;
+  roomTitle?: string;
+  fingerprint: string;
+  createdAt: string;
+  expiresAt: string;
+}
+export interface RoomPendingList { pending: RoomPendingItem[] }
+export interface RoomApplyAccepted { id: string }

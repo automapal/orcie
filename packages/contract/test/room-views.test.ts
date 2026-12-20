@@ -23,3 +23,13 @@ describe("C4 room route bodies (strict)", () => {
     expect(parseMirrorLeaveBody(undefined)).toBeUndefined();
   });
 });
+
+import { parseApplyBody } from "../src/room-views.js";
+describe("C4 r2 bodies", () => {
+  it("apply: exactly {identifier, roomId}", () => {
+    expect(parseApplyBody({ identifier: "alice.user.orcie.automapal.com", roomId: "r_1" })).toEqual({ identifier: "alice.user.orcie.automapal.com", name: "alice", roomId: "r_1" });
+    expect(parseApplyBody({ identifier: "alice.user.orcie.automapal.com" })).toBeUndefined();
+    expect(parseApplyBody({ identifier: "alice.user.orcie.automapal.com", roomId: "a b" })).toBeUndefined();
+    expect(parseApplyBody({ identifier: "x", roomId: "r_1" })).toBeUndefined();
+  });
+});
