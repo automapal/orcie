@@ -20,6 +20,12 @@ for (const [w, h] of [[1280, 800], [390, 844]] as const) {
       await expect(page.getByTestId("signin-copy")).toHaveCount(0);
       await expect(page.getByTestId("signin-lan-copy")).toHaveText(lang === "en" ? "Copy" : "复制");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      // #190: nothing inside the card (code lines, copy buttons, text) may stick out of it.
+      const stray = await card.evaluate((c) => {
+        const r = c.getBoundingClientRect();
+        return [...c.querySelectorAll("*")].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > r.right + 0.5 || b.left < r.left - 0.5); }).map((e) => e.tagName + "." + e.className);
+      });
+      expect(stray).toEqual([]);
       await page.screenshot({ path: info.outputPath(`lan-signin-${lang}-${w}.png`), fullPage: true });
     });
   }
