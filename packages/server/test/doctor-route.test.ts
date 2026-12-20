@@ -284,3 +284,15 @@ describe("D121 head 4: the host block in GET /api/doctor and /api/fleet", () => 
     }
   });
 });
+
+describe("#176 reachChecks", () => {
+  it("names each unreachable agent in plain words, offers a restart, and warns about Created strays", async () => {
+    const { reachChecks } = await import("../src/domain/doctor.js");
+    const rows = reachChecks({ probed: 2, unreachable: [{ id: "a1", name: "HR", why: "the server couldn't connect to it on 127.0.0.1:4000" }], strays: [{ name: "a_b", image: "i" }, { name: "c_d", image: "i" }] });
+    expect(rows[0]).toMatchObject({ id: "agents-reach", level: "fail", action: "restart-agents", agentIds: ["a1"] });
+    expect(rows[0]!.detail).toContain("HR shows as running, but the server couldn't connect to it on 127.0.0.1:4000");
+    expect(rows[1]).toMatchObject({ id: "containers-stray", level: "warn" });
+    expect(rows[1]!.detail).toContain("a_b, c_d");
+    expect(reachChecks({ probed: 1, unreachable: [], strays: [] })).toEqual([expect.objectContaining({ id: "agents-reach", level: "ok" })]);
+  });
+});

@@ -751,3 +751,12 @@ describe("browser sidecar hardening check (D121)", () => {
     expect(on.calls.some((c) => c.at(-1) === "/proc/1/attr/current")).toBe(true);
   });
 });
+
+describe("#176 listCreated", () => {
+  it("lists only containers in the Created state, by name and image, with a read-only ps and no --filter", async () => {
+    const s = script([() => ({ code: 0, stdout: "wizardly_curie\torcie-agent:1\tcreated\nup_one\torcie-agent:1\trunning\nbold_ox\tpostgres\tcreated\n" })]);
+    const rt = createDockerRuntime({ workspaceId: "default", exec: s.exec });
+    expect(await rt.listCreated?.()).toEqual([{ name: "wizardly_curie", image: "orcie-agent:1" }, { name: "bold_ox", image: "postgres" }]);
+    expect(s.calls[0]).toEqual(["ps", "--all", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"]);
+  });
+});

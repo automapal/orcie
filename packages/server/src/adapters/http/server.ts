@@ -22,7 +22,7 @@ import { createImports } from "../bundle-imports.js";
 import { clientFromForwarded, createSigninCap, createStatusGate, TAILSCALE_IDENTITY_HEADERS, TAILSCALE_NAME_RE } from "../../domain/tailscale.js";
 import { readServeStatus } from "../tailscale-cli.js";
 import { EXPORT_KEEP_MS, parseExportRequest } from "../../domain/export-request.js";
-import { doctorChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type VmFacts } from "../../domain/doctor.js";
+import { doctorChecks, reachChecks, lanHttpsCheck, vmCheck, vmWarnings, type DoctorFacts, type LanTlsFacts, type ReachFacts, type VmFacts } from "../../domain/doctor.js";
 import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
@@ -1302,6 +1302,29 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   };
   /** An external agent runs elsewhere and a host agent (D114) in tmux on this Mac: neither has a container. */
   const hasContainer = (a: AgentRow) => a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER;
+  // #176: reaches each running agent container the way a turn does (the engine's loopback port, the agent's token, /health) and lists Created strays.
+  const reachFacts = async (): Promise<ReachFacts> => {
+    const c = opts.containers;
+    const out: ReachFacts = { unreachable: [], probed: 0, strays: [] };
+    if (!c?.inspect) return out;
+    const agents = store.agents().filter(hasContainer);
+    await Promise.all(agents.map(async (a) => {
+      const info = await c.inspect!(a.id);
+      if (info?.state !== "running") return;
+      out.probed++;
+      if (!info.hostPort) { out.unreachable.push({ id: a.id, name: a.name, why: "Docker published no port the server can call" }); return; }
+      const token = c.token(a.id);
+      try {
+        const r = await fetch(`http://127.0.0.1:${info.hostPort}/health`, { ...(token ? { headers: { authorization: `Bearer ${token}` } } : {}), signal: AbortSignal.timeout(3000) });
+        if (!r.ok) out.unreachable.push({ id: a.id, name: a.name, why: `the agent answered the server with HTTP ${r.status}` });
+      } catch {
+        out.unreachable.push({ id: a.id, name: a.name, why: `the server couldn't connect to it on 127.0.0.1:${info.hostPort}` });
+      }
+    }));
+    const ids = store.agents().map((a) => a.id.toLowerCase());
+    out.strays = (await c.strayCreated?.((name) => ids.some((id) => name.toLowerCase().includes(id)))) ?? [];
+    return out;
+  };
   const NO_CONTAINER = (a: AgentRow) => ({ error: a.providerId === HOST_PROVIDER ? "an agent on this Mac has no container" : "an external agent has no container", code: "no_container" });
   const switchProvider = async (res: ServerResponse, a: AgentRow, body: Record<string, unknown>) => {
     const to = body["providerId"], model = body["model"];
@@ -2682,7 +2705,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // #193: and, only when asked with ?vm=1 (`orcie doctor`; `orcie restart` polls this every 2 s), the Docker VM row.
           const lan = lanTlsFacts();
           const vm = url.searchParams.get("vm") === "1" ? await vmFacts() : undefined;
-          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }), ...(lan ? { lanHttps: lanHttpsCheck(lan) } : {}), ...(vm ? { vm: vmCheck(vm) } : {}) });
+          const reach = url.searchParams.get("reach") === "1" ? reachChecks(await reachFacts()) : undefined;
+          return send(res, 200, { hostBlock: !!opts.hostBlock && !!starts, ...(reach ? { reach } : {}), agents: store.agents().map((a) => { const hb = opts.hostBlock ? starts?.hostBlock(a.id) : undefined; return { id: a.id, name: a.name, status: router.status(a.id), ...(hb ? { hostBlock: hb } : {}) }; }), ...(lan ? { lanHttps: lanHttpsCheck(lan) } : {}), ...(vm ? { vm: vmCheck(vm) } : {}) });
         }
         case "POST /api/fleet/recreate": {
           const auth = req.headers.authorization ?? "";
@@ -4930,7 +4954,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           return send(res, 200, { agentIds: external.deny(a.id) });
         }
         case "GET /api/resources": return send(res, 200, hostView(await engineSize()));
-        case "GET /api/doctor": return send(res, 200, { checks: doctorChecks(await doctorFacts()) } satisfies DoctorBody);
+        case "GET /api/doctor": return send(res, 200, { checks: [...doctorChecks(await doctorFacts()), ...(opts.containers?.inspect ? reachChecks(await reachFacts()) : [])] } satisfies DoctorBody);
         case "GET /api/models": {
           // Per account: the built-in list narrowed to what the signed-in account offers (OpenAI's ChatGPT list), when known.
           const groups = await Promise.all(Object.entries(PROVIDERS).map(async ([pid, p]) => {

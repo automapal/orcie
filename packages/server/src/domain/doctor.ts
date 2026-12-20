@@ -142,3 +142,31 @@ export function vmCheck(v: VmFacts): DoctorCheck {
   return { id: "vm", code: "vm.warnings", params: { ...params, warnings: [...r.warnings] }, name, level: "warn",
     detail: [size, ...r.warnings.map((w) => VM_WARNING_TEXT[w].detail)].join("; "), fix: VM_WARNING_TEXT[r.warnings[0]!].fix };
 }
+
+/** #176: what the server found reaching each running agent container the way a turn does, and containers stuck in Created that no agent owns. */
+export interface ReachFacts {
+  /** Agents whose container the engine calls running (or that the server tried to reach), with why the server couldn't talk to them; empty when all answered. */
+  unreachable: Array<{ id: string; name: string; why: string }>;
+  /** How many running agent containers were probed. */
+  probed: number;
+  /** Containers left in Created that use Orcie's images but belong to no agent. */
+  strays: Array<{ name: string; image: string }>;
+}
+
+export function reachChecks(r: ReachFacts): DoctorCheck[] {
+  const out: DoctorCheck[] = [];
+  if (r.unreachable.length > 0) {
+    out.push({ id: "agents-reach", name: "Agents reachable", level: "fail",
+      detail: r.unreachable.map((u) => `${u.name} shows as running, but ${u.why}`).join("; ") + ". Every turn for it fails with \"could not answer\".",
+      fix: "Restart the agent (`orcie recreate <name>`). If it stays the same, see `orcie logs`, and check that nothing stops the service user reaching 127.0.0.1 ports Docker publishes.",
+      action: "restart-agents", agentIds: r.unreachable.map((u) => u.id) });
+  } else {
+    out.push({ id: "agents-reach", name: "Agents reachable", level: "ok", detail: r.probed === 0 ? "no agent container running to reach" : `${r.probed} running agent${r.probed === 1 ? "" : "s"} answered the server` });
+  }
+  if (r.strays.length > 0) {
+    out.push({ id: "containers-stray", name: "Stray containers", level: "warn",
+      detail: `${r.strays.length} container${r.strays.length === 1 ? " is" : "s are"} stuck in Created and no agent owns ${r.strays.length === 1 ? "it" : "them"}: ${list(r.strays.map((s) => s.name))}`,
+      fix: `Remove ${r.strays.length === 1 ? "it" : "them"} with \`docker rm ${r.strays.map((s) => s.name).join(" ")}\`.` });
+  }
+  return out;
+}

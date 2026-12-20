@@ -33,14 +33,15 @@ export async function fleet(d: Deps, port: number): Promise<Array<{ id: string; 
 }
 /** D121 head 4: the same answer with the server's own word on whether its host block is on (false from an older server). */
 /** #193: `vm` asks for the server's Docker VM row too (it runs `colima`, so only `orcie doctor` asks, never the restart poll). */
-export async function fleetOf(d: Deps, port: number, o: { vm?: boolean } = {}): Promise<{ hostBlock: boolean; agents: Array<{ id: string; name: string; status: string; hostBlock?: string }>; lanHttps?: DoctorCheck; vm?: DoctorCheck } | undefined> {
+export async function fleetOf(d: Deps, port: number, o: { vm?: boolean; reach?: boolean } = {}): Promise<{ hostBlock: boolean; agents: Array<{ id: string; name: string; status: string; hostBlock?: string }>; lanHttps?: DoctorCheck; vm?: DoctorCheck; reach?: DoctorCheck[] } | undefined> {
   const token = serviceToken(d);
   if (!token) return undefined;
-  const r = await d.get(`${url(port)}/api/fleet${o.vm ? "?vm=1" : ""}`, { authorization: `Bearer ${token}` });
+  const r = await d.get(`${url(port)}/api/fleet${[o.vm ? "vm=1" : "", o.reach ? "reach=1" : ""].filter(Boolean).map((q, i) => (i ? "&" : "?") + q).join("")}`, { authorization: `Bearer ${token}` });
   if (r?.status !== 200) return undefined;
-  const b = r.body as { agents?: unknown; hostBlock?: unknown; lanHttps?: unknown; vm?: unknown };
+  const b = r.body as { agents?: unknown; hostBlock?: unknown; lanHttps?: unknown; vm?: unknown; reach?: unknown };
   const lanHttps = serverRow(b.lanHttps), vm = serverRow(b.vm);
-  return Array.isArray(b.agents) ? { hostBlock: b.hostBlock === true, agents: b.agents as Array<{ id: string; name: string; status: string; hostBlock?: string }>, ...(lanHttps ? { lanHttps } : {}), ...(vm ? { vm } : {}) } : undefined;
+  const reach = Array.isArray(b.reach) ? b.reach.map(serverRow).filter((r): r is DoctorCheck => !!r) : [];
+  return Array.isArray(b.agents) ? { hostBlock: b.hostBlock === true, agents: b.agents as Array<{ id: string; name: string; status: string; hostBlock?: string }>, ...(lanHttps ? { lanHttps } : {}), ...(vm ? { vm } : {}), ...(reach.length ? { reach } : {}) } : undefined;
 }
 
 /** #181, #193: a row the server words as GET /api/doctor does (home-network HTTPS, Docker VM), or undefined when it's missing or not that shape. */
@@ -159,11 +160,12 @@ export async function doctor(d: Deps): Promise<number> {
       if (d.buildId && st.build !== d.buildId) {
         add({ name: "Server build", level: "fail", detail: `running ${st.build ?? "an unknown build"}, installed ${d.buildId}`, fix: "Run `orcie up` (it restarts on the new build)." });
       }
-      const f = await fleetOf(d, s.port, { vm: true });
+      const f = await fleetOf(d, s.port, { vm: true, reach: true });
       const agents = f?.agents;
       serverBlock = f?.hostBlock === true;
       if (f?.lanHttps) add(f.lanHttps);
       if (f?.vm) add(f.vm);
+      for (const r of f?.reach ?? []) add(r);
       if (agents) {
         const bad = agents.filter((a) => a.status === "unhealthy" || a.status === "provider_signed_out");
         add(bad.length

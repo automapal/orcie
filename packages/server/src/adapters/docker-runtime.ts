@@ -760,6 +760,12 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
 
   return {
     inspect,
+    async listCreated() {
+      // Read-only and no --filter (D34: every filter is on our label; these strays may have no label): the state and image are matched here.
+      const r = await exec(["ps", "--all", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"]);
+      if (r.code !== 0) return [];
+      return r.stdout.split("\n").map((l) => l.trim().split("\t")).filter((p) => p.length === 3 && p[0] && p[1] && p[2] === "created").map(([name, image]) => ({ name: name!, image: image! }));
+    },
     async removeLegacy(oldNamespace: string, dataDir: string) {
       const removed: string[] = []; const left: Array<{ name: string; reason: string }> = [];
       if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return { removed, left };
