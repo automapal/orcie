@@ -18,6 +18,16 @@ test("Agents overview: open the page, switch a model, see the usage row", async 
   await expect(row.getByTestId(`overview-usage-${agent.id}-7d`)).toBeVisible();
   await expect(row.getByTestId(`overview-work-${agent.id}`)).toBeVisible();
   await row.getByTestId(`overview-model-${agent.id}`).selectOption("claude/opus");
+  // #393: the longest model label is not cut off in the menu at 1280.
+  const fit = await row.getByTestId(`overview-model-${agent.id}`).evaluate((el) => {
+    const s = getComputedStyle(el as HTMLSelectElement);
+    const c = document.createElement("canvas").getContext("2d")!;
+    c.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const text = (el as HTMLSelectElement).selectedOptions[0]?.text ?? "";
+    return { text, textW: c.measureText(text).width, width: el.getBoundingClientRect().width, padL: parseFloat(s.paddingLeft), padR: parseFloat(s.paddingRight) };
+  });
+  expect(fit.text).toBe("Opus 5.5: strongest, slowest");
+  expect(fit.width - fit.padL - fit.padR).toBeGreaterThanOrEqual(fit.textW + 24);
   await row.getByTestId(`overview-save-${agent.id}`).click();
   await expect(row.getByTestId(`overview-confirm-${agent.id}`)).toBeHidden();
   await expect.poll(async () => ((await (await page.request.get("/api/agents")).json()).agents.find((a: { id: string }) => a.id === agent.id) as { model: string }).model).toBe("opus");
@@ -43,6 +53,10 @@ test("Agents overview: Work done shows the counts and a dash for a null PR count
   await page.route("**/api/agents/activity*", (route) => { asked = route.request().url(); return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ agents: [{ agentId: agent.id, name: "x", retired: false, messages: 12, turns: 1, actions: 9, tasksDone: 3, prsLinked: null }] }) }); });
   await page.goto("/agents");
   await expect(page.getByTestId(`overview-work-text-${agent.id}`)).toHaveText("Last 7 days: Messages 12 · Turns 1 · Actions 9 · Tasks done 3 · PRs linked —");
+  const counts = page.getByTestId(`overview-work-text-${agent.id}`).locator(".ov-count");
+  await expect(counts).toHaveText(["Messages 12", "Turns 1", "Actions 9", "Tasks done 3", "PRs linked —"]);
+  expect(await counts.first().evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
+  await expect(page.getByTestId(`overview-sense-${agent.id}`)).toHaveText("Quiet when it should be NO_REPLY — · Agent-only runs 0 · Chats paused 0 · since the server started");
   expect(asked).toContain("range=7d");
 });
 

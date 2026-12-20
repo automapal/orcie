@@ -1894,12 +1894,12 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 
 /* Agents overview (#393): one row per agent; the usage grid folds under the name on a phone. */
 .agents-overview .ov-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.ov-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) minmax(0, 1fr); gap: 8px 16px; background: var(--bg); }
+.ov-row { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.8fr) minmax(0, 1.1fr); gap: 8px 16px; background: var(--bg); }
 .ov-row.retired { opacity: 1; border-style: dashed; }
 .ov-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ov-name { overflow-wrap: anywhere; }
 .ov-model { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ov-model select { max-width: 100%; min-width: 0; }
+.ov-model select { width: 100%; max-width: 100%; min-width: 0; }
 .ov-confirm { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .ov-usage { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; }
 .ov-range { min-width: 0; }
@@ -1908,6 +1908,7 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 .ov-total { font-weight: 600; }
 .ov-priced { display: block; font-size: 12px; color: var(--muted); }
 .ov-work { font-size: 13px; min-width: 0; }
+.ov-count { white-space: nowrap; }
 .ov-work-h { color: var(--muted); font-size: 12px; }
 .spark { display: block; margin-top: 4px; max-width: 100%; fill: var(--accent); }
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
