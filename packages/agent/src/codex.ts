@@ -28,8 +28,9 @@ export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_
  * Write/Edit; the hook's deny and the server's vault-egress rule still refuse it. Default deny for everything else.
  */
 export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
-// No vault tools for Codex outside relaxed mode: its exec is decided in the container only, so the server's egress rules after
-// a vault get (D37) could not hold. The server refuses them for this provider as well. D102: in relaxed mode the owner lifts that.
+// Outside relaxed mode Codex has no vault_get: its exec is decided in the container only, so the server's egress rules after a vault
+// get (D37) could not hold. It does get vault_fill, vault_list and vault_request (CODEX_VAULT_TOOLS, D151 Part A); the server decides
+// each call per tool. D102: in relaxed mode the owner lifts the vault_get limit too.
 export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
 /**
  * D151 Part A: outside relaxed mode Codex gets the vault tools that never put a secret into the model's context. vault_get stays
