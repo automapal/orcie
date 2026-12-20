@@ -670,9 +670,14 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const pending = new Set<Promise<void>>();
   // The engine's size for R (Docker Desktop's VM on a Mac), read once and kept; the machine's own size until it answers.
   let engineCache: HostResources | undefined;
+  // #176: a failed read is not asked again for a minute, so a stuck daemon costs one wait, not one per request.
+  let engineFailedAt = 0;
   const engineSize = async (): Promise<HostResources> => {
     if (opts.hostResources) return opts.hostResources;
-    if (!engineCache && opts.containers) engineCache = await opts.containers.engine();
+    if (!engineCache && opts.containers && Date.now() - engineFailedAt >= 60_000) {
+      engineCache = await opts.containers.engine();
+      if (!engineCache) engineFailedAt = Date.now();
+    }
     return engineCache ?? hostSize;
   };
   const hostSize = opts.hostResources ?? { cpus: cpus().length, memoryMb: Math.floor(totalmem() / (1024 * 1024)) };
