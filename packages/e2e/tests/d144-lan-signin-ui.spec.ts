@@ -1,14 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-// Owner, 2026-12-17: on the home-network address a signed-out visitor sees one card, "sign in with a link from the server", and
-// no other sign-in. The server's answer is mocked (the e2e server isn't on a home-network listener). 1280 and 390, en and zh-CN.
+// Owner, 2026-12-17: on plain HTTP, a signed-out visitor sees one card, "sign in with a link from the server", and no other sign-in.
+// The server's answer is mocked (the e2e server isn't on a home-network listener). HTTPS with Google uses cloud sign-in (#279).
+// 1280 and 390, en and zh-CN. Regression-test correction by [automapal-orcie-be-2].
 // Author: automapal-orcie-frontend-2.
 for (const [w, h] of [[1280, 800], [390, 844]] as const) {
   for (const lang of ["en", "zh-CN"] as const) {
     test(`home-network sign-in is one link card at ${w} (${lang})`, async ({ page }, info) => {
       await page.setViewportSize({ width: w, height: h });
       await page.addInitScript((l) => { try { localStorage.setItem("orcie.locale", l); } catch { /* none */ } }, lang);
-      await page.route("**/api/auth/methods", (route) => route.fulfill({ json: { google: true, lan: true } }));
+      await page.route("**/api/auth/methods", (route) => route.fulfill({ json: { google: false, lan: true } }));
       await page.goto("/");
       const card = page.getByTestId("signin-lan-card");
       await expect(card).toBeVisible();
