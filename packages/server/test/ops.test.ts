@@ -75,6 +75,15 @@ describe("setup never signs in to an AI provider (#234, owner 2026-12-18)", () =
     expect(w.logs.at(-1)).toBe("Next: sign in to an AI provider on the page (Settings → AI providers).");
     expect(w.spawned).toHaveLength(1); // and it still builds and starts Orcie
   });
+  it("#192: on a named stack the closing hints carry --stack=<name>; on the main one they don't", async () => {
+    const st = world({ stack: { name: "trial", port: 18226, peerPort: 18227 } });
+    expect(await setup(st.deps, { yes: true })).toBe(0);
+    const later = st.logs.find((l) => l.startsWith("Later:"))!;
+    for (const c of ["status", "down", "up", "signin"]) expect(later).toContain(`\`./orcie ${c} --stack=trial\``);
+    const main = world({});
+    expect(await setup(main.deps, { yes: true })).toBe(0);
+    expect(main.logs.find((l) => l.startsWith("Later:"))).toBe("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  });
   it("a clone missing the Claude CLI is not offered npm for it", async () => {
     const asked: string[] = [];
     const w = world({ interactive: true, run: async (cmd, args) => { w.ran.push([cmd, ...args].join(" ")); return { code: cmd === "claude" ? 127 : 0, stdout: "1.0.0\n", stderr: "" }; }, confirm: async (q, f) => { asked.push(q); return f; } });

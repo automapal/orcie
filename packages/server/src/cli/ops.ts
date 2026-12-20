@@ -623,7 +623,9 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   // OrbStack or Orcie's earlier VM is used.
   if (vmSize) d.log(`Docker VM: ${vmSize.cpus} CPUs, ${vmSize.memGiB} GB memory, ${vmSize.diskGiB} GB disk (change it in Settings → Docker VM).`);
   if (link) d.log(`Sign in with this one-time link (works once, within 10 minutes, on this machine only):\n${link}`);
-  d.log("Later: `./orcie status`, `./orcie down`, `./orcie up`, `./orcie signin`.");
+  // #192: on a named stack every hint carries --stack=<name>, or following it would act on the main Orcie.
+  const sf = d.stack ? ` --stack=${d.stack.name}` : "";
+  d.log(`Later: ${["status", "down", "up", "signin"].map((c) => `\`./orcie ${c}${sf}\``).join(", ")}.`);
   // #234 (owner 2026-12-18): setup never signs in to an AI provider; the page does (or `orcie provider signin <name>`).
   if (mode === "docker") d.log(SETUP_PROVIDER_NEXT);
   return 0;
