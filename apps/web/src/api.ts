@@ -8,7 +8,7 @@ import { isAgentBrowserStatus } from "./browser-status";
 import { USAGE_RANGES, type UsageRange } from "./contract";
 import { isClaudeToken, normalizeClaudeToken, parseRelayAddress } from "./contract";
 import { VAULT_SECRET_MAX, DISK_SIZES_GB, isAgentPrefix, isCodeHost, type CodeHostAccess, type VaultEntryView, type VaultRefusal } from "./contract";
-import type { AgentBrowserStatus } from "./contract";
+import type { AgentActivityRow, AgentActivityView, AgentBrowserStatus } from "./contract";
 import type { VmResizeAccepted, VmSize, VmStatus } from "./contract";
 import { normalizeVmAccepted, normalizeVmStatus } from "./vm";
 import { callOutcome, endReason, errorSummaryText } from "./activity-reason";
@@ -248,6 +248,16 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 /** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
  * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
 export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
+export function agentActivityOf(v: unknown): AgentActivityRow[] {
+  const list: unknown = (v as Partial<AgentActivityView> | null)?.agents;
+  if (!Array.isArray(list)) throw new Error("invalid agent activity"); // the page then says "Not available yet", not zeros
+  return list.flatMap((x): AgentActivityRow[] => {
+    const o = x as Record<string, unknown> | null;
+    if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
+    return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
+      prsLinked: typeof o.prsLinked === "number" && Number.isFinite(o.prsLinked) && o.prsLinked >= 0 ? Math.floor(o.prsLinked) : null }];
+  });
+}
 /** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
 export interface UsageDay { readonly day: string; readonly pricedTokens: number }
 export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
@@ -1485,6 +1495,11 @@ export class Api {
   async usage(range: UsageRange): Promise<UsageReport> {
     if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
     return usageReportOf(await this.call<unknown>("GET", `/api/usage?range=${range}`), range);
+  }
+  /** #393, owners only: the rows of the contract's AgentActivityView; a malformed row is dropped, a reply without `agents` throws. */
+  async agentActivity(range: UsageRange): Promise<AgentActivityRow[]> {
+    if (!(USAGE_RANGES as readonly string[]).includes(range)) throw new Error("invalid range");
+    return agentActivityOf(await this.call<unknown>("GET", `/api/agents/activity?range=${range}`));
   }
   async createRoom(body: CreateRoomBody): Promise<ConversationView> {
     if (body.title.length < 1 || body.title.length > ROOM_TITLE_MAX) throw new Error("invalid room title");

@@ -451,6 +451,7 @@
  "overview.sparkLabel": "{name}：最近 7 天每天的计价 token",
  "overview.work": "已完成的工作",
  "overview.work.soon": "暂不可用",
+ "overview.work.counts": "最近 7 天：消息 {messages} · 回合 {turns} · 操作 {actions} · 完成任务 {tasks} · 关联的 PR {prs}",
  "side.org": "组织结构图",
  "side.org.hint": "谁向谁汇报",
  "side.passwords": "密码",
