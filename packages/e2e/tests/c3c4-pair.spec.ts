@@ -209,4 +209,35 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     expect((await A.req("DELETE", `/api/rooms/${room}`)).status).toBe(204);
     void pa;
   });
+  test("#359: each side shows the other Orcie's agent working with its tool label, and idle again after the turn", async ({ browser }) => {
+    const room = "c4live";
+    await share(room);
+    expect((await B.req("POST", `/api/conversations/${room}/mirror/agents`, { agentId: "echo" })).status).toBeLessThan(300);
+    const { pa, pb } = await sides(browser, room);
+    await expect(status(pa)).toContainText("2 members");
+    const control = async (I: ReturnType<typeof instance>, route: string, body?: unknown) =>
+      fetch(I.base + route, { method: "POST", headers: { authorization: `Bearer ${I.token()}`, "content-type": "application/json" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    // A's echo runs a held Bash call, with arguments that must never cross. B's echo runs restricted in A's room (its Bash is refused
+    // before any call is held), so its next turn is gated instead.
+    expect((await control(IA, "/api/test/script", { agentId: "echo", replies: [{ tools: [{ name: "Bash", args: { command: "SECRET-ARG-359" }, hold: true }] }] })).status).toBe(200);
+    expect((await control(IB, "/api/test/block")).status).toBe(200);
+    await post(A, room, "go on");
+    await pa.getByTestId("member-stack").click();
+    await pb.getByTestId("member-stack").click();
+    const guestRow = pa.getByTestId("member-row").filter({ hasText: "from Beta" });
+    await expect(guestRow.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working", { timeout: 15_000 });
+    // A mirror turn has no tools (server.ts), so the host sees the guest's state with no tool label.
+    await expect(guestRow.getByTestId("member-tool")).toHaveText("Working…");
+    const hostRow = pb.getByTestId("mirror-host-agent").filter({ hasText: "echo" });
+    await expect(hostRow.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "working", { timeout: 15_000 });
+    await expect(hostRow.getByTestId("mirror-host-tool")).toHaveText("Bash");
+    for (const p of [pa, pb]) await expect(p.getByText("SECRET-ARG-359")).toHaveCount(0);
+    // The turns end: both sides are idle again, with no tool label left.
+    for (const I of [IA, IB]) expect((await control(I, "/api/test/release")).status).toBe(200);
+    await expect(guestRow.locator('[data-testid="status-dot"]')).toHaveAttribute("data-status", "idle", { timeout: 30_000 });
+    await expect(guestRow.getByTestId("member-tool")).toHaveCount(0);
+    // An idle host agent the list never carried drops out of the bar (live-only rows show only while busy), so "idle" is no working row.
+    await expect(pb.locator('[data-testid="mirror-host-agent"][data-state="working"]')).toHaveCount(0, { timeout: 30_000 });
+    await expect(hostRow.getByTestId("mirror-host-tool")).toHaveCount(0);
+  });
 });
