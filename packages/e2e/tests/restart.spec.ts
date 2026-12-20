@@ -106,6 +106,7 @@ test.describe("restart with the operator commands (fake mode)", () => {
   });
 
   test("agents, rooms, history, the event log and sign-ins survive down and up; a new service token is written", async ({ browser }) => {
+    test.setTimeout(120_000); // a down and an up, and the first reply after it; alone it takes about 57 s of the default 60
     const c = await signIn();
     // A browser signed in through its own one-time link, with an open page, kept across the restart.
     const link = orcie("signin");
