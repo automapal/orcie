@@ -79,10 +79,11 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
   return {
     addPending(p, now, limits) {
       const iso = now.toISOString();
-      // Expired and old answered rows are of no use to either count any more.
-      q("DELETE FROM net_pending WHERE workspace_id=? AND created_at<=?").run(workspaceId, new Date(now.getTime() - 24 * 60 * 60_000).toISOString());
+      // A row is of no use any more once it is answered or expired and more than a day old; a pending one stays its full 7 days.
+      const dayAgo = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
+      q("DELETE FROM net_pending WHERE workspace_id=? AND created_at<=? AND (answered_at IS NOT NULL OR expires_at<=?)").run(workspaceId, dayAgo, iso);
       if (q("SELECT 1 AS n FROM net_pending WHERE workspace_id=? AND kind=? AND identifier=? AND room_id=? AND answered_at IS NULL AND expires_at>?").get(workspaceId, p.kind, p.identifier, p.roomId, iso)) return { ok: false, reason: "duplicate" };
-      if (num(q("SELECT COUNT(*) AS n FROM net_pending WHERE workspace_id=? AND identifier=?").get(workspaceId, p.identifier)) >= limits.perIdentifierPerDay) return { ok: false, reason: "identifier_limit" };
+      if (num(q("SELECT COUNT(*) AS n FROM net_pending WHERE workspace_id=? AND identifier=? AND created_at>?").get(workspaceId, p.identifier, dayAgo)) >= limits.perIdentifierPerDay) return { ok: false, reason: "identifier_limit" };
       if (num(q("SELECT COUNT(*) AS n FROM net_pending WHERE workspace_id=? AND answered_at IS NULL AND expires_at>?").get(workspaceId, iso)) >= limits.total) return { ok: false, reason: "total_limit" };
       const expiresAt = new Date(now.getTime() + limits.ttlMs).toISOString();
       const r = q("INSERT INTO net_pending (workspace_id, kind, identifier, room_id, created_at, expires_at) VALUES (?,?,?,?,?,?)").run(workspaceId, p.kind, p.identifier, p.roomId, iso, expiresAt);
