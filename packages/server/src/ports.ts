@@ -242,6 +242,12 @@ export interface ControlStore {
   /** D114: a host agent's folder (absolute, resolved at hire); undefined for every other agent. */
   hostFolder?(agentId: string): string | undefined;
   setHostFolder?(agentId: string, folder: string): void;
+  /** #195: the owner's tmux session a host agent is linked to (one Orcie did not start), or undefined. */
+  hostLink?(agentId: string): string | undefined;
+  /** #195: the agent linked to a session, or undefined. */
+  hostLinkedAgent?(session: string): string | undefined;
+  /** #195: links (a string) or unlinks (undefined) an agent. The session name is unique per workspace. */
+  setHostLink?(agentId: string, session: string | undefined): void;
   /** D105: the owner's "Your name in shared rooms" (a room label), sent with their posts in rooms other Orcies share; unset: the owner's own Orcie name (#358), or "Owner" only when the install has no name at all. */
   roomName(): string | undefined;
   setRoomName(name: string | undefined): void;

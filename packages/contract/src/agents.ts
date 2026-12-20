@@ -270,6 +270,8 @@ export type HostSessionState = "running" | "stopped" | "crashed";
 export interface HostAgentView {
   /** The folder as the server resolved it (absolute). */
   readonly folder: string;
+  /** #195: the owner's tmux session this agent is linked to; Orcie never starts or kills it. */
+  readonly tmuxSession?: string;
   readonly state: HostSessionState;
   /** True while the Settings switch is off: the agent is listed, greyed out, and takes no turns. */
   readonly off?: true;

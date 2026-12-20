@@ -4,8 +4,9 @@
 // dropped when it stops, so a session from an earlier server run (whose key this run never made) is ended and started fresh.
 // Slice 2: the PreToolUse hook asks Orcie's hook decision endpoint (host-hook.ts) with the session's key, inside an Orcie turn only.
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { createHostSessions, createTmuxBridge, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
+import { createHostSessions, createTmuxBridge, listTmuxSessions, type TmuxSessionInfo, type HostRunner, type HostSessions, type HostTurnDeps } from "../domain/host-agents.js";
 import { createHostProvider } from "./host-provider.js";
 import { createHostKeys, type HostTunnelDeps } from "./host-tunnel.js";
 import { createHostTurns, HOST_PRE_HOOK, type HostHookDeps } from "./host-hook.js";
@@ -39,10 +40,14 @@ export interface HostWiringDeps {
   hookUrl(): string;
   /** Slice 2b: Orcie's MCP endpoint on the same listener. Absent: the session gets no Orcie tools. */
   mcpUrl?(): string;
+  /** #195: the tmux session an agent is linked to (one the owner started), or undefined. */
+  linked?(agentId: string): string | undefined;
+  /** #195: where Claude Code keeps its transcripts for sessions the owner started (default: ~/.claude). */
+  claudeHome?: string;
   audit(kind: string, agentId: string, detail?: string): void;
 }
 
-export interface HostWiring { sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps; hook: HostHookDeps }
+export interface HostWiring { tmux: { list(): Promise<TmuxSessionInfo[]> }; sessions: HostSessions; provider: AiProvider; tunnel: HostTunnelDeps; hook: HostHookDeps }
 
 /** The post-hook does nothing yet; the pre-hook asks Orcie (HOST_PRE_HOOK). */
 const NO_OP_POST_HOOK = "process.exit(0);\n";
@@ -61,7 +66,7 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
   const runner = d.cfg.runner ?? execRunner();
   const tmpFor = (agentId: string) => privateTempFiles(join(hostAgentDir(d.dataDir, agentId), "tmp"));
   // One bridge per call site is cheap; the temp files go in the typing agent's own folder.
-  const bridgeFor = (agentId: string) => createTmuxBridge({ runner, tempFile: tmpFor(agentId), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...(d.cfg.tmux ? { tmux: d.cfg.tmux } : {}) });
+  const bridgeFor = (agentId: string) => createTmuxBridge({ runner, tempFile: tmpFor(agentId), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), ...(d.cfg.tmux ? { tmux: d.cfg.tmux } : {}), ...(d.linked ? { sessionOf: d.linked } : {}) });
   const bridge = new Proxy({} as ReturnType<typeof createTmuxBridge>, { get: (_t, prop: string) => (agentId: string, ...rest: unknown[]) => (bridgeFor(agentId) as unknown as Record<string, (...a: unknown[]) => unknown>)[prop]!(agentId, ...rest) });
   const settings = (agentId: string) => writeHostSettings(hostAgentDir(d.dataDir, agentId), { node: d.cfg.node, preHook: hooks.pre, postHook: hooks.post });
   const inner = createHostSessions({
@@ -79,12 +84,13 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
       return { folder: a.folder, command: l.command, env: l.env };
     },
     audit: (kind, agentId) => d.audit(kind, agentId),
+    ...(d.linked ? { linked: (id: string) => d.linked!(id) !== undefined } : {}),
   });
   const sessions: HostSessions = {
     state: (id) => inner.state(id),
     async start(id) {
       // A session left by an earlier run has a key this run never made: end it, so the new one gets a key of its own.
-      if (!issued.has(id) && await bridge.alive(id)) await bridge.stop(id);
+      if (!d.linked?.(id) && !issued.has(id) && await bridge.alive(id)) await bridge.stop(id);
       return inner.start(id);
     },
     async stop(id) { await inner.stop(id); keys.revoke(id); issued.delete(id); },
@@ -93,7 +99,9 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
   };
   const turn: HostTurnDeps = {
     bridge,
-    transcript: (agentId) => readTranscript(join(hostAgentDir(d.dataDir, agentId), "config")),
+    transcript: (agentId) => d.linked?.(agentId)
+      ? readTranscript(d.claudeHome ?? join(homedir(), ".claude"), d.agent(agentId)?.folder) // a session the owner started keeps its transcript in their own Claude config
+      : readTranscript(join(hostAgentDir(d.dataDir, agentId), "config")),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
   };
@@ -110,5 +118,5 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     audit: (id, detail) => d.audit("model.call", id, detail),
   };
   const hook: HostHookDeps = { keys, turns, files: (id) => { const a = d.agent(id); return a ? { folder: a.folder, dataDir: d.dataDir } : undefined; }, enabled: d.enabled, isHost: (id) => d.agent(id) !== undefined, audit: (id, detail) => d.audit("host.tool", id, detail) };
-  return { sessions, provider, tunnel, hook };
+  return { tmux: { list: () => listTmuxSessions(runner, d.cfg.tmux) }, sessions, provider, tunnel, hook };
 }

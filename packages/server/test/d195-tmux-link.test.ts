@@ -1,0 +1,104 @@
+// #195 Link a host agent to a tmux session the owner already runs (Author: automapal-orcie-be). Orcie never starts, restarts or kills
+// such a session; a vanished one reads as stopped and is not recreated; the link is exclusive and never one of Orcie's own sessions.
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { startServer, type RunningServer } from "../src/adapters/http/server.js";
+import { FakeProvider } from "../src/adapters/fake-provider.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
+import { createProviderRegistry } from "../src/domain/provider-registry.js";
+import { createHostSessions, createTmuxBridge, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
+import { ownerSession } from "./browser-auth.js";
+
+const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
+const no = { code: 1, stdout: "", stderr: "" };
+
+function fakeTmux(live: string[]) {
+  const calls: string[][] = []; const sessions = new Set(live);
+  const runner: HostRunner = {
+    async run(cmd, args) {
+      calls.push([cmd, ...args]);
+      const a = [...args]; const name = (a[a.indexOf("-t") + 1] ?? "").replace(/^=/, "").replace(/:$/, "");
+      if (a[0] === "has-session") return sessions.has(name) ? ok() : no;
+      if (a[0] === "list-sessions") return ok([...sessions].map((s) => `${s}\t2\t1\t/Users/o/${s}`).join("\n"));
+      return no;
+    },
+  };
+  return { runner, calls, sessions };
+}
+const tempFile = { write: () => "/tmp/x", remove: () => undefined };
+
+describe("#195 link a tmux session: domain", () => {
+  it("lists the owner's sessions without Orcie's own, and only names Orcie can link", async () => {
+    const f = fakeTmux(["work", "orcie-ag_1", "has space", "dev.2"]);
+    expect((await listTmuxSessions(f.runner)).map((s) => s.name)).toEqual(["work", "dev.2"]);
+    expect(await listTmuxSessions(fakeTmux([]).runner)).toEqual([]);
+    expect([linkableName("work"), linkableName("orcie-x"), linkableName("a;b"), linkableName("=x"), linkableName("")]).toEqual([true, false, false, false, false]);
+  });
+  const mk = (live: string[]) => {
+    const f = fakeTmux(live); const audits: string[] = [];
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work" });
+    const s: HostSessions = createHostSessions({ bridge, linked: () => true, launch: () => { throw new Error("must not launch"); }, audit: (k) => audits.push(k) });
+    return { f, s, audits };
+  };
+  it("targets the owner's session by exact name and never launches or kills it", async () => {
+    const { f, s, audits } = mk(["work"]);
+    expect(await s.start("ag")).toBe("running");
+    expect(f.calls.at(-1)).toEqual(["tmux", "has-session", "-t", "=work"]);
+    await s.stop("ag"); // unlink
+    expect(f.sessions.has("work")).toBe(true);
+    expect(f.calls.flat().some((x) => x === "kill-session" || x === "new-session")).toBe(false);
+    expect(s.state("ag")).toBe("stopped");
+    expect(audits).toEqual(["host.session_unlinked"]);
+  });
+  it("a session that vanished reads as stopped and is not recreated", async () => {
+    const { f, s, audits } = mk(["work"]);
+    await s.start("ag");
+    f.sessions.delete("work");
+    expect(await s.check("ag")).toBe("stopped");
+    expect(f.calls.flat().some((x) => x === "new-session")).toBe(false);
+    expect(audits).toContain("host.link_lost");
+    expect(await s.start("ag")).toBe("stopped"); // still gone: not launched
+  });
+});
+
+let srv: RunningServer | undefined; let dir: string | undefined; let home: string | undefined;
+afterEach(async () => { await srv?.stop(); srv = undefined; for (const d of [dir, home]) if (d) rmSync(d, { recursive: true, force: true }); });
+
+async function boot(sessions0: TmuxSessionInfo[]) {
+  dir = mkdtempSync(join(tmpdir(), "d195-")); home = mkdtempSync(join(tmpdir(), "d195home-"));
+  mkdirSync(join(home, "site"), { recursive: true });
+  const providers = createProviderRegistry(); providers.register(new FakeProvider("claude"));
+  openFileCredentials(dir, "default").put("provider", "claude", "test-login-not-a-secret");
+  const stopped: string[] = [];
+  const sessions = sessions0.map((s) => ({ ...s, folder: join(home!, "site") }));
+  const hostSessions: HostSessions = { state: () => "running", start: async () => "running", stop: async (id) => { stopped.push(id); }, check: async () => "running", known: () => [] };
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, providers, hrProviderId: "claude", hostHome: home, hostSessions, hostTmux: { list: async () => sessions } });
+  const { cookie, csrf } = await ownerSession(srv.url, dir, true);
+  const call = (method: string, path: string, body?: unknown) => fetch(`${srv!.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const code = async (r: Response) => [r.status, ((await r.json().catch(() => ({}))) as { code?: string }).code];
+  return { call, code, home: home!, stopped };
+}
+
+describe("#195 link a tmux session: HTTP", () => {
+  it("lists linkable sessions, links one (once), shows it on the agent, and unlinking leaves the session alone", async () => {
+    const g = await boot([{ name: "work", windows: 1, attached: true, folder: "" }]);
+    expect(await g.code(await g.call("GET", "/api/host/tmux-sessions"))).toEqual([409, "host_agents_off"]);
+    expect((await g.call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    const list = await (await g.call("GET", "/api/host/tmux-sessions")).json() as { sessions: Array<{ name: string; linkedTo?: string }> };
+    expect(list.sessions.map((s) => s.name)).toEqual(["work"]);
+    expect(await g.code(await g.call("POST", "/api/host/links", { session: "orcie-x", name: "Mac" }))).toEqual([400, "bad_session"]);
+    expect(await g.code(await g.call("POST", "/api/host/links", { session: "nope", name: "Mac" }))).toEqual([409, "tmux_session_gone"]);
+    const r = await g.call("POST", "/api/host/links", { session: "work", name: "Mac" });
+    expect(r.status).toBe(201);
+    const a = await r.json() as { id: string; host?: { tmuxSession?: string; folder: string } };
+    expect(a.host?.tmuxSession).toBe("work");
+    expect(await g.code(await g.call("POST", "/api/host/links", { session: "work", name: "Mac2" }))).toEqual([409, "tmux_session_linked"]);
+    const after = await (await g.call("GET", "/api/host/tmux-sessions")).json() as { sessions: Array<{ name: string; linkedTo?: string }> };
+    expect(after.sessions[0]?.linkedTo).toBe(a.id);
+    expect((await g.call("POST", `/api/agents/${a.id}/host-unlink`, {})).status).toBe(200);
+    expect(await g.code(await g.call("POST", `/api/agents/${a.id}/host-unlink`, {}))).toEqual([409, "not_linked"]);
+    expect(((await (await g.call("GET", "/api/audit?kind=host.unlinked")).json()) as { entries: unknown[] }).entries).toHaveLength(1);
+  });
+});

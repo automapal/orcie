@@ -47,10 +47,6 @@ export const sessionName = (agentId: string): string => {
   if (!AGENT_ID.test(agentId)) throw new Error("not an agent id");
   return `orcie-${agentId}`;
 };
-/** tmux's exact-name target (`=name`), so `orcie-ab` never matches a session called `orcie-abc`. */
-const target = (agentId: string) => `=${sessionName(agentId)}`;
-/** A pane target: tmux wants `=name:` for a window or pane of an exact-named session. */
-const pane = (agentId: string) => `${target(agentId)}:`;
 
 /** Claude Code prints this while a turn runs; when it is gone and the screen holds still, the session is idle. */
 export const BUSY_MARK = "esc to interrupt";
@@ -120,10 +116,16 @@ export interface TmuxBridgeDeps {
   /** How long type() waits for the ready prompt (default 30 s), and its polling step (default 100 ms). */
   readyMs?: number;
   typeStepMs?: number;
+  /** #195: the owner's own tmux session this agent is linked to, if any. Every call then targets it instead of `orcie-<id>`. */
+  sessionOf?(agentId: string): string | undefined;
 }
 
 export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
   const tmux = d.tmux ?? "tmux";
+  /** tmux's exact-name target (`=name`), so `orcie-ab` never matches a session called `orcie-abc`. */
+  const target = (agentId: string) => `=${d.sessionOf?.(agentId) ?? sessionName(agentId)}`;
+  /** A pane target: tmux wants `=name:` for a window or pane of an exact-named session. */
+  const pane = (agentId: string) => `${target(agentId)}:`;
   const t = (args: readonly string[]) => d.runner.run(tmux, args);
   const bridge: TmuxBridge = {
     async alive(agentId) { return (await t(["has-session", "-t", target(agentId)])).code === 0; },
@@ -136,6 +138,7 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
     // after kill-session overwrote the next start's seed (the new key unapproved: a "use this API key?" dialog). stop() waits
     // for the pane's own process to be gone, and kills it if it is still there after `exitMs`.
     async stop(agentId) {
+      if (d.sessionOf?.(agentId)) return; // #195: a linked session is the owner's; Orcie never ends it
       const r = await t(["display-message", "-p", "-t", pane(agentId), "#{pane_pid}"]);
       const pid = r.code === 0 && /^\d{1,10}$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : undefined;
       await t(["kill-session", "-t", target(agentId)]);
@@ -210,6 +213,8 @@ export interface HostSessionsDeps {
   /** The agent's folder, the command line and the session env, built fresh for each start (the per-start settings file). */
   launch(agentId: string): { folder: string; command: readonly string[]; env: Readonly<Record<string, string>> } | undefined;
   audit(kind: string, agentId: string): void;
+  /** #195: true for an agent linked to a tmux session the owner started. Orcie never starts, restarts or kills such a session. */
+  linked?(agentId: string): boolean;
 }
 
 export function createHostSessions(d: HostSessionsDeps): HostSessions {
@@ -223,6 +228,12 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
   return {
     state: (id) => get(id).state,
     async start(id) {
+      if (d.linked?.(id)) {
+        const up = await d.bridge.alive(id);
+        st.set(id, { state: up ? "running" : "stopped", restarts: 0 });
+        if (!up) d.audit("host.link_lost", id);
+        return get(id).state;
+      }
       if (await d.bridge.alive(id)) { st.set(id, { state: "running", restarts: 0 }); return "running"; }
       const ok = await launch(id);
       st.set(id, { state: ok ? "running" : "crashed", restarts: 0 });
@@ -230,14 +241,16 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
       return get(id).state;
     },
     async stop(id) {
-      await d.bridge.stop(id);
+      if (!d.linked?.(id)) await d.bridge.stop(id); // a linked session is the owner's: unlinking leaves it running
       st.set(id, { state: "stopped", restarts: 0 });
-      d.audit("host.session_stopped", id);
+      d.audit(d.linked?.(id) ? "host.session_unlinked" : "host.session_stopped", id);
     },
     async check(id) {
       const cur = get(id);
       if (cur.state !== "running") return cur.state;
       if (await d.bridge.alive(id)) return "running";
+      // #195: the owner's own session ended. Never started by Orcie, so never started again: the agent reads as stopped, and a start attaches again if the owner brings the session back.
+      if (d.linked?.(id)) { st.set(id, { state: "stopped", restarts: 0 }); d.audit("host.link_lost", id); return "stopped"; }
       // It died on its own. Once: start it again. A second death stays crashed until the owner restarts it.
       if (cur.restarts >= 1) { st.set(id, { state: "crashed", restarts: cur.restarts }); d.audit("host.session_crashed", id); return "crashed"; }
       const ok = await launch(id);
@@ -351,4 +364,25 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
   }
   await d.bridge.interrupt(agentId);
   return { ok: false, reason: "timeout" };
+}
+
+// ---------------------------------------------------------------- #195: link an agent to a tmux session that already runs
+
+/** A session the owner started themselves (not one of Orcie's `orcie-<id>`). */
+export interface TmuxSessionInfo { readonly name: string; readonly windows: number; readonly attached: boolean; readonly folder: string }
+/** A name Orcie will link: plain characters only (it goes to tmux as `=name`), never one of Orcie's own sessions. */
+const LINK_NAME = /^[A-Za-z0-9_.@+-]{1,64}$/;
+export const linkableName = (name: string): boolean => LINK_NAME.test(name) && !name.startsWith("orcie-");
+
+/** The owner's running tmux sessions, without Orcie's own and without names that can't be linked. No tmux server: none. */
+export async function listTmuxSessions(runner: HostRunner, tmux = "tmux"): Promise<TmuxSessionInfo[]> {
+  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{pane_current_path}"]);
+  if (r.code !== 0) return [];
+  const out: TmuxSessionInfo[] = [];
+  for (const line of r.stdout.split("\n")) {
+    const [name, windows, attached, ...folder] = line.split("\t");
+    if (!name || !linkableName(name)) continue;
+    out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, folder: folder.join("\t") });
+  }
+  return out;
 }

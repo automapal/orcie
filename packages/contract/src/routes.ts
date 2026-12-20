@@ -161,6 +161,10 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/rooms/:id/trust", access: "owner" },
   { method: "DELETE", pattern: "/api/rooms/:id/trust", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/restart", access: "owner" },
+  /** #195: link a host agent to a tmux session already running on the owner's Mac. The list is owner only; a link is {name, session, model?} (201 an agent; 409 tmux_session_gone | tmux_session_linked); unlink is body {} and leaves the session running. */
+  { method: "GET", pattern: "/api/host/tmux-sessions", access: "owner" },
+  { method: "POST", pattern: "/api/host/links", access: "owner" },
+  { method: "POST", pattern: "/api/agents/:id/host-unlink", access: "owner" },
   { method: "POST", pattern: "/api/agents/:id/layoff", access: "owner" },
   /** Reminders and promises (U7, spec 03.3-03.4): read by the owner; the owner may cancel a pending reminder. */
   { method: "GET", pattern: "/api/reminders", access: "owner" },
