@@ -157,7 +157,8 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     }
 
     // The guest leaves: the host sees the leave line, the guest's room is ended and readable, with no live dot.
-    expect((await B.req("POST", `/api/conversations/${room}/mirror/leave`, {})).status).toBeLessThan(300);
+    await pb.getByTestId("mirror-more").click(); // the bar is folded once the guest has agents
+    await pb.getByTestId("mirror-leave").click();
     await sleepUntilMirror(B, room, "ended");
     await expect(pa.getByText("echo (Beta) left the room.")).toBeVisible();
     await expect(status(pa)).toContainText("1 member");
@@ -175,8 +176,9 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     expect((await B.req("POST", `/api/conversations/${room}/mirror/agents`, { agentId: "echo" })).status).toBeLessThan(300);
     const { pa, pb } = await sides(browser, room);
     await expect(pa.getByText("echo (Beta) joined the room.")).toBeVisible();
-    const cut = await A.req("DELETE", `/api/conversations/${room}/peers/${aPeer}`);
-    expect(cut.status, cut.text).toBeLessThan(300);
+    // From the host's real control (the room's share menu, "stop sharing with Beta"); neither page reloads.
+    await pa.getByTestId("room-share").click();
+    await pa.getByTestId("share-org").filter({ hasText: "Beta" }).getByTestId("share-remove-org").click();
     await sleepUntilMirror(B, room, "ended");
     await expect(status(pa)).toContainText("1 member");
     await expect(status(pb)).toHaveText("Shared from Alpha (ended)");
@@ -197,7 +199,6 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     await sleepUntilMirror(B, room, "ended");
     const mirror = ((await B.req("GET", "/api/conversations")).json.conversations as any[]).find((c) => c.id === room).mirror;
     expect(mirror.ended).toBe("room_ended");
-    await pb.reload(); // the guest page does not live-refresh a mirror change made outside it
     await expect(status(pb)).toHaveText("Shared from Alpha (ended)");
     await expect(pb.getByText("Ended by Alpha")).toBeVisible();
     await expect(pb.getByTestId("mirror-line")).toContainText("The host ended this shared room");
