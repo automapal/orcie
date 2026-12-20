@@ -37,8 +37,8 @@ async function arrow(page: Page, key: "ArrowDown" | "ArrowUp", lang: string): Pr
   await page.waitForTimeout(200);
   if (!(await done())) { await page.keyboard.press(key); await page.keyboard.press("Enter"); await page.waitForTimeout(200); }
   // macOS Chromium's native popup may swallow the keys under automation. Reaching the select by Tab is what this test proves;
-  // if the popup took the keys, close it and set the value on the focused select itself.
-  if (!(await done())) { await page.keyboard.press("Escape"); await page.locator("select:focus").selectOption(lang); }
+  // (darwin only: on Linux the arrows must work, or a real regression would pass) if the popup took the keys, close it and set the value on the focused select itself.
+  if (process.platform === "darwin" && !(await done())) { await page.keyboard.press("Escape"); await page.locator("select:focus").selectOption(lang); }
   await expect(page.locator("html")).toHaveAttribute("lang", lang);
 }
 
