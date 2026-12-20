@@ -64,7 +64,7 @@ export interface CloudServerOptions {
   readonly idp?: WebOptions["idp"];
 }
 
-const PAGES = new Set(["/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link", "/device", "/approve/continue", "/signin/google", "/signin/email", "/auth/email", "/auth/email/action"]);
+const PAGES = new Set(["/signin", "/account", "/account/signin", "/signin/confirm", "/approve", "/auth/google/callback", "/link", "/device", "/approve/continue", "/signin/google", "/signin/email", "/auth/email", "/auth/email/action"]);
 
 const MAX_BODY = 256 * 1024;
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
