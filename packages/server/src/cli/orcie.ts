@@ -33,7 +33,7 @@ import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
-import { stackLayout, stackOf, stackRefusal } from "./stack.js";
+import { stackLayout, stackOf, stackRefusal, withoutStack } from "./stack.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
 import { npmInstall, npmLatest, readCacheText, refreshInBackground, writeCache } from "./update-npm.js";
 
@@ -229,7 +229,7 @@ const deps: Deps = {
   },
 };
 
-const [cmd, ...rest] = process.argv.slice(2).filter((a) => !a.startsWith("--stack="));
+const [cmd, ...rest] = withoutStack(process.argv.slice(2));
 const flag = (f: string) => rest.includes(f);
 const portFlag = rest.find((a) => a.startsWith("--port="));
 const portValue = portFlag ? Number(portFlag.slice(7)) : undefined;

@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stackLayout, stackOf, stackRefusal } from "../src/cli/stack.js";
-import { namespaceFor, reset, up, type Deps, type ResetDeps } from "../src/cli/ops.js";
+import { stackLayout, stackOf, stackRefusal, withoutStack } from "../src/cli/stack.js";
+import { namespaceFor, reset, setup, up, type Deps, type ResetDeps } from "../src/cli/ops.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
@@ -15,9 +15,15 @@ describe("#192 a second isolated stack", () => {
     expect(stackOf({ ORCIE_STACK: "trial" }, ["up", "--stack=other"])).toBe("other");
     for (const bad of ["Trial", "../x", "a b", "1x", "x".repeat(21), "main", "default"]) expect(() => stackOf({}, [`--stack=${bad}`])).toThrow();
   });
-  it("a bare --stack (with a space) is refused instead of running on the main Orcie", () => {
-    expect(() => stackOf({}, ["reset", "--stack", "trial"])).toThrow(/--stack=<name>/);
-    expect(() => stackOf({ ORCIE_STACK: "trial" }, ["reset", "--stack"])).toThrow();
+  it("--stack <name> (a space) works like --stack=<name>, and both tokens leave argv", () => {
+    expect(stackOf({}, ["reset", "--stack", "trial"])).toBe("trial");
+    expect(withoutStack(["reset", "--stack", "trial", "--yes"])).toEqual(["reset", "--yes"]);
+    expect(withoutStack(["reset", "--stack=trial", "--yes"])).toEqual(["reset", "--yes"]);
+  });
+  it("a --stack with no name is refused instead of running on the main Orcie", () => {
+    expect(() => stackOf({ ORCIE_STACK: "trial" }, ["reset", "--stack"])).toThrow(/needs a name/);
+    expect(() => stackOf({}, ["reset", "--stack", "--yes"])).toThrow(/needs a name/);
+    expect(() => stackOf({}, ["reset", "--stacks=x"])).toThrow();
   });
   it("autostart, watch, update and setup/uninstall --server are refused on a stack, and only there", () => {
     for (const [c, f] of [["autostart", []], ["watch", []], ["update", []], ["setup", ["--server"]], ["uninstall", ["--server"]]] as const) {
@@ -48,6 +54,18 @@ describe("#192 a second isolated stack", () => {
     } as unknown as Deps;
     return { deps, logs, ran, spawned };
   }
+
+  it("setup on a stack refuses when its peer port is taken (two names can hash to the same ports)", async () => {
+    const base = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "stack-"));
+    const l = stackLayout("trial", join(base, "local"));
+    mkdirSync(l.dataDir, { recursive: true });
+    const w = world(l.dataDir, { name: "trial", port: l.port, peerPort: l.peerPort });
+    const busy = new Set([l.peerPort]);
+    const deps = { ...w.deps, portFree: async (p: number) => !busy.has(p) } as Deps;
+    expect(await setup(deps, { fake: true, yes: true })).toBe(1);
+    expect(w.logs.join("\n")).toContain(`peer port for stack "trial"`);
+    expect(w.spawned).toEqual([]);
+  });
 
   it("up on a stack starts its server on its own port, peer port and data folder", async () => {
     const base = mkdtempSync(join(process.env["TMPDIR"] ?? tmpdir(), "stack-"));

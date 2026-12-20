@@ -561,6 +561,11 @@ export async function setup(d: Deps, flags: { fake?: boolean; yes?: boolean; por
   const before = prior ? await status(d) : undefined;
   const current = before?.running ?? false;
   let port = flags.port ?? prior?.port ?? d.stack?.port ?? DEFAULT_PORT;
+  // #192: the peer port comes from the stack's name, so --port can't move it; two names can hash to the same pair.
+  if (d.stack && !current && !(await d.portFree(d.stack.peerPort))) {
+    d.log(`Port ${d.stack.peerPort}, the peer port for stack "${d.stack.name}", is already in use (another stack may hash to the same ports). Use a different stack name.`);
+    return 1;
+  }
   for (let tries = 0; ; tries++) {
     // --yes takes the earlier (or default) port without asking; asking again after a refusal would loop in a pipe, so it stops.
     if (flags.yes && tries > 0) { d.log("Run setup with --port=N to choose a free port."); return 1; }

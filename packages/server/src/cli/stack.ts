@@ -13,12 +13,37 @@ export interface StackLayout {
 
 const NAME = /^[a-z][a-z0-9-]{0,19}$/;
 
-/** The stack asked for: the `--stack=<name>` argument, else ORCIE_STACK. `undefined` is the main stack. Throws on a bad name. */
+/** The `--stack` value in argv: `--stack=<name>` or `--stack <name>`. Throws on a bare `--stack` (no name), since falling
+ * through would run on the main Orcie. */
+function argStack(argv: readonly string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i]!;
+    if (x.startsWith("--stack=")) return x.slice(8);
+    if (x === "--stack") {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith("-")) throw new Error("--stack needs a name: --stack=<name> or --stack <name>");
+      return v;
+    }
+    if (x.startsWith("--stack")) throw new Error(`${x} is not an option: use --stack=<name> or --stack <name>`);
+  }
+  return undefined;
+}
+
+/** argv without the `--stack` option, in either form (`--stack=x`, or `--stack x`: both tokens). */
+export function withoutStack(argv: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i]!;
+    if (x.startsWith("--stack=")) continue;
+    if (x === "--stack") { i++; continue; }
+    out.push(x);
+  }
+  return out;
+}
+
+/** The stack asked for: the `--stack` argument, else ORCIE_STACK. `undefined` is the main stack. Throws on a bad name. */
 export function stackOf(env: Record<string, string | undefined>, argv: readonly string[]): string | undefined {
-  const bare = argv.find((x) => x.startsWith("--stack") && !x.startsWith("--stack="));
-  if (bare !== undefined) throw new Error(`${bare} needs the form --stack=<name> (no space); without it this would run on the main Orcie`);
-  const a = argv.find((x) => x.startsWith("--stack="));
-  const raw = a ? a.slice(8) : env["ORCIE_STACK"];
+  const raw = argStack(argv) ?? env["ORCIE_STACK"];
   if (raw === undefined || raw === "") return undefined;
   if (!NAME.test(raw)) throw new Error(`stack name "${raw}" is not valid: use 1 to 20 lowercase letters, digits or dashes, starting with a letter`);
   if (raw === "main" || raw === "default") throw new Error(`"${raw}" is the main stack: leave --stack out to use it`);
