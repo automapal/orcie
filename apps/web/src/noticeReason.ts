@@ -37,6 +37,9 @@ function sentence(reason: NoticeReason, p: NoticeParams): { key: TKey; vars: Rec
       key = `notice.reason.limit.daily_reached.${p["kind"]}`;
       if (typeof p["limit"] === "number") vars["limit"] = p["limit"].toLocaleString(getLocale());
       break;
+    case "turn.container_down": // older notices carry no cause: they keep the plain sentence
+      if (typeof p["cause"] === "string" && ["not_running", "no_port", "no_connect", "http"].includes(p["cause"])) key = `notice.reason.turn.container_down.${p["cause"]}`;
+      break;
     case "agent.web_browser_default_on":
       if (typeof p["names"] === "string" && typeof p["more"] === "number") vars["names"] = t("notice.reason.agent.web_browser_default_on.more", { names: p["names"], more: p["more"] });
       break;

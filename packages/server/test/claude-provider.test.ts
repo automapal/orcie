@@ -225,11 +225,11 @@ describe("claude provider", () => {
     const refused = await setup(() => { throw new TypeError("fetch failed"); });
     await expect(drain(refused.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" }))).rejects.toMatchObject({ code: "container_down" });
     // The cause is named the way the doctor row names it.
-    const why = async (r: { provider: { runTurn: (i: never) => AsyncIterable<unknown> } }) => ((await drain(r.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" } as never)).catch((x: unknown) => x)) as { code?: string; cause?: string });
-    expect((await why({ provider })).cause).toBe("its container isn't running");
-    expect((await why(refused)).cause).toMatch(/^the server couldn't connect to it on 127\.0\.0\.1:\d+$/);
+    const why = async (r: { provider: { runTurn: (i: never) => AsyncIterable<unknown> } }) => ((await drain(r.provider.runTurn({ agentId: "alice", sessionRef: undefined, prompt: "hi", model: "sonnet" } as never)).catch((x: unknown) => x)) as { code?: string; reason?: unknown });
+    expect((await why({ provider })).reason).toEqual({ cause: "not_running" });
+    expect((await why(refused)).reason).toMatchObject({ cause: "no_connect", port: expect.any(Number) });
     const broken = await setup(() => new Response("", { status: 500 }));
-    expect(await why(broken)).toMatchObject({ code: "container_down", cause: "the agent answered the server with HTTP 500" });
+    expect(await why(broken)).toMatchObject({ code: "container_down", reason: { cause: "http", status: 500 } });
   });
 
   it("commander's check: a container that crashes mid-turn (the stream drops) fails as container_down; a drop while it still runs does not", async () => {
