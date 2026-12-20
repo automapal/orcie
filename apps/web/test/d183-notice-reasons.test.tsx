@@ -52,8 +52,13 @@ describe("#183 notice reasons on the web", () => {
 
   it("the owner sees the Chinese sentence in a system message; members keep the fixed text", () => {
     act(() => setLocale("zh-CN"));
-    const m = { text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: "Ada" }, noticeCode: "agent-container-down" };
-    expect(systemText(m, true)).toBe("Ada 无法回复：它的容器没有运行。请重启它，然后重新发送消息。");
+    const m = { text: SERVER, noticeReason: "turn.container_down", noticeParams: { agent: "Ada", cause: "http", status: 500 }, noticeCode: "agent-container-down" };
+    expect(systemText(m, true)).toBe("Ada 无法回复：智能体向服务器返回了 HTTP 500。请重启它，然后重新发送消息。如果仍然如此，请运行 `orcie doctor`（服务器安装：`sudo orcie doctor`）。");
+    expect(reasonText({ noticeReason: "turn.container_down", noticeParams: { agent: "Ada", cause: "no_connect", port: 4100 } })).toBe("Ada 无法回复：服务器无法连接到 127.0.0.1:4100。请重启它，然后重新发送消息。如果仍然如此，请运行 `orcie doctor`（服务器安装：`sudo orcie doctor`）。");
+    expect(reasonText({ noticeReason: "turn.container_down", noticeParams: { agent: "Ada", cause: "no_port" } })).toContain("Docker 没有发布");
+    // A notice stored before the cause existed (or with one we don't know) keeps the plain sentence, with no gap or {cause}.
+    expect(reasonText({ noticeReason: "turn.container_down", noticeParams: { agent: "Ada" } })).toBe("Ada 无法回复：它的容器没有运行。请重启它，然后重新发送消息。");
+    expect(reasonText({ noticeReason: "turn.container_down", noticeParams: { agent: "Ada", cause: "bogus" } })).toBe("Ada 无法回复：它的容器没有运行。请重启它，然后重新发送消息。");
     expect(systemText(m, false)).toBe("有个智能体无法回复，因为它的容器没有运行。");
     expect(systemText({ text: SERVER, noticeReason: "agent.switch_failed", noticeParams: { agent: "Ada", provider: "openai", from: "claude", model: "m1", error: "no such image" } }, true))
       .toBe("Ada 无法在 OpenAI 上启动，所以继续使用 Claude（m1）。容器错误：no such image。");
