@@ -475,7 +475,7 @@ export async function up(d: Deps, o: { fromSetup?: boolean } = {}): Promise<numb
   };
   // A live server already holds this data directory: say so and leave its pid file alone (D87).
   const holder = lockHolder(d);
-  if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down" first.`); return 1; }
+  if (holder !== undefined && d.alive(holder)) { d.log(`Another Orcie server (pid ${holder}) is already using ${d.dataDir}. Run "orcie down${d.stack ? ` --stack=${d.stack.name}` : ""}" first.`); return 1; }
   const refused = d.mayNotStart?.();
   if (refused !== undefined) { d.log(refused); return 1; }
   if (s.mode === "docker" && d.buildId) { try { writeFileSync(buildingMark(d), `${new Date().toISOString()}\n`, { mode: 0o600 }); } catch { /* no data folder: nothing to wait for */ } }

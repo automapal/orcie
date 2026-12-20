@@ -342,6 +342,12 @@ describe("up, down, status", () => {
     await setup(w.deps, {}); expect(readSettings(w.deps)!.mode).toBe("fake");
     await setup(w.deps, { fake: false }); expect(readSettings(w.deps)!.mode).toBe("docker");
   });
+  it("#192: on a named stack the 'already using' refusal says to bring down that stack, not the main Orcie", async () => {
+    const w = world({ stack: { name: "trial", port: 18226, peerPort: 18227 } }); await setup(w.deps, { fake: true }); await down(w.deps);
+    writeFileSync(join(dataDir, "server.pid"), "4242\n"); writeFileSync(join(dataDir, "server.lock"), "4242\n"); w.alive.add(4242);
+    expect(await up(w.deps)).toBe(1);
+    expect(w.logs.at(-1)).toContain('Run "orcie down --stack=trial" first.');
+  });
   it("up refuses when a live server holds the data directory, and leaves its pid file alone (D87)", async () => {
     const w = world(); await setup(w.deps, { fake: true }); await down(w.deps);
     writeFileSync(join(dataDir, "server.pid"), "4242\n"); writeFileSync(join(dataDir, "server.lock"), "4242\n"); w.alive.add(4242);
