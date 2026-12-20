@@ -6,11 +6,13 @@ import { THEMES } from "../src/themes";
 
 describe("#190 theme names", () => {
   it("every theme has a name in both languages, and zh-CN is not the English", () => {
+    const E = en as unknown as Record<string, string>;
+    const Z = zh as unknown as Record<string, string>;
     for (const { id } of THEMES) {
       const k = `side.theme.${id}`;
-      expect((en as Record<string, string>)[k], k).toBeTruthy();
-      expect((zh as Record<string, string>)[k], k).toBeTruthy();
-      expect((zh as Record<string, string>)[k]).not.toBe((en as Record<string, string>)[k]);
+      expect(E[k], k).toBeTruthy();
+      expect(Z[k], k).toBeTruthy();
+      expect(Z[k]).not.toBe(E[k]);
     }
   });
 });
