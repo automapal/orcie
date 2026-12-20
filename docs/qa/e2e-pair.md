@@ -89,10 +89,44 @@ The answer is 202 `{dmId}`; poll `GET /api/peers/<B's peer id>/agents/<ref>/mess
 
 ## Share a room (C4)
 
-Routes only, not scripted or run in this note. Host (owner of the room, on A): `POST /api/conversations/<roomId>/peers {"peerId": "<A's peer id>"}`
-shares it (`DELETE /api/conversations/<roomId>/peers/<peerId>` stops). The copy appears on B as a mirror conversation; B adds its own
-agent with `POST /api/conversations/<mirrorId>/mirror/agents {"agentId"}` (`DELETE .../mirror/agents/<agentId>` removes it) and leaves with
-`POST /api/conversations/<mirrorId>/mirror/leave {}`. Use `owner.mjs` for all of them. A room containing an agent set to "Don't add to
-shared rooms" is refused with 409.
+Run on 2026-12-20 (#198), both sides with the same `echo` agent and different `ORCIE_INSTANCE_NAME`s (Alpha, Beta; otherwise the guest
+refuses the host's `room.msg` as `own_org`). Host = A (owner of the room), guest = B. `c4.mjs <step> [ROOM=name]`, with `owner.mjs` from above:
+
+```js
+// c4.mjs: share | mirror | leave | cut. Run: A_DIR=... B_DIR=... ROOM=c4walk node c4.mjs share
+import { owner } from "./owner.mjs";
+const R = process.env.ROOM ?? "c4walk", step = process.argv[2];
+const A = await owner("a"), B = await owner("b"), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const pa = (await A.call("GET", "/api/peers")).peers[0]; // A's peer record for B
+const msgs = async (X) => (await X.call("GET", `/api/conversations/${R}/messages`)).messages.map((m) => m.text.slice(0, 40));
+const id = (l) => "cm" + Date.now().toString(36) + l; // clientMessageId must be a valid id
+if (step === "share") {
+  await A.call("POST", "/api/rooms", { title: R, agentIds: ["echo"] }); // the id is the title
+  await A.call("POST", `/api/conversations/${R}/peers`, { peerId: pa.id }); // 409 already_shared on a second run
+  await sleep(2500); // B now lists a conversation with the same id and a `mirror` object
+}
+if (step === "mirror") {
+  await B.call("POST", `/api/conversations/${R}/mirror/agents`, { agentId: "echo" }); // A's room: remoteMembers has echo/Beta
+  await A.call("POST", `/api/conversations/${R}/messages`, { text: "hello from A", clientMessageId: id("A") });
+  await B.call("POST", `/api/conversations/${R}/messages`, { text: "hello from B", clientMessageId: id("B") });
+  await sleep(4000); console.log(await msgs(A), await msgs(B)); // both echoes on both sides, "read outside content" on the other org's lines
+}
+if (step === "leave") await B.call("POST", `/api/conversations/${R}/mirror/leave`, {});
+if (step === "cut") await A.call("DELETE", `/api/conversations/${R}/peers/${pa.id}`);
+```
+
+What it showed (web checked with Playwright at 1280 and 390 on both sides, no horizontal overflow, owner logged in on each):
+
+| Step | A (host) | B (guest) |
+| --- | --- | --- |
+| `share` | room has `sharedWith: [B]` | a `room` with the same id and `mirror: {hostOrg: "Alpha", state: "active"}`; roster shows Owner and echo of Alpha |
+| `mirror` | system line "echo (Beta) joined the room.", header "2 members" | header "Shared from Alpha · your agents: echo"; both posts and both echoes arrive, other-org lines marked |
+| `leave` | "echo (Beta) left the room.", "1 member" | `mirror.state: "ended"`, `ended: "left"`; header "Shared from Alpha (ended)", message box replaced by "You left this shared room. You can read what was said; nothing more arrives." |
+| `cut` (fresh room; a cut after a leave is 404) | room stays, "1 member" | `ended: "removed"`; "Removed by Alpha" line, box says "The host removed your Orcie from this shared room..." |
+
+The old messages stay readable on B after either end. Bug found: the ended header kept the green idle dot; fixed in the same PR
+(`ChatHeader.tsx`, test in `c4-room-page.test.tsx`). Not walked: the host removing one remote agent
+(`DELETE /api/conversations/<id>/remote-members/<peerId>/<agentId>`), `room_ended`, `pairing_cut`, and the roster/mention/owner-name checks (#357/#358).
+A room containing an agent set to "Don't add to shared rooms" is refused with 409.
 
 Reset by stopping both servers and deleting the two data dirs.
