@@ -333,7 +333,7 @@ const run = async (): Promise<number> => {
             const profile = parseCloudProfile(process.env); // D92: a self-hosted cloud's own URL, root and issuer
             const c = createCloudSignIn({ store, root: profile?.root ?? pinnedCloudRoot(), instanceKey: createPrivateKey(me.keyPem), instancePublic: me.publicKey,
               nowS: () => Math.floor(Date.now() / 1000), nowMs: () => Date.now(), ...(profile ? { base: profile.cloud, issuer: profile.cloud } : {}) });
-            const r = await c.deregister(id);
+            const r = await c.deregister(id, { freeName: true }); // the key goes with the data, so the name is freed, not held for it
             return r.result === "retry" ? { retry: r.reason } : r.result;
           } finally { store.close(); }
         },

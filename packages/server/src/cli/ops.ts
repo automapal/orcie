@@ -847,10 +847,10 @@ export async function reset(d: Deps, r: ResetDeps, o: { yes?: boolean; offline?:
   if (typeof cloud === "object") {
     if (!o.offline) {
       d.log(`The cloud didn't confirm the release of this Orcie's name (${cloud.retry}). The server was stopped (and the login item turned off) and nothing was removed:`);
-      d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name then stays held until the cloud lets it go.");
+      d.log("run orcie reset again when this machine is online. Or run orcie reset --offline to delete everything anyway; the name is then NOT released.");
       return 1;
     }
-    done.push("cloud not reached (--offline): the name stays held");
+    done.push("cloud not reached (--offline): the name was NOT released; it stays held for 30 days, then can be claimed again");
   } else if (cloud !== "none") done.push(cloud === "deleted" ? "cloud name released" : "the cloud had no record of it");
   const ws = await d.runtime.removeWorkspace?.().catch(() => undefined);
   await unloadShared(engineIo(d, false), d.dataDir).catch(() => "failed"); // before the data folder (and its consent record) goes
