@@ -1911,3 +1911,22 @@ body.has-not-encrypted .browser-panel.pip { max-height: calc(100vh - 16px - var(
 @media (max-width: 720px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 400px) { .ov-usage { grid-template-columns: minmax(0, 1fr); } }
 .ov-spark { grid-column: 1 / -1; }
+
+/* #385: provider image build progress (Settings → AI providers). Clear steps, current step and percent, wraps at 390px. */
+.provider-setup { display: grid; gap: 8px; max-width: 520px; margin-top: 8px; }
+.provider-setup p { margin: 0; }
+.provider-setup progress { width: 100%; height: 10px; accent-color: var(--accent); }
+.provider-setup-current { font-size: 14px; overflow-wrap: anywhere; }
+.provider-setup-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.provider-setup-steps li { display: flex; align-items: baseline; gap: 6px; color: var(--muted); overflow-wrap: anywhere; }
+.provider-setup-steps li[data-state="active"] { color: var(--fg); font-weight: 600; }
+.provider-setup-steps li[data-state="done"] { color: #1a7f37; }
+.provider-setup-steps li[data-state="error"] { color: var(--bad); font-weight: 600; }
+.provider-setup-mark { flex: 0 0 1.1em; text-align: center; }
+.provider-setup-eta { font-size: 13px; }
+.provider-setup-failed .error { margin: 0 0 6px; font-size: 13px; }
+.provider-setup button { font: inherit; justify-self: start; min-height: 36px; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+.provider-setup button.primary { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.provider-setup button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 700px) { .provider-setup button { min-height: 44px; } }
+@media (prefers-color-scheme: dark) { .provider-setup-steps li[data-state="done"] { color: #4ac26b; } }

@@ -177,3 +177,21 @@ describe("room activity (C4 #359)", () => {
     expect(resyncDone(s).needsResync).toBe(false);
   });
 });
+
+// #385: provider setup progress from the owner-only `provider-setup` event (state, steps, 0-based step, percent, error).
+describe("provider setup progress (#385)", () => {
+  const setup = (id: number, o: Record<string, unknown>) => ({ id, type: "provider-setup", providerId: "openai", ...o }) as unknown as StreamEvent;
+  it("keeps the latest status per provider, reading the 0-based step and ready/failed aliases", () => {
+    let s = applyEvent(initialState(), setup(1, { state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 }));
+    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "building", currentStep: "build", percent: 45 });
+    expect(s.providerSetup?.["openai"]?.steps.map((x) => x.state)).toEqual(["done", "active", "pending", "pending"]);
+    s = applyEvent(s, setup(2, { state: "ready", steps: ["pull", "build", "bootstrap", "verify"], step: 3, percent: 100 }));
+    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "done", percent: 100 });
+    s = applyEvent(s, setup(3, { state: "failed", steps: ["pull", "build", "bootstrap", "verify"], step: 2, percent: 60, error: "image_build_failed" }));
+    expect(s.providerSetup?.["openai"]).toMatchObject({ state: "error", errorCode: "image_build_failed", currentStep: "bootstrap" });
+  });
+  it("drops a malformed provider id", () => {
+    const s = applyEvent(initialState(), setup(1, { providerId: "../x", state: "building" }));
+    expect(s.providerSetup).toBeUndefined();
+  });
+});
