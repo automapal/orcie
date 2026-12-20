@@ -140,22 +140,27 @@ describe("D39 hook test (pinned CLI, fake API, managed-settings hooks)", { concu
     }
   });
 
-  it("ToolSearch (the CLI's loader for deferred MCP tools) is offered and allowed, so the platform tools can be loaded (owner's HR report, 0.0.52)", async () => {
+  it("ToolSearch (the CLI's loader for deferred MCP tools) is offered and allowed, so the platform's MCP tools can be loaded (owner's HR report, 0.0.52)", async () => {
     // On the owner's 0.0.52 install HR's only tool call was ToolSearch, refused by --allowedTools, so HR could never load
     // hire_agent. Here the pinned CLI, with the platform's MCP server as in production, must list ToolSearch and run it.
+    // #372: only the vault tools are still MCP tools (D69), so ToolSearch loads vault_list; hire_agent and the other platform
+    // tools are shell commands now, checked below with `hire_agent --help` in Bash.
     const from = fakeLines().length;
-    await turn([{ tool: "ToolSearch", input: { query: "select:mcp__orcie__hire_agent", max_results: 1 } }, { text: "ok" }]);
+    await turn([{ tool: "ToolSearch", input: { query: "select:mcp__orcie__vault_list", max_results: 1 } }, { tool: "Bash", input: { command: "hire_agent --help" } }, { text: "ok" }]);
     const calls = fakeLines().slice(from).filter((l) => l.path === "/v1/messages" && l.scripted);
     const offered = calls[0]?.tools ?? [];
     assert.ok(offered.includes("ToolSearch"), `the CLI offers ToolSearch (it defers MCP tools): ${JSON.stringify(offered)}`);
     // Tripwire, not a requirement: it holds while the CLI defers MCP tools, as on the owner's install. If ENABLE_TOOL_SEARCH (or a
     // CLI bump) turns deferral off, update this line to match; don't delete the case.
-    assert.ok(!offered.includes("mcp__orcie__hire_agent"), "hire_agent is deferred until ToolSearch loads it, as on the owner's install");
-    const [r] = lastResults(from);
+    assert.ok(!offered.includes("mcp__orcie__vault_list"), "vault_list is deferred until ToolSearch loads it, as on the owner's install");
+    assert.ok(!offered.some((t) => t === "mcp__orcie__hire_agent"), "#372: hire_agent is a shell command, not an MCP tool");
+    const [r, help] = lastResults(from);
     assert.equal(r?.error, false, `ToolSearch was refused: ${JSON.stringify(r)}`);
-    const after = calls.at(-1)?.tools ?? [];
-    assert.ok(after.includes("mcp__orcie__hire_agent") || (calls.at(-1)?.shape?.blockTypes ?? []).includes("tool_reference"),
-      `after ToolSearch the CLI has hire_agent loaded: ${JSON.stringify({ after, blocks: calls.at(-1)?.shape?.blockTypes })}`);
+    const loaded = calls[1];
+    assert.ok((loaded?.tools ?? []).includes("mcp__orcie__vault_list") || (loaded?.shape?.blockTypes ?? []).includes("tool_reference"),
+      `after ToolSearch the CLI has vault_list loaded: ${JSON.stringify({ after: loaded?.tools, blocks: loaded?.shape?.blockTypes })}`);
+    assert.equal(help?.error, false, `hire_agent --help ran in Bash: ${JSON.stringify(help)}`);
+    assert.match(help.text, /usage: hire_agent/, `hire_agent --help printed its usage: ${JSON.stringify(help)}`);
     // What ToolSearch adds to the conversation must get through the server's model proxy too (D46 allow-lists).
     const { BODY_KEYS, CLIENT_BETAS, BLOCK_TYPES, SOURCE_TYPES } = await import("../../server/dist/adapters/model-proxy.js");
     for (const l of calls) {
