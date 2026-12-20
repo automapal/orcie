@@ -184,11 +184,11 @@ describe("D39 hook endpoints on the agent service", () => {
       h.release(); await (await t).text();
       return out;
     };
-    const tools = ["mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "Bash", "WebFetch"];
-    expect(await run({ web: true, browser: true }, tools)).toEqual([false, false, true, true, false, false, false, false]);
-    expect(await run({ web: false, browser: true }, tools)).toEqual([false, false, false, false, false, false, false, false]);
-    expect(await run({ web: true, browser: true, relaxed: true }, tools)).toEqual([true, true, true, true, false, false, false, false]);
-    expect(await run({ web: false, browser: true, relaxed: true }, tools)).toEqual([true, true, false, false, false, false, false, false]);
+    const tools = ["mcp__orcie__vault_list", "mcp__orcie__vault_get", "mcp__orcie__vault_request", "mcp__orcie__vault_fill", "mcp__browser__browser_navigate", "mcp__orcie__request_browser_help", "mcp__browser__browser_run_code_unsafe", "mcp__browser__browser_file_upload", "Bash", "WebFetch"];
+    expect(await run({ web: true, browser: true }, tools)).toEqual([true, false, true, false, true, true, false, false, false, false]); // D151 Part A: list and request in any mode, never get; fill only while VAULT_FILL_ENABLED
+    expect(await run({ web: false, browser: true }, tools)).toEqual([true, false, true, false, false, false, false, false, false, false]);
+    expect(await run({ web: true, browser: true, relaxed: true }, tools)).toEqual([true, true, true, false, true, true, false, false, false, false]);
+    expect(await run({ web: false, browser: true, relaxed: true }, tools)).toEqual([true, true, true, false, false, false, false, false, false, false]);
   });
   it("D112: a limited turn (OpenRouter on Claude's runner) is offered and allowed no vault and no browser tools unless relaxed (mutation: drop `limited` from the /turn body, the args or the rule)", async () => {
     const vault = ["mcp__orcie__vault_list", "mcp__orcie__vault_get"], browser = ["mcp__browser__browser_navigate", "mcp__orcie__request_browser_help"];

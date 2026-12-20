@@ -30,7 +30,7 @@ export function createVaultTools(o: {
    * A provider that does not (Codex decides its exec in the container) could not be held to the egress rules: no vault for it.
    * Absent: every provider counts as asking (tests).
    */
-  serverDecides?: (agentId: string) => boolean;
+  serverDecides?: (agentId: string, tool: string) => boolean;
   /** D71: whether the agent has sudo in its container; such an agent gets no secret (vault_get and vault_fill: `vault_sudo`). */
   sudo?: (agentId: string) => boolean;
   /**
@@ -64,7 +64,7 @@ export function createVaultTools(o: {
   const fillCall = async (ctx: ToolContext, args: unknown): Promise<string> => {
     // Lead's ruling on QA's report: no vault tool for an agent off Claude, whatever its tool list says (its turn token is
     // readable inside its container, so the server is the guard). Before the vault is opened or the entry looked up.
-    if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", "vault_fill: provider"); throw new Error("the vault is not available to agents on this AI provider yet"); }
+    if (o.serverDecides && !o.serverDecides(ctx.agentId, "vault_fill")) { record(ctx, "vault.off", "vault_fill: provider"); throw new Error("the vault is not available to agents on this AI provider yet"); }
     const v = o.vault();
     if (!v) { record(ctx, "vault.off", "vault_fill: vault closed"); throw new Error(VAULT_OFF); }
     const a = args0(args, ["service"]);
@@ -102,7 +102,7 @@ export function createVaultTools(o: {
       }
       // The gate (GATED) refuses a tainted call first and audits it tool.refused; this is the same refusal if the gate is ever bypassed.
       if (guarded(ctx)) { record(ctx, "tool.refused", `${name}: tainted`); throw new Error(VAULT_TAINTED); }
-      if (o.serverDecides && !o.serverDecides(ctx.agentId)) { record(ctx, "vault.off", `${name}: provider`); throw new Error("the vault is not available to agents on this AI provider yet"); }
+      if (o.serverDecides && !o.serverDecides(ctx.agentId, name)) { record(ctx, "vault.off", `${name}: provider`); throw new Error("the vault is not available to agents on this AI provider yet"); }
       const v = o.vault();
       if (!v) { record(ctx, "vault.off", `${name}: vault closed`); throw new Error(VAULT_OFF); }
       if (name === "vault_list") {

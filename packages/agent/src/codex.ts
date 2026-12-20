@@ -28,9 +28,16 @@ export const CODEX_DISABLED_FEATURES: readonly string[] = ["shell_tool", "multi_
  * Write/Edit; the hook's deny and the server's vault-egress rule still refuse it. Default deny for everything else.
  */
 export const CODEX_EXEC_TOOL = "mcp__orcie__exec";
-// No vault tools for Codex outside relaxed mode: its exec is decided in the container only, so the server's egress rules after
-// a vault get (D37) could not hold. The server refuses them for this provider as well. D102: in relaxed mode the owner lifts that.
+// Outside relaxed mode Codex has no vault_get: its exec is decided in the container only, so the server's egress rules after a vault
+// get (D37) could not hold. It does get vault_fill, vault_list and vault_request (CODEX_VAULT_TOOLS, D151 Part A); the server decides
+// each call per tool. D102: in relaxed mode the owner lifts the vault_get limit too.
 export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((t) => t.startsWith("mcp__orcie__") && !VAULT_TOOL_NAMES.includes(t)), CODEX_EXEC_TOOL];
+/**
+ * D151 Part A: outside relaxed mode Codex gets the vault tools that never put a secret into the model's context. vault_get stays
+ * Claude-only (it would, and Codex's post-get lockdown is enforced inside the container). vault_fill is in the list only while
+ * VAULT_FILL_ENABLED (ALLOWED_TOOLS); the server decides every call, whatever this list says.
+ */
+export const CODEX_VAULT_TOOLS: readonly string[] = ALLOWED_TOOLS.filter((t) => t === "mcp__orcie__vault_list" || t === "mcp__orcie__vault_request" || t === "mcp__orcie__vault_fill");
 /**
  * D129: with web and browser on, the browser tools (the same named list as Claude's, never a prefix) and request_browser_help,
  * in any mode: the guard after vault_get is the sidecar's (hold.mjs, egress.mjs), not this runtime's. D102 relaxed mode
@@ -39,7 +46,8 @@ export const CODEX_ALLOWED_TOOLS: readonly string[] = [...ALLOWED_TOOLS.filter((
 export const codexToolAllowed = (tool: string, web = false, browser = false, relaxed = false) => CODEX_ALLOWED_TOOLS.includes(tool)
   || tool === "apply_patch"
   || (web && browser && (isBrowserTool(tool) || tool === BROWSER_HELP_TOOL))
-  || (relaxed && VAULT_TOOL_NAMES.includes(tool));
+  || (relaxed && VAULT_TOOL_NAMES.includes(tool))
+  || CODEX_VAULT_TOOLS.includes(tool);
 /** The models a ChatGPT login offers (measured on the owner's account). Both are code-mode only; reviewed in D65 (openai-rules.ts). */
 export const CODEX_MODELS: readonly string[] = ["gpt-6-luna", "gpt-5.6-luna"];
 
