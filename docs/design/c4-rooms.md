@@ -34,7 +34,7 @@ All frames travel inside the pinned TLS 1.3 peer session (C2/D80) and carry the 
 | `room.reply` | guest → host | `roomId`, `agentId`, `text`, `inReplyTo: roomSeq`, `parentSeq?` |
 | `room.ack` | guest → host | `roomId`, `upTo: roomSeq` |
 | `room.orgs` | host → guest | `roomId`, `orgs` (sent whenever the list changes) |
-| `room.roster` | host → guest | `roomId`, `roster: [{org, kind: "person" \| "agent", name}]` — the host's owner and its agents in the room (#357; sent on join/accept and whenever the room's agents or orgs change; at most `orgsMax` orgs, one owner plus `agentsPerFrame` agents per org) |
+| `room.roster` | host → guest | `roomId`, `roster: [{org, kind: "person" \| "agent", name}]` — the host's owner and its agents in the room (#357; sent on join/accept and whenever the room's agents or orgs change, and when the owner's name is first set by sign-in (#358); at most `orgsMax` orgs, one owner plus `agentsPerFrame` agents per org) |
 | `room.leave` | either way | `roomId`, `agentId?` (with it: that agent leaves; without it: that Orcie leaves this room) |
 | `room.activity` | either way | `roomId`, `agentId`, `displayName?`, `state: "working" \| "browsing" \| "idle"`, `tool?` |
 
