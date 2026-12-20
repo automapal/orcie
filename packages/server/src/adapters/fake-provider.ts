@@ -63,7 +63,7 @@ export class FakeProvider implements AiProvider {
     const early = gate ? undefined : this.takeFor(input.agentId);
     const plan = (next: ScriptedReply | undefined) => {
       const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
-      const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt)}`;
+      const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt).replace(/@(?=\w)/g, "")}`; // no @ in the default echo: a reply that re-mentions its peer would wake it again, two echoing agents in a room loop forever (#401)
       const calls = typeof next === "object" && next !== null && "tools" in next && Array.isArray(next.tools) ? next.tools : [];
       // `blocks`: one text event per block, like a provider that narrates between its steps.
       const blocks = typeof next === "object" && next !== null && "blocks" in next ? next.blocks : [reply];
