@@ -8,6 +8,12 @@ export function lastMessageText(prompt: string): string {
   return last ? last[1]!.replace(/\n {4}\| /g, "\n") : prompt;
 }
 
+/**
+ * The default reply. Echoing an echo answers NO_REPLY: "echo: ..." at the start of a post asks the agent named echo, so two
+ * echoing agents in a room (a new fake agent + echo) would wake each other with no end and flood the database (#401).
+ */
+export const defaultEcho = (text: string): string => /^\s*echo\s*:/i.test(text) ? "NO_REPLY" : `echo: ${text}`;
+
 /** A scripted reply: plain text, or text plus tool calls made during the turn (test control surface only). */
 /**
  * A scripted call with `hold: true` runs as the provider's own tool (like the CLI's Bash): it shows in the stream as running
@@ -63,7 +69,7 @@ export class FakeProvider implements AiProvider {
     const early = gate ? undefined : this.takeFor(input.agentId);
     const plan = (next: ScriptedReply | undefined) => {
       const fail = typeof next === "object" && "fail" in next ? next.fail : undefined;
-      const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? `echo: ${lastMessageText(input.prompt).replace(/@(?=\w)/g, "")}`; // no @ in the default echo: a reply that re-mentions its peer would wake it again, two echoing agents in a room loop forever (#401)
+      const reply = typeof next === "string" ? next : (next && "text" in next ? next.text : undefined) ?? defaultEcho(lastMessageText(input.prompt));
       const calls = typeof next === "object" && next !== null && "tools" in next && Array.isArray(next.tools) ? next.tools : [];
       // `blocks`: one text event per block, like a provider that narrates between its steps.
       const blocks = typeof next === "object" && next !== null && "blocks" in next ? next.blocks : [reply];
