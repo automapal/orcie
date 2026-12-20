@@ -50,7 +50,8 @@ type Purpose = "signin" | "link";
 type Flow =
   | { kind: "signin"; instanceId: string; purpose: Purpose; state: string; nonce: string; redirectUri: string }
   | { kind: "approve"; what: "register" | "name"; request: string; via?: "link" }
-  | { kind: "admin" };
+  | { kind: "admin" }
+  | { kind: "account" };
 /** Who signed in: a Google identity, or (D137, `idp`) an Identity Platform email account whose `sub` is its uid. */
 type Who = GoogleIdentity & { readonly idp?: true };
 type Held = Flow & { addr: string; created: number; googleState: string; googleNonce: string; verifier: string; who?: Who; csrf?: string };
@@ -441,6 +442,70 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
     const c = cookieOf(req, ADMIN_COOKIE), m = c ? /^(\d{1,12})\.([A-Za-z0-9_-]{43})$/.exec(c) : null;
     return !!m && Number(m[1]) * 1000 > o.nowMs() && same(m[2]!, adminMac(Number(m[1])));
   };
+  // #387: the signed-in account's session: a stateless 30-minute cookie `exp.owner.email.mac` (owner and email base64url), and the
+  // per-session CSRF token the list answer carries (an HMAC of the cookie), required with a same-origin Origin on every POST.
+  const ACCT_COOKIE = "__Host-orcie-acct", ACCT_TTL_S = 1800;
+  const acctMac = (body: string): string => createHmac("sha256", o.subSecret).update(`orcie-acct\n${body}`).digest("base64url");
+  const acctCookie = (who: Who): string => {
+    const body = `${Math.floor(o.nowMs() / 1000) + ACCT_TTL_S}.${Buffer.from(ownerOf(who)).toString("base64url")}.${Buffer.from(who.email ?? "").toString("base64url")}`;
+    return `${ACCT_COOKIE}=${body}.${acctMac(body)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${ACCT_TTL_S}`;
+  };
+  const acctOf = (req: IncomingMessage): { owner: string; email: string; csrf: string } | undefined => {
+    const c = cookieOf(req, ACCT_COOKIE), m = c ? /^(\d{1,12})\.([A-Za-z0-9_-]{1,300})\.([A-Za-z0-9_-]{0,400})\.([A-Za-z0-9_-]{43})$/.exec(c) : null;
+    if (!m || Number(m[1]) * 1000 <= o.nowMs() || !same(m[4]!, acctMac(`${m[1]}.${m[2]}.${m[3]}`))) return undefined;
+    return { owner: Buffer.from(m[2]!, "base64url").toString("utf8"), email: Buffer.from(m[3]!, "base64url").toString("utf8"), csrf: createHmac("sha256", o.subSecret).update(`orcie-acct-csrf\n${c}`).digest("base64url") };
+  };
+  /** A tunnel the relay reported within this long counts as connected (the relay reports every 10 minutes). */
+  const CONNECTED_S = 15 * 60;
+  const iso = (s: number | null): string | null => (s === null ? null : new Date(s * 1000).toISOString());
+  const acctHeaders = { "cache-control": "no-store", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
+  /** /account/signin and /api/account/*; false for any other path. */
+  const account = async (req: IncomingMessage, res: ServerResponse, path: string, m: string): Promise<boolean> => {
+    const ok = (status: number, v: unknown, extra: Record<string, string> = {}): true => { h.json(res, status, v, { ...acctHeaders, ...extra }); return true; };
+    if (path === "/account/signin") {
+      if (m !== "GET") return ok(405, { error: "method" });
+      if (!o.idp) { toGoogle(req, res, { kind: "account" }); return true; }
+      const { id } = newFlow(req, { kind: "account" });
+      page(res, 200, "Sign in", signinChoice(res), { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
+      return true;
+    }
+    if (!path.startsWith("/api/account/")) return false;
+    const me = acctOf(req);
+    if (path === "/api/account/instances" && m === "GET") {
+      if (!me) return ok(401, { error: "signin" });
+      const nowS = Math.floor(o.nowMs() / 1000);
+      const instances = o.registry.listOwned(me.owner).map((r) => {
+        const name = o.names?.activeName(r.instanceId) ?? null;
+        return {
+          instance_id: r.instanceId, name, ...(name ? { address: `https://${name}.${o.nameDomain}` } : {}),
+          connected: r.tunnelSeen !== null && nowS - r.tunnelSeen <= CONNECTED_S,
+          last_seen: iso(r.lastSeen === null && r.tunnelSeen === null ? null : Math.max(r.lastSeen ?? 0, r.tunnelSeen ?? 0)),
+          version: r.version || null, linked_at: iso(r.created),
+        };
+      });
+      return ok(200, { account: { email: me.email }, csrf: me.csrf, instances });
+    }
+    const act = /^\/api\/account\/(?:instances\/([A-Za-z0-9_-]{1,64})\/(release|unlink)|(signout))$/.exec(path);
+    if (!act) return ok(404, { error: "not_found" });
+    if (m !== "POST") return ok(405, { error: "method" });
+    // A same-origin fetch only (it always sends Origin on a POST), the session, and its CSRF token.
+    if (req.headers.origin !== o.origin) { req.resume(); return ok(403, { error: "origin" }); }
+    const raw = await h.readBody(req, 1024);
+    if (!raw) return ok(413, { error: "too_large" });
+    const tok = req.headers["x-orcie-csrf"];
+    if (!me) return ok(401, { error: "signin" });
+    if (typeof tok !== "string" || !same(tok, me.csrf)) return ok(403, { error: "csrf" });
+    if (act[3]) return ok(200, { signed_out: true }, { "set-cookie": `${ACCT_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
+    if (!o.names) return ok(404, { error: "not_found" });
+    // Every refusal for an instance that isn't this account's is the same 404 as for one that doesn't exist.
+    if (act[2] === "release") {
+      const r = o.names.releaseFor(me.owner, act[1]!);
+      return r.ok ? ok(200, { released: r.name }) : r.code === "no_name" ? ok(409, { error: "no_name" }) : ok(404, { error: "not_found" });
+    }
+    const r = o.names.unlinkFor(me.owner, act[1]!);
+    return r.ok ? ok(200, { unlinked: true, ...(r.name ? { released: r.name } : {}) }) : ok(404, { error: "not_found" });
+  };
+
   const notFound = (res: ServerResponse): void => h.json(res, 404, { error: "not_found" }, { "cache-control": "no-store", "x-robots-tag": "noindex" });
   const adminHeaders = { "cache-control": "no-store", "x-robots-tag": "noindex", "referrer-policy": "no-referrer", "x-frame-options": "DENY" };
   const cell = (v: number | null): string => v === null ? "&lt;5" : String(v);
@@ -464,6 +529,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       langs.set(res, langOf(req.headers["accept-language"]));
       const q = (k: string): string | undefined => { const v = url.searchParams.getAll(k); return v.length === 1 ? v[0] : undefined; };
 
+      if (path === "/account/signin" || path.startsWith("/api/account/")) return account(req, res, path, m);
       if (path === "/admin" || path === "/admin/signin" || path === "/admin/data.json") {
         // D135: nothing here unless the owner's `sub` is configured, and a stranger gets the same 404 as any unknown path.
         if (!o.admin || m !== "GET") { notFound(res); return true; }
@@ -495,13 +561,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         if (!o.idp) { h.json(res, 404, { error: "not_found" }); return true; }
         if (path === "/signin/google") {
           if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
-          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who) { refuse(res, 400, expired); return true; }
+          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve" && cur.f.kind !== "account") || cur.f.who) { refuse(res, 400, expired); return true; }
           googleFor(res, cur.f);
           return true;
         }
         if (path === "/signin/email") {
           if (m !== "GET") { h.json(res, 405, { error: "method" }); return true; }
-          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who) { refuse(res, 400, expired); return true; }
+          if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve" && cur.f.kind !== "account") || cur.f.who) { refuse(res, 400, expired); return true; }
           if (emailRefused(cur.f)) { refuse(res, 403, EMAIL_NOT_HERE); return true; }
           cur.f.csrf = rand(32);
           page(res, 200, "Sign in with email",
@@ -521,7 +587,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         let b: Record<string, unknown> | undefined;
         try { const v: unknown = JSON.parse(raw?.toString("utf8") ?? ""); b = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; } catch { b = undefined; }
         const csrf = b?.["csrf"], action = b?.["action"], email = b?.["email"], password = b?.["password"];
-        if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve") || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
+        if (!cur || (cur.f.kind !== "signin" && cur.f.kind !== "approve" && cur.f.kind !== "account") || cur.f.who || !cur.f.csrf || typeof csrf !== "string" || !same(csrf, cur.f.csrf)) { h.json(res, 400, { error: "expired" }); return true; }
         if (emailRefused(cur.f)) { h.json(res, 403, { error: "email_unavailable" }); return true; }
         if ((action !== "signin" && action !== "create" && action !== "reset") || !emailOk(email) || (action !== "reset" && !passwordOk(password))) { h.json(res, 400, { error: "invalid" }); return true; }
         // Both limits count every try, so neither a spread of accounts nor a spread of addresses gets unlimited guesses.
@@ -546,6 +612,11 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         }
         // D143: the token goes with the identity, so the instance can check it itself (registration and the signin exchange).
         const who: Who = { sub: got.uid, email: got.email, name: got.name ?? got.email.split("@")[0]!, idp: true, idToken };
+        if (cur.f.kind === "account") {
+          flows.delete(cur.id);
+          h.json(res, 200, { next: "/account" }, { "set-cookie": acctCookie(who) });
+          return true;
+        }
         if (cur.f.kind === "approve") {
           // The typed-code path: the same approve page as after Google, at GET /approve/continue.
           cur.f.who = who;
@@ -626,6 +697,12 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
         const clear = { "set-cookie": setCookie("", 0) };
         if (!who) { flows.delete(cur.id); refuse(res, 400, "Google sign-in did not succeed. Start again."); return true; }
         const f = cur.f;
+        if (f.kind === "account") {
+          flows.delete(cur.id);
+          res.writeHead(302, { location: "/account", "set-cookie": acctCookie(who as Who), "content-length": 0, ...adminHeaders });
+          res.end();
+          return true;
+        }
         if (f.kind === "admin") {
           flows.delete(cur.id);
           // Google accounts only: an email account's sub is an Identity Platform uid, never compared with the admin's Google sub.

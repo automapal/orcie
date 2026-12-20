@@ -119,6 +119,7 @@ export class Invites {
     this.sweep();
     const hdr = (k: string) => { const v = r.headers[k]; return typeof v === "string" ? v : undefined; };
     try { this.o.activity?.note(a.inst, "poll", { version: hdr("orcie-version"), os: hdr("orcie-os") }); } catch { /* counting never fails a call */ }
+    try { this.o.registry.touch(a.inst, "poll", hdr("orcie-version")); } catch { /* the account page's last-seen never fails a call */ }
     if (r.method === "POST" && r.path === "/api/v1/invites") return this.frame(a, r.raw);
     if (r.method === "GET" && r.path === "/api/v1/mailbox") return this.read(a);
     if (r.method === "POST" && r.path === "/api/v1/mailbox/received") return this.received(a, r.raw);
