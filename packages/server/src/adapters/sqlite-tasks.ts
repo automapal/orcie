@@ -18,6 +18,8 @@ export interface TaskStore {
   take(agentId: string, now: Date): TaskView | undefined;
   /** Only the task's own agent, only while running. A failure re-queues until the third attempt, then blocks. */
   finish(agentId: string, id: string, f: { ok: boolean; result: string; evidence?: string | undefined }, now: Date): { task: TaskView; blocked: boolean } | "not_yours" | "not_running";
+  /** #393: tasks that ended done at or after `sinceIso`, with what the agent gave as result and evidence. */
+  doneSince(sinceIso: string): Array<{ agentId: string; result: string; evidence: string }>;
   cancel(id: string, now: Date): TaskView | undefined;
   approve(id: string, now: Date): TaskView | undefined;
   retry(id: string, now: Date): TaskView | undefined;
@@ -58,6 +60,10 @@ export function openSqliteTasks(dataDir: string, workspaceId: string): TaskStore
       if (agentId) { where.push("agent_id=?"); args.push(agentId); }
       if (state) { where.push("state=?"); args.push(state); }
       return (q(`SELECT * FROM tasks WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id DESC LIMIT 200`).all(...args) as Row[]).map(view);
+    },
+    doneSince(sinceIso) {
+      return (q("SELECT agent_id, result, evidence FROM tasks WHERE workspace_id=? AND state='done' AND updated_at>=?").all(workspaceId, sinceIso) as Array<{ agent_id: string; result: string | null; evidence: string | null }>)
+        .map((r) => ({ agentId: r.agent_id, result: r.result ?? "", evidence: r.evidence ?? "" }));
     },
     take(agentId, now) {
       return tx(() => {

@@ -66,6 +66,7 @@ export * from "./delivery.js";
 export * from "./providers.js";
 export * from "./names.js";
 export * from "./usage.js";
+export * from "./agent-activity.js";
 export * from "./invite-request.js";
 export * from "./seal-vector.js";
 export * from "./pair-vector.js";

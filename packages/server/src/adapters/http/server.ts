@@ -5027,6 +5027,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
             (key) => usagePersonName(key, usagePerson, names), clock.now()));
         }
+        // #393: what each agent did in a range, owners only (route table). Counts only, from the stores; see contract/agent-activity.ts.
+        case "GET /api/agents/activity": {
+          const range = new URL(req.url ?? "/", "http://x").searchParams.get("range") ?? "today";
+          if (!(USAGE_RANGES as readonly string[]).includes(range)) return send(res, 400, { error: "range must be today, 7d or 30d", code: "bad_range" });
+          const r = range as UsageRange;
+          const from = usageFromDay(r, clock.now());
+          const sinceIso = `${from}T00:00:00.000Z`;
+          const days: string[] = [];
+          for (let t = Date.parse(sinceIso); t <= clock.now().getTime(); t += 86_400_000) days.push(utcDay(new Date(t)));
+          const known = new Map<string, { a: AgentRow; retired: boolean }>([...store.agents().map((a) => [a.id, { a, retired: false }] as [string, { a: AgentRow; retired: boolean }]), ...store.retiredAgents().map((a) => [a.id, { a, retired: true }] as [string, { a: AgentRow; retired: boolean }])]);
+          const sum = new Map<string, { messages: number; turns: number; actions: number; tasksDone: number; prs: Set<string> }>();
+          const at = (id: string) => { let e = sum.get(id); if (!e) sum.set(id, e = { messages: 0, turns: 0, actions: 0, tasksDone: 0, prs: new Set() }); return e; };
+          for (const [id, n] of store.agentPostCounts(sinceIso)) at(id).messages = n;
+          for (const u of usageStore.rows(from)) at(u.agentId).turns += u.turns;
+          for (const id of known.keys()) for (const d of days) { const n = control.usage(id, d).actions; if (n > 0) at(id).actions += n; }
+          const prUrl = /https?:\/\/[^\s)>\]"']+\/pull\/\d+/g;
+          for (const m of store.agentPostsContaining(sinceIso, "/pull/")) for (const u of m.text.match(prUrl) ?? []) at(m.agentId).prs.add(u);
+          for (const t of tasks.doneSince(sinceIso)) { const e = at(t.agentId); e.tasksDone++; for (const u of `${t.result}\n${t.evidence}`.match(prUrl) ?? []) e.prs.add(u); }
+          const links = vault?.list().filter((e) => e.kind === "code_host") ?? [];
+          const rows = [...sum].flatMap(([id, e]) => {
+            const k = known.get(id);
+            if (!k || e.messages + e.turns + e.actions + e.tasksDone === 0) return [];
+            return [{ agentId: id, name: k.a.name, retired: k.retired, messages: e.messages, turns: e.turns, actions: e.actions, tasksDone: e.tasksDone,
+              prsLinked: links.some((l) => codeHostGrant(l, k.a) !== undefined) ? e.prs.size : null }];
+          }).sort((x, y) => (y.messages + y.turns + y.actions + y.tasksDone) - (x.messages + x.turns + x.actions + x.tasksDone) || x.name.localeCompare(y.name));
+          return send(res, 200, { range: r, from, agents: rows });
+        }
         case "PATCH /api/agents/:id": {
           const body = await readJson(req);
           if (!body.ok) return send(res, body.status, { error: "bad_body" });
