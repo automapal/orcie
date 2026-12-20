@@ -276,9 +276,9 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                           if (v.account !== "" && v.account !== e.account) change.account = v.account;
                           if (v.access !== e.access) change.access = v.access;
                           if (v.secret !== "") change.secret = v.secret;
-                          if (Object.keys(change).length === 0) return "Nothing to change.";
+                          if (Object.keys(change).length === 0) return t("passwords.nothing");
                           replace(await api.vaultUpdate(e.id, change));
-                          return `Saved the changes to ${e.service}.`;
+                          return t("passwords.savedChanges", { service: e.service });
                         }, e.service, { kind: "open", id: e.id, view: "details" })} />
                     ) : null}
                     {mode.view === "edit" && !code ? (
@@ -288,9 +288,9 @@ export function PasswordsPage({ api, agents, agentsUse, onSignedOut, onBack, ask
                           if (v.account !== e.account) change.account = v.account;
                           if ((v.url ?? "") !== (e.url ?? "")) change.url = v.url ?? "";
                           if (v.secret !== "") change.secret = v.secret;
-                          if (Object.keys(change).length === 0) return "Nothing to change.";
+                          if (Object.keys(change).length === 0) return t("passwords.nothing");
                           replace(await api.vaultUpdate(e.id, change));
-                          return `Saved the changes to ${e.service}.`;
+                          return t("passwords.savedChanges", { service: e.service });
                         }, e.service, { kind: "open", id: e.id, view: "details" })} />
                     ) : null}
                     {mode.view === "share" && code ? (

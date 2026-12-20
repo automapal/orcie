@@ -372,11 +372,11 @@ function AccountMenu({ onSignOut, version, me, switcher, onChangePassword }: { o
           <div className="more-heading" id="theme-heading">{tr("side.colours")}</div>
           <div className="themes-grid" role="group" aria-labelledby="theme-heading" data-testid="more-theme">
             {THEMES.map((t) => (
-              <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={t.name} aria-label={t.name}
+              <button key={t.id} type="button" className={`sw sw-${t.id}${t.id === current ? " on" : ""}`} title={tr(`side.theme.${t.id}`)} aria-label={tr(`side.theme.${t.id}`)}
                 aria-pressed={t.id === current} data-testid="more-theme-option" onClick={() => { applyTheme(t.id, true); setCurrent(t.id); }} />
             ))}
           </div>
-          <div className="themes-name">{THEMES.find((t) => t.id === current)?.name}</div>
+          <div className="themes-name">{tr(`side.theme.${current}`)}</div>
           {onChangePassword ? (pw ? <ChangePassword api={{ changePassword: onChangePassword }} />
             : <button type="button" data-testid="more-change-password" onClick={() => setPw(true)}><Icon name="person" />{tr("side.changePassword")}</button>) : null}
           {onSignOut ? <button type="button" data-testid="more-sign-out" onClick={() => { setOpen(false); onSignOut(); }}><Icon name="signout" />{tr("side.signOut")}</button> : null}
