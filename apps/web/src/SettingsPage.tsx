@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { focusLost, useFocusOnOpen } from "./focusOnOpen";
 import { reducedMotion } from "./motion";
 import { UpdateNotice } from "./UpdateNotice";
-import { ApiError, SignedOutError, versionText, type Api, type AppVersion } from "./api";
+import { ApiError, SignedOutError, versionText, type Api, type AppVersion, type ProviderSetupProgress } from "./api";
 import { PairingSection } from "./Pairing";
 import { connectErrorLine } from "./connectError";
 import { breakAtDots, CloudSection } from "./CloudSection";
@@ -44,7 +44,7 @@ function errorText(e: unknown): string {
  * Owner only (spec 04 section 1, D40): link the owner's Google account. Sign-in with Google goes through the Automapal
  * cloud, so there is nothing to configure here; the button shows only when this instance offers Google sign-in.
  */
-export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
+export function SettingsPage({ account = {}, api, invites = false, invitesChanges = 0, vm = false, version, onSignedOut, onBack, linkPending, linkFailed = false, onProvidersChanged, claudeOpen = false, onClaudeOpened, onOpenPasswords, coOwner = false, section, onSection, twoFactor, onSetUpTwoFactor, exports = false, lan = false, tailscale = false, sharedAgents = false, remoteDms, providerSetup }: { account?: AccountView; api: Api; invites?: boolean; invitesChanges?: number; vm?: boolean; version?: AppVersion | null | undefined; onSignedOut: () => void; onBack?: (() => void) | undefined; linkPending: boolean; linkFailed?: boolean; onProvidersChanged?: (() => void) | undefined; claudeOpen?: boolean; onClaudeOpened?: (() => void) | undefined; onOpenPasswords?: (() => void) | undefined; /** D115: a co-owner doesn't see the first owner's Google link, passwords or cloud, and can't switch relaxed mode. */ coOwner?: boolean;
   /** D122: the section in the address (/settings/<id>); none: the list on a phone, Account on a wider screen. */
   section?: SettingsSection | undefined; onSection?: ((s: SettingsSection | undefined) => void) | undefined;
   /** D131: whether this session has two-step (export and import need it); undefined when not known. */
@@ -57,6 +57,8 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
   sharedAgents?: boolean;
   /** C3: the stream's per-DM counters (`remotedm.updated`); an open remote DM refetches when its counter bumps. */
   remoteDms?: Readonly<Record<string, number>> | undefined;
+  /** #385: live provider setup progress from the `provider-setup` stream event, by provider id. */
+  providerSetup?: Readonly<Record<string, ProviderSetupProgress>> | undefined;
   /** D107: the server serves GET /api/tailscale (`features.tailscale`); off, the Tailscale line isn't shown. */
   tailscale?: boolean }) {
   const tr = useT();
@@ -144,7 +146,7 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
           : <p className="admin-sub" data-testid="google-status">{rich(tr("settings.google.notSetUp"), { cmd: <code>{SIGNIN_CMD}</code>, cmd2: <code>{SIGNIN_CMD_LOCAL}</code>, cmd3: <code>{serverForm(SIGNIN_CMD)}</code> })}<br /><button type="button" className="to-cloud" data-testid="google-to-cloud" onClick={toCloud}>{tr("settings.google.toCloud")}</button></p>}
       </>}
     </>,
-    providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
+    providers: () => <ProvidersSection api={api} onSignedOut={onSignedOut} onChanged={onProvidersChanged} providerSetup={providerSetup} claudeOpen={claudeOpen} onClaudeOpened={onClaudeOpened} />,
     agents: () => <AgentsSudoSection api={api} onSignedOut={onSignedOut} vault={onOpenPasswords !== undefined} />,
     safety: () => <SafetySection api={api} onSignedOut={onSignedOut} />,
     connections: () => <>

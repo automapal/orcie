@@ -3,12 +3,12 @@ import { openStream } from "../src/stream-client";
 
 class FakeES {
   static last: FakeES;
-  onmessage: ((e: { data: string }) => void) | null = null;
+  onmessage: ((e: { data: string; lastEventId?: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   closed = false;
   constructor(public url: string) { FakeES.last = this; }
   close() { this.closed = true; }
-  emit(data: string) { this.onmessage?.({ data }); }
+  emit(data: string, lastEventId = "") { this.onmessage?.({ data, lastEventId }); }
 }
 
 describe("openStream", () => {
@@ -32,6 +32,15 @@ describe("openStream", () => {
     openStream({ EventSourceImpl: FakeES as never, onEvent });
     FakeES.last.emit(JSON.stringify(ev));
     expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: ev.type }));
+  });
+  it("passes a provider-setup event on with its provider id from the payload and the numeric event id from the SSE envelope", () => {
+    const onEvent = vi.fn();
+    openStream({ EventSourceImpl: FakeES as never, onEvent });
+    FakeES.last.emit(JSON.stringify({ id: "openai", type: "provider-setup", state: "building", steps: ["pull", "build", "bootstrap", "verify"], step: 1, percent: 45 }), "42");
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ id: 42, type: "provider-setup", providerId: "openai" }));
+    onEvent.mockClear();
+    FakeES.last.emit(JSON.stringify({ id: "openai", type: "provider-setup", state: "building" })); // no envelope id: dropped
+    expect(onEvent).not.toHaveBeenCalled();
   });
   it.each(["not json", "{}", JSON.stringify({ id: "1", type: "resync" }), JSON.stringify({ id: 1, type: "nope" }), JSON.stringify({ id: 0, type: "resync" }), JSON.stringify(null)])(
     "ignores a malformed or unknown event: %s",
