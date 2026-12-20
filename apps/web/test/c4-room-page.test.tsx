@@ -41,6 +41,12 @@ describe("C4 on the room page", () => {
     expect(screen.getByTestId("conversation-status")).toHaveTextContent("Shared from Acme · your agents: Mina");
     expect(document.body.textContent).not.toContain("Use + Add agents");
   });
+  it("an ended mirror says so in the header with no green dot (the room is not live)", async () => {
+    mount({ ...base, mirror: { hostOrg: "Acme", hostActivity: [], state: "ended", ended: "left", agents: [], roster: [{ org: "Acme", kind: "person", name: "Owner" }, { org: "Acme", kind: "agent", name: "Mina" }] } });
+    const status = await screen.findByTestId("conversation-status");
+    expect(status).toHaveTextContent("Shared from Acme (ended)");
+    expect(status.querySelector("[data-testid=\"status-dot\"]")).toBeNull();
+  });
   it("the host's room counts the other Orcie's agents and keeps its controls", async () => {
     mount({ ...base, sharedWith: [{ peerId: "p1", org: "Acme" }], remoteMembers: [{ peerId: "p1", agentId: "x", name: "Scout", org: "Acme" }, { peerId: "p1", agentId: "y", name: "Ray", org: "Acme" }] });
     expect(await screen.findByTestId("room-share")).toBeInTheDocument();
