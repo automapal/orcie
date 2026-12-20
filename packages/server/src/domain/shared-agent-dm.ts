@@ -51,7 +51,7 @@ export function createPeerDmDesk(d: PeerDmDeskDeps): PeerDmDesk {
   const refuse = (peerId: string, dmId: string, reason: SharedAgentRefusal) => {
     d.send(peerId, "agent.refused", { dmId, reason });
     d.audit("peer.dm_refused", `pairing ${peerId}: a message was refused (${reason})`);
-    // Q5: ten refusals in a minute are audited once (again only after another quiet minute); the link stays up, the owner decides.
+    // Q5: ten refusals in a minute are audited once (at most once a minute while it goes on: the next audit is 60 s after the last one); the link stays up, the owner decides.
     const now = d.now(), ts = (refusals.get(peerId) ?? []).filter((t) => now - t < 60_000);
     ts.push(now);
     refusals.set(peerId, ts);

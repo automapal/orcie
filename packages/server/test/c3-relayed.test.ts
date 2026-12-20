@@ -14,7 +14,7 @@ import { utcDay } from "../src/domain/budget.js";
 import { ownerSession } from "./browser-auth.js";
 
 type Mode = "direct" | "relayed";
-interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response> }
+interface Node { dir: string; srv: RunningServer; call: (m: string, p: string, b?: unknown) => Promise<Response>; get: (p: string) => Promise<any>; ctl: (p: string, b: unknown) => Promise<Response>; turns: () => Promise<any[]> }
 let nodes: Node[] = [], relay: Relay | undefined;
 afterEach(async () => { for (const n of nodes) { await n.srv.stop(); rmSync(n.dir, { recursive: true, force: true }); } nodes = []; relay?.close(); relay = undefined; });
 const j = (r: Response) => r.json() as Promise<any>;
@@ -40,7 +40,8 @@ async function node(mode: Mode, name: string, relayPort: number): Promise<Node> 
   let { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const call = (method: string, path: string, body?: unknown) =>
     fetch(`${srv.url}${path}`, { method, headers: { "content-type": "application/json", cookie, "x-csrf-token": csrf }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
-  const n: Node = { dir, srv, call, get: async (p) => j(await call("GET", p)), ctl: (p, b) => fetch(`${srv.url}${p}`, { method: "POST", headers: { "content-type": "application/json", ...svc }, body: JSON.stringify(b) }) };
+  const n: Node = { dir, srv, call, get: async (p) => j(await call("GET", p)), ctl: (p, b) => fetch(`${srv.url}${p}`, { method: "POST", headers: { "content-type": "application/json", ...svc }, body: JSON.stringify(b) }),
+    turns: async () => (await j(await fetch(`${srv.url}/api/test/turns`, { headers: svc }))).turns };
   nodes.push(n);
   if (mode === "relayed") {
     expect((await fetch(`${srv.url}/api/test/cloud/register`, { method: "POST", headers: svc })).status).toBe(200);
@@ -93,8 +94,7 @@ describe.each<Mode>(["direct", "relayed"])("C3 shared agents over a %s link", (m
     const { a, aToB, ada, dm, got } = await setup(mode);
     await a.ctl("/api/test/block", {});
     const id = dm("take your time");
-    await until(() => a.srv.store.conversations().some((c) => c.kind === "peerdm"));
-    await new Promise((r) => setTimeout(r, 300));
+    await until(async () => (await a.turns()).some((t) => t.agentId === ada)); // the turn has started, so it is the running turn that gets cancelled
     expect((await a.call("DELETE", `/api/peers/${aToB}/shared-agents/${ada}`)).status).toBe(204);
     await a.ctl("/api/test/release", {});
     await a.srv.idle();
@@ -103,11 +103,10 @@ describe.each<Mode>(["direct", "relayed"])("C3 shared agents over a %s link", (m
   }, 40_000);
 
   it("cutting the pairing during a running turn sends no agent.reply", async () => {
-    const { a, aToB, bToA, b, dm, got } = await setup(mode);
+    const { a, aToB, bToA, b, ada, dm, got } = await setup(mode);
     await a.ctl("/api/test/block", {});
     const id = dm("take your time");
-    await until(() => a.srv.store.conversations().some((c) => c.kind === "peerdm"));
-    await new Promise((r) => setTimeout(r, 300));
+    await until(async () => (await a.turns()).some((t) => t.agentId === ada)); // the turn has started, so it is the running turn that gets cancelled
     expect((await a.call("DELETE", `/api/peers/${aToB}`)).status).toBe(204);
     await a.ctl("/api/test/release", {});
     await a.srv.idle();
