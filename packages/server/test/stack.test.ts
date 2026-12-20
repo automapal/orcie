@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stackLayout, stackOf } from "../src/cli/stack.js";
+import { stackLayout, stackOf, stackRefusal } from "../src/cli/stack.js";
 import { namespaceFor, reset, up, type Deps, type ResetDeps } from "../src/cli/ops.js";
 import { FakeRuntime } from "../src/adapters/fake-runtime.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
@@ -14,6 +14,17 @@ describe("#192 a second isolated stack", () => {
     expect(stackOf({ ORCIE_STACK: "trial" }, ["up"])).toBe("trial");
     expect(stackOf({ ORCIE_STACK: "trial" }, ["up", "--stack=other"])).toBe("other");
     for (const bad of ["Trial", "../x", "a b", "1x", "x".repeat(21), "main", "default"]) expect(() => stackOf({}, [`--stack=${bad}`])).toThrow();
+  });
+  it("a bare --stack (with a space) is refused instead of running on the main Orcie", () => {
+    expect(() => stackOf({}, ["reset", "--stack", "trial"])).toThrow(/--stack=<name>/);
+    expect(() => stackOf({ ORCIE_STACK: "trial" }, ["reset", "--stack"])).toThrow();
+  });
+  it("autostart, watch, update and setup/uninstall --server are refused on a stack, and only there", () => {
+    for (const [c, f] of [["autostart", []], ["watch", []], ["update", []], ["setup", ["--server"]], ["uninstall", ["--server"]]] as const) {
+      expect(stackRefusal(stackLayout("trial", main), c, f)).toContain("not available on a --stack");
+      expect(stackRefusal(undefined, c, f)).toBeUndefined();
+    }
+    for (const [c, f] of [["setup", []], ["up", []], ["reset", []], ["uninstall", []]] as const) expect(stackRefusal(stackLayout("trial", main), c, f)).toBeUndefined();
   });
   it("two stacks get a different data folder, port, peer port and Docker namespace, none the main one's", () => {
     const a = stackLayout("trial", main); const b = stackLayout("test", main);

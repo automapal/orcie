@@ -33,7 +33,7 @@ import { cpus, homedir, release, tmpdir, totalmem, userInfo } from "node:os";
 import { childEnv, findOnPath, hostPlatform, launcherSpawn, openUrlCommand, spawnPlan, userSid } from "../adapters/platform.js";
 import { delimiter } from "node:path";
 import { BREW_BIN_DIRS } from "./engine.js";
-import { stackLayout, stackOf } from "./stack.js";
+import { stackLayout, stackOf, stackRefusal } from "./stack.js";
 import { currentVersion, installKind, parseCache, update, updateNotice, waitHealthy } from "./update.js";
 import { npmInstall, npmLatest, readCacheText, refreshInBackground, writeCache } from "./update-npm.js";
 
@@ -261,9 +261,8 @@ const withNotice = async (rc: Promise<number>) => { const r = await rc; notice()
 
 const run = async (): Promise<number> => {
   // #192: these act on the machine's one login item, update or system install, which belong to the main Orcie.
-  if (stack && (["autostart", "watch", "update"].includes(cmd ?? "") || ((cmd === "setup" || cmd === "uninstall") && flag("--server")))) {
-    console.error(`orcie ${cmd} is not available on a --stack: it acts on the main Orcie. Leave --stack out.`); return 1;
-  }
+  const refused = stackRefusal(stack, cmd, rest);
+  if (refused) { console.error(refused); return 1; }
   switch (cmd) {
     case "update": return update({
       kind, root, platform: process.platform, current: version, latest: () => npmLatest(), install: npmInstall,
