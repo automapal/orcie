@@ -135,8 +135,24 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(firstRunDialog(dialog)).toBe(true);
     expect(readyPrompt(dialog)).toBe(false); // its "\u276f 1. Yes" is a choice, not the empty prompt
     expect(readyPrompt(pane("\u276f 1. Yes"))).toBe(false);
-    expect(readyPrompt(pane("\u276f Try \"how do I log an error?\""))).toBe(true); // an owner-started session's placeholder hint
-    expect(readyPrompt(pane("\u276f Try \"how do I log an error?\" and then"))).toBe(false);
+    // an owner-started session's placeholder hint is drawn dim (SGR 2): the ready check drops it, then looks for the bare prompt
+    const { withoutDim } = await import("../src/domain/host-agents.js");
+    const hint = "\u001b[39m\u276f\u001b[39m\u00a0\u001b[2mTry \"how do I log an error?\"\u001b[22m";
+    expect(readyPrompt(pane(withoutDim(hint)))).toBe(true);
+    expect(readyPrompt(pane(hint))).toBe(false); // raw escapes are not read as the prompt: callers strip first
+    expect(withoutDim("\u001b[0;2mhint\u001b[0m rest\nnext \u001b[1mbold\u001b[0m")).toBe(" rest\nnext bold");
+    expect(withoutDim("\u001b[2;38;5;2mdim\u001b[m shown")).toBe(" shown");
+    expect(readyPrompt(pane(withoutDim("\u276f \u001b[2mTry x\u001b[22m typed")))).toBe(false); // typed text stays
+    // bridge.type: the plain screen shows the hint, the -e screen has it dim, so the turn goes ahead
+    const calls: string[][] = [];
+    const runner: HostRunner = { async run(_c, args0) {
+      const args = args0[0] === "-u" ? args0.slice(1) : args0; calls.push([...args]);
+      if (args[0] === "capture-pane") return { code: 0, stdout: pane(args.includes("-e") ? hint : "\u276f\u00a0Try \"how do I log an error?\""), stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    } };
+    const b = createTmuxBridge({ runner, tempFile: { write: () => "/tmp/x", remove: () => undefined }, sleep: async () => undefined, typeStepMs: 10 });
+    await b.type("ag", "hello");
+    expect(calls.some((c) => c[0] === "paste-buffer")).toBe(true); // it did not give up at the hint
     // QA on 0553373d: a rule in the transcript above the box; only the last two rules frame the input
     expect(holdsPaste(pane("\u276f\u00a0", [rule, "\u276f [Pasted text #2 +3 lines]", rule.slice(0, 50), "\u23fa ok"]))).toBe(false);
     expect(holdsPaste(pane("\u276f [Pasted text #3 +9 lines]", [rule, "\u276f\u00a0"]))).toBe(true);

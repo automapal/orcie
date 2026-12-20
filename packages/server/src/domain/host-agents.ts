@@ -61,8 +61,6 @@ const defaultPidAlive = (pid: number) => { try { process.kill(pid, 0); return tr
 const RULE = /^\s*\u2500{10,}\s*$/;
 /** An empty input line: the prompt and nothing after it (a dialog's "\u276f 1. Yes" choice is not one). */
 const EMPTY_PROMPT = /^[\s\u2502|]*[>\u276f]\s*$/;
-/** An owner-started session shows a placeholder hint on its empty input line: ❯ Try "how do I log an error?". It is empty. */
-const HINT_PROMPT = /^[\s\u2502|]*[>\u276f]\s+Try "[^"]*"\s*[\s\u2502|]*$/;
 export function inputLines(screen: string): string[] {
   const lines = screen.split("\n");
   const rules = lines.map((l, i) => (RULE.test(l) ? i : -1)).filter((i) => i >= 0);
@@ -70,10 +68,33 @@ export function inputLines(screen: string): string[] {
   return lines.filter((l) => l.trim()).slice(-6);
 }
 /**
+ * capture-pane -p -e output as plain text without the dimmed spans. An owner-started session shows a dimmed placeholder hint on its
+ * empty input line (`❯ Try "how do I log an error?"`; the wording changes between versions), so the ready-prompt check drops text
+ * drawn with SGR 2 (until 22 or 0, or the end of the line) and every other escape, then looks for the bare prompt.
+ */
+export function withoutDim(raw: string): string {
+  return raw.split("\n").map((line) => {
+    let dim = false, out = "", last = 0;
+    for (const m of line.matchAll(/\u001b\[([0-9;:]*)m|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g)) {
+      if (!dim) out += line.slice(last, m.index);
+      last = m.index + m[0].length;
+      if (m[1] === undefined) continue;
+      const ps = m[1] === "" ? ["0"] : m[1].split(/[;:]/);
+      for (let i = 0; i < ps.length; i++) {
+        const n = Number(ps[i] || 0);
+        if (n === 38 || n === 48 || n === 58) i += ps[i + 1] === "5" ? 2 : ps[i + 1] === "2" ? 4 : 0;
+        else if (n === 2) dim = true;
+        else if (n === 0 || n === 22) dim = false;
+      }
+    }
+    return dim ? out : out + line.slice(last);
+  }).join("\n");
+}
+/**
  * QA on 7a229137: the prompt counts only in the input box, not a "> " quoted in the agent's output above it. Ready means the input
  * line is the bare prompt (commander: "\u276f" and whitespace), so a first-run dialog's "\u276f 1. Yes" choice never counts.
  */
-export const readyPrompt = (screen: string) => inputLines(screen).some((l) => EMPTY_PROMPT.test(l) || HINT_PROMPT.test(l));
+export const readyPrompt = (screen: string) => inputLines(screen).some((l) => EMPTY_PROMPT.test(l));
 /**
  * QA on 1b7c2b1f: a first-run dialog on screen, never the transcript. With an input box (two rules) only what is below the last
  * rule is looked at; the transcript is above the box, so a reply that talks about "use this API key" never counts. A fresh
@@ -168,11 +189,19 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       const look = (n = 60) => bridge.screen(agentId, n);
       const step = d.typeStepMs ?? 100;
       const waitFor = async (ok: (s: string) => boolean, ms: number) => { for (let i = 0; i * step <= ms; i++) { const s = await look(); if (ok(s)) return s; await d.sleep(step); } return undefined; };
-      const first = await waitFor((s) => readyPrompt(s) || firstRunDialog(s), d.readyMs ?? 30_000);
+      // Ready is read from the screen with its colours (the owner's placeholder hint is dimmed); busy, dialogs and the paste
+      // checks use the plain screen.
+      const readyNow = async () => { const r = await t(["capture-pane", "-p", "-e", "-J", "-S", "-60", "-t", pane(agentId)]); return r.code === 0 && readyPrompt(withoutDim(r.stdout)); };
+      let first: string | undefined;
+      for (let i = 0; i * step <= (d.readyMs ?? 30_000); i++) {
+        const s = await look();
+        if (firstRunDialog(s) || (await readyNow())) { first = s; break; }
+        await d.sleep(step);
+      }
       if (first === undefined) return false;
       // A first-run dialog (a key or a folder Orcie didn't pre-seed) is never typed into: the session ends, and the next turn
       // starts it fresh with a fresh seed (commander's walk on 0553373d).
-      if (!readyPrompt(first)) { await bridge.stop(agentId); return false; }
+      if (!(await readyNow())) { await bridge.stop(agentId); return false; }
       const before = await look();
       const buf = `orcie-in-${agentId}`;
       if (!(await claudeHere())) return false;
