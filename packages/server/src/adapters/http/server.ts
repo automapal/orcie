@@ -5424,7 +5424,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             // D114: laying off a host agent ends its tmux session and leaves its folder (the owner's own files) as it is.
             if (a.providerId === HOST_PROVIDER) await hostSessions?.stop(a.id).catch(() => undefined);
             if (a.providerId === HOST_PROVIDER && control.hostLink?.(a.id)) { audit.record({ kind: "host.unlinked", agentId: a.id, detail: control.hostLink(a.id)! }, clock.now()); control.setHostLink?.(a.id, undefined); } // lay-off lets the owner's session go and frees its name
-            if (a.providerId === HOST_PROVIDER) control.setHostLink?.(a.id, undefined); // #195: the session is let go, never killed
             let archive: string | undefined;
             if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER) { // an external agent has nothing to archive
               // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,
