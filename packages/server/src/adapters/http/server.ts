@@ -65,7 +65,7 @@ import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFil
 import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
-import { expandHome, hostFolderRefusal, linkableName, type FolderRefusal } from "../../domain/host-agents.js";
+import { expandHome, hostFolderRefusal, isClaudeCommand, linkableName, type FolderRefusal } from "../../domain/host-agents.js";
 import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
@@ -1706,8 +1706,13 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     if (wantModel !== undefined && typeof wantModel !== "string") return send(res, 400, { error: "model must be text", code: "bad_body" });
     if (!(await gateHost(res))) return;
     if (control.hostLinkedAgent?.(session)) return send(res, 409, { error: `the tmux session "${session}" is already linked to an agent`, code: "tmux_session_linked" });
-    const found = (await hostTmux!.list()).find((s) => s.name === session);
+    const all = await hostTmux!.list();
+    const found = all.find((s) => s.name === session);
     if (!found) return send(res, 409, { error: `there is no tmux session "${session}" running on this Mac`, code: "tmux_session_gone" });
+    // Chat text is pasted into the pane: only Claude Code may be there, never a shell.
+    if (!isClaudeCommand(found.command)) return send(res, 409, { error: `the tmux session "${session}" is not running Claude Code (it runs ${found.command || "something else"})`, code: "tmux_not_claude" });
+    // The transcript folder holds every Claude session started there, so a second session in the same folder would mix in.
+    if (all.some((s) => s.name !== session && s.folder === found.folder && isClaudeCommand(s.command))) return send(res, 409, { error: "another tmux session runs Claude Code in the same folder, so this session's transcript can't be told apart", code: "tmux_folder_shared" });
     const home = opts.hostHome ?? homedir();
     const why = hostFolderRefusal(found.folder, { home, dataDir: opts.dataDir, realpath: hostRealDir });
     if (why) return send(res, 400, { error: HOST_FOLDER_TEXT[why], code: why });
@@ -1744,7 +1749,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
     const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
     // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
-    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)! } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: "not_claude" as const } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;

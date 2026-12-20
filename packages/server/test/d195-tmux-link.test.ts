@@ -8,24 +8,27 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createHostSessions, createTmuxBridge, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
+import { createHostSessions, createTmuxBridge, isClaudeCommand, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
 import { ownerSession } from "./browser-auth.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 const no = { code: 1, stdout: "", stderr: "" };
 
 function fakeTmux(live: string[]) {
+  const pane = { v: "claude", n: 0, quitAfter: Infinity };
   const calls: string[][] = []; const sessions = new Set(live);
   const runner: HostRunner = {
     async run(cmd, args) {
       calls.push([cmd, ...args]);
       const a = [...args]; const name = (a[a.indexOf("-t") + 1] ?? "").replace(/^=/, "").replace(/:$/, "");
       if (a[0] === "has-session") return sessions.has(name) ? ok() : no;
-      if (a[0] === "list-sessions") return ok([...sessions].map((s) => `${s}\t2\t1\t/Users/o/${s}`).join("\n"));
+      if (a[0] === "capture-pane") return ok("\u276f \n");
+      if (a[0] === "display-message") return ok((++pane.n > pane.quitAfter ? "zsh" : pane.v) + "\n");
+      if (a[0] === "list-sessions") return ok([...sessions].map((s) => `${s}\t2\t1\tclaude\t/Users/o/${s}`).join("\n"));
       return no;
     },
   };
-  return { runner, calls, sessions };
+  return { runner, calls, sessions, cmd: pane };
 }
 const tempFile = { write: () => "/tmp/x", remove: () => undefined };
 
@@ -35,6 +38,23 @@ describe("#195 link a tmux session: domain", () => {
     expect((await listTmuxSessions(f.runner)).map((s) => s.name)).toEqual(["work", "dev.2"]);
     expect(await listTmuxSessions(fakeTmux([]).runner)).toEqual([]);
     expect([linkableName("work"), linkableName("orcie-x"), linkableName("a;b"), linkableName("=x"), linkableName("")]).toEqual([true, false, false, false, false]);
+  });
+  it("isClaudeCommand takes claude, node and a bare version, and refuses shells", () => {
+    expect(["claude", "node", "2.0.14", "claude\n"].map(isClaudeCommand)).toEqual([true, true, true, true]);
+    expect(["zsh", "bash", "vim", "", "ssh"].map(isClaudeCommand)).toEqual([false, false, false, false, false]);
+  });
+  it("type() refuses a linked pane that is not running Claude Code, at the first paste and again if it quit meanwhile", async () => {
+    const f = fakeTmux(["work"]);
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work", readyMs: 50 });
+    f.cmd.v = "zsh";
+    expect(await bridge.type("ag", "hello")).toBe(false);
+    expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer" || x === "send-keys")).toBe(false);
+  });
+  it("type() refuses when Claude quit between the ready prompt and the paste", async () => {
+    const f = fakeTmux(["work"]); f.cmd.quitAfter = 1;
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work", readyMs: 50 });
+    expect(await bridge.type("ag", "hello")).toBe(false);
+    expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer")).toBe(false);
   });
   const mk = (live: string[]) => {
     const f = fakeTmux(live); const audits: string[] = [];
@@ -82,8 +102,14 @@ async function boot(sessions0: TmuxSessionInfo[]) {
 }
 
 describe("#195 link a tmux session: HTTP", () => {
+  it("refuses a session that is not running Claude Code, and one that shares its folder with another Claude session", async () => {
+    const g = await boot([{ name: "sh", windows: 1, attached: true, command: "zsh", folder: "" }, { name: "a", windows: 1, attached: true, command: "claude", folder: "" }, { name: "b", windows: 1, attached: true, command: "claude", folder: "" }]);
+    expect((await g.call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
+    expect(await g.code(await g.call("POST", "/api/host/links", { session: "sh", name: "Mac" }))).toEqual([409, "tmux_not_claude"]);
+    expect(await g.code(await g.call("POST", "/api/host/links", { session: "a", name: "Mac" }))).toEqual([409, "tmux_folder_shared"]);
+  });
   it("lists linkable sessions, links one (once), shows it on the agent, and unlinking leaves the session alone", async () => {
-    const g = await boot([{ name: "work", windows: 1, attached: true, folder: "" }]);
+    const g = await boot([{ name: "work", windows: 1, attached: true, command: "claude", folder: "" }]);
     expect(await g.code(await g.call("GET", "/api/host/tmux-sessions"))).toEqual([409, "host_agents_off"]);
     expect((await g.call("PUT", "/api/safety/host-agents", { on: true })).status).toBe(200);
     const list = await (await g.call("GET", "/api/host/tmux-sessions")).json() as { sessions: Array<{ name: string; linkedTo?: string }> };

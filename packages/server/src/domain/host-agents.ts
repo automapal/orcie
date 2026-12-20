@@ -99,6 +99,8 @@ export interface TmuxBridge {
   interrupt(agentId: string): Promise<void>;
   /** Idle: not showing the busy mark, and the screen the same on two looks `gapMs` apart. */
   idle(agentId: string, gapMs?: number): Promise<boolean>;
+  /** #195: false when a linked session's pane runs something other than Claude Code (a shell). Always true for Orcie's own sessions. */
+  claudeHere?(agentId: string): Promise<boolean>;
 }
 
 export interface TmuxBridgeDeps {
@@ -152,7 +154,15 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
     // Commander's walk on 6077e4a2: Enter right after the paste was taken as part of it (a long or multi-line message sat in the
     // prompt as "[Pasted text #1 +16 lines]" and the turn hung), and a session just restarted wasn't ready for it. So: wait for
     // the ready prompt, paste, wait until the paste shows, then Enter, and Enter again while the prompt still holds it.
+    async claudeHere(agentId) {
+      if (d.sessionOf?.(agentId) === undefined) return true;
+      return isClaudeCommand((await t(["display-message", "-p", "-t", pane(agentId), "#{pane_current_command}"])).stdout);
+    },
     async type(agentId, text) {
+      // #195: a linked session is the owner's, and nothing says Claude Code is still in it. Text pasted into a shell would run as
+      // commands on the Mac, so check the pane's program before waiting, and again right before the paste.
+      const claudeHere = () => bridge.claudeHere!(agentId);
+      if (!(await claudeHere())) return false;
       const look = (n = 60) => bridge.screen(agentId, n);
       const step = d.typeStepMs ?? 100;
       const waitFor = async (ok: (s: string) => boolean, ms: number) => { for (let i = 0; i * step <= ms; i++) { const s = await look(); if (ok(s)) return s; await d.sleep(step); } return undefined; };
@@ -163,6 +173,7 @@ export function createTmuxBridge(d: TmuxBridgeDeps): TmuxBridge {
       if (!readyPrompt(first)) { await bridge.stop(agentId); return false; }
       const before = await look();
       const buf = `orcie-in-${agentId}`;
+      if (!(await claudeHere())) return false;
       const file = d.tempFile.write(text);
       try {
         if ((await t(["load-buffer", "-b", buf, file])).code !== 0) return false;
@@ -206,6 +217,10 @@ export interface HostSessions {
   check(agentId: string): Promise<HostState>;
   /** Every agent this knows of, for the switch-off and `down`. */
   known(): readonly string[];
+  /** #195: set while a linked session's pane is not running Claude Code (a turn was refused, nothing sent); cleared by `clearAttention`. */
+  attention?(agentId: string): "not_claude" | undefined;
+  flagAttention?(agentId: string): void;
+  clearAttention?(agentId: string): void;
 }
 
 export interface HostSessionsDeps {
@@ -225,7 +240,11 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
     if (!l) return false;
     return d.bridge.start(id, l.folder, l.command, l.env);
   };
+  const attn = new Set<string>();
   return {
+    attention: (id) => (attn.has(id) ? "not_claude" : undefined),
+    flagAttention(id) { if (!attn.has(id)) { attn.add(id); d.audit("host.not_claude", id); } },
+    clearAttention(id) { attn.delete(id); },
     state: (id) => get(id).state,
     async start(id) {
       if (d.linked?.(id)) {
@@ -310,7 +329,7 @@ export function replyFromTranscript(jsonl: string, fromLine = 0): string | undef
   return out || undefined;
 }
 
-export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "busy" | "type_failed" | "timeout" | "no_reply" };
+export type HostTurnResult = { ok: true; text: string } | { ok: false; reason: "not_running" | "not_claude" | "busy" | "type_failed" | "timeout" | "no_reply" };
 
 /** The agent's newest transcript file and its text (both "" when none yet). */
 export interface HostTranscript { path: string; text: string }
@@ -334,6 +353,7 @@ export interface HostTurnDeps {
 export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: string, timeoutMs: number): Promise<HostTurnResult> {
   const poll = d.pollMs ?? 1000;
   if (!(await d.bridge.alive(agentId))) return { ok: false, reason: "not_running" };
+  if (d.bridge.claudeHere && !(await d.bridge.claudeHere(agentId))) return { ok: false, reason: "not_claude" };
   // The batch is typed in only once the session is idle (a fresh session is still starting, or the owner is typing in it):
   // wait for that, up to `waitIdleMs`; still busy then, the batch waits for the next wake.
   const idleBy = d.now() + (d.waitIdleMs ?? 120_000);
@@ -369,20 +389,25 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
 // ---------------------------------------------------------------- #195: link an agent to a tmux session that already runs
 
 /** A session the owner started themselves (not one of Orcie's `orcie-<id>`). */
-export interface TmuxSessionInfo { readonly name: string; readonly windows: number; readonly attached: boolean; readonly folder: string }
+export interface TmuxSessionInfo { readonly name: string; readonly windows: number; readonly attached: boolean; readonly folder: string; /** The program in the active pane (tmux's pane_current_command). */ readonly command: string }
+/**
+ * Whether a pane's program is Claude Code: `claude`, `node` running it, or the bare version number Claude Code shows on macOS
+ * (`2.0.14`). Anything else (zsh, bash, vim, ...) is not, and nothing is pasted into it.
+ */
+export const isClaudeCommand = (cmd: string): boolean => /^(claude|node|\d+\.\d+\.\d+[\w.-]*)$/.test(cmd.trim());
 /** A name Orcie will link: plain characters only (it goes to tmux as `=name`), never one of Orcie's own sessions. */
 const LINK_NAME = /^[A-Za-z0-9_.@+-]{1,64}$/;
 export const linkableName = (name: string): boolean => LINK_NAME.test(name) && !name.startsWith("orcie-");
 
 /** The owner's running tmux sessions, without Orcie's own and without names that can't be linked. No tmux server: none. */
 export async function listTmuxSessions(runner: HostRunner, tmux = "tmux"): Promise<TmuxSessionInfo[]> {
-  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{pane_current_path}"]);
+  const r = await runner.run(tmux, ["list-sessions", "-F", "#{session_name}\t#{session_windows}\t#{session_attached}\t#{pane_current_command}\t#{pane_current_path}"]);
   if (r.code !== 0) return [];
   const out: TmuxSessionInfo[] = [];
   for (const line of r.stdout.split("\n")) {
-    const [name, windows, attached, ...folder] = line.split("\t");
+    const [name, windows, attached, command = "", ...folder] = line.split("\t");
     if (!name || !linkableName(name)) continue;
-    out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, folder: folder.join("\t") });
+    out.push({ name, windows: Number(windows) || 1, attached: Number(attached) > 0, command, folder: folder.join("\t") });
   }
   return out;
 }

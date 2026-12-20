@@ -52,10 +52,12 @@ export function createHostProvider(d: HostProviderDeps): AiProvider {
             input.signal?.addEventListener("abort", onAbort, { once: true });
             const r = await runHostTurn(d.turn, input.agentId, input.prompt, d.turnMs ?? 30 * 60_000);
             if (!r.ok) {
+              if (r.reason === "not_claude") { d.sessions.flagAttention?.(input.agentId); throw new Error("this agent's tmux session is not running Claude Code any more; nothing was sent to it. Start claude in it, or unlink the agent"); }
               if (r.reason === "busy") throw new Error(HOST_BUSY);
               if (r.reason === "no_reply") return;
               throw new Error(`the host session did not answer (${r.reason})`);
             }
+            d.sessions.clearAttention?.(input.agentId);
             yield { type: "text", text: r.text };
           } finally { end?.(); input.signal?.removeEventListener("abort", onAbort); }
         } finally { done(ref); }
