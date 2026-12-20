@@ -196,6 +196,7 @@ export const LAN_OK: ReadonlySet<string> = new Set([
   "GET /api/external",
   "GET /api/agents/:id/limits",
   "GET /api/usage",
+  "GET /api/agents/activity",
   "POST /api/agents/:id/pause",
   "POST /api/agents/:id/resume",
   "GET /api/pause",
