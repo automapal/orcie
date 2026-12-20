@@ -2252,7 +2252,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const roomRosterOf = (roomId: string): RoomRosterEntry[] => {
     const org = selfOrgLabel();
     const owner = people.get(OWNER_ID);
-    const out: RoomRosterEntry[] = owner ? [{ org, kind: "person", name: ownerRoomLabel(owner) }] : [];
+    const out: RoomRosterEntry[] = owner ? [{ org, kind: "person", name: control.roomName() ?? ownerRoomLabel(owner) }] : [];
     for (const a of localAgentsOf(roomId).slice(0, ROOM_LIMITS.agentsPerFrame)) out.push({ org, kind: "agent", name: roomLabel(a.name, "Agent") });
     return out;
   };
@@ -4498,6 +4498,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Not an email address, nor the owner's own address before the "@": the name goes to other organizations.
           if (raw !== "" && revealsEmail(raw, [session!.person.email, cloudStore.accountEmail()])) return send(res, 400, { error: "a name that is not an email address", code: "bad_name" });
           control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
+          pushRosterAll(); // #358: the roster carries this name, so the guests see the change now
           audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
           return send(res, 200, { name: control.roomName() ?? null });
         }

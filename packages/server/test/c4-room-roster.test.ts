@@ -137,3 +137,20 @@ describe("#358 the host roster follows the owner's name", () => {
     expect((await mirror()).roster[0]).toEqual({ org: "Alpha", kind: "person", name: "Dana Lee" });
   });
 });
+
+describe("#358 the roster and the shared room name", () => {
+  it("setting or clearing \"Your name in shared rooms\" re-sends the roster with that name", async () => {
+    const a = await instance("Alpha", "Dana Lee"), b = await instance("Beta", "Ben Guest");
+    const scout = a.srv.store.createAgent({ name: "Scout", providerId: "fake", model: "fake" });
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [scout.id] }))).id as string;
+    const { aToB } = await pair(a, b);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    await until(async () => (await mirrorsOf(b)).length === 1);
+    const first = async () => (await mirrorsOf(b))[0].mirror.roster?.[0]?.name;
+    await until(async () => (await first()) === "Dana Lee");
+    expect((await a.call("PUT", "/api/settings/room-name", { name: "Dana at Alpha" })).status).toBe(200);
+    await until(async () => (await first()) === "Dana at Alpha");
+    expect((await a.call("PUT", "/api/settings/room-name", { name: "" })).status).toBe(200);
+    await until(async () => (await first()) === "Dana Lee");
+  });
+});
