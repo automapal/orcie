@@ -10,7 +10,7 @@ let dir: string; let srv: RunningServer;
 const j = (r: Response) => r.json() as Promise<any>;
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "orcie-ext-"));
-  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, external: { host: "127.0.0.1", port: 0 } });
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, enforceDailyLimits: true, external: { host: "127.0.0.1", port: 0 } });
 });
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 

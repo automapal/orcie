@@ -78,6 +78,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   hostHome: "D114: tests only; production uses this process's home folder",
   hostOs: "Windows audit m2: tests only; production uses this process's platform",
   hostTunnel: "D114: tests only; the server builds the tunnel itself from hostAgents",
+  enforceDailyLimits: "#421: tests only; production reads ORCIE_DAILY_LIMITS=1 (off by default for now)",
   instanceTlsDir: "D97(a): tests only; production keeps the instance TLS key and certificate beside the server key",
   instanceCerts: "D97(a) slice 3: off by default; ORCIE_INSTANCE_CERTS=1 turns on the instance ordering its own certificate",
   browserAvailable: "defaults to BROWSER_AVAILABLE (on)",
