@@ -4784,7 +4784,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             if (sharedAgents.remove(peer.id, agent.id)) {
               audit.record({ kind: "peer.unshare", agentId: agent.id, detail: `${agent.name} no longer shared with pairing ${peer.id}` }, clock.now());
               sharedAgentLink?.changed(peer.id);
-              for (const cid of peerDms?.drop(peer.id, agent.id) ?? []) router.stopIn(agent.id, cid); // a turn running now is cancelled: no reply, no more usage (C3 test 2)
+              for (const cid of peerDms?.drop(peer.id, agent.id) ?? []) cancelPeerTurn(agent.id, cid, `pairing ${peer.id} unshared`); // a turn running now is cancelled: no reply, no more usage (C3 test 2)
             }
             return send(res, 204);
           }
@@ -6247,7 +6247,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) router.stopIn(aid, cid); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6263,6 +6263,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       return [{ ref: sh.ref, name: a.name, role: role.length <= PROFILE_LIMITS.role && isRoomLabel(role) ? role : "" }];
     }),
   });
+  const capAudited = (() => { let day = ""; const seen = new Set<string>(); return { add(d: string, k: string) { if (d !== day) { day = d; seen.clear(); } if (seen.has(k)) return false; seen.add(k); return true; } }; })();
+  const cancelPeerTurn = (agentId: string, cid: string, why: string) => { router.stopIn(agentId, cid); audit.record({ kind: "peer.dm_cancelled", agentId, detail: `${why}: a running peer turn was cancelled` }, clock.now()); };
   peerDms = createPeerDmDesk({
     register: (t, h) => peers!.register(t, h), send: (peerId, t, body) => peers!.sendFrame(peerId, t, body), peerState: (id) => peerStore.peer(id)?.state,
     agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr" ? a.id : undefined; },
@@ -6272,7 +6274,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       const capped = (used: { tokens: number; actions: number }, pct: number) => used.tokens >= lim.tokens * pct / 100 || used.actions >= lim.actions * pct / 100;
       const pairing = sharedAgents.share(peerId, agentId)?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault;
       const which = capped(sharedAgents.peerUsage(agentId, day, peerId), pairing) ? "pairing" : capped(sharedAgents.peerUsage(agentId, day), sharedAgents.totalPct(agentId)) ? "total" : undefined;
-      if (which) audit.record({ kind: "peer.budget_cap", agentId, detail: `pairing ${peerId}: a message was refused, the ${which} peer budget is used up for today` }, clock.now());
+      if (which && capAudited.add(day, `${peerId}\n${agentId}`)) audit.record({ kind: "peer.budget_cap", agentId, detail: `pairing ${peerId}: messages are refused, the ${which} peer budget is used up for today` }, clock.now()); // once per pairing and agent per day
       return which === undefined;
     },
     deliver: (peerId, agentId, text) => {
