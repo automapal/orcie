@@ -72,17 +72,21 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
   let noDot = false;
   if (isRoom || !agent) {
     const n = members?.length ?? 0;
-    line = working && workingNames.length > 0 ? tr("header.namesWorking", { names: workingNames.join(", ") }) : working ? tr("header.working")
+    // C3 #359: other Orcies' agents working in the room count in the line too, so a phone (avatar stack hidden) still sees them.
+    const remoteNames = (members ?? []).filter((m) => m.remote && (m.status === "working" || m.status === "browsing")).map((m) => m.name);
+    const allNames = [...workingNames, ...remoteNames];
+    const anyWorking = working || remoteNames.length > 0;
+    line = anyWorking && allNames.length > 0 ? tr("header.namesWorking", { names: allNames.join(", ") }) : anyWorking ? tr("header.working")
       : conversation.mirror ? (conversation.mirror.state === "ended" ? tr("header.shared.ended", { org: conversation.mirror.hostOrg }) : conversation.mirror.agents.length > 0 ? tr("header.shared.agents", { org: conversation.mirror.hostOrg, names: conversation.mirror.agents.map((a) => a.name).join(", ") }) : tr("header.shared.none", { org: conversation.mirror.hostOrg }))
       : isRoom && roster ? (answerLine(roster.agents))
       : isRoom ? (n === 0 ? (isOwner ? tr("header.noAgents") : tr("header.noAgentForYou")) : tr("header.members", { count: n }))
       : isPair && pair.length >= 2 ? tr("header.pair", { a: pair.slice(0, -1).join(", "), b: pair[pair.length - 1]! }) : "";
-    dot = working ? "working" : "idle";
+    dot = anyWorking ? "working" : "idle";
     // (a member's roster has no dot: they are told who answers them, not how each one is doing)
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.
-    if (isRoom && n === 0 && !working) noDot = true;
+    if (isRoom && n === 0 && !anyWorking) noDot = true;
     // An ended shared room has nothing live to show: a green dot would say the room is up.
-    if (conversation.mirror?.state === "ended" && !working) noDot = true;
+    if (conversation.mirror?.state === "ended" && !anyWorking) noDot = true;
   } else if (dot === "browsing") {
     line = tr("header.browsing"); // D62: working, out on the web in its browser
   } else if (working) {
