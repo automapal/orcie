@@ -391,10 +391,10 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
 /** A session the owner started themselves (not one of Orcie's `orcie-<id>`). */
 export interface TmuxSessionInfo { readonly name: string; readonly windows: number; readonly attached: boolean; readonly folder: string; /** The program in the active pane (tmux's pane_current_command). */ readonly command: string }
 /**
- * Whether a pane's program is Claude Code: `claude`, `node` running it, or the bare version number Claude Code shows on macOS
+ * Whether a pane's program is Claude Code: `claude` (`claude.exe` for the native install), or the bare version number Claude Code shows on macOS
  * (`2.0.14`). Anything else (zsh, bash, vim, ...) is not, and nothing is pasted into it.
  */
-export const isClaudeCommand = (cmd: string): boolean => /^(claude|node|\d+\.\d+\.\d+[\w.-]*)$/.test(cmd.trim());
+export const isClaudeCommand = (cmd: string): boolean => /^(claude(\.exe)?|\d+\.\d+\.\d+[\w.-]*)$/.test(cmd.trim());
 /** A name Orcie will link: plain characters only (it goes to tmux as `=name`), never one of Orcie's own sessions. */
 const LINK_NAME = /^[A-Za-z0-9_.@+-]{1,64}$/;
 export const linkableName = (name: string): boolean => LINK_NAME.test(name) && !name.startsWith("orcie-");

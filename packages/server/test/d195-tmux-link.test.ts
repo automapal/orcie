@@ -50,9 +50,9 @@ describe("#195 link a tmux session: domain", () => {
     const bad: HostRunner = { async run() { return ok("work_2_1_claude_/Users/o/work\n"); } };
     await expect(listTmuxSessions(bad)).rejects.toThrow(/expected format/);
   });
-  it("isClaudeCommand takes claude, node and a bare version, and refuses shells", () => {
-    expect(["claude", "node", "2.0.14", "claude\n"].map(isClaudeCommand)).toEqual([true, true, true, true]);
-    expect(["zsh", "bash", "vim", "", "ssh"].map(isClaudeCommand)).toEqual([false, false, false, false, false]);
+  it("isClaudeCommand takes claude, claude.exe and a bare version, and refuses shells", () => {
+    expect(["claude", "claude.exe", "2.0.14", "claude\n"].map(isClaudeCommand)).toEqual([true, true, true, true]);
+    expect(["zsh", "bash", "vim", "", "ssh", "node", "claude.sh"].map(isClaudeCommand)).toEqual([false, false, false, false, false, false, false]);
   });
   it("type() refuses a linked pane that is not running Claude Code, at the first paste and again if it quit meanwhile", async () => {
     const f = fakeTmux(["work"]);
