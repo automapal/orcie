@@ -48,6 +48,15 @@ describe("pending invites and applications (release 2)", () => {
     expect(store!.addPending({ kind: "invite", identifier: ident(77), roomId: "r" }, at(8 * 86_400_000), LIM).ok).toBe(true);
   });
 
+  it("a pending item 2 days old is still listed; the day count looks at the last 24 hours only", () => {
+    for (let i = 0; i < 5; i++) store!.addPending({ kind: "invite", identifier: ident(1), roomId: `r${i}` }, at(0), LIM);
+    // 2 days later another identifier's request runs the cleanup; the five unanswered, unexpired ones must survive it.
+    expect(store!.addPending({ kind: "invite", identifier: ident(2), roomId: "x" }, at(2 * 86_400_000), LIM).ok).toBe(true);
+    expect(store!.pendingList(at(2 * 86_400_000)).filter((p) => p.identifier === ident(1))).toHaveLength(5);
+    expect(store!.addPending({ kind: "invite", identifier: ident(1), roomId: "r0" }, at(2 * 86_400_000), LIM)).toEqual({ ok: false, reason: "duplicate" });
+    expect(store!.addPending({ kind: "invite", identifier: ident(1), roomId: "new" }, at(2 * 86_400_000), LIM).ok).toBe(true);
+  });
+
   it("survives a restart", () => {
     store!.addPending({ kind: "invite", identifier: ident(1), roomId: "r1" }, at(0), LIM);
     store!.close(); store = openSqliteNetRooms(dir, "w");
