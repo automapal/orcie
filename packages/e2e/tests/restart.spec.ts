@@ -157,7 +157,8 @@ test.describe("restart with the operator commands (fake mode)", () => {
     const p = await c2.post("dm-echo", after);
     expect(p.status).toBe(201);
     expect(p.json.message.seq).toBe(dmBefore[dmBefore.length - 1]!.seq + 1);
-    await expect.poll(async () => (await c2.messages("dm-echo")).length, { timeout: 15_000 }).toBe(dmBefore.length + 2);
+    // The first reply after `up` waits on the restarted server; on a loaded machine (the full e2e run) it took over 15 s once (134a8906).
+    await expect.poll(async () => (await c2.messages("dm-echo")).length, { timeout: 45_000 }).toBe(dmBefore.length + 2);
     const replay = await readEvents(c2, lastEvent);
     expect(replay.length, "events after the old id are replayed").toBeGreaterThan(0);
     expect(replay.some((e) => e.type === "resync"), "no resync needed for an id from before the restart").toBe(false);
