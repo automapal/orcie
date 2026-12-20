@@ -123,6 +123,7 @@ What it showed (web checked with Playwright at 1280 and 390 on both sides, no ho
 | `mirror` | system line "echo (Beta) joined the room.", header "2 members" | header "Shared from Alpha · your agents: echo"; both posts and both echoes arrive, other-org lines marked |
 | `leave` | "echo (Beta) left the room.", "1 member" | `mirror.state: "ended"`, `ended: "left"`; header "Shared from Alpha (ended)", message box replaced by "You left this shared room. You can read what was said; nothing more arrives." |
 | `cut` (fresh room; a cut after a leave is 404) | room stays, "1 member" | `ended: "removed"`; "Removed by Alpha" line, box says "The host removed your Orcie from this shared room..." |
+| `archive` (`PATCH /api/rooms/<id>` `{archived:true}` on A, shared room) | audit `room.ended` per paired guest | `ended: "room_ended"`; "Ended by Alpha" line, header "Shared from Alpha (ended)", box says "The host ended this shared room...". Shots: `docs/screenshots/room-ended/` (en/zh-CN x light/dark x 1280/390). [automapal-orcie-frontend] |
 
 The old messages stay readable on B after either end. Bug found: the ended header kept the green idle dot; fixed in the same PR
 (`ChatHeader.tsx`, test in `c4-room-page.test.tsx`). Walked later for #359 (live status, 8 shots each: en/zh-CN, light/dark, 1280/390, all opened, no overflow, [automapal-orcie-frontend]):
@@ -135,7 +136,7 @@ The old messages stay readable on B after either end. Bug found: the ended heade
 | host removes one remote agent (`DELETE .../remote-members/<peerId>/<agentId>`) | `remoteMembers` empties, label gone on both sides |
 | `pairing_cut` (`DELETE /api/peers/<id>`) | B: "Shared from Alpha (ended)", "Ended: pairing cut", host activity cleared; A: "1 member" |
 | B-side browsing | not reachable by design: a guest's agents cannot use tools in another Orcie's shared room |
-| `room_ended` | pending: the server does not emit it yet (host archive/delete of a shared room) |
+| `room_ended` (host archives the shared room) | B: "Ended by Alpha", "Shared from Alpha (ended)"; row `archive` above, shots in `docs/screenshots/room-ended/` |
 
 Not walked: the roster/mention/owner-name checks (#357/#358).
 A room containing an agent set to "Don't add to shared rooms" is refused with 409.

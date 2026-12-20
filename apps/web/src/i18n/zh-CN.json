@@ -268,6 +268,7 @@
  "notice.reason.room.removed_by_host": "已被 {host} 移除",
  "notice.reason.room.agent_removed_by_host": "{agent} 已被 {host} 移除",
  "notice.reason.room.agent_removed_by_host.anon": "有个智能体已被 {host} 移除",
+ "notice.reason.room.ended_by_host": "{host} 已结束这个房间",
  "notice.reason.room.pairing_cut": "已结束：配对已断开",
  "notice.reason.room.guest_joined": "{name}（{org}）加入了房间。",
  "notice.reason.room.guest_left": "{name}（{org}）离开了房间。",

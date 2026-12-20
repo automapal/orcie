@@ -56,7 +56,7 @@ export type RoomFrame =
   | (Base & { readonly t: "room.orgs"; readonly roomId: string; readonly orgs: readonly string[] })
   /** #357: the host's roster of the room (host -> guest): its owner and its agents, so the guest can list and @-mention them. */
   | (Base & { readonly t: "room.roster"; readonly roomId: string; readonly roster: readonly RoomRosterEntry[] })
-  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string })
+  | (Base & { readonly t: "room.leave"; readonly roomId: string; readonly agentId?: string; /** host -> guest: the host archived the room (the whole room ended, not just this org removed) */ readonly ended?: true })
   /**
    * C3 #359: an agent's live status in a shared room, both directions. Never its work: a state and at most a tool label.
    * `displayName` is the agent's own display name (from its side's records), so the guest can name a host agent it otherwise
@@ -179,7 +179,7 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
       return o as unknown as RoomFrame;
     }
     case "room.leave":
-      if (!exactly(o, [...base, "roomId"], ["agentId"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"]))) return undefined;
+      if (!exactly(o, [...base, "roomId"], ["agentId", "ended"]) || !id(o["roomId"]) || (o["agentId"] !== undefined && !id(o["agentId"])) || (o["ended"] !== undefined && (o["ended"] !== true || o["agentId"] !== undefined))) return undefined;
       return o as unknown as RoomFrame;
     case "room.activity":
       if (!exactly(o, [...base, "roomId", "agentId", "state"], ["tool", "displayName"]) || !id(o["roomId"]) || !id(o["agentId"]) || !(ROOM_ACTIVITY_STATES as readonly string[]).includes(o["state"] as string)) return undefined;

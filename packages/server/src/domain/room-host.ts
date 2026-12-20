@@ -31,6 +31,8 @@ export interface RoomHost {
   share(conversationId: string, peerId: string): HostResult;
   removePeer(conversationId: string, peerId: string): HostResult;
   removeAgent(conversationId: string, peerId: string, agentId: string): HostResult;
+  /** The host archived the room: every Orcie it is shared with is told the room ended (final there), with an audit entry. */
+  endRoom(conversationId: string): void;
   /** The other Orcie added its first agent: its share no longer lapses. Wire to the receiver's `joined` hook. */
   accepted(conversationId: string, peerId: string): void;
   /** The owner's view fields; never put them in a member's or viewer's view. */
@@ -86,6 +88,17 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       d.audit("room.agent_removed", `room ${conversationId}: an agent of pairing ${peerId} removed`);
       d.changed?.(conversationId);
       return { ok: true };
+    },
+    endRoom(conversationId) {
+      if (!d.room(conversationId)) return;
+      const now = d.now();
+      const peers = new Set([...d.store.sharedWith(conversationId, now), ...d.store.members(conversationId).map((m) => m.peerId)]);
+      for (const peerId of peers) {
+        d.store.leaveOrg(conversationId, peerId, now);
+        d.activity?.forget("host", peerId, conversationId);
+        d.send(peerId, "room.leave", { roomId: conversationId, ended: true });
+        d.audit("room.ended", `room ${conversationId}: ended for pairing ${peerId} (archived)`);
+      }
     },
     accepted(conversationId, peerId) {
       const now = d.now();
