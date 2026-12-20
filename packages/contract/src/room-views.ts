@@ -7,10 +7,10 @@
 //   DELETE /api/conversations/:id/remote-members/:peerId/:agentId        take one of its agents out: room.leave {agentId}; final
 // Guest (the Orcie it was shared with), owner only, 2FA + CSRF:
 //   POST   /api/peers/rooms/apply                              {identifier, roomId}  C4 r2: ask the host of a room to let this Orcie in: room.apply
-//        -> 202 {id}. 400 bad_identifier (before any fetch), 429 too_many, 403 refused (an unknown or not-offered room answers like any refusal),
-//        409 name_changed, 503 name_unavailable (see RoomApplyError).
-//   GET    /api/peers/rooms/pending                            -> {pending: RoomPendingItem[]}  both directions, like /api/peers/invites
-//   POST   /api/peers/rooms/pending/:id/accept|decline         -> the RoomPendingItem; 409 not_open
+//        -> 200 {ok:true}, also for an unknown or not-offered room (design §3: no probing). 400 bad_identifier (before any fetch),
+//        429 rate_limited (6th in a day per identifier), 429 pending_full (51st pending). Errors are {error, code}, the same value in both.
+//   GET    /api/peers/rooms/pending                            -> {pending: RoomPendingItem[]}  expired left out; null fields are filled in 2b
+//   POST   /api/peers/rooms/pending/:id/answer                 {accept:boolean} -> 200 {ok:true}; 404 pending_not_found; 400 bad_body
 //   POST   /api/conversations/:id/mirror/agents                {agentId} add one of the guest's own agents: room.agents {add}
 //   DELETE /api/conversations/:id/mirror/agents/:agentId                 take it out again: room.agents {remove}
 //   POST   /api/conversations/:id/mirror/leave                 {}        leave the room: room.leave (no agentId); final
@@ -135,21 +135,24 @@ export function parseMirrorLeaveBody(v: unknown): MirrorLeaveBody | undefined {
   return isObj(v) && Object.keys(v).length === 0 ? {} : undefined;
 }
 
-/** C4 r2: every refusal code of POST /api/peers/rooms/apply and the pending answers. */
-export const ROOM_PENDING_ERRORS = ["bad_identifier", "too_many", "refused", "name_changed", "name_unavailable", "not_open"] as const;
+/** C4 r2: the refusal codes of POST /api/peers/rooms/apply and of the answer route. */
+export const ROOM_PENDING_ERRORS = ["bad_identifier", "rate_limited", "pending_full", "pending_not_found", "bad_body"] as const;
 export type RoomPendingError = (typeof ROOM_PENDING_ERRORS)[number];
-/** C4 r2: one open application or invite (`in` = another Orcie sent it to us, `out` = we sent it). `fingerprint` is the other Orcie's pairing fingerprint. */
+/** C4 r2: one open application or invite, oldest first. title, org and fingerprint are null until slice 2b fills them. */
 export interface RoomPendingItem {
-  id: string;
-  dir: "in" | "out";
-  kind: "apply" | "invite";
-  org: string;
+  id: number;
+  kind: "invite" | "apply";
   identifier: string;
   roomId: string;
-  roomTitle?: string;
-  fingerprint: string;
+  title: string | null;
+  org: string | null;
+  fingerprint: string | null;
   createdAt: string;
   expiresAt: string;
 }
 export interface RoomPendingList { pending: RoomPendingItem[] }
-export interface RoomApplyAccepted { id: string }
+/** C4 r2: `POST /api/peers/rooms/pending/:id/answer`. */
+export interface RoomAnswerBody { accept: boolean }
+export function parseRoomAnswerBody(v: unknown): RoomAnswerBody | undefined {
+  return isObj(v) && exactly(v, ["accept"]) && typeof v["accept"] === "boolean" ? { accept: v["accept"] } : undefined;
+}
