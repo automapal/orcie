@@ -314,7 +314,8 @@ export class Names {
       const key = inst?.publicKey;
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(s.instanceId);
       this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(s.instanceId);
-      if (have && key) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S, inst?.owner ?? null);
+      // `free_name` (orcie reset): the key is deleted with the data, so a hold for "the same key" could never be used; the name goes free.
+      if (have && key && s.body["free_name"] !== true) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(have.name, `key:${key}`, this.nowS() + DISCONNECT_HOLD_S, inst?.owner ?? null);
       this.db.prepare("DELETE FROM name_claims WHERE instance_id = ?").run(s.instanceId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }

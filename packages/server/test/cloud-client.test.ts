@@ -220,7 +220,7 @@ describe("registration (C0 endpoints)", () => {
 });
 
 describe("deregister (Disconnect's signed delete)", () => {
-  const ask = async (answer: () => Response | Promise<Response> | never) => {
+  const ask = async (answer: () => Response | Promise<Response> | never, opts?: { freeName?: boolean }) => {
     dir = mkdtempSync(join(tmpdir(), "orcie-cloud-"));
     const cloud = createTestCloud(() => T0), inst = generateKeyPairSync("ed25519");
     const sent: Array<{ url: string; sig: string; body: string }> = [];
@@ -229,7 +229,7 @@ describe("deregister (Disconnect's signed delete)", () => {
       return answer();
     }) as unknown as typeof fetch;
     const client = createCloudSignIn({ store: openSqliteCloud(dir), root: cloud.rootPublic, instanceKey: inst.privateKey, instancePublic: inst.publicKey.export({ type: "spki", format: "der" }).subarray(12), nowS: () => T0, nowMs: () => T0 * 1000, fetch: fetchFn, base: "https://cloud.test" });
-    return { result: await client.deregister("inst_abc"), sent, inst };
+    return { result: await client.deregister("inst_abc", opts), sent, inst };
   };
   it("signs the raw body over its own label, so a claim signature is never a delete", async () => {
     const { result, sent, inst } = await ask(() => Response.json({ deleted: true }));
@@ -238,6 +238,12 @@ describe("deregister (Disconnect's signed delete)", () => {
     expect(JSON.parse(sent[0]!.body)).toMatchObject({ instance_id: "inst_abc", iat: T0 });
     expect(verify(null, Buffer.from(SIGN_DELETE + sent[0]!.body), inst.publicKey, Buffer.from(sent[0]!.sig, "base64url"))).toBe(true);
     expect(verify(null, Buffer.from("orcie-c1-claim\n" + sent[0]!.body), inst.publicKey, Buffer.from(sent[0]!.sig, "base64url"))).toBe(false);
+  });
+  it("asks for the name to be freed (not held for a key that is about to be deleted) only when told to", async () => {
+    const own = await ask(() => Response.json({ deleted: true }));
+    expect(JSON.parse(own.sent[0]!.body)).not.toHaveProperty("free_name");
+    const reset = await ask(() => Response.json({ deleted: true }), { freeName: true });
+    expect(JSON.parse(reset.sent[0]!.body)).toMatchObject({ free_name: true });
   });
   it("counts only the cloud's own unknown_instance as nothing left to delete; a plain 404 from an older cloud is a retry", async () => {
     expect((await ask(() => Response.json({ error: "unknown_instance" }, { status: 404 }))).result).toEqual({ result: "unknown" });

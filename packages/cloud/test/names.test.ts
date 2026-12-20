@@ -393,6 +393,15 @@ describe("Disconnect: the instance's own signed delete", () => {
     expect(del(w, j, {}, SIGN_CLAIM)).toEqual({ status: 404, body: { error: "not_found" } }); // exists, wrong signature: the bare 404
   });
 
+  it("free_name (orcie reset, whose key is deleted): another key can claim the name at once; without it the name is held", () => {
+    const w = world(); const i = w.enroll("o1"), j = w.enroll("o1"), k = w.enroll("o1");
+    named(w, i, "alice"); named(w, k, "bobby");
+    expect(del(w, i, { free_name: true }).status).toBe(200);
+    expect(claim(w, j, "alice").status).toBe(200);
+    expect(del(w, k).status).toBe(200);
+    expect(claim(w, w.enroll("o1"), "bobby")).toMatchObject({ status: 409, body: { error: "name_held" } });
+  });
+
   it("the same key can register again afterwards", () => {
     const w = world(); const i = w.enroll("o1");
     expect(del(w, i).status).toBe(200);

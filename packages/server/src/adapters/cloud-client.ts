@@ -55,7 +55,7 @@ export interface CloudSignIn {
    * the cloud has no such instance (nothing left to delete); anything else is `retry`. Takes the id because the registration is
    * already cleared locally by then.
    */
-  deregister(instanceId: string): Promise<{ result: "deleted" | "unknown" } | { result: "retry"; reason: DisconnectReason }>;
+  deregister(instanceId: string, o?: { freeName?: boolean }): Promise<{ result: "deleted" | "unknown" } | { result: "retry"; reason: DisconnectReason }>;
   /** D97(a) slice 3: orders a certificate for the active name with this CSR (signed, a fresh time and nonce). */
   orderCert(name: string, csrPem: string, opts?: { readonly lan?: boolean }): Promise<CertOrderAnswer>;
   /** D144: tells the cloud this server's private home-network addresses (signed); it writes the A records of `<name>.lan.…` when they changed. */
@@ -311,9 +311,9 @@ export function createCloudSignIn(o: {
         return { kind: r.status >= 500 ? "cloud_unreachable" : "unknown" };
       } catch { return { kind: "cloud_unreachable" }; }
     },
-    async deregister(instanceId) {
+    async deregister(instanceId, opts) {
       if (!/^[A-Za-z0-9_-]{1,64}$/.test(instanceId)) return { result: "unknown" };
-      const r = await signedPost("/api/v1/instances/delete", { instance_id: instanceId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS() }, SIGN_DELETE);
+      const r = await signedPost("/api/v1/instances/delete", { instance_id: instanceId, nonce: randomBytes(18).toString("base64url"), iat: o.nowS(), ...(opts?.freeName ? { free_name: true } : {}) }, SIGN_DELETE);
       if (r.status === 200 && r.json?.["deleted"] === true) return { result: "deleted" };
       const err = r.json?.["error"];
       // Only the cloud's own "no such instance" means nothing is left to delete. Any other 404 (a cloud that doesn't have this

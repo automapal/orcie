@@ -959,7 +959,7 @@ describe("reset (owner: remove everything to start over)", () => {
     expect(w.logs.join("\n")).toContain("--offline");
     expect(await reset(w.deps, r, { offline: true })).toBe(0);
     expect(existsSync(dataDir)).toBe(false);
-    expect(w.logs.join("\n")).toContain("the name stays held");
+    expect(w.logs.join("\n")).toContain("the name was NOT released");
   });
   it("a server that still answers after the stop: nothing at all is removed", async () => {
     const { w, r, keyPath, order } = rw({ typed: "reset" });
