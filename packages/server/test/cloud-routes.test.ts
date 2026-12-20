@@ -105,7 +105,8 @@ describe("C0: Google through the cloud", () => {
     const plain = await ownerSession(srv.url, dir, false);
     const post = (o: { cookie: string; csrf: string }) => fetch(`${srv!.url}/api/cloud/register`, { method: "POST", headers: { cookie: o.cookie, "x-csrf-token": o.csrf } });
     const status = async (o: { cookie: string }) => (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie: o.cookie } })).json() as Promise<Record<string, unknown>>;
-    expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false, nameDomain: "user.orcie.automapal.com", keyPrefix: expect.stringMatching(/^[A-Za-z0-9_-]{8}$/), nameState: "none", tunnel: "off" });
+    expect(await status(plain)).toEqual({ offered: true, registered: false, signInReady: false, nameDomain: "user.orcie.automapal.com", keyPrefix: expect.stringMatching(/^[A-Za-z0-9_-]{8}$/), nameState: "none",
+      cloudAccess: false, tunnel: "off" });
     // The key prefix is this instance's own key, as the cloud's approve page shows it, so the owner can compare the two.
     expect((await status(plain))["keyPrefix"]).toBe(loadPeerIdentity(dir).publicKey.toString("base64url").slice(0, 8));
     const owner = plain; // D94: no second-factor gate after sign-in
@@ -113,7 +114,8 @@ describe("C0: Google through the cloud", () => {
     expect(r.status).toBe(200);
     expect(((await r.json()) as { approveUrl: string }).approveUrl).toMatch(/^https:\/\/cloud\.test\.invalid\/approve\//);
     for (let i = 0; i < 50 && (await status(owner))["registered"] !== true; i++) await new Promise((ok) => setTimeout(ok, 20));
-    expect(await status(owner)).toEqual({ offered: true, registered: true, signInReady: true, nameDomain: "user.orcie.automapal.com", keyPrefix: expect.stringMatching(/^[A-Za-z0-9_-]{8}$/), instanceId: "inst_test", nameState: "none", tunnel: "off" });
+    expect(await status(owner)).toEqual({ offered: true, registered: true, signInReady: true, nameDomain: "user.orcie.automapal.com", keyPrefix: expect.stringMatching(/^[A-Za-z0-9_-]{8}$/), instanceId: "inst_test", nameState: "none",
+      cloudAccess: false, tunnel: "off" });
     expect((await post(owner)).status).toBe(409);
     expect(audits().map(([k]) => k)).toEqual(expect.arrayContaining(["cloud.register_started", "cloud.registered"]));
   });

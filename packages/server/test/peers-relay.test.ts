@@ -56,6 +56,7 @@ async function node(name: string): Promise<Node> {
   const n: Node = { dir, srv, cookie, csrf };
   nodes.push(n);
   expect((await api(n, "POST", "/api/cloud/name", { name })).status).toBe(200);
+  expect((await api(n, "PUT", "/api/cloud/access", { on: true })).status).toBe(200);
   await until(async () => ((await (await api(n, "GET", "/api/cloud")).json()) as { tunnel: string }).tunnel === "ready");
   return n;
 }

@@ -40,11 +40,19 @@ export interface TunnelClientOptions {
   /** The limits for traffic without a session on carried TLS (the relay can't see it). Defaults to none only for tests of other things. */
   readonly limits?: InstanceLimits;
   readonly certCheckMs?: number;
+  /** The owner's switch for cloud access (Settings). While it returns false every request on the address, any path or method,
+   *  is answered with NOT_CONNECTED_PAGE here: nothing reaches the listener, nothing counts toward the limits. Absent: on. */
+  readonly enabled?: () => boolean;
   /** Tests: the clock the certificate's validity is read against (epoch ms). */
   readonly now?: () => number;
   readonly onOpenTls?: (stream: number, ip: string | undefined) => void;
 }
 export type TunnelState = { kind: "connecting" } | { kind: "ready" } | { kind: "refused"; why: string } | { kind: "closed"; why: string };
+
+export const NOT_CONNECTED_TEXT = "This Orcie isn't connected to the cloud yet. Turn it on in Settings on your own network.";
+/** One static page: no script, no form, no link, no request of its own. 503 (never 429): the instance is not on, nobody is limited. */
+export const NOT_CONNECTED_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Orcie</title></head><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><p>${NOT_CONNECTED_TEXT.replace("'", "&#39;")}</p></body></html>`;
+const NOT_CONNECTED_HEADERS = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", "x-content-type-options": "nosniff", "content-length": String(Buffer.byteLength(NOT_CONNECTED_PAGE)) };
 
 /** HTTP/1.1 head from parsed headers; Host forced to the public name. */
 const rawHead = (method: string, path: string, headers: Record<string, unknown>, host: string): string => {
@@ -97,6 +105,12 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const path = safePath(h?.["path"]);
     const method = String(h?.["method"] ?? "");
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
+    if (o.enabled && !o.enabled()) {
+      send(FRAME.RESPONSE, id, { status: 503, headers: NOT_CONNECTED_HEADERS });
+      if (method !== "HEAD") data(id, Buffer.from(NOT_CONNECTED_PAGE));
+      send(FRAME.END, id);
+      return;
+    }
     const headers: Record<string, string | string[]> = { ...(h?.["headers"] as Record<string, string | string[]> | undefined ?? {}), host: o.publicHost };
     delete headers["orcie-client-ip"];
     // A visitor's own Expect would make the listener answer 100 Continue by itself; only the listener's own 100 (a session's)
@@ -125,6 +139,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
     const path = safePath(h?.["path"]);
     const method = String(h?.["method"] ?? "");
     if (!path || !METHOD.test(method)) return send(FRAME.RESET, id);
+    if (o.enabled && !o.enabled()) return send(FRAME.RESET, id);
     const sock = connect(o.target.port, o.target.host);
     streams.set(id, { sock });
     const up: Record<string, unknown> = { ...(h?.["headers"] ?? {}) as Record<string, unknown> };
@@ -148,6 +163,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   };
   const served = (req: IncomingMessage, res: ServerResponse) => {
     if (!rightName(req)) { res.writeHead(421, { connection: "close" }).end("misdirected request"); return; } // the hello's name and the Host must be this instance's
+    if (o.enabled && !o.enabled()) { req.resume(); res.writeHead(503, { ...NOT_CONNECTED_HEADERS, connection: "close" }).end(req.method === "HEAD" ? undefined : NOT_CONNECTED_PAGE); return; }
     const headers: Record<string, string | string[]> = {};
     for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && k !== "orcie-client-ip" && k !== "expect" && k !== "connection") headers[k] = v;
     headers["host"] = o.publicHost;
@@ -164,7 +180,9 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
       const lim = o.limits;
       let cap = Infinity;
       if (lim && !session) {
-        if (!lim.allowRequest(ip ?? "", isPage ? "page" : "api")) { r.destroy(); up.destroy(); res.writeHead(429, { "content-type": "text/plain", "retry-after": "60", connection: "close" }).end("rate limited"); return; }
+        // A content-hashed shell asset (js, css, fonts) is not a request of its own: a page load pulls a dozen, and counting them
+        // put a normal visit over the allowance (#388). Its bytes still count toward the month.
+        if (!hashedAsset(req.url ?? "/") && !lim.allowRequest(ip ?? "", isPage ? "page" : "api")) { r.destroy(); up.destroy(); res.writeHead(429, { "content-type": "text/plain", "retry-after": "60", connection: "close" }).end("rate limited"); return; }
         if (!lim.open()) { r.destroy(); up.destroy(); res.writeHead(503, { "content-type": "text/plain", connection: "close" }).end("over this month's budget for visitors without a session"); return; }
         cap = hashedAsset(req.url ?? "/") ? Infinity : lim.responseBytes;
         const cl = Number(out["content-length"]);
@@ -197,6 +215,7 @@ export function openTunnel(o: TunnelClientOptions): { done: Promise<TunnelState>
   const local = httpServer(served);
   local.on("upgrade", (req: IncomingMessage, sock: Duplex, head: Buffer) => {
     if (!rightName(req)) { sock.end("HTTP/1.1 421 Misdirected Request\r\nconnection: close\r\n\r\n"); return; }
+    if (o.enabled && !o.enabled()) { sock.end("HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\n\r\n"); return; }
     const ip = visitorIps.get(req.socket);
     // Before the listener's 101 nobody is known to be signed in: every upgrade counts against the address's allowance, as at the relay.
     if (o.limits && !o.limits.allowRequest(ip ?? "", "api")) { sock.end("HTTP/1.1 429 Too Many Requests\r\nretry-after: 60\r\nconnection: close\r\n\r\n"); return; }

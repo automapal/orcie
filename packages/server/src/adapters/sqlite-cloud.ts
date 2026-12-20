@@ -26,6 +26,10 @@ export interface CloudStore {
   /** D94: the Google account this Orcie was connected with (shown to the owner only). Cleared on disconnect. */
   accountEmail(): string | undefined;
   setAccountEmail(email: string | undefined): void;
+  /** #388: the owner's switch for the cloud address (Settings). Off until turned on; an install that already had an active name
+   * when this switch first existed starts on, so nobody using the cloud loses it on upgrade. */
+  cloudAccess(): boolean;
+  setCloudAccess(on: boolean): void;
 }
 
 /** C1. `active`: the name is this instance's. `pending`: a claim waits for the owner on /approve. `refused`: the last claim
@@ -48,7 +52,7 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
   const get = (k: string) => (db.prepare("SELECT v FROM cloud_state WHERE k = ?").get(k) as { v: string } | undefined)?.v;
   const put = (k: string, v: string) => db.prepare("INSERT INTO cloud_state (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(k, v);
   const del = (k: string) => db.prepare("DELETE FROM cloud_state WHERE k = ?").run(k);
-  return {
+  const store: CloudStore & { close(): void } = {
     registration() {
       const id = get("instance_id"), at = get("registered_at");
       return id && at ? { instanceId: id, registeredAt: at } : undefined;
@@ -83,8 +87,17 @@ export function openSqliteCloud(dataDir: string): CloudStore & { close(): void }
     setPendingDelete(id) { if (id === undefined) del("pending_delete"); else put("pending_delete", id); },
     accountEmail: () => get("account_email"),
     setAccountEmail(e) { if (e === undefined) del("account_email"); else put("account_email", e); },
+    cloudAccess: () => get("cloud_access") === "1",
+    setCloudAccess(on) { put("cloud_access", on ? "1" : "0"); },
     close: () => db.close(),
   };
+  // #388, once per database: the first open after the switch exists. A name already active then means the cloud was in use: on.
+  // A new install reaches this with no name, so it stays off (and a name claimed later does not turn it on at the next restart).
+  if (get("cloud_access_migrated") === undefined) {
+    if (get("cloud_access") === undefined && store.nameState().active) put("cloud_access", "1");
+    put("cloud_access_migrated", "1");
+  }
+  return store;
 }
 
 /**

@@ -72,6 +72,8 @@ async function owner(register = true) {
   cookie = (conf.headers.get("set-cookie") ?? "").split(";")[0] ?? cookie;
   csrf = ((await (await fetch(`${srv!.url}/api/session`, { headers: { cookie } })).json()) as { csrfToken: string }).csrfToken;
   if (register) expect((await fetch(`${srv!.url}/api/test/cloud/register`, { method: "POST", headers: { authorization: `Bearer ${token()}` } })).status).toBe(200);
+  // #388: the cloud address is off until the owner turns it on in Settings (from this computer).
+  expect((await fetch(`${srv!.url}/api/cloud/access`, { method: "PUT", headers: h(), body: JSON.stringify({ on: true }) })).status).toBe(200);
   return { cookie, csrf, secret: e.secret, h };
 }
 const cloudState = async (cookie: string) => (await (await fetch(`${srv!.url}/api/cloud`, { headers: { cookie } })).json()) as Record<string, unknown>;
@@ -117,6 +119,33 @@ describe("C1 on the instance", () => {
     expect((await cloudState(o.cookie))["traffic"]).toMatchObject({ shareBytes: expect.any(Number), globalCapBytes: expect.any(Number) });
     expect(audits()).toEqual(expect.arrayContaining(["cloud.name_claimed", "cloud.name_active", "cloud.tunnel_up"]));
   }, 60_000);
+
+  it("#388: with cloud access off every path on the address is one plain page, never a 429; on, sign-in works; only this network flips the switch", async () => {
+    await boot();
+    const o = await owner();
+    await claim(o, "ann");
+    await until(async () => (await cloudState(o.cookie))["tunnel"] === "ready");
+    const put = (on: boolean) => fetch(`${srv!.url}/api/cloud/access`, { method: "PUT", headers: o.h(), body: JSON.stringify({ on }) });
+    expect((await put(false)).status).toBe(200);
+    for (let i = 0; i < 10; i++) { // (the cloud's own unauthenticated allowance is 30 API calls a minute: stay under it) none of these counts at the instance
+      for (const path of ["/settings/two-factor", "/api/auth/state", "/api/session"]) {
+        const r = await via("ann", "GET", path);
+        expect([path, r.status]).toEqual([path, 503]);
+        expect(r.body).toContain("isn&#39;t connected to the cloud yet");
+        expect(r.body).not.toMatch(/<form|<script|<input/i);
+      }
+    }
+    expect((await via("ann", "PUT", "/api/cloud/access", { body: '{"on":true}' })).status).toBe(503); // not even the switch is reachable
+    expect((await cloudState(o.cookie))["cloudAccess"]).toBe(false);
+    expect((await put(true)).status).toBe(200);
+    const pub = await publicSignIn("ann", o.secret);
+    expect((await via("ann", "GET", "/api/session", { cookie: pub })).status).toBe(200);
+    const csrf = (JSON.parse((await via("ann", "GET", "/api/session", { cookie: pub })).body) as { csrfToken: string }).csrfToken;
+    const r = await via("ann", "PUT", "/api/cloud/access", { cookie: pub, csrf, body: '{"on":false}' }); // a signed-in owner, but through the cloud
+    expect([r.status, (JSON.parse(r.body) as { code: string }).code]).toEqual([403, "local_only"]);
+    expect((await cloudState(o.cookie))["cloudAccess"]).toBe(true);
+    expect(audits()).toEqual(expect.arrayContaining(["cloud.access_on", "cloud.access_off"]));
+  }, 90_000);
 
   it("name_unknown right after the approve is retried in 10 s, not 5 minutes: the tunnel is up in well under a minute (0.0.102)", async () => {
     await boot();

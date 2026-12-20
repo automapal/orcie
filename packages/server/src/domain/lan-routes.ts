@@ -120,6 +120,7 @@ export const LAN_POWER: ReadonlySet<string> = new Set([
 ]);
 
 export const LAN_OK: ReadonlySet<string> = new Set([
+  "PUT /api/cloud/access",
   "GET /api/lan",
   "GET /api/tailscale",
   "GET /api/lan-signin",
