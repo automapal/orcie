@@ -19,7 +19,7 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }); });
 const settings = (mode: "fake" | "docker" = "fake") => writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ version: 1, port: 8090, mode, image: "orcie-agent:1", model: "m", dockerNamespace: "ns" }));
 
 /** A running server (pid 7) whose /api/fleet answers from `statuses`, one list per call (the last repeats). */
-function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown }; lanHttps?: unknown; vm?: unknown } = {}) {
+function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[][]; run?: Deps["run"]; buildId?: string; build?: string; recreateAnswer?: { status: number; body: unknown }; lanHttps?: unknown; vm?: unknown; reach?: unknown } = {}) {
   const posts: Array<{ url: string; json: unknown; timeoutMs?: number; auth?: string }> = [];
   const out: string[] = []; const ran: string[] = []; const signals: string[] = []; let fleetCalls = 0; let slept = 0;
   const alive = new Set<number>(o.running === false ? [] : [7]);
@@ -35,12 +35,13 @@ function world(o: { running?: boolean; serverBlock?: boolean; statuses?: string[
     get: async (u, h) => {
       if (u.endsWith("/api/health")) return healthy ? { status: 200, body: {} } : undefined;
       if (u.endsWith("/api/status")) return { status: 200, body: { version: "0.0.1", build: o.build ?? o.buildId ?? "dev" } };
-      if (u.endsWith("/api/fleet") || u.endsWith("/api/fleet?vm=1")) {
-        const vm = u.endsWith("?vm=1") && o.vm !== undefined ? { vm: o.vm } : {};
+      if (u.endsWith("/api/fleet") || u.includes("/api/fleet?")) {
+        const vm = u.includes("vm=1") && o.vm !== undefined ? { vm: o.vm } : {};
+        const reach = u.includes("reach=1") && o.reach !== undefined ? { reach: o.reach } : {};
         if (h?.["authorization"] !== "Bearer tok") return { status: 401, body: {} };
         const list = statuses[Math.min(fleetCalls++, statuses.length - 1)]!;
         // "idle/waiting": status idle, hostBlock waiting (D121 head 4)
-        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), ...(o.lanHttps !== undefined ? { lanHttps: o.lanHttps } : {}), ...vm, agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
+        return { status: 200, body: { ...(o.serverBlock !== undefined ? { hostBlock: o.serverBlock } : {}), ...(o.lanHttps !== undefined ? { lanHttps: o.lanHttps } : {}), ...vm, ...reach, agents: list.map((s, i) => { const [st, hb] = s.split("/"); return { id: `a${i}`, name: `Agent${i}`, status: st, ...(hb ? { hostBlock: hb } : {}) }; }) } };
       }
       return undefined;
     },
@@ -208,6 +209,21 @@ describe("orcie doctor", () => {
     const w3 = world({ statuses: [["idle"]] });
     await doctor(w3.deps);
     expect(w3.out.join("\n")).not.toContain("Docker VM");
+  });
+  it("#176 prints the server's agent-reach rows (asked with ?reach=1), and `orcie restart` never asks", async () => {
+    settings();
+    const w = world({ statuses: [["idle"]], reach: [
+      { id: "agents-reach", name: "Agents reachable", level: "fail", detail: "HR shows as running, but the server couldn't connect to it on 127.0.0.1:5000", fix: "Restart the agent." },
+      { id: "containers-stray", name: "Stray containers", level: "warn", detail: "3 containers are stuck in Created and no agent owns them: a, b, c" }] });
+    expect(await doctor(w.deps)).toBe(1);
+    const text = w.out.join("\n");
+    expect(text).toContain("FAIL  Agents reachable: HR shows as running, but the server couldn't connect to it on 127.0.0.1:5000");
+    expect(text).toContain("warn  Stray containers: 3 containers are stuck in Created");
+    const asked: string[] = [];
+    const w2 = world({ statuses: [["idle"]] });
+    const get = w2.deps.get;
+    await restart({ ...w2.deps, get: (u: string, h?: Record<string, string>) => { asked.push(u); return get(u, h); } });
+    expect(asked.some((u) => u.includes("reach=1"))).toBe(false);
   });
   it("#193 `orcie restart` polls the fleet without ?vm=1, so it never makes the server run colima", async () => {
     settings();

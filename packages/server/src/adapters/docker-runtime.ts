@@ -760,6 +760,11 @@ export function createDockerRuntime(opts: { workspaceId: string; exec?: Exec; sp
 
   return {
     inspect,
+    async listCreated() {
+      const r = await exec(["ps", "--all", "--filter", "status=created", "--format", "{{.Names}}\t{{.Image}}"]);
+      if (r.code !== 0) return [];
+      return r.stdout.split("\n").map((l) => l.trim().split("\t")).filter((p) => p.length === 2 && p[0] && p[1]).map(([name, image]) => ({ name: name!, image: image! }));
+    },
     async removeLegacy(oldNamespace: string, dataDir: string) {
       const removed: string[] = []; const left: Array<{ name: string; reason: string }> = [];
       if (!isValidId(oldNamespace) || oldNamespace === opts.workspaceId) return { removed, left };

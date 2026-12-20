@@ -18,6 +18,15 @@ beforeEach(async () => {
 });
 afterEach(async () => { await srv.stop(); rmSync(dir, { recursive: true, force: true }); });
 
+/** #176: swaps in containers that report the given engine state per agent and Created strays. */
+async function reachServer(inspect: (id: string) => unknown, strays: Array<{ name: string; image: string }> = []) {
+  await srv.stop();
+  const containers = new Proxy({}, { get: (_t, k) => k === "then" ? undefined : k === "inspect" ? async (id: string) => inspect(id)
+    : k === "token" ? () => "agent-tok" : k === "strayCreated" ? async (known: (n: string) => boolean) => strays.filter((c) => !known(c.name))
+    : async () => ({ state: "running" }) }) as unknown as AgentContainers;
+  srv = await startServer({ port: 0, dataDir: dir, testLogin: true, containers });
+}
+const reachRows = async () => ((await (await fetch(`${srv.url}/api/fleet?reach=1`, { headers: bearer() })).json()) as { reach?: Array<{ id: string; level: string; detail: string }> }).reach ?? [];
 const token = () => readFileSync(join(dir, "service-token"), "utf8").trim();
 const bearer = () => ({ authorization: `Bearer ${token()}` });
 async function owner() {
@@ -79,5 +88,53 @@ describe("fleet routes (service token)", () => {
     const r = await recreate({ agent: "Pia" });
     expect(r.status).toBe(503);
     expect(await r.json()).toEqual({ recreated: [], failed: ["Pia"] });
+  });
+
+  it("#176 a container the engine calls Up that the server can't connect to is a plain-words failure", async () => {
+    const id = await hire("Pia");
+    // a port nothing listens on: bind then free it
+    const net = await import("node:net");
+    const port = await new Promise<number>((ok) => { const l = net.createServer().listen(0, "127.0.0.1", () => { const p = (l.address() as { port: number }).port; l.close(() => ok(p)); }); });
+    await reachServer(() => ({ state: "running", hostPort: port }));
+    const rows = await reachRows();
+    const row = rows.find((r) => r.id === "agents-reach");
+    expect(row?.level).toBe("fail");
+    expect(row?.detail).toContain(`couldn't connect to it on 127.0.0.1:${port}`);
+    expect(id).toBeTruthy();
+  });
+  it("#176 an agent that answers /health with its token is ok; a non-200 fails with the status; stopped agents are skipped", async () => {
+    const http = await import("node:http");
+    const seen: string[] = [];
+    const agent = http.createServer((req, res) => { seen.push(`${req.url} ${req.headers.authorization}`); res.statusCode = req.url === "/health" ? 200 : 404; res.end("{}"); });
+    await new Promise<void>((ok) => agent.listen(0, "127.0.0.1", ok));
+    const port = (agent.address() as { port: number }).port;
+    try {
+      await hire("Pia");
+      await reachServer(() => ({ state: "running", hostPort: port }));
+      expect((await reachRows()).find((r) => r.id === "agents-reach")).toMatchObject({ level: "ok", detail: expect.stringMatching(/running agents? answered the server/) });
+      expect(seen.length).toBeGreaterThan(0);
+      expect(new Set(seen)).toEqual(new Set(["/health Bearer agent-tok"]));
+      await reachServer(() => ({ state: "stopped" }));
+      expect((await reachRows()).find((r) => r.id === "agents-reach")?.detail).toBe("no agent container running to reach");
+      agent.removeAllListeners("request");
+      agent.on("request", (_q, res) => { res.statusCode = 401; res.end(); });
+      await reachServer(() => ({ state: "running", hostPort: port }));
+      expect((await reachRows()).find((r) => r.id === "agents-reach")?.detail).toContain("HTTP 401");
+    } finally { agent.close(); }
+  });
+  it("#176 a running container with no published port fails; Created strays are listed unless they belong to an agent", async () => {
+    const id = await hire("Pia");
+    await reachServer(() => ({ state: "running" }), [{ name: "wizardly_curie", image: "x" }, { name: `automapal-orcie-default-${id}`, image: "x" }]);
+    const rows = await reachRows();
+    expect(rows.find((r) => r.id === "agents-reach")).toMatchObject({ level: "fail" });
+    expect(rows.find((r) => r.id === "containers-stray")?.detail).toContain("wizardly_curie");
+    expect(rows.find((r) => r.id === "containers-stray")?.detail).not.toContain(id);
+  });
+  it("#176 GET /api/fleet without ?reach=1 probes nothing", async () => {
+    await hire("Pia");
+    let inspected = 0;
+    await reachServer(() => { inspected++; return { state: "running" }; });
+    await fetch(`${srv.url}/api/fleet`, { headers: bearer() });
+    expect(inspected).toBe(0);
   });
 });

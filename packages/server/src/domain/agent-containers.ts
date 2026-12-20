@@ -48,6 +48,10 @@ export interface AgentContainers {
   egressHold(agentId: string, hosts: readonly string[] | null): Promise<boolean>;
   /** Applies new limits to the agent's container now if it exists; a container not yet made gets them at its start (useLimits). */
   setLimits(agentId: string, limits: { cpus: number; memoryMb: number }): Promise<void>;
+  /** #176: the agent's container as the engine reports it (state and the loopback port the server calls); undefined when the runtime can't tell. */
+  inspect?(agentId: string): Promise<ContainerInfo | undefined>;
+  /** #176: containers stuck in Created that use one of this install's images (agent or browser) and aren't the container of a known agent: name and image. */
+  strayCreated?(known: (name: string) => boolean): Promise<Array<{ name: string; image: string }>>;
   /** The engine's CPUs and memory, if the runtime can tell. */
   engine(): Promise<{ cpus: number; memoryMb: number } | undefined>;
   /** Restart: removes the container and starts a new one on the current image. Storage is kept. */
@@ -211,6 +215,13 @@ export function createAgentContainers(opts: {
         if ((await opts.runtime.inspect(agentId)).state === "running") throw e;
       }
       if ((await opts.runtime.inspect(agentId)).state === "running") throw new Error("the agent's container is still running");
+    },
+    async inspect(agentId) { try { return await opts.runtime.inspect(agentId); } catch { return undefined; } },
+    async strayCreated(known) {
+      try {
+        const ours = new Set([opts.image, ...Object.values(opts.images ?? {}), ...(opts.browser ? [opts.browser.image] : [])]);
+        return ((await opts.runtime.listCreated?.()) ?? []).filter((c) => ours.has(c.image) && !known(c.name));
+      } catch { return []; }
     },
     async engine() { try { return await opts.runtime.engine?.(); } catch { return undefined; } },
     async setLimits(agentId, l) {

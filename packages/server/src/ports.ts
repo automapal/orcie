@@ -514,6 +514,8 @@ export interface ContainerRuntime {
   /** Creates and starts the agent's container, replacing a stale one; storage is kept. */
   ensure(spec: ContainerSpec): Promise<ContainerInfo>;
   inspect(agentId: string): Promise<ContainerInfo>;
+  /** #176: containers the engine holds in the Created state (made, never started), by name and image; for the doctor's stray-container row. */
+  listCreated?(): Promise<Array<{ name: string; image: string }>>;
   stop(agentId: string): Promise<void>;
   /** Removes the container only; storage stays. */
   remove(agentId: string): Promise<void>;
