@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 
+/** How long a fake agent's reply may take on a loaded machine. */
+const REPLY_MS = 45_000;
+
 // Restart (L1, spec 02 "survives restarts", 09 up/down, scenario 27): what the owner built is still there after a restart.
 // Part 1 drives the real operator commands (`./orcie setup --fake`, `down`, `up`) on a throwaway data folder and port.
 // Part 2 restarts a server with the test controls on, to see what only the agent sees: its memory and its provider session.
@@ -106,7 +109,9 @@ test.describe("restart with the operator commands (fake mode)", () => {
   });
 
   test("agents, rooms, history, the event log and sign-ins survive down and up; a new service token is written", async ({ browser }) => {
-    test.setTimeout(120_000); // a down and an up, and the first reply after it; alone it takes about 57 s of the default 60
+    // Each agent reply waits up to REPLY_MS: on this Mac, with the team's agents busy in Docker, one took over 15 s (134a8906 at the
+    // reply after up; again before the restart). Three such waits plus a down and an up need more than the default 60 s.
+    test.setTimeout(180_000);
     const c = await signIn();
     // A browser signed in through its own one-time link, with an open page, kept across the restart.
     const link = orcie("signin");
@@ -123,9 +128,9 @@ test.describe("restart with the operator commands (fake mode)", () => {
     expect(room.status).toBe(201);
     const marker = `before-restart-${letters()}`;
     expect((await c.post("dm-echo", marker)).status).toBe(201);
-    await expect.poll(async () => (await c.messages("dm-echo")).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => (await c.messages("dm-echo")).length, { timeout: REPLY_MS }).toBeGreaterThanOrEqual(2);
     expect((await c.post(room.json.id, `@${name} ${marker} in the room`)).status).toBe(201);
-    await expect.poll(async () => (await c.messages(room.json.id)).some((m) => m.senderId === keeper.id), { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => (await c.messages(room.json.id)).some((m) => m.senderId === keeper.id), { timeout: REPLY_MS }).toBe(true);
 
     const agentsBefore = (await c.req("GET", "/api/agents")).json.agents;
     const convsBefore = (await c.req("GET", "/api/conversations")).json.conversations.map((x: any) => ({ id: x.id, kind: x.kind, title: x.title, lastSeq: x.lastSeq }));
@@ -158,8 +163,7 @@ test.describe("restart with the operator commands (fake mode)", () => {
     const p = await c2.post("dm-echo", after);
     expect(p.status).toBe(201);
     expect(p.json.message.seq).toBe(dmBefore[dmBefore.length - 1]!.seq + 1);
-    // The first reply after `up` waits on the restarted server; on a loaded machine (the full e2e run) it took over 15 s once (134a8906).
-    await expect.poll(async () => (await c2.messages("dm-echo")).length, { timeout: 45_000 }).toBe(dmBefore.length + 2);
+    await expect.poll(async () => (await c2.messages("dm-echo")).length, { timeout: REPLY_MS }).toBe(dmBefore.length + 2);
     const replay = await readEvents(c2, lastEvent);
     expect(replay.length, "events after the old id are replayed").toBeGreaterThan(0);
     expect(replay.some((e) => e.type === "resync"), "no resync needed for an id from before the restart").toBe(false);
