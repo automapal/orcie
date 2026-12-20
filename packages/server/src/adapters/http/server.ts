@@ -2261,6 +2261,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const roster = roomRosterOf(roomId);
     for (const peerId of netRooms.sharedWith(roomId, clock.now())) roomLink?.sendRoster(peerId, { roomId, roster });
   };
+  /** #358: the owner's name was set or changed (first sign-in, unlink): every room of ours shared out gets the new roster, so a
+   *  guest stops showing the host owner as "Owner". Rooms shared with nobody send nothing. */
+  const pushRosterAll = () => { for (const c of store.conversations()) if (c.kind === "room") pushRoster(c.id); };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
     if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
@@ -3304,6 +3307,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const bindSub = flow.via === "cloud" ? cloudToken!.sub : claims.sub;
               if (people.bySub(bindSub)) return fail("another Google account with the owner's email", claims.email);
               people.setSub(OWNER_ID, bindSub, claims.email, claims.name);
+              pushRosterAll();
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {

@@ -9,13 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type RunningServer } from "../src/adapters/http/server.js";
 import { openSqlitePeople, OWNER_ID } from "../src/adapters/sqlite-people.js";
 import { ownerSession } from "./browser-auth.js";
+import { openFileCredentials } from "../src/adapters/file-credentials.js";
 
 let dirs: string[] = []; let servers: RunningServer[] = [];
 const j = (r: Response) => r.json() as Promise<any>;
-async function instance(name: string, ownerName?: string) {
-  const dir = mkdtempSync(join(tmpdir(), "orcie-c4ro-")); dirs.push(dir);
+async function instance(name: string, ownerName?: string, extra: Record<string, unknown> = {}) {
+  const dir = (extra.dataDir as string | undefined) ?? mkdtempSync(join(tmpdir(), "orcie-c4ro-")); dirs.push(dir);
   if (ownerName) openSqlitePeople(dir, "default", new Date()).setSub(OWNER_ID, `sub-${name}`, `${name.toLowerCase()}@example.com`, ownerName);
-  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 } });
+  const srv = await startServer({ port: 0, dataDir: dir, testLogin: true, instanceName: name, peerTimers: false, peer: { host: "127.0.0.1", port: 0 }, ...extra });
   servers.push(srv);
   const { cookie, csrf } = await ownerSession(srv.url, dir, true);
   const token = readFileSync(join(dir, "service-token"), "utf8").trim();
@@ -108,5 +109,31 @@ describe("#357 C4 shared rooms: the host roster on the guest and waking host age
     await b.srv.idle(); await a.srv.idle();
     await new Promise((r) => setTimeout(r, 250));
     expect(await hostTurn("ping three")).toBeUndefined();
+  });
+});
+
+describe("#358 the host roster follows the owner's name", () => {
+  it("an owner who signs in with Google after the room was shared: the guest's roster entry changes from Owner to their name", async () => {
+    const dirA = mkdtempSync(join(tmpdir(), "orcie-c4ro-")); dirs.push(dirA);
+    const c = openFileCredentials(dirA, "default");
+    c.put("signin", "google-client-id", "123-abc.apps.googleusercontent.com"); c.put("signin", "google-client-secret", "GOCSPX-secretvalue");
+    // The host has no name yet (nobody signed in), so its roster entry is "Owner".
+    const a = await instance("Alpha", undefined, { dataDir: dirA, ownerEmail: "dana@example.com" }), b = await instance("Beta", "Ben Guest");
+    const scout = a.srv.store.createAgent({ name: "Scout", providerId: "fake", model: "fake" });
+    const rid = (await j(await a.call("POST", "/api/rooms", { title: "Design", agentIds: [scout.id] }))).id as string;
+    const { aToB } = await pair(a, b);
+    expect((await a.call("POST", `/api/conversations/${rid}/peers`, { peerId: aToB })).status).toBe(200);
+    await until(async () => (await mirrorsOf(b)).length === 1);
+    const mirror = async () => (await mirrorsOf(b))[0].mirror;
+    await until(async () => (await mirror()).roster !== undefined);
+    expect((await mirror()).roster[0]).toEqual({ org: "Alpha", kind: "person", name: "Owner" });
+    // The owner signs in afterwards: the roster is re-sent with their name.
+    const st = await fetch(`${a.srv.url}/api/auth/google/start`, { redirect: "manual" });
+    const pre = (st.headers.getSetCookie().find((x) => x.startsWith("orcie_pre=")) ?? "").split(";")[0]!;
+    const state = new URL(st.headers.get("location")!, a.srv.url).searchParams.get("state")!;
+    const cb = await a.ctlGet(`/api/test/google/authorize?${new URLSearchParams({ state, sub: "sub-dana", email: "dana@example.com", name: "Dana Lee" })}`);
+    await fetch(`${a.srv.url}${cb.callback}`, { redirect: "manual", headers: { cookie: pre } });
+    await until(async () => (await mirror()).roster?.[0]?.name === "Dana Lee");
+    expect((await mirror()).roster[0]).toEqual({ org: "Alpha", kind: "person", name: "Dana Lee" });
   });
 });
