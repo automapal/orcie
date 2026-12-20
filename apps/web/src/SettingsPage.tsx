@@ -32,6 +32,11 @@ export const SECTION_TEXT: Readonly<Record<SettingsSection, { label: string; hin
 /** Commands, the same in every language. */
 const SIGNIN_CMD = "orcie signin", SIGNIN_CMD_LOCAL = "./orcie signin";
 
+/** #463: the Settings breakpoint (styles.css max-width: 640px) where the section list is one screen and each section another. */
+function phoneSettings(): boolean {
+  try { return window.matchMedia?.("(max-width: 640px)").matches === true; } catch { return false; }
+}
+
 function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 403) return forbiddenText(e);
@@ -167,9 +172,14 @@ export function SettingsPage({ account = {}, api, invites = false, invitesChange
     </>,
   };
   // #463: opening Settings moves focus to its title, so the next Tab is inside the page. Picking a section leaves focus in
-  // the list, except on a phone, where the list screen goes away: then the title takes it, not the page body.
+  // the list on a wider screen; on a phone the list screen goes away, so the section's title takes focus, never the page body.
   const titleRef = useFocusOnOpen();
-  useEffect(() => { if (focusLost()) titleRef.current?.focus(); }, [section, titleRef]);
+  const prevSection = useRef(section);
+  useEffect(() => {
+    const picked = prevSection.current !== section && section !== undefined;
+    prevSection.current = section;
+    if (focusLost() || (picked && phoneSettings())) titleRef.current?.focus();
+  }, [section, titleRef]);
   // On a phone the list is one screen and each section another, so Back from a section goes to the list.
   const back = section !== undefined && onSection ? () => onSection(undefined) : onBack;
 
