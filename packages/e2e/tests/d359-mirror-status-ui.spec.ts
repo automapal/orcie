@@ -29,7 +29,9 @@ for (const width of [1280, 390]) {
     await page.goto(`/c/${room!.id}`);
     const bar = page.getByTestId("mirror-host-activity");
     await expect(bar).toBeVisible();
-    await expect(bar).toHaveAttribute("aria-label", "Agents from Acme");
+    await expect(page.getByTestId("mirror-host-title")).toBeVisible();
+    await expect(page.getByTestId("mirror-host-title")).toHaveText("Agents from Acme");
+    await expect(bar).toHaveAccessibleName("Agents from Acme");
     const rows = bar.getByTestId("mirror-host-agent");
     await expect(rows).toHaveCount(3);
     const scout = rows.filter({ hasText: "Scout" });
