@@ -255,6 +255,8 @@ export function agentActivityOf(v: unknown): AgentActivityRow[] {
     const o = x as Record<string, unknown> | null;
     if (!o || typeof o.agentId !== "string" || o.agentId === "") return [];
     return [{ agentId: o.agentId, name: typeof o.name === "string" ? o.name : o.agentId, retired: o.retired === true, messages: count(o.messages), turns: count(o.turns), actions: count(o.actions), tasksDone: count(o.tasksDone),
+      noReplyTurns: count(o.noReplyTurns), replyTurns: count(o.replyTurns), agentOnlyRuns: count(o.agentOnlyRuns), chatsPaused: count(o.chatsPaused),
+      noReplyRate: typeof o.noReplyRate === "number" && Number.isFinite(o.noReplyRate) && o.noReplyRate >= 0 && o.noReplyRate <= 1 ? o.noReplyRate : null,
       prsLinked: typeof o.prsLinked === "number" && Number.isFinite(o.prsLinked) && o.prsLinked >= 0 ? Math.floor(o.prsLinked) : null }];
   });
 }

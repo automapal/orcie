@@ -69,7 +69,8 @@ describe("the page", () => {
     expect(await screen.findByTestId("overview-work-a1")).toHaveTextContent("Not available yet");
   });
   it("agentActivityOf keeps well-formed rows and whole numbers, null for a missing PR count", () => {
-    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, prsLinked: 0 }]);
+    expect(agentActivityOf({ agents: [{ agentId: "a", name: "A", messages: 2.7, turns: -1, prsLinked: 0 }, { name: "x" }, null] })).toEqual([{ agentId: "a", name: "A", retired: false, messages: 2, turns: 0, actions: 0, tasksDone: 0, noReplyTurns: 0, replyTurns: 0, agentOnlyRuns: 0, chatsPaused: 0, noReplyRate: null, prsLinked: 0 }]);
+    expect(agentActivityOf({ agents: [{ agentId: "b", noReplyTurns: 3, replyTurns: 4, noReplyRate: 0.75, agentOnlyRuns: 2, chatsPaused: 1 }, { agentId: "c", noReplyRate: 7 }] }).map((r) => [r.noReplyTurns, r.replyTurns, r.noReplyRate, r.agentOnlyRuns, r.chatsPaused])).toEqual([[3, 4, 0.75, 2, 1], [0, 0, null, 0, 0]]);
     expect(() => agentActivityOf("nope")).toThrow();
     expect(() => agentActivityOf({})).toThrow();
     expect(() => agentActivityOf({ agents: "x" })).toThrow();
