@@ -59,9 +59,9 @@ describe("the page", () => {
     const { api } = setup();
     await screen.findByTestId("overview-row-a1");
     expect(api.agentActivity).toHaveBeenCalledWith("7d");
-    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: 12 messages · 4 turns · 9 actions · 3 tasks done · — PRs opened");
-    expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("1 messages · 1 turns · 0 actions · 0 tasks done · 2 PRs opened");
-    expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("0 messages");
+    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs opened —");
+    expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("Messages 1 · Turns 1 · Actions 0 · Tasks done 0 · PRs opened 2");
+    expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("Messages 0");
   });
   it("Work done says not available yet when the activity request fails", async () => {
     const api = { usage: vi.fn(async (r: UsageReport["range"]) => report(r, [])), modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => { throw new ApiError(404, "not_found"); }) };
