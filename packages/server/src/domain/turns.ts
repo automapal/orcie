@@ -64,7 +64,7 @@ export function nameOnly(text: string, otherNames: readonly string[]): boolean {
   const t = text.trim();
   if (!t || /[?？]/.test(t)) return false;
   const names = otherNames.map((n) => n.trim()).filter(Boolean);
-  const stripped = names.reduce((acc, n) => acc.replace(new RegExp(`@?${n.replace(/[.*+?^${}()|[\]\\]/g, "\\/** The platform's note at the top of every turn:")}\\b[:,]?`, "gi"), ""), t).replace(/[\s.,!:;-]+/g, " ").trim();
+  const stripped = names.reduce((acc, n) => acc.replace(new RegExp(`@?${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[:,]?`, "gi"), ""), t).replace(/[\s.,!:;-]+/g, " ").trim();
   const words = stripped.toLowerCase().split(" ").filter(Boolean);
   return words.length === 0 || (words.length <= 5 && words.every((w) => ACK_PHRASES.some((a) => a.split(" ").includes(w))));
 }

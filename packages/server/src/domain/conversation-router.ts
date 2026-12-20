@@ -243,6 +243,7 @@ export function createRouter(d: RouterDeps): Router {
     let count = 0, lastPersonAt: string | undefined;
     for (let i = got.length - 1; i >= 0; i--) {
       if (got[i]!.senderRole === "agent") { count++; continue; }
+      if (got[i]!.senderRole === "system") continue;
       lastPersonAt = got[i]!.createdAt;
       break;
     }
@@ -1023,12 +1024,11 @@ export function createRouter(d: RouterDeps): Router {
     if (m.senderRole === "owner" || m.senderRole === "member") chatPaused.delete(conversationId);
     let run = { count: 0 };
     if (m.senderRole === "agent" && (kind === "room" || kind === "agent-pair")) {
+      if (chatPaused.has(conversationId)) return; // paused: a turn that was still running at pause time posts without waking anyone
       run = agentRun(conversationId);
       if (run.count >= AGENT_RUN_BACKSTOP) {
-        if (!chatPaused.has(conversationId)) {
-          chatPaused.add(conversationId);
-          for (const x of d.delivery.members(conversationId)) bump(x.id, "paused");
-        }
+        chatPaused.add(conversationId);
+        for (const x of d.delivery.members(conversationId)) bump(x.id, "paused");
         notice(conversationId, ["agents.chat_paused", {}], CHAT_PAUSED_TEXT);
         return;
       }

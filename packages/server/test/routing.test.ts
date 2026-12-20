@@ -489,6 +489,23 @@ describe("no loop guard (owner decision 2026-12-18)", () => {
     expect(agentMsgs).toHaveLength(30);
     expect(texts(room.id).filter((t) => t.startsWith("System: Paused agent-to-agent chat"))).toHaveLength(1);
   });
+  it("after the pause, a late agent post wakes nobody and posts no second notice (system lines don't reset the run)", async () => {
+    const { room, cy } = world();
+    let n = 0;
+    script = ({ agentId }) => (++n > 40 ? "NO_REPLY" : agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
+    owner(room.id, "Ada, start"); await router.idle();
+    const notice = () => texts(room.id).filter((t) => t.startsWith("System: Paused agent-to-agent chat")).length;
+    expect(notice()).toBe(1);
+    const before = calls.length;
+    // a turn that was still running at pause time finishes and posts, asking Ada
+    for (let i = 0; i < 3; i++) {
+      store.append({ conversationId: room.id, senderId: cy.id, senderName: "Cy", senderRole: "agent", text: "@Ada late" });
+      router.onMessage(room.id, { senderId: cy.id, senderRole: "agent", text: "@Ada late" });
+    }
+    await router.idle();
+    expect(calls.length).toBe(before);
+    expect(notice()).toBe(1);
+  });
   it("an owner DM takes more than 25 agent messages in a row without a paused notice", async () => {
     const { ada } = world();
     for (let i = 1; i <= 30; i++) router.post(ada.id, ada.dmId, `update ${i}`, false);
@@ -2386,6 +2403,8 @@ describe("#407 agents with sense", () => {
     expect(nameOnly("@Bo", ["Bo"])).toBe(true);
     expect(nameOnly("Thanks Bo!", ["Bo"])).toBe(true);
     expect(nameOnly("@Bo, can you check?", ["Bo"])).toBe(false);
+    expect(nameOnly("@Bo.Q", ["Bo.Q"])).toBe(true);
+    expect(nameOnly("@BoXQ", ["Bo.Q"])).toBe(false);
     expect(nameOnly("@Bo deployed v2, 3 tests green", ["Bo"])).toBe(false);
   });
   it("name-only replies stop waking as asked once agents have talked past the sense threshold, and the backstop pauses at 30 with one notice", async () => {
