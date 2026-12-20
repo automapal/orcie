@@ -166,7 +166,7 @@ export interface Store {
   /** C3: which pairing and agent a `peerdm` conversation is; undefined for any other conversation. */
   peerDmOf(conversationId: string): { peerId: string; agentId: string } | undefined;
   /** C3: every `peerdm` conversation of one agent, newest last message first. */
-  peerDmsOfAgent(agentId: string): Array<{ conversationId: string; peerId: string }>;
+  peerDmsOfAgent(agentId: string): Array<{ conversationId: string; peerId: string; lastAt: string }>;
   conversations(): ConversationView[];
   conversation(id: string): ConversationView | undefined;
   messages(conversationId: string, q: { topOnly?: boolean; before?: number; limit?: number }): MessageView[] | undefined;
@@ -203,7 +203,7 @@ export interface Store {
   onEvent(listener: (id: number, json: string) => void): () => void;
   /** Puts a platform event (typing, agent status, activity) on the stream, with the next event id. */
   /** Sends a live-only event: it gets the next event id but is not stored, so it is never replayed after Last-Event-ID. */
-  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "resync"; [k: string]: unknown }): void;
+  publishEvent(event: { type: "typing" | "agent" | "conversation" | "activity" | "room_activity" | "pause" | "browser" | "request" | "hire_plan" | "access" | "notices" | "invites" | "resync" | "remotedm.updated"; [k: string]: unknown }): void;
   close(): void;
 }
 
