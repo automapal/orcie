@@ -59,19 +59,26 @@ describe("the page", () => {
     const { api } = setup();
     await screen.findByTestId("overview-row-a1");
     expect(api.agentActivity).toHaveBeenCalledWith("7d");
-    expect(await screen.findByTestId("overview-work-text-a1")).toHaveTextContent("Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs linked —");
+    const a1 = await screen.findByTestId("overview-work-text-a1");
+    expect(a1).toHaveTextContent("Last 7 days: Messages 12 · Turns 4 · Actions 9 · Tasks done 3 · PRs linked —");
+    // Each label stays with its number on one line (nowrap spans, including multi-word labels).
+    expect([...a1.querySelectorAll(".ov-count")].map((x) => x.textContent)).toEqual(["Messages 12", "Turns 4", "Actions 9", "Tasks done 3", "PRs linked —"]);
     expect(screen.getByTestId("overview-work-text-a2")).toHaveTextContent("Messages 1 · Turns 1 · Actions 0 · Tasks done 0 · PRs linked 2");
     expect(screen.getByTestId("overview-work-gone")).toHaveTextContent("Messages 0");
   });
-  it("#407: the sense line shows the NO_REPLY rate, agent-only runs and paused chats; a dash before any turn", async () => {
+  it("#407: the sense line shows the NO_REPLY rate, agent-only runs and paused chats; a dash only before any turn", async () => {
     setup();
     expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75% (3 of 4 reply turns) · Agent-only runs 2 · Chats paused 1 · since the server started");
-    expect(screen.getByTestId("overview-sense-a2")).toHaveTextContent("NO_REPLY — (0 of 0 reply turns) · Agent-only runs 0 · Chats paused 0");
+    expect(screen.getByTestId("overview-sense-a2")).toHaveTextContent("NO_REPLY — · Agent-only runs 0 · Chats paused 0 · since the server started");
+    expect(screen.getByTestId("overview-sense-a2")).not.toHaveTextContent("reply turns");
   });
-  it("#407: the sense line reads in Chinese", async () => {
+  it("#407: the sense line reads in Chinese; with 0 reply turns it shows only a dash", async () => {
     act(() => setLocale("zh-CN"));
     setup();
     expect(await screen.findByTestId("overview-sense-a1")).toHaveTextContent("NO_REPLY 75%（4 个回复回合中 3 个）· 仅智能体之间的连续消息 2 · 暂停的对话 1");
+    const a2 = screen.getByTestId("overview-sense-a2");
+    expect(a2).toHaveTextContent("NO_REPLY — · 仅智能体之间的连续消息 0 · 暂停的对话 0 · 自服务器启动以来");
+    expect(a2).not.toHaveTextContent("回复回合");
   });
   it("Work done says not available yet when the activity request fails", async () => {
     const api = { usage: vi.fn(async (r: UsageReport["range"]) => report(r, [])), modelsByProvider: vi.fn(async () => PROVIDERS), agentActivity: vi.fn(async () => { throw new ApiError(404, "not_found"); }) };
@@ -116,6 +123,8 @@ describe("the page", () => {
     expect(await screen.findByTestId("overview-state-a2")).toHaveTextContent(/[一-鿿]/);
     expect(screen.getByTestId("overview-state-gone")).toHaveTextContent("已解雇");
     expect(screen.getByTestId("overview-work-a1")).toHaveTextContent(/[一-鿿]/);
+    const work = screen.getByTestId("overview-work-text-a1");
+    expect([...work.querySelectorAll(".ov-count")].map((x) => x.textContent)).toEqual(["消息 12", "回合 4", "操作 9", "完成任务 3", "关联的 PR —"]);
   });
   it("a usage failure says so", async () => {
     const api = { agentActivity: vi.fn(async () => []), usage: vi.fn(async () => { throw new Error("x"); }), modelsByProvider: vi.fn(async () => PROVIDERS) };

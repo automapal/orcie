@@ -8,6 +8,7 @@ import { USAGE_RANGES, type AgentActivityRow, type UsageRange } from "./contract
 import { modelLabel, ownThenSignedIn, resourcesErrorText, type SizeChange } from "./ResourcesDialog";
 import { compact, totalTokensText, USAGE_TEXT } from "./UsageSection";
 import { t, useT } from "./i18n";
+import { rich } from "./i18n/rich";
 
 export interface OverviewAgent { readonly id: string; readonly name: string; readonly providerId?: string | undefined; readonly model?: string | undefined; readonly paused?: boolean | undefined; readonly status?: string | undefined }
 export interface OverviewRow { readonly key: string; readonly name: string; readonly agent?: OverviewAgent; readonly lines: Partial<Record<UsageRange, UsageLine>> }
@@ -89,7 +90,15 @@ function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined
   if (work === undefined) return <span className="muted">{tr("overview.work.soon")}</span>;
   const a = work.get(key);
   const n = (x: number) => String(x);
-  return <span data-testid={`overview-work-text-${key}`}>{tr("overview.work.counts", { messages: n(a?.messages ?? 0), turns: n(a?.turns ?? 0), actions: n(a?.actions ?? 0), tasks: n(a?.tasksDone ?? 0), prs: a?.prsLinked == null ? "—" : n(a.prsLinked) })}</span>;
+  // #393: each label stays with its number on one line (never "Actions" / "0", or a Chinese label split mid-word).
+  const count = (text: string) => <span className="ov-count">{text}</span>;
+  return <span data-testid={`overview-work-text-${key}`}>{rich(tr("overview.work.counts"), {
+    messages: count(tr("overview.work.messages", { n: n(a?.messages ?? 0) })),
+    turns: count(tr("overview.work.turns", { n: n(a?.turns ?? 0) })),
+    actions: count(tr("overview.work.actions", { n: n(a?.actions ?? 0) })),
+    tasks: count(tr("overview.work.tasks", { n: n(a?.tasksDone ?? 0) })),
+    prs: count(tr("overview.work.prs", { n: a?.prsLinked == null ? "—" : n(a.prsLinked) })),
+  })}</span>;
 }
 
 /** #407: how the agent used its sense, counted since the server started (so not tied to the 7 days): NO_REPLY share of its reply turns, agent-only runs, chats paused at the backstop. */
@@ -97,7 +106,11 @@ function senseText(work: ReadonlyMap<string, AgentActivityRow> | null | undefine
   if (!work) return null;
   const a = work.get(key);
   const rate = a?.noReplyRate == null ? "—" : `${Math.round(a.noReplyRate * 100)}%`;
-  return <div className="ov-work ov-sense" data-testid={`overview-sense-${key}`}><span className="ov-work-h">{tr("overview.sense")}</span> {tr("overview.sense.counts", { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(a?.replyTurns ?? 0), runs: String(a?.agentOnlyRuns ?? 0), paused: String(a?.chatsPaused ?? 0) })}</div>;
+  const turns = a?.replyTurns ?? 0;
+  const vars = { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(turns), runs: String(a?.agentOnlyRuns ?? 0), paused: String(a?.chatsPaused ?? 0) };
+  // #393: before any reply turn there is no share to show in parentheses: just NO_REPLY — and the other counts.
+  const counts = turns === 0 ? tr("overview.sense.counts.zero", vars) : tr("overview.sense.counts", vars);
+  return <div className="ov-work ov-sense" data-testid={`overview-sense-${key}`}><span className="ov-work-h">{tr("overview.sense")}</span> {counts}</div>;
 }
 
 export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
