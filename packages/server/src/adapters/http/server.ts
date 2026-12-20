@@ -134,7 +134,7 @@ import { auditActor, openSqliteAudit } from "../sqlite-audit.js";
 import { openSqliteVault, VaultRefused, VaultUnavailable, type VaultStore } from "../sqlite-vault.js";
 import { parseVaultCreate, parseVaultGrants, parseVaultUpdate } from "../../domain/vault-routes.js";
 import { createVaultTools } from "../../domain/vault-tools.js";
-import { GUEST_TURNS_FOLLOW_RELAXED, RELAXED_VAULT_ALL_PROVIDERS } from "../../domain/relaxed.js";
+import { vaultToolOkOutsideRelaxed, GUEST_TURNS_FOLLOW_RELAXED, RELAXED_VAULT_ALL_PROVIDERS } from "../../domain/relaxed.js";
 import { codeHostGrant, createCodeHost } from "../../domain/code-host.js";
 import { createVaultEgress } from "../../domain/vault-egress.js";
 import { VAULT_ENABLED, VAULT_FILL_ENABLED } from "../../vault-flag.js";
@@ -1462,7 +1462,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     return next;
   };
   // D102 #102: in relaxed mode every container agent gets the vault (owner's answer, RELAXED_VAULT_ALL_PROVIDERS). D122: vault_request too.
-  const vaultProviderOk = (agentId: string) => { const p = store.agent(agentId)?.providerId; return p === "claude" || p === "fake" || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
+  // D151 Part A: outside relaxed mode a provider whose browser sidecar runs there (BROWSER_PROVIDERS, i.e. Codex) gets only the tools that never
+  // put a secret into the model's context: vault_fill, vault_list, vault_request. vault_get stays Claude-only.
+  const vaultProviderOk = (agentId: string, tool = "vault_get") => { const p = store.agent(agentId)?.providerId; return vaultToolOkOutsideRelaxed(p, tool) || (RELAXED_VAULT_ALL_PROVIDERS && control.relaxedSince() !== undefined && p !== undefined && p !== EXTERNAL_PROVIDER); };
   const vaultTools = createVaultTools({ enabled: VAULT_ENABLED, fillEnabled: opts.vaultFill ?? VAULT_FILL_ENABLED, vault: () => vault, audit, clock,
     serverDecides: vaultProviderOk,
     sudo: (agentId) => store.agent(agentId)?.sudo === true,
@@ -1570,7 +1572,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         // D122: the agent needs a login it hasn't been granted. The server writes the title; no secret passes through here.
         if (!VAULT_ENABLED) { audit.record({ kind: "vault.off", agentId: ctx.agentId, detail: "vault_request" }, now); throw new Error("the vault is off on this Orcie"); }
         // An agent that couldn't use a login once it's saved (its AI provider, outside relaxed mode) isn't offered asking for one.
-        if (!vaultProviderOk(ctx.agentId)) { audit.record({ kind: "vault.off", agentId: ctx.agentId, detail: "vault_request: provider" }, now); throw new Error("the vault is not available to agents on this AI provider yet"); }
+        if (!vaultProviderOk(ctx.agentId, "vault_request")) { audit.record({ kind: "vault.off", agentId: ctx.agentId, detail: "vault_request: provider" }, now); throw new Error("the vault is not available to agents on this AI provider yet"); }
         const agent = store.agent(ctx.agentId);
         if (!agent) throw new Error("unknown agent");
         // The gate (GATED) refuses it in a tainted turn first; this is the same refusal if the gate is ever bypassed.
