@@ -80,7 +80,6 @@ export interface ActivityCall {
   /** D150: the first line of a failed call's own result text, shown in place of the summary like dsh's errorSummary. */
   readonly errorSummary?: string;
 }
-const MAX_CALLS = 50;
 
 function setCalls(state: StreamState, cid: string, agentId: string, calls: readonly ActivityCall[]): StreamState["activity"] {
   const here = { ...(state.activity[cid] ?? {}) };
@@ -181,7 +180,7 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       if ("item" in ev) {
         if (calls.some((c) => c.id === ev.item.id)) return base;
         const next = [...calls, { id: ev.item.id, tool: ev.item.tool, summary: ev.item.summary, startedAt: ev.item.startedAt, seenAt: Date.now(), done: false,
-          ...(ev.item.hasDetail === true ? { hasDetail: true } : {}), ...(ev.item.tainted === true ? { tainted: true } : {}) }].slice(-MAX_CALLS);
+          ...(ev.item.hasDetail === true ? { hasDetail: true } : {}), ...(ev.item.tainted === true ? { tainted: true } : {}) }]; // every call of the turn is kept: the count and the turn's time cover all of it
         return { ...base, activity: setCalls(state, ev.conversationId, ev.agentId, next) };
       }
       const next = calls.map((c) => (c.id === ev.update.id ? { ...c, done: true, ok: ev.update.ok, ...(typeof ev.update.endedAt === "string" ? { endedAt: ev.update.endedAt } : {}), ...(ev.update.tainted === true ? { tainted: true } : {}), ...endReason(ev.update.ok, (ev.update as { reason?: unknown }).reason),
