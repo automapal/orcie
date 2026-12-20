@@ -92,6 +92,14 @@ function workText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined
   return <span data-testid={`overview-work-text-${key}`}>{tr("overview.work.counts", { messages: n(a?.messages ?? 0), turns: n(a?.turns ?? 0), actions: n(a?.actions ?? 0), tasks: n(a?.tasksDone ?? 0), prs: a?.prsLinked == null ? "—" : n(a.prsLinked) })}</span>;
 }
 
+/** #407: how the agent used its sense, counted since the server started (so not tied to the 7 days): NO_REPLY share of its reply turns, agent-only runs, chats paused at the backstop. */
+function senseText(work: ReadonlyMap<string, AgentActivityRow> | null | undefined, key: string, tr: Tr) {
+  if (!work) return null;
+  const a = work.get(key);
+  const rate = a?.noReplyRate == null ? "—" : `${Math.round(a.noReplyRate * 100)}%`;
+  return <div className="ov-work ov-sense" data-testid={`overview-sense-${key}`}><span className="ov-work-h">{tr("overview.sense")}</span> {tr("overview.sense.counts", { rate, noReply: String(a?.noReplyTurns ?? 0), turns: String(a?.replyTurns ?? 0), runs: String(a?.agentOnlyRuns ?? 0), paused: String(a?.chatsPaused ?? 0) })}</div>;
+}
+
 export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
   api: Api; agents: readonly OverviewAgent[]; onSet: (id: string, c: SizeChange) => Promise<unknown>; onSignedOut: () => void; onBack?: (() => void) | undefined;
 }) {
@@ -145,6 +153,7 @@ export function AgentsOverview({ api, agents, onSet, onSignedOut, onBack }: {
                   {week?.daily?.length ? <div className="ov-spark"><Sparkline days={week.daily} label={tr("overview.sparkLabel", { name: r.name })} /></div> : null}
                 </dl>
                 <div className="ov-work" data-testid={`overview-work-${r.key}`}><span className="ov-work-h">{tr("overview.work")}</span> {workText(work, r.key, tr)}</div>
+                {senseText(work, r.key, tr)}
               </li>
             );
           })}

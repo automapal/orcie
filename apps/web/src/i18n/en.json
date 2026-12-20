@@ -462,6 +462,8 @@
  "overview.work": "Work done",
  "overview.work.soon": "Not available yet",
  "overview.work.counts": "Last 7 days: Messages {messages} · Turns {turns} · Actions {actions} · Tasks done {tasks} · PRs linked {prs}",
+ "overview.sense": "Quiet when it should be",
+ "overview.sense.counts": "NO_REPLY {rate} ({noReply} of {turns} reply turns) · Agent-only runs {runs} · Chats paused {paused} · since the server started",
  "side.org": "Org chart",
  "side.org.hint": "Who reports to whom",
  "side.passwords": "Passwords",
