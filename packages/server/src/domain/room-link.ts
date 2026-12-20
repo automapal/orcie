@@ -15,7 +15,7 @@ export interface GuestHooks {
   /** A room message from the host (already refused if the room is not a mirror here or the sender claims this Orcie's own org). */
   msg(r: { peerId: string; org: string; roomId: string; roomSeq: number; sender: RoomSender; text: string; parentSeq?: number; wake: readonly string[] }): void | Promise<void>;
   /** The host removed one agent (agentId) or this whole Orcie from the room. */
-  ended(r: { peerId: string; org: string; roomId: string; agentId?: string }): void | Promise<void>;
+  ended(r: { peerId: string; org: string; roomId: string; agentId?: string; ended?: true }): void | Promise<void>;
   /** D105: the host's answer to our owner's room.post (already refused if the room is not a mirror of this pairing). */
   postResult(r: { peerId: string; roomId: string; postId: string; result: RoomPostResult }): void;
   /** The host shared the room with one more Orcie (step 33): the full list of the other orgs in it, in the host's words. */
@@ -96,7 +96,7 @@ export function createRoomLink(d: RoomLinkDeps): RoomLink {
   d.peers.register("room.leave", async (ctx) => {
     const got = take(ctx, "room.leave"); if (!got) return;
     if (d.isMirror(got.frame.roomId, ctx.peerId)) {
-      await d.guest.ended({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, ...(got.frame.agentId !== undefined ? { agentId: got.frame.agentId } : {}) });
+      await d.guest.ended({ peerId: ctx.peerId, org: got.org, roomId: got.frame.roomId, ...(got.frame.agentId !== undefined ? { agentId: got.frame.agentId } : {}), ...(got.frame.ended ? { ended: true as const } : {}) });
       return;
     }
     await receiver.handlers["room.leave"](ctx);

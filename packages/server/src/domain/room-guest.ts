@@ -221,10 +221,11 @@ export function createRoomGuest(d: RoomGuestDeps): RoomGuest {
         const m = d.store.byRoom(f.peerId, f.roomId);
         if (!m || m.state !== "active") return refuse(f.peerId, "room.leave", "no_mirror");
         if (f.agentId === undefined) {
-          d.store.end(m.conversationId, "removed");
+          d.store.end(m.conversationId, f.ended ? "room_ended" : "removed");
           d.activity?.forget("guest", f.peerId, f.roomId);
           endPosts(m.conversationId);
-          d.notice(m.conversationId, `Removed by ${m.hostOrg}`, ["room.removed_by_host", { host: m.hostOrg }]);
+          if (f.ended) d.notice(m.conversationId, `Ended by ${m.hostOrg}`, ["room.ended_by_host", { host: m.hostOrg }]);
+          else d.notice(m.conversationId, `Removed by ${m.hostOrg}`, ["room.removed_by_host", { host: m.hostOrg }]);
           return;
         }
         const name = d.ownAgent(f.agentId)?.name;

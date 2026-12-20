@@ -273,6 +273,7 @@
  "notice.reason.room.removed_by_host": "Removed by {host}",
  "notice.reason.room.agent_removed_by_host": "{agent} was removed by {host}",
  "notice.reason.room.agent_removed_by_host.anon": "An agent was removed by {host}",
+ "notice.reason.room.ended_by_host": "Ended by {host}",
  "notice.reason.room.pairing_cut": "Ended: pairing cut",
  "notice.reason.room.guest_joined": "{name} ({org}) joined the room.",
  "notice.reason.room.guest_left": "{name} ({org}) left the room.",

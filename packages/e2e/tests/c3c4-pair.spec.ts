@@ -115,9 +115,12 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     expect(JSON.stringify(((await thread()).messages as any[]).filter((m) => m.dmId === again.json.dmId))).not.toContain("echo: again");
   });
 
+  const opened: import("@playwright/test").BrowserContext[] = [];
+  test.afterEach(async () => { await Promise.all(opened.splice(0).map((c) => c.close().catch(() => undefined))); });
   /** One signed-in page per side, on a room. */
   async function sides(browser: import("@playwright/test").Browser, room: string) {
-    const pa = await (await browser.newContext()).newPage(), pb = await (await browser.newContext()).newPage();
+    const ca = await browser.newContext(), cb = await browser.newContext(); opened.push(ca, cb); // closed after the test: four test pairs of open pages crashed the browser
+    const pa = await ca.newPage(), pb = await cb.newPage();
     await A.openIn(pa); await B.openIn(pb);
     await pa.goto(`${IA.base}/c/${room}`); await pb.goto(`${IB.base}/c/${room}`);
     return { pa, pb };
@@ -182,5 +185,28 @@ test.describe("#198: C3 shared agents and C4 shared rooms between two instances"
     await expect(status(pb).getByTestId("status-dot")).toHaveCount(0);
     await pb.setViewportSize({ width: 390, height: 844 });
     await expect(status(pb)).toBeVisible(); await noOverflow(pb);
+  });
+  test("C4: the host archives the shared room; the guest's copy ends as room_ended, and the room can then be deleted", async ({ browser }) => {
+    const room = "c4arch";
+    await share(room);
+    // While shared, delete is refused.
+    expect((await A.req("DELETE", `/api/rooms/${room}`)).status).toBe(409);
+    const { pa, pb } = await sides(browser, room);
+    await expect(status(pb)).toContainText("Shared from Alpha");
+    expect((await A.req("PATCH", `/api/rooms/${room}`, { archived: true })).status).toBeLessThan(300);
+    await sleepUntilMirror(B, room, "ended");
+    const mirror = ((await B.req("GET", "/api/conversations")).json.conversations as any[]).find((c) => c.id === room).mirror;
+    expect(mirror.ended).toBe("room_ended");
+    await pb.reload(); // the guest page does not live-refresh a mirror change made outside it
+    await expect(status(pb)).toHaveText("Shared from Alpha (ended)");
+    await expect(pb.getByText("Ended by Alpha")).toBeVisible();
+    await expect(pb.getByTestId("mirror-line")).toContainText("The host ended this shared room");
+    await expect(status(pb).getByTestId("status-dot")).toHaveCount(0);
+    await pb.setViewportSize({ width: 390, height: 844 });
+    await expect(status(pb)).toBeVisible(); await noOverflow(pb);
+    // The host wrote one audit entry for the paired guest, and archiving cleared the share, so delete now works.
+    expect(JSON.stringify((await A.req("GET", "/api/audit")).json)).toContain(`room ${room}: ended for pairing`);
+    expect((await A.req("DELETE", `/api/rooms/${room}`)).status).toBe(204);
+    void pa;
   });
 });

@@ -5584,6 +5584,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const room = store.updateRoom(id!, parsed.value);
           if (!room) return notFound(res);
           if (room === "not-member") return send(res, 400, { error: "ownerFacing must be an agent in this room", code: "not_member" });
+          if (parsed.value.archived === true && roomIsShared(id!)) roomHost.endRoom(id!);
           if (parsed.value.archived !== undefined) store.publishEvent({ type: "resync" }); // members' clients refetch: the room leaves their list, or comes back
           audit.record({ kind: "room.updated", detail: `${id}: ${Object.keys(parsed.value).sort().join(", ")}` }, clock.now());
           if (parsed.value.ownerFacing !== undefined) audit.record({ kind: "room.owner_facing", detail: `${id}: ${parsed.value.ownerFacing ?? "earliest agent"}` }, clock.now());

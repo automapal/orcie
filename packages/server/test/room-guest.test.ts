@@ -197,6 +197,16 @@ describe("C4 guest: a shared room", () => {
     expect(g.leave("conv_1")).toEqual({ ok: false, status: 404, code: "not_found" });
   });
 
+  it("room_ended: the host archiving ends the mirror as room_ended with its own notice; a plain removal stays removed", async () => {
+    const g = guest();
+    await g.hooks.invited(invite());
+    await g.hooks.ended({ ...leave("room1"), ended: true as const });
+    expect(g.view("conv_1")).toMatchObject({ state: "ended", ended: "room_ended" });
+    expect(notices.map((x) => x.text)).toEqual(["Ended by Host Org"]);
+    await g.hooks.ended(leave("room1"));
+    expect(refusals()).toEqual(["pairing pH: room.leave refused: no_mirror"]);
+  });
+
   it("the host removing this Orcie, or one of its agents, is final; a pairing cut ends every mirror of that pairing", async () => {
     const g = guest();
     await g.hooks.invited(invite());
@@ -251,6 +261,22 @@ describe("C4 host: share and remove", () => {
     reachable = false;
     expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "peer_unreachable" });
     expect(h.view("r1").sharedWith).toEqual([]);
+  });
+
+  it("room_ended: archiving tells every paired guest the room ended (final there), with an audit entry each", () => {
+    const changed: string[] = [];
+    const h = createRoomHost({ ...deps(), store: net!, room: (id) => rooms[id], changed: (c) => { changed.push(c); } });
+    h.share("r1", "pH"); h.share("r1", "pX");
+    sent = []; changed.length = 0;
+    h.endRoom("r1");
+    expect(changed.length).toBeGreaterThan(0); expect(new Set(changed)).toEqual(new Set(["r1"])); // the host's own pages refresh
+    expect(sent).toEqual([
+      { peerId: "pH", type: "room.leave", body: { roomId: "r1", ended: true } },
+      { peerId: "pX", type: "room.leave", body: { roomId: "r1", ended: true } },
+    ]);
+    expect(audits.filter((x) => x.kind === "room.ended")).toHaveLength(2);
+    expect(h.view("r1").sharedWith).toEqual([]);
+    expect(h.share("r1", "pH")).toEqual({ ok: false, status: 409, code: "already_shared" });
   });
 
   it("removing an agent or the whole Orcie is final and tells the other side", () => {
