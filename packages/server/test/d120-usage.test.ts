@@ -221,3 +221,34 @@ describe("#374: fitting retry buckets", () => {
     expect(fitUsageBuckets({ inputTokens: 0, cacheWriteTokens: 100, cacheReadTokens: 100, outputTokens: 50 }, 300)).toMatchObject({ inputTokens: 0 });
   });
 });
+
+describe("#393: agents[].daily", () => {
+  const ag = (id: string) => (id === "ada" ? { name: "Ada", providerId: "claude", model: "sonnet" } : undefined);
+  const who = (k: string) => k;
+  const row = (day: string, agentId: string, inputTokens: number): UsageRow => ({ day, personKey: "p_mia", agentId, providerId: "claude", model: "sonnet", turns: 1, inputTokens, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0 });
+  const at = new Date("2026-12-14T10:00:00Z");
+  it("7d: exactly 7 UTC days, oldest first, gaps are 0, rows of one day sum", () => {
+    const v = usageView("7d", [row("2026-12-14", "ada", 5), row("2026-12-14", "ada", 7), row("2026-12-10", "ada", 100)], undefined, ag, who, at);
+    expect(v.agents[0]!.daily).toEqual([
+      { day: "2026-12-08", pricedTokens: 0 }, { day: "2026-12-09", pricedTokens: 0 }, { day: "2026-12-10", pricedTokens: 100 }, { day: "2026-12-11", pricedTokens: 0 },
+      { day: "2026-12-12", pricedTokens: 0 }, { day: "2026-12-13", pricedTokens: 0 }, { day: "2026-12-14", pricedTokens: 12 },
+    ]);
+  });
+  it("30d has 30 entries; today and a call without `now` have none", () => {
+    expect(usageView("30d", [row("2026-12-14", "ada", 1)], undefined, ag, who, at).agents[0]!.daily).toHaveLength(30);
+    expect(usageView("today", [row("2026-12-14", "ada", 1)], undefined, ag, who, at).agents[0]).not.toHaveProperty("daily");
+  });
+  it("a turn counted just before and just after midnight UTC lands in the right day", () => {
+    const store = openSqliteUsage(tmp(), "default");
+    const t = { v: new Date("2026-12-13T23:59:59Z") };
+    const u = createUsageCounter({ store, now: () => t.v, personKey: (s) => s });
+    const c = { agentId: "ada", providerId: "claude", model: "sonnet", payer: "p_mia", outputTokens: 0, estimated: false, turn: true } as const;
+    u.count({ ...c, inputTokens: 3 });
+    t.v = new Date("2026-12-14T00:00:01Z");
+    u.count({ ...c, inputTokens: 20 });
+    const v = usageView("7d", store.rows("2026-12-08"), undefined, ag, who, t.v);
+    const d = v.agents[0]!.daily!;
+    expect(d.at(-2)).toEqual({ day: "2026-12-13", pricedTokens: 3 });
+    expect(d.at(-1)).toEqual({ day: "2026-12-14", pricedTokens: 20 });
+  });
+});
