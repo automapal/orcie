@@ -70,7 +70,7 @@ export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLea
         </div>
       ) : <>
       <p className="mirror-line" data-testid="mirror-line" role="status">
-        {ended ? <>{tr(ENDED[mirror.ended ?? "room_ended"])} {tr("mirror.endedRest", { org: mirror.hostOrg })}</>
+        {ended ? endedLine(tr(ENDED[mirror.ended ?? "room_ended"]), tr("mirror.endedRest", { org: mirror.hostOrg }))
           : <>{tr("mirror.active", { org: mirror.hostOrg })}</>}
       </p>
       {!ended && mirror.agents.length > 0 ? (
@@ -101,4 +101,9 @@ export function MirrorBar({ mirror, hostAgents, myAgents, onAdd, onRemove, onLea
       {!ended && composer ? <div className="mirror-composer">{composer}</div> : null}
     </div>
   );
+}
+
+/** Join the two ended sentences; CJK full stops carry their own spacing, so no extra space after them. */
+export function endedLine(first: string, rest: string): string {
+  return /[。！？]$/.test(first) ? first + rest : first + " " + rest;
 }

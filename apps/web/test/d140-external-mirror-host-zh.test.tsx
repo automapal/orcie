@@ -80,7 +80,7 @@ describe("D140 mirror bar and host agent in zh-CN", () => {
     expect(await screen.findByTestId("mirror-error")).toHaveTextContent("无法离开。请再试一次。");
     unmount();
     render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "ended", ended: "pairing_cut", agents: [] }} myAgents={mine} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
-    expect(screen.getByTestId("mirror-line")).toHaveTextContent("与主办方的配对已断开。 你可以阅读之前的内容；不会再有新消息。（房间来自 Acme。）");
+    expect(screen.getByTestId("mirror-line")).toHaveTextContent("与主办方的配对已断开。你可以阅读之前的内容；不会再有新消息。（房间来自 Acme。）");
   });
 
   it("the host agent bar and tag are in Chinese; Mac and the folder stay as they are", () => {

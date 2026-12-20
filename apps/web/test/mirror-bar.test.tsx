@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { MirrorBar } from "../src/MirrorBar";
+import { MirrorBar, endedLine } from "../src/MirrorBar";
 import { ApiError } from "../src/api";
+import { catalogs, setLocale } from "../src/i18n";
 import { unsentReason } from "../src/MessagePane";
 
 const mine = [{ id: "a1", name: "Scout", status: "idle" }, { id: "a2", name: "Mina", status: "idle" }];
@@ -85,4 +86,21 @@ describe("MirrorBar", () => {
     expect(screen.queryByTestId("mirror-less")).toBeNull();
     expect(screen.getByTestId("mirror-add")).toBeTruthy();
   });
+});
+
+describe("zh-CN ended banners", () => {
+  it("no zh-CN catalog value has a space after a full-width stop", () => {
+    const bad = Object.entries(catalogs["zh-CN"] as Record<string, string>).filter(([, v]) => typeof v === "string" && /[。！？] /.test(v));
+    expect(bad).toEqual([]);
+  });
+  it.each(["left", "removed", "room_ended", "pairing_cut"] as const)("the %s banner has no space after '。' in zh-CN", (ended) => {
+    setLocale("zh-CN");
+    try {
+      render(<MirrorBar mirror={{ hostOrg: "Acme", hostActivity: [], state: "ended", ended, agents: [] }} myAgents={[]} onAdd={vi.fn()} onRemove={vi.fn()} onLeave={vi.fn()} />);
+      const text = screen.getByTestId("mirror-line").textContent ?? "";
+      expect(text).toContain("。你可以阅读");
+      expect(text).not.toMatch(/[。！？] /);
+    } finally { setLocale("en"); }
+  });
+  it("endedLine keeps the space in English", () => { expect(endedLine("Left.", "Rest.")).toBe("Left. Rest."); });
 });
