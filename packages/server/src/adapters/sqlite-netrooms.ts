@@ -14,7 +14,19 @@ export const ORG_REF = "*";
 export interface NetInvite { roomId: string; peerId: string; agentRef: string; delivery: RoomDeliveryMode; createdAt: string; expiresAt: string }
 export type AddRefusal = "left" | "already_in" | "room_full" | "peer_full";
 
+/** Release 2: an invite or an application that came in by identifier and waits for the owner's answer (a Needs-you item). */
+export type PendingKind = "invite" | "apply";
+export interface NetPending { id: number; kind: PendingKind; identifier: string; roomId: string; createdAt: string; expiresAt: string }
+export type PendingRefusal = "identifier_limit" | "total_limit" | "duplicate";
+
 export interface NetRoomStore {
+  /** Records a pending invite or application: at most `perIdentifierPerDay` from one identifier in 24 hours (counted even once
+   *  answered, so declining does not reset it), `total` pending overall, and one pending per kind, identifier and room. */
+  addPending(p: { kind: PendingKind; identifier: string; roomId: string }, now: Date, limits: { perIdentifierPerDay: number; total: number; ttlMs: number }): { ok: true; pending: NetPending } | { ok: false; reason: PendingRefusal };
+  /** The pending ones that have not expired, oldest first. */
+  pendingList(now: Date): NetPending[];
+  /** The owner answered (or it is dropped): the item goes and the day count keeps it. True when it was pending. */
+  answerPending(id: number, now: Date): boolean;
   addInvite(i: NetInvite): void;
   /** The pending invite for this exact room, peer and agent that has not expired. */
   invite(roomId: string, peerId: string, agentRef: string, now: Date): NetInvite | undefined;
@@ -52,6 +64,8 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       delivery TEXT NOT NULL, joined_at TEXT NOT NULL, acked INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL DEFAULT '', PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
     CREATE TABLE IF NOT EXISTS net_invites (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       delivery TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
+    CREATE TABLE IF NOT EXISTS net_pending (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, kind TEXT NOT NULL, identifier TEXT NOT NULL,
+      room_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, answered_at TEXT);
     CREATE TABLE IF NOT EXISTS net_left (workspace_id TEXT NOT NULL, room_id TEXT NOT NULL, peer_id TEXT NOT NULL, agent_ref TEXT NOT NULL,
       left_at TEXT NOT NULL, PRIMARY KEY (workspace_id, room_id, peer_id, agent_ref));
   `);
@@ -60,7 +74,26 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
   type M = { room_id: string; peer_id: string; agent_ref: string; name: string; delivery: string; joined_at: string; acked: number };
   const view = (r: M): NetMember => ({ roomId: r.room_id, peerId: r.peer_id, agentRef: r.agent_ref, name: r.name, delivery: r.delivery as RoomDeliveryMode, joinedAt: r.joined_at, ackedUpTo: r.acked });
   const num = (v: unknown) => Number((v as { n: number }).n);
+  type P = { id: number; kind: string; identifier: string; room_id: string; created_at: string; expires_at: string };
+  const pview = (r: P): NetPending => ({ id: r.id, kind: r.kind as PendingKind, identifier: r.identifier, roomId: r.room_id, createdAt: r.created_at, expiresAt: r.expires_at });
   return {
+    addPending(p, now, limits) {
+      const iso = now.toISOString();
+      // Expired and old answered rows are of no use to either count any more.
+      q("DELETE FROM net_pending WHERE workspace_id=? AND created_at<=?").run(workspaceId, new Date(now.getTime() - 24 * 60 * 60_000).toISOString());
+      if (q("SELECT 1 AS n FROM net_pending WHERE workspace_id=? AND kind=? AND identifier=? AND room_id=? AND answered_at IS NULL AND expires_at>?").get(workspaceId, p.kind, p.identifier, p.roomId, iso)) return { ok: false, reason: "duplicate" };
+      if (num(q("SELECT COUNT(*) AS n FROM net_pending WHERE workspace_id=? AND identifier=?").get(workspaceId, p.identifier)) >= limits.perIdentifierPerDay) return { ok: false, reason: "identifier_limit" };
+      if (num(q("SELECT COUNT(*) AS n FROM net_pending WHERE workspace_id=? AND answered_at IS NULL AND expires_at>?").get(workspaceId, iso)) >= limits.total) return { ok: false, reason: "total_limit" };
+      const expiresAt = new Date(now.getTime() + limits.ttlMs).toISOString();
+      const r = q("INSERT INTO net_pending (workspace_id, kind, identifier, room_id, created_at, expires_at) VALUES (?,?,?,?,?,?)").run(workspaceId, p.kind, p.identifier, p.roomId, iso, expiresAt);
+      return { ok: true, pending: { id: Number(r.lastInsertRowid), kind: p.kind, identifier: p.identifier, roomId: p.roomId, createdAt: iso, expiresAt } };
+    },
+    pendingList(now) {
+      return (q("SELECT id, kind, identifier, room_id, created_at, expires_at FROM net_pending WHERE workspace_id=? AND answered_at IS NULL AND expires_at>? ORDER BY id").all(workspaceId, now.toISOString()) as P[]).map(pview);
+    },
+    answerPending(id, now) {
+      return Number(q("UPDATE net_pending SET answered_at=? WHERE workspace_id=? AND id=? AND answered_at IS NULL AND expires_at>?").run(now.toISOString(), workspaceId, id, now.toISOString()).changes) > 0;
+    },
     addInvite(i) {
       q("INSERT OR REPLACE INTO net_invites (workspace_id, room_id, peer_id, agent_ref, delivery, created_at, expires_at) VALUES (?,?,?,?,?,?,?)")
         .run(workspaceId, i.roomId, i.peerId, i.agentRef, i.delivery, i.createdAt, i.expiresAt);

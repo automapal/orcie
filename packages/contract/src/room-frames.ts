@@ -33,6 +33,9 @@ export const ROOM_LIMITS = {
   resendMaxMs: 24 * 60 * 60_000,
   /** An invite that is not answered. */
   inviteTtlMs: 7 * 24 * 60 * 60_000,
+  /** Release 2: pending invites and applications from one identifier in a day (the 6th is refused), and pending in total (the 51st). */
+  pendingPerIdentifierPerDay: 5,
+  pendingTotal: 50,
 } as const;
 
 type Base = { readonly seq: number; readonly ts: number };
@@ -45,6 +48,10 @@ export const ROOM_ACTIVITY_STATES: readonly RoomActivityState[] = ["working", "b
 
 export type RoomFrame =
   | (Base & { readonly t: "room.invite"; readonly roomId: string; readonly roomName: string; readonly orgs: readonly string[] })
+  /** Release 2 (joining by identifier): the guest asks to join a room the host told it about (guest -> host). */
+  | (Base & { readonly t: "room.apply"; readonly roomId: string })
+  /** Release 2: the answer to an invite or an application, either way: the owner accepted or declined. */
+  | (Base & { readonly t: "room.answer"; readonly roomId: string; readonly accept: boolean })
   | (Base & { readonly t: "room.agents"; readonly roomId: string; readonly add?: readonly RoomAgent[]; readonly remove?: readonly string[] })
   | (Base & { readonly t: "room.msg"; readonly roomId: string; readonly roomSeq: number; readonly sender: RoomSender; readonly text: string; readonly parentSeq?: number; readonly wake: readonly string[] })
   | (Base & { readonly t: "room.reply"; readonly roomId: string; readonly agentId: string; readonly text: string; readonly inReplyTo: number; readonly parentSeq?: number })
@@ -67,7 +74,7 @@ export type RoomFrame =
 export type RoomPostResult = "accepted" | "room_post_rate" | "not_shared";
 export const ROOM_POST_RESULTS: readonly RoomPostResult[] = ["accepted", "room_post_rate", "not_shared"];
 export type RoomFrameType = RoomFrame["t"];
-export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity"];
+export const ROOM_FRAME_TYPES: readonly RoomFrameType[] = ["room.invite", "room.apply", "room.answer", "room.agents", "room.msg", "room.reply", "room.post", "room.post_result", "room.ack", "room.orgs", "room.roster", "room.leave", "room.activity"];
 export const isRoomFrameType = (t: unknown): t is RoomFrameType => typeof t === "string" && (ROOM_FRAME_TYPES as readonly string[]).includes(t);
 
 const ID = /^[A-Za-z0-9_-]+$/;
@@ -111,6 +118,12 @@ export function parseRoomFrame(raw: unknown): RoomFrame | undefined {
   switch (o["t"]) {
     case "room.invite":
       if (!exactly(o, [...base, "roomId", "roomName", "orgs"]) || !id(o["roomId"]) || !label(o["roomName"], ROOM_LIMITS.nameMax) || !orgs(o["orgs"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.apply":
+      if (!exactly(o, [...base, "roomId"]) || !id(o["roomId"])) return undefined;
+      return o as unknown as RoomFrame;
+    case "room.answer":
+      if (!exactly(o, [...base, "roomId", "accept"]) || !id(o["roomId"]) || typeof o["accept"] !== "boolean") return undefined;
       return o as unknown as RoomFrame;
     case "room.agents": {
       if (!exactly(o, [...base, "roomId"], ["add", "remove"]) || !id(o["roomId"])) return undefined;
