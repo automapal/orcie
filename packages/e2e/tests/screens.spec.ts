@@ -40,7 +40,13 @@ async function inspect(page: Page, phone: boolean): Promise<Finding[]> {
       const r = el.getBoundingClientRect();
       // Text inside a box that scrolls sideways (a code block's <pre>) is reached by scrolling that box, so it isn't off screen.
       let inScroller = false;
-      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const o = getComputedStyle(p).overflowX; if (o === "auto" || o === "scroll") { inScroller = true; break; } }
+      // Only counts if the scroller's own box sits inside the viewport; a popover hanging off screen is still cut off.
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowX;
+        if (o !== "auto" && o !== "scroll") continue;
+        const pr = p.getBoundingClientRect();
+        if (pr.left >= -1 && pr.right <= vw + 1) { inScroller = true; break; }
+      }
       const offScreen = (r.right > vw + 1 || r.left < -1) && s.position !== "fixed" && !inScroller;
       // Text wider than a box that doesn't clip it spills past the box's edge (the Tasks details link at 390 px, #24): the page
       // may not scroll and nothing is cut, yet the words run over the card's border. Inline boxes size to their text, so skip them.
@@ -122,6 +128,9 @@ test("inspect() lets text run long inside a scrolling box", async ({ page }) => 
   await page.setContent(`<pre style="width:200px;overflow-x:auto;margin:0"><code>${code}</code></pre>`);
   expect((await inspect(page, false)).filter((f) => f.rule === "clip")).toEqual([]);
   await page.setContent(`<div style="width:200px;overflow:hidden;margin-left:300px"><p>${code}</p></div>`);
+  expect((await inspect(page, false)).filter((f) => f.rule === "clip").length).toBeGreaterThan(0);
+  // A scroller that itself sits past the viewport edge is still a clip.
+  await page.setContent(`<pre style="position:absolute;left:300px;width:200px;overflow-x:auto;margin:0"><code>${code}</code></pre>`);
   expect((await inspect(page, false)).filter((f) => f.rule === "clip").length).toBeGreaterThan(0);
 });
 
