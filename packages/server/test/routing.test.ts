@@ -2439,3 +2439,27 @@ describe("#407 agents with sense", () => {
     expect(texts(room.id)).toContain("Ada: done: PR #9");
   });
 });
+
+describe("#202: an agent's DM reaches an agent that is in a running turn", () => {
+  const withPairs = () => { const m = openSqliteMemory(dir, "w"); handles.push(m); tools = createToolHandlers(m, clock, (a, c, t, tainted) => router.post(a, c, t, tainted), undefined, undefined, undefined, undefined, undefined, agentPairResolver(store, "external")); };
+  const pairOf = () => store.conversations().filter((c) => c.kind === "agent-pair");
+  it("B, in a long turn elsewhere, sees A's DM at once (it is its own conversation, not behind B's turn)", async () => {
+    const { ada, bo } = world(); withPairs();
+    let release!: () => void; const gate = new Promise<void>((r) => (release = r));
+    script = async ({ agentId, prompt }) => {
+      if (agentId === "bo" && prompt.includes("long job")) { await gate; return "job done"; }
+      if (agentId === "ada" && prompt.includes("ask Bo")) return { text: "asked", tools: [["send_message", { to: "bo", text: "urgent: date?" }]] };
+      if (agentId === "bo" && prompt.includes("urgent")) return "Friday";
+      return "NO_REPLY";
+    };
+    owner(bo.dmId, "long job");
+    await new Promise((r) => setTimeout(r, 20));
+    owner(ada.dmId, "ask Bo");
+    await new Promise((r) => setTimeout(r, 50));
+    const pair = pairOf()[0]!;
+    expect(texts(pair.id)).toEqual(["Ada: urgent: date?", "Bo: Friday"]); // before B's long turn ended
+    expect(texts(bo.dmId)).toEqual(["Owner: long job"]);
+    release(); await router.idle();
+    expect(texts(bo.dmId)).toContain("Bo: job done");
+  });
+});
