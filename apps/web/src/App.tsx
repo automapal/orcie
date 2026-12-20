@@ -17,7 +17,7 @@ import { mirrorHostAgents } from "./roomActivity";
 import { NO_SHARED_TEXT } from "./NoSharedRooms";
 import { PeoplePage } from "./PeoplePage";
 import { OrgChart, type OrgPerson } from "./OrgChart";
-import { t, useT } from "./i18n";
+import { t, useLocale, useT } from "./i18n";
 import { bothNodes } from "./commands";
 import { GetStarted, getStartedProgress } from "./GetStarted";
 import { AgentMenu } from "./AgentMenu";
@@ -182,6 +182,7 @@ export function mirrorRosterEntries(mirror: object): readonly RoomRosterEntry[] 
 
 export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPollMs = 60_000, typingTimeoutMs = 10000, readDelayMs = 800, twoFactor, onSetUpTwoFactor: setUpOutside, onTwoFactorDone, isOwner = true, canSend, signinOutcome }: AppProps) {
   const tr = useT();
+  const locale = useLocale(); // memos that bake translated labels into rows recompute when it changes
   const [signedOut, setSignedOut] = useState(false);
   const [ready, setReady] = useState(false);
   // The first load's failure, so it never sits on "Loading…": a 403 is "No access" (with Sign out), anything else "Try again".
@@ -723,7 +724,7 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
   const mirrorMembers = selected?.mirror && isOwner ? (() => {
     const own = selected.mirror.agents.map((a) => {
       const ag = agentsLive.find((x) => x.id === a.agentId);
-      return { id: a.agentId, name: a.name, role: "yours", status: workingHere.includes(a.agentId) && ag?.status !== "browsing" ? "working" : (ag?.status ?? "idle") };
+      return { id: a.agentId, name: a.name, role: tr("mention.yours"), status: workingHere.includes(a.agentId) && ag?.status !== "browsing" ? "working" : (ag?.status ?? "idle") };
     });
     if (!mirrorRoster) return [...own, ...mirrorHost.map((h) => hostRow(h, selected.mirror!.hostOrg))];
     const used = new Set<string>();
@@ -825,14 +826,14 @@ export function App({ api, EventSourceImpl, onSession, pollMs = 5000, versionPol
     return { remote, clash: clashKeys(ours, remote.map((r) => r.name)), selfOrg };
   }, [isOwner, selected, baseMentionables, messages, mirrorRoster]);
   const mentionables = useMemo(() => (dup.remote.length === 0 ? baseMentionables
-    : [...baseMentionables, ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))]), [baseMentionables, dup]);
+    : [...baseMentionables, ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))]), [baseMentionables, dup, locale]);
   // D111 in the guest's mirror (QA on 6d066491): from here a plain @name means our own agent (the host's `qualifiedOnly`), so ours
   // are offered plain and every host agent (from the roster, #357, or seen posting) is offered as from <host>, as @name@<host> on a clash.
   const mirrorMentionables = useMemo(() => {
     if (!selected?.mirror) return [];
-    return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: "yours" })),
+    return [...selected.mirror.agents.map((a) => ({ id: a.agentId, name: a.name, role: tr("mention.yours") })),
       ...dup.remote.map((r) => remoteMentionable(r.id, r.name, r.org, dup.clash))];
-  }, [selected, dup]);
+  }, [selected, dup, locale]);
   const ownOrg = useMemo(() => (dup.clash.size > 0 && dup.selfOrg ? (m: MessageView) => ownOrgOf(m, dup.selfOrg, dup.clash) : undefined), [dup]);
   // The "New" divider: counting back from the last message at open, skip the owner's own messages
   // (they never count as unread) and anything that arrived after opening, so it stays put.
