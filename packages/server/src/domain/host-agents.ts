@@ -274,11 +274,12 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
   const attn = new Set<string>();
   return {
     attention: (id) => (attn.has(id) ? "not_claude" : undefined),
-    flagAttention(id) { if (!attn.has(id)) { attn.add(id); d.audit("host.not_claude", id); } },
+    flagAttention(id) { attn.add(id); d.audit("host.not_claude", id); }, // every refused turn is audited
     clearAttention(id) { attn.delete(id); },
     state: (id) => get(id).state,
     async start(id) {
       if (d.linked?.(id)) {
+        attn.delete(id); // a relink or Restart starts the check over
         const up = await d.bridge.alive(id);
         st.set(id, { state: up ? "running" : "stopped", restarts: 0 });
         if (!up) d.audit("host.link_lost", id);
@@ -291,6 +292,7 @@ export function createHostSessions(d: HostSessionsDeps): HostSessions {
       return get(id).state;
     },
     async stop(id) {
+      attn.delete(id);
       if (!d.linked?.(id)) await d.bridge.stop(id); // a linked session is the owner's: unlinking leaves it running
       st.set(id, { state: "stopped", restarts: 0 });
       d.audit(d.linked?.(id) ? "host.session_unlinked" : "host.session_stopped", id);
@@ -398,7 +400,11 @@ export async function runHostTurn(d: HostTurnDeps, agentId: string, prompt: stri
   const before = d.transcript(agentId);
   const lines = before.text.split("\n").length - 1;
   const since = () => { const t = d.transcript(agentId); return replyFromTranscript(t.text, t.path === before.path ? lines : 0); };
-  if (!(await d.bridge.type(agentId, prompt))) return { ok: false, reason: "type_failed" };
+  if (!(await d.bridge.type(agentId, prompt))) {
+    // type() refuses when the pane stops running Claude Code before the paste: that is not_claude, not a typing failure
+    if (d.bridge.claudeHere && !(await d.bridge.claudeHere(agentId))) return { ok: false, reason: "not_claude" };
+    return { ok: false, reason: "type_failed" };
+  }
   const end = d.now() + timeoutMs;
   let started = false;
   while (d.now() < end) {

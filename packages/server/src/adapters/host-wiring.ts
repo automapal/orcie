@@ -96,6 +96,10 @@ export function createHostWiring(d: HostWiringDeps): HostWiring {
     async stop(id) { await inner.stop(id); keys.revoke(id); issued.delete(id); },
     check: (id) => inner.check(id),
     known: () => inner.known(),
+    // #195: the wrapper must pass the attention calls through, or host-provider's flag is a no-op in the real server.
+    attention: (id) => inner.attention?.(id),
+    flagAttention: (id) => inner.flagAttention?.(id),
+    clearAttention: (id) => inner.clearAttention?.(id),
   };
   const turn: HostTurnDeps = {
     bridge,

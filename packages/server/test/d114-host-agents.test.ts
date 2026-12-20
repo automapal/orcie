@@ -139,6 +139,10 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     const { withoutDim } = await import("../src/domain/host-agents.js");
     const hint = "\u001b[39m\u276f\u001b[39m\u00a0\u001b[2mTry \"how do I log an error?\"\u001b[22m";
     expect(readyPrompt(pane(withoutDim(hint)))).toBe(true);
+    // commander's exact bytes from a fresh owner-started claude.exe pane (#1087), and the hint with other wording
+    const real = "\u001b[39m\u276f\u00a0\u001b[2mTry \"edit <filepath> to\u2026\"\u001b[0m";
+    expect(readyPrompt(pane(withoutDim(real)))).toBe(true);
+    expect(readyPrompt(pane(withoutDim(real.replace("edit <filepath> to\u2026", "how does <filepath> work?"))))).toBe(true);
     expect(readyPrompt(pane(hint))).toBe(false); // raw escapes are not read as the prompt: callers strip first
     expect(withoutDim("\u001b[0;2mhint\u001b[0m rest\nnext \u001b[1mbold\u001b[0m")).toBe(" rest\nnext bold");
     expect(withoutDim("\u001b[2;38;5;2mdim\u001b[m shown")).toBe(" shown");
