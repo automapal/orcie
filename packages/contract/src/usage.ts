@@ -26,21 +26,46 @@ export const USAGE_PRICES: Readonly<Record<string, Readonly<Record<string, { rea
 /** Providers whose tokens are billed per use (so a cost can be shown); every other one is a subscription sign-in. */
 export const USAGE_API_KEY_PROVIDERS: readonly string[] = ["openrouter", "deepseek"];
 
-/** The cost in USD, `null` when there is no price for that model, or `"included"` for a subscription sign-in. */
+/**
+ * The cost in USD, `null` when there is no price for that model, or `"included"` for a subscription sign-in.
+ * `inputTokens` is the uncached input plus cache tokens weighted by the model's cache rates (see usagePricedInputTokens).
+ */
 export function usageCost(providerId: string, model: string, inputTokens: number, outputTokens: number): number | null | "included" {
   if (!USAGE_API_KEY_PROVIDERS.includes(providerId)) return "included";
   const p = USAGE_PRICES[providerId]?.[model];
   return p ? (inputTokens * p.input + outputTokens * p.output) / 1_000_000 : null;
 }
 
+/** #374: the four token buckets a runner reports: uncached input, cache write, cache read, output. */
+export interface UsageBuckets {
+  readonly inputTokens: number;
+  readonly cacheWriteTokens: number;
+  readonly cacheReadTokens: number;
+  readonly outputTokens: number;
+}
+/** The cache tokens' weight at input rates: cache writes 1.25x, cache reads 0.1x, rounded to a whole token. */
+export const usageCacheTokens = (t: Pick<UsageBuckets, "cacheWriteTokens" | "cacheReadTokens">): number =>
+  Math.round(1.25 * t.cacheWriteTokens + 0.1 * t.cacheReadTokens);
+/** Legacy-style total: input + output + cache write (cache reads are not counted). */
+export const usageLegacyTokens = (t: Pick<UsageBuckets, "inputTokens" | "cacheWriteTokens" | "outputTokens">): number =>
+  t.inputTokens + t.outputTokens + t.cacheWriteTokens;
+/** Weighted input tokens for costing: uncached input plus cache writes/reads at 1.25x/0.1x their input rate. */
+export const usagePricedInputTokens = (t: UsageBuckets): number => t.inputTokens + usageCacheTokens(t);
+/** Priced total used by daily budgets and the Usage view: input + output + 1.25*cacheWrite + 0.1*cacheRead (integer). */
+export const usagePricedTokens = (t: UsageBuckets): number => t.inputTokens + t.outputTokens + usageCacheTokens(t);
+/** The four buckets plus both derived totals. */
+export interface UsageTokens extends UsageBuckets {
+  readonly legacyTokens: number;
+  readonly pricedTokens: number;
+}
+export const withUsageTotals = (t: UsageBuckets): UsageTokens => ({ ...t, legacyTokens: usageLegacyTokens(t), pricedTokens: usagePricedTokens(t) });
+
 /** One row of the person or agent table, or one (person, agent) pair. */
-export interface UsageLineView {
+export interface UsageLineView extends UsageTokens {
   /** A person's id, `system` (Agents and reminders) or `guest:<org>`; an agent's id in `agents`. */
   readonly key: string;
   readonly name: string;
   readonly turns: number;
-  readonly inputTokens: number;
-  readonly outputTokens: number;
   /** Turns whose tokens are estimates (characters / 4): the page marks the tokens "est." when this is above 0. */
   readonly estTurns: number;
   /** USD; `null` when part of it has no price; absent when everything is "included" (subscriptions). */
@@ -48,7 +73,7 @@ export interface UsageLineView {
   /** True when some of it is a subscription sign-in (shown as "included"). */
   readonly included?: boolean;
 }
-export interface UsagePairView { readonly person: string; readonly agent: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsagePairView extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 
 /** GET /api/usage?range=today|7d|30d (owner). `since` is the first day counted per person (YYYY-MM-DD), absent when none yet. */
 export interface UsageView {

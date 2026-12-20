@@ -114,8 +114,9 @@ describe("parseGeminiLine (stream-json, CLI 0.73)", () => {
     expect(parseGeminiLine('{"type":"message","role":"assistant","content":"hi","delta":true}')).toEqual([{ type: "text", text: "hi" }]);
     expect(parseGeminiLine('{"type":"message","role":"user","content":"hi"}')).toEqual([]);
     expect(parseGeminiLine('{"type":"tool_use","tool_name":"mcp_orcie_exec","tool_id":"a","parameters":{}}')).toEqual([{ type: "tool", name: "mcp__orcie__exec", summary: "" }]);
-    expect(parseGeminiLine('{"type":"result","status":"success","stats":{"input_tokens":5,"output_tokens":3}}')).toEqual([{ type: "usage", inputTokens: 5, outputTokens: 3 }]);
-    expect(parseGeminiLine('{"type":"result","status":"error","error":{"type":"X","message":"quota"},"stats":{}}')).toEqual([{ type: "error", message: "quota" }, { type: "usage", inputTokens: 0, outputTokens: 0 }]);
+    expect(parseGeminiLine('{"type":"result","status":"success","stats":{"input_tokens":5,"output_tokens":3}}')).toEqual([{ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 3 }]);
+    expect(parseGeminiLine('{"type":"result","status":"success","stats":{"input_tokens":5,"output_tokens":3,"cached_tokens":2}}')).toEqual([{ type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 2, outputTokens: 3 }]);
+    expect(parseGeminiLine('{"type":"result","status":"error","error":{"type":"X","message":"quota"},"stats":{}}')).toEqual([{ type: "error", message: "quota" }, { type: "usage", inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 }]);
     expect(parseGeminiLine("not json")).toEqual([]);
     expect(parseGeminiLine('{"type":"surprise"}')).toEqual([]);
   });
@@ -169,7 +170,7 @@ describe.skipIf(!process.env["GEMINI_BIN"] || !existsSync(join(DIST, "gemini-hoo
   it("runs a turn through the tunnel URL with the turn's key, offers the model only our MCP tools, and reports text and usage", async () => {
     const { out, seen } = await realTurn({ askExec: false, allow: true });
     expect(out.filter((l) => l.type === "error")).toEqual([]);
-    expect(out).toEqual(expect.arrayContaining([{ type: "text", text: "hello from mock" }, { type: "usage", inputTokens: 5, outputTokens: 3 }]));
+    expect(out).toEqual(expect.arrayContaining([{ type: "text", text: "hello from mock" }, { type: "usage", inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 3 }]));
     expect(out.some((l) => l.type === "session")).toBe(true);
     const gen = seen.filter((s) => s.url.includes("streamGenerateContent"));
     expect(gen.length).toBeGreaterThan(0);

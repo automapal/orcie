@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, CACHE_INPUT_DISCOUNT, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, TOOL_IO_MAX, VAULT_TOOL_NAMES,
+  ALLOWED_TOOLS, BROWSER_HELP_TOOL, BROWSER_PIPE_PATH, BROWSER_TOOLS, MCP_SERVER_PATH, NODE_BIN, TOOL_DETAIL_MAX, TOOL_IO_MAX, VAULT_TOOL_NAMES,
   agentPath, capChars, errorLine, installEnv, isBrowserTool, programName, validModel, validSession, validSystem, withDecide,
   type HookAccess, type ModelAccess, type Runner, type RunInput, type TurnLine,
 } from "./claude.js";
@@ -160,10 +160,8 @@ export function parseDshEvent(event: unknown): TurnLine[] {
       }
       const usage = isObj(data["usage"]) ? data["usage"] : undefined;
       if (usage) {
-        // Cache reads (the re-read system prompt + transcript) are folded in at CACHE_INPUT_DISCOUNT, not full price: they are
-        // re-reads billed at a steep discount, so counting them at full rate overstates the burn.
-        const cache = (num(usage["cacheReadTokens"]) + num(usage["cacheWriteTokens"])) * CACHE_INPUT_DISCOUNT;
-        out.push({ type: "usage", inputTokens: num(usage["inputTokens"]) + Math.round(cache), outputTokens: num(usage["outputTokens"]) });
+        // #374: report all four buckets as DSH gives them; the server derives the legacy and priced totals.
+        out.push({ type: "usage", inputTokens: num(usage["inputTokens"]), cacheWriteTokens: num(usage["cacheWriteTokens"]), cacheReadTokens: num(usage["cacheReadTokens"]), outputTokens: num(usage["outputTokens"]) });
       }
       return out;
     }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { openSqliteUsage } from "../src/adapters/sqlite-usage.js";
-import { createUsageCounter, usageFromDay, usagePersonName, usageView, type UsageRow } from "../src/domain/usage.js";
+import { createUsageCounter, fitUsageBuckets, usageFromDay, usagePersonName, usageView, type UsageRow } from "../src/domain/usage.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "orcie-d120-")); dirs.push(d); return d; };
@@ -75,10 +75,10 @@ describe("D120: the counter", () => {
   it("adds per day, person and agent; a retry adds tokens but no turn; estimates are counted", () => {
     now = new Date("2026-12-14T10:00:00Z");
     const { store, u } = setup();
-    u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 100, outputTokens: 20, estimated: false, turn: true });
+    u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 100, cacheWriteTokens: 4, cacheReadTokens: 20, outputTokens: 20, estimated: false, turn: true });
     u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 10, outputTokens: 5, estimated: true, turn: true });
     u.count({ agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", payer: "p_mia", inputTokens: 1, outputTokens: 1, estimated: false, turn: false });
-    expect(store.rows("2026-12-14")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 2, inputTokens: 111, outputTokens: 26, estTurns: 1 }]);
+    expect(store.rows("2026-12-14")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 2, inputTokens: 111, cacheWriteTokens: 4, cacheReadTokens: 20, outputTokens: 26, estTurns: 1 }]);
     expect(store.names().get("p_mia")).toBe("Mia (member)");
     expect(store.firstDay()).toBe("2026-12-14");
   });
@@ -114,20 +114,35 @@ describe("D120: the counter", () => {
       INSERT INTO usage_by_person VALUES ('w1', '2026-12-14', 'p_mia', 'ada', 2, 30, 4, 1);`);
     db.close();
     const store = openSqliteUsage(dir, "w1");
-    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "", model: "", turns: 2, inputTokens: 30, outputTokens: 4, estTurns: 1 }]);
-    store.add({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 1, outputTokens: 1, estTurns: 0 });
+    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "", model: "", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1 }]);
+    store.add({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 1, estTurns: 0 });
     expect(store.rows("2000-01-01")).toHaveLength(2);
     store.close();
     const again = openSqliteUsage(dir, "w1");
     expect(again.rows("2000-01-01")).toHaveLength(2);
     again.close();
   });
+  it("#374: a table from before the cache buckets keeps its rows, old input_tokens in input and cache buckets 0", () => {
+    const dir = mkdtempSync(join(tmpdir(), "d374-old-"));
+    const db = new DatabaseSync(join(dir, "orcie.db"));
+    db.exec(`CREATE TABLE usage_by_person (workspace_id TEXT NOT NULL, day TEXT NOT NULL, person_key TEXT NOT NULL, agent_id TEXT NOT NULL,
+      provider_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+      turns INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, est_turns INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (workspace_id, day, person_key, agent_id, provider_id, model));
+      INSERT INTO usage_by_person VALUES ('w1', '2026-12-14', 'p_mia', 'ada', 'claude', 'sonnet', 2, 30, 4, 1);`);
+    db.close();
+    const store = openSqliteUsage(dir, "w1");
+    expect(store.rows("2000-01-01")).toEqual([{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 2, inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4, estTurns: 1 }]);
+    store.add({ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 10, cacheWriteTokens: 2, cacheReadTokens: 5, outputTokens: 1, estTurns: 0 });
+    expect(store.rows("2000-01-01")[0]).toMatchObject({ turns: 3, inputTokens: 40, cacheWriteTokens: 2, cacheReadTokens: 5, outputTokens: 5, estTurns: 1 });
+    store.close();
+  });
   it("the table holds no text and no conversation id (schema)", () => {
     const { dir, store } = setup();
     store.close();
     const db = new DatabaseSync(join(dir, "orcie.db"));
     const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map((c) => c.name).sort();
-    expect(cols("usage_by_person")).toEqual(["agent_id", "day", "est_turns", "input_tokens", "model", "output_tokens", "person_key", "provider_id", "turns", "workspace_id"]);
+    expect(cols("usage_by_person")).toEqual(["agent_id", "cache_read_tokens", "cache_write_tokens", "day", "est_turns", "input_tokens", "model", "output_tokens", "person_key", "provider_id", "turns", "workspace_id"]);
     expect(cols("usage_names")).toEqual(["name", "person_key", "workspace_id"]);
     db.close();
   });
@@ -135,10 +150,10 @@ describe("D120: the counter", () => {
 
 describe("D120: the view", () => {
   const rows: UsageRow[] = [
-    { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 2, inputTokens: 1_000_000, outputTokens: 100_000, estTurns: 0 },
-    { day: "2026-12-13", personKey: "p_mia", agentId: "bea", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 1 },
-    { day: "2026-12-14", personKey: "system", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 3, inputTokens: 0, outputTokens: 0, estTurns: 0 },
-    { day: "2026-12-14", personKey: "p_mia", agentId: "cy", providerId: "openrouter", model: "some/unpriced", turns: 1, inputTokens: 5, outputTokens: 5, estTurns: 0 },
+    { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 2, inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 100_000, estTurns: 0 },
+    { day: "2026-12-13", personKey: "p_mia", agentId: "bea", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10, estTurns: 1 },
+    { day: "2026-12-14", personKey: "system", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 3, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0 },
+    { day: "2026-12-14", personKey: "p_mia", agentId: "cy", providerId: "openrouter", model: "some/unpriced", turns: 1, inputTokens: 5, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 5, estTurns: 0 },
   ];
   const agents: Record<string, { name: string; providerId: string; model: string }> = {
     ada: { name: "Ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" },
@@ -150,7 +165,7 @@ describe("D120: the view", () => {
     expect(v.since).toBe("2026-12-01");
     expect(v.people.map((p) => [p.name, p.turns])).toEqual([["Mia (member)", 4], ["Agents and reminders", 3]]);
     const mia = v.people.find((p) => p.key === "p_mia")!;
-    expect(mia).toMatchObject({ inputTokens: 1_000_015, outputTokens: 100_015, estTurns: 1, included: true, costUsd: null }); // Cy has no price
+    expect(mia).toMatchObject({ inputTokens: 1_000_015, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 100_015, legacyTokens: 1_100_030, pricedTokens: 1_100_030, estTurns: 1, included: true, costUsd: null }); // Cy has no price
     const ada = v.agents.find((a) => a.key === "ada")!;
     expect(ada).toMatchObject({ name: "Ada", turns: 5, costUsd: 4.5 }); // 1M in × $3 + 0.1M out × $15
     expect(ada.included).toBeUndefined();
@@ -161,9 +176,9 @@ describe("D120: the view", () => {
   });
   it("each row is priced by the model it ran on, not the agent's model now (lead on d43bb5eb); a row from before falls back", () => {
     const changed: UsageRow[] = [
-      { day: "2026-12-13", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 1, inputTokens: 1_000_000, outputTokens: 0, estTurns: 0 },
-      { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 1, inputTokens: 1_000_000, outputTokens: 0, estTurns: 0 },
-      { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 1_000_000, outputTokens: 0, estTurns: 0 },
+      { day: "2026-12-13", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 1, inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0 },
+      { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "openai/gpt-5", turns: 1, inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0 },
+      { day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "claude", model: "sonnet", turns: 1, inputTokens: 1_000_000, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0 },
     ];
     const now = () => ({ name: "Ada", providerId: "openrouter", model: "deepseek/deepseek-chat-v3.1" });
     const v = usageView("7d", changed, undefined, now, () => "Mia");
@@ -177,13 +192,32 @@ describe("D120: the view", () => {
     expect(usageFromDay("7d", at)).toBe("2026-12-08");
     expect(usageFromDay("30d", at)).toBe("2026-11-15");
   });
+  it("#374: sums the four buckets with legacy and priced totals; cost weights cache at the input rate's 1.25x/0.1x", () => {
+    const v = usageView("today", [{ day: "2026-12-14", personKey: "p_mia", agentId: "ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5", turns: 1, inputTokens: 1_000_000, cacheWriteTokens: 400_000, cacheReadTokens: 2_000_000, outputTokens: 100_000, estTurns: 0 }], undefined,
+      () => ({ name: "Ada", providerId: "openrouter", model: "anthropic/claude-sonnet-4.5" }), () => "Mia");
+    // legacy = 1M + 100k + 400k = 1.5M; priced = 1M + 100k + 1.25*400k + 0.1*2M = 1.8M; cost = (1.7M*$3 + 0.1M*$15)/1M = $6.60.
+    expect(v.agents[0]).toMatchObject({ inputTokens: 1_000_000, cacheWriteTokens: 400_000, cacheReadTokens: 2_000_000, outputTokens: 100_000, legacyTokens: 1_500_000, pricedTokens: 1_800_000, costUsd: 6.6 });
+    expect(v.people[0]).toMatchObject({ legacyTokens: 1_500_000, pricedTokens: 1_800_000 });
+    expect(v.pairs[0]).toMatchObject({ legacyTokens: 1_500_000, pricedTokens: 1_800_000 });
+  });
 });
 
 describe("D120 (2229b0a2): a host agent's cost", () => {
   it("takes Claude's rule (the provider behind its model tunnel): included on a subscription", () => {
-    const v = usageView("today", [{ day: "2026-12-14", personKey: "p_mia", agentId: "mac", providerId: "host", model: "sonnet", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 0 }], undefined,
+    const v = usageView("today", [{ day: "2026-12-14", personKey: "p_mia", agentId: "mac", providerId: "host", model: "sonnet", turns: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10, estTurns: 0 }], undefined,
       () => ({ name: "Mac", providerId: "host", model: "sonnet" }), () => "Mia");
     expect(v.agents[0]).toMatchObject({ included: true });
     expect(v.agents[0]).not.toHaveProperty("costUsd");
+  });
+});
+
+describe("#374: fitting retry buckets", () => {
+  it("scales buckets up so the derived priced total is exactly the target, uncached input taking the remainder", () => {
+    const b = fitUsageBuckets({ inputTokens: 10, cacheWriteTokens: 4, cacheReadTokens: 10, outputTokens: 6 }, 500);
+    expect(b).toEqual({ inputTokens: 228, cacheWriteTokens: 91, cacheReadTokens: 227, outputTokens: 136 });
+    expect(b.inputTokens + b.outputTokens + Math.round(1.25 * b.cacheWriteTokens + 0.1 * b.cacheReadTokens)).toBe(500);
+    expect(fitUsageBuckets({ inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 6 }, 500)).toEqual({ inputTokens: 312, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 188 });
+    expect(fitUsageBuckets({ inputTokens: 1, cacheWriteTokens: 1, cacheReadTokens: 0, outputTokens: 0 }, 2)).toEqual({ inputTokens: 1, cacheWriteTokens: 1, cacheReadTokens: 0, outputTokens: 0 });
+    expect(fitUsageBuckets({ inputTokens: 0, cacheWriteTokens: 100, cacheReadTokens: 100, outputTokens: 50 }, 300)).toMatchObject({ inputTokens: 0 });
   });
 });

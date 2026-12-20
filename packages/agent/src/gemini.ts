@@ -122,7 +122,13 @@ export function parseGeminiLine(line: string): TurnLine[] {
   if (t === "result") {
     const out: TurnLine[] = [];
     if (j["status"] === "error") out.push({ type: "error", message: isObj(j["error"]) && typeof j["error"]["message"] === "string" ? j["error"]["message"].slice(0, 500) : "turn failed" });
-    if (isObj(j["stats"])) out.push({ type: "usage", inputTokens: num(j["stats"]["input_tokens"]), outputTokens: num(j["stats"]["output_tokens"]) });
+    if (isObj(j["stats"])) {
+      // #374: Gemini CLI stats carry input/output; read any cache fields it may add, else 0 (unsupported).
+      const st = j["stats"];
+      const cacheWrite = num(st["cache_creation_input_tokens"]) || num(st["cache_write_tokens"]);
+      const cacheRead = num(st["cached_tokens"]) || num(st["cache_read_input_tokens"]) || num(st["cached_content_token_count"]);
+      out.push({ type: "usage", inputTokens: num(st["input_tokens"]), cacheWriteTokens: cacheWrite, cacheReadTokens: cacheRead, outputTokens: num(st["output_tokens"]) });
+    }
     return out;
   }
   return [];

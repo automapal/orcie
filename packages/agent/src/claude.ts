@@ -28,7 +28,8 @@ export type TurnLine =
    * refusal), shown in place of the row's summary like dsh's errorSummary.
    */
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
-  | { type: "usage"; inputTokens: number; outputTokens: number }
+  /** #374: raw token buckets: uncached input, cache write, cache read and output. */
+  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean }
   /** `code` only from the provider's own structured error field, never from message text (P0b). */
   | { type: "error"; message: string; code?: "model_not_found" };
 
@@ -40,13 +41,6 @@ export const validSession = (s: unknown): s is string => typeof s === "string" &
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-/**
- * The cost weight of cached (re-read) input tokens relative to cache-miss input. The model re-reads the conversation's
- * system prompt and transcript on every call; providers bill those cache reads at a steep discount (DeepSeek ~25% of
- * cache-miss), so counting them at full price overstates the burn. Applied when a runner folds cache tokens into `inputTokens`.
- */
-export const CACHE_INPUT_DISCOUNT = 0.25;
-
 /** The host name of an http(s) URL, or undefined. */
 export function hostOf(url: unknown): string | undefined {
   if (typeof url !== "string" || url.length > 4096) return undefined;
@@ -177,13 +171,10 @@ export function parseClaudeLine(line: string, o: { serverTools?: boolean } = {})
   } else if (j["type"] === "result") {
     if (validSession(j["session_id"])) out.push({ type: "session", id: j["session_id"] });
     if (isObj(j["usage"])) {
-      // Anthropic reports cache tokens apart from `input_tokens`; the CLI's `input_tokens` alone under-counts the re-sent system
-      // prompt and transcript. The cache reads are folded in at CACHE_INPUT_DISCOUNT, not full price: they are re-reads, billed
-      // at a steep discount, so counting them at full rate overstates the burn (the cache fields are read defensively — a CLI
-      // that doesn't surface them leaves the total unchanged).
+      // #374: report the four buckets as the CLI gives them (Anthropic reports cache tokens apart from `input_tokens`); pricing
+      // and legacy totals are derived once on the server, not folded into inputTokens here.
       const u = j["usage"];
-      const cache = (num(u["cache_creation_input_tokens"]) + num(u["cache_read_input_tokens"])) * CACHE_INPUT_DISCOUNT;
-      out.push({ type: "usage", inputTokens: num(u["input_tokens"]) + Math.round(cache), outputTokens: num(u["output_tokens"]) });
+      out.push({ type: "usage", inputTokens: num(u["input_tokens"]), cacheWriteTokens: num(u["cache_creation_input_tokens"]), cacheReadTokens: num(u["cache_read_input_tokens"]), outputTokens: num(u["output_tokens"]) });
     }
     if (j["is_error"] === true) out.push({ type: "error", message: typeof j["result"] === "string" ? j["result"].slice(0, 500) : "turn failed" });
   }

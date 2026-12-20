@@ -80,13 +80,13 @@ describe("parseCodexLine (codex exec --json, 0.174, as captured)", () => {
     ];
     expect(lines.flatMap(parseCodexLine)).toEqual([
       { type: "session", id: "01a243a6-2402-7d51-9178-452ab9d65e96" }, { type: "tool", name: "mcp__orcie__remember", summary: "" },
-      { type: "tool", name: "apply_patch", summary: "" }, { type: "text", text: "done" }, { type: "usage", inputTokens: 30, outputTokens: 15 }]);
+      { type: "tool", name: "apply_patch", summary: "" }, { type: "text", text: "done" }, { type: "usage", inputTokens: 30, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 15 }]);
   });
-  it("discounts cached input tokens (the re-read context is billed at a discount, not full price)", () => {
+  it("#374: splits cached input into cacheRead and reports only the uncached remainder as input", () => {
     // input_tokens is the total; cached_input_tokens is the subset served from cache. 100 total with 40 cached:
-    // effective input = (100 - 40) + 40 * 0.25 = 70.
+    // uncached input = 60, cacheRead = 40.
     expect(parseCodexLine('{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":15,"reasoning_output_tokens":0}}'))
-      .toEqual([{ type: "usage", inputTokens: 70, outputTokens: 15 }]);
+      .toEqual([{ type: "usage", inputTokens: 60, cacheWriteTokens: 0, cacheReadTokens: 40, outputTokens: 15 }]);
   });
   it("reports failures, and drops malformed names and sessions", () => {
     expect(parseCodexLine('{"type":"turn.failed","error":{"message":"rate limited"}}')).toEqual([{ type: "error", message: "rate limited" }]);

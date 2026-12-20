@@ -319,7 +319,8 @@ export type TurnEvent =
   /** D150: `output` is the result's text (bounded) for the owner's detail; `exitCode`/`signal` are a tool's own end status;
    *  `errorSummary` is the first line of a failed call's result text (never for a refusal). */
   | { type: "tool_end"; id: string; ok: boolean; reason?: "refused" | "error"; output?: string; exitCode?: number; signal?: string; errorSummary?: string }
-  | { type: "usage"; inputTokens: number; outputTokens: number };
+  /** #374: four token buckets (uncached input, cache write, cache read, output); `estimated` marks a fallback count. */
+  | { type: "usage"; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estimated?: boolean };
 
 /** Runs one tool call an agent made during a turn, in the context of that turn. Throws to refuse; the message reaches the agent. */
 /**

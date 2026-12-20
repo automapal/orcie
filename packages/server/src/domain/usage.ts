@@ -8,7 +8,7 @@
 //     (agent, conversation) in memory: a turn's own reply is exact; a line a tool posts elsewhere takes the agent's turn running
 //     there, else its latest running turn. After a restart an older chain counts to Agents and reminders (backend on d43bb5eb);
 //   - nothing but reminders or wakes: "system" (Agents and reminders).
-import { usageCost, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageView } from "@orcie/contract";
+import { usageCost, usageLegacyTokens, usagePricedInputTokens, usagePricedTokens, type UsageBuckets, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageTokens, type UsageView } from "@orcie/contract";
 import { utcDay } from "./budget.js";
 
 export const USAGE_SYSTEM = "system";
@@ -19,7 +19,7 @@ export const USAGE_HOST_PROVIDER = "host";
 export interface UsageLine { readonly senderId: string; readonly senderRole: "owner" | "member" | "agent" | "system"; readonly senderOrg?: string }
 /** `providerId` and `model` are the agent's when the turn ran, so each row is priced by its own model (lead on d43bb5eb); "" on a
  * row counted before the model was kept, priced by the agent's model now. */
-export interface UsageRow { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number }
+export interface UsageRow extends UsageBuckets { readonly day: string; readonly personKey: string; readonly agentId: string; readonly providerId: string; readonly model: string; readonly turns: number; readonly estTurns: number }
 export interface UsageStore {
   add(r: UsageRow): void;
   /** Rows from `fromDay` (inclusive, YYYY-MM-DD) on. */
@@ -42,7 +42,7 @@ export interface UsageCounter {
   /** The agent posted in `conversationId` outside its own reply (a tool's message): the line counts to the turn behind it. */
   posted(agentId: string, conversationId: string): void;
   /** End of a turn: `turn` false for a retry of a turn already counted. Tokens are what this attempt used. */
-  count(c: { agentId: string; providerId: string; model: string; payer: string; inputTokens: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
+  count(c: { agentId: string; providerId: string; model: string; payer: string; inputTokens: number; cacheWriteTokens?: number; cacheReadTokens?: number; outputTokens: number; estimated: boolean; turn: boolean }): void;
 }
 
 /** `personKey` maps a line's sender id to a person key (the first owner's lines carry "owner"). */
@@ -81,16 +81,40 @@ export function createUsageCounter(d: { store: UsageStore; now: () => Date; pers
       const payer = r.get(conversationId) ?? [...r.values()].pop()!;
       remember(lineKey(agentId, conversationId), payer);
     },
-    count({ agentId, providerId, model, payer, inputTokens, outputTokens, estimated, turn }) {
+    count({ agentId, providerId, model, payer, inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens, estimated, turn }) {
       const now = d.now();
       const day = utcDay(now);
       const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
       const name = payer === USAGE_SYSTEM || payer.startsWith("guest:") ? undefined : d.personName?.(payer);
       if (name) d.store.setName(payer, name);
-      d.store.add({ day, personKey: payer, agentId, providerId: providerId.slice(0, 40), model: model.slice(0, 120), turns: turn ? 1 : 0, inputTokens: n(inputTokens), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
+      d.store.add({ day, personKey: payer, agentId, providerId: providerId.slice(0, 40), model: model.slice(0, 120), turns: turn ? 1 : 0,
+        inputTokens: n(inputTokens), cacheWriteTokens: n(cacheWriteTokens ?? 0), cacheReadTokens: n(cacheReadTokens ?? 0), outputTokens: n(outputTokens), estTurns: turn && estimated ? 1 : 0 });
       if (prunedOn !== day) { prunedOn = day; d.store.prune(utcDay(new Date(now.getTime() - (USAGE_KEEP_DAYS - 1) * 86_400_000))); }
     },
   };
+}
+
+/**
+ * #374: scales a turn's usage buckets up to `target` priced tokens while keeping the derived priced total exact. Retries use it
+ * when the killed attempt charged more than the retry itself used; uncached input takes the rounding remainder.
+ */
+export function fitUsageBuckets(b: UsageBuckets, target: number): UsageBuckets {
+  const raw = usagePricedTokens(b);
+  if (raw <= 0) return target > 0 ? { inputTokens: Math.max(0, Math.round(target)), cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0 } : b;
+  if (!(target > raw)) return b;
+  const factor = target / raw;
+  let cacheWriteTokens = Math.max(0, Math.round(b.cacheWriteTokens * factor));
+  let cacheReadTokens = Math.max(0, Math.round(b.cacheReadTokens * factor));
+  let outputTokens = Math.max(0, Math.round(b.outputTokens * factor));
+  let cache = usagePricedTokens({ inputTokens: 0, cacheWriteTokens, cacheReadTokens, outputTokens: 0 });
+  while (outputTokens + cache > target) {
+    if (outputTokens > 0) outputTokens -= Math.min(outputTokens, outputTokens + cache - target);
+    else if (cacheReadTokens > 0) cacheReadTokens -= 1;
+    else if (cacheWriteTokens > 0) cacheWriteTokens -= 1;
+    else break;
+    cache = usagePricedTokens({ inputTokens: 0, cacheWriteTokens, cacheReadTokens, outputTokens: 0 });
+  }
+  return { inputTokens: target - outputTokens - cache, cacheWriteTokens, cacheReadTokens, outputTokens };
 }
 
 /** The first day of a range ending today (UTC). */
@@ -110,32 +134,34 @@ export function usagePersonName(key: string, current: (key: string) => string | 
  */
 export function usageView(range: UsageRange, rows: readonly UsageRow[], since: string | undefined,
   agent: (id: string) => { name: string; providerId: string; model: string } | undefined, person: (key: string) => string): UsageView {
-  type Acc = { turns: number; inputTokens: number; outputTokens: number; estTurns: number; cost: number; noPrice: boolean; included: boolean; billed: boolean };
-  const zero = (): Acc => ({ turns: 0, inputTokens: 0, outputTokens: 0, estTurns: 0, cost: 0, noPrice: false, included: false, billed: false });
+  type Acc = { turns: number; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estTurns: number; cost: number; noPrice: boolean; included: boolean; billed: boolean };
+  const zero = (): Acc => ({ turns: 0, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0, cost: 0, noPrice: false, included: false, billed: false });
   const pairs = new Map<string, Acc & { person: string; agent: string }>();
   for (const r of rows) {
     const k = `${r.personKey}\u0000${r.agentId}`;
     const a = pairs.get(k) ?? { ...zero(), person: r.personKey, agent: r.agentId };
-    a.turns += r.turns; a.inputTokens += r.inputTokens; a.outputTokens += r.outputTokens; a.estTurns += r.estTurns;
+    const b: UsageBuckets = { inputTokens: r.inputTokens, cacheWriteTokens: r.cacheWriteTokens, cacheReadTokens: r.cacheReadTokens, outputTokens: r.outputTokens };
+    a.turns += r.turns; a.inputTokens += b.inputTokens; a.cacheWriteTokens += b.cacheWriteTokens; a.cacheReadTokens += b.cacheReadTokens; a.outputTokens += b.outputTokens; a.estTurns += r.estTurns;
     const ag = r.providerId ? { providerId: r.providerId, model: r.model } : agent(r.agentId);
     // A host agent (D114) takes the cost rule of the provider behind its model tunnel: Claude (2229b0a2).
-    const c = ag ? usageCost(ag.providerId === USAGE_HOST_PROVIDER ? "claude" : ag.providerId, ag.model, r.inputTokens, r.outputTokens) : null;
+    const c = ag ? usageCost(ag.providerId === USAGE_HOST_PROVIDER ? "claude" : ag.providerId, ag.model, usagePricedInputTokens(b), b.outputTokens) : null;
     if (c === "included") a.included = true; else if (c === null) { a.noPrice = true; a.billed = true; } else { a.cost += c; a.billed = true; }
     pairs.set(k, a);
   }
-  const add = (into: Acc, p: Acc) => { into.turns += p.turns; into.inputTokens += p.inputTokens; into.outputTokens += p.outputTokens; into.estTurns += p.estTurns; into.cost += p.cost; into.noPrice ||= p.noPrice; into.included ||= p.included; into.billed ||= p.billed; };
+  const add = (into: Acc, p: Acc) => { into.turns += p.turns; into.inputTokens += p.inputTokens; into.cacheWriteTokens += p.cacheWriteTokens; into.cacheReadTokens += p.cacheReadTokens; into.outputTokens += p.outputTokens; into.estTurns += p.estTurns; into.cost += p.cost; into.noPrice ||= p.noPrice; into.included ||= p.included; into.billed ||= p.billed; };
   const byPerson = new Map<string, Acc>(), byAgent = new Map<string, Acc>();
   for (const p of pairs.values()) {
     add(byPerson.get(p.person) ?? (byPerson.set(p.person, zero()), byPerson.get(p.person)!), p);
     add(byAgent.get(p.agent) ?? (byAgent.set(p.agent, zero()), byAgent.get(p.agent)!), p);
   }
+  const totals = (a: Acc): UsageTokens => ({ inputTokens: a.inputTokens, cacheWriteTokens: a.cacheWriteTokens, cacheReadTokens: a.cacheReadTokens, outputTokens: a.outputTokens, legacyTokens: usageLegacyTokens(a), pricedTokens: usagePricedTokens(a) });
   const money = (a: Acc) => ({ ...(a.billed ? { costUsd: a.noPrice ? null : Math.round(a.cost * 10_000) / 10_000 } : {}), ...(a.included ? { included: true } : {}) });
-  const line = (key: string, name: string, a: Acc): UsageLineView => ({ key, name, turns: a.turns, inputTokens: a.inputTokens, outputTokens: a.outputTokens, estTurns: a.estTurns, ...money(a) });
+  const line = (key: string, name: string, a: Acc): UsageLineView => ({ key, name, turns: a.turns, ...totals(a), estTurns: a.estTurns, ...money(a) });
   const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
   return {
     range, ...(since ? { since } : {}), pricesDate: USAGE_PRICES_DATE,
     people: [...byPerson].map(([k, a]) => line(k, person(k), a)).sort(order),
     agents: [...byAgent].map(([k, a]) => line(k, agent(k)?.name ?? "A laid-off agent", a)).sort(order),
-    pairs: [...pairs.values()].map((p): UsagePairView => ({ person: p.person, agent: p.agent, turns: p.turns, inputTokens: p.inputTokens, outputTokens: p.outputTokens, estTurns: p.estTurns, ...money(p) })).sort((x, y) => y.turns - x.turns),
+    pairs: [...pairs.values()].map((p): UsagePairView => ({ person: p.person, agent: p.agent, turns: p.turns, ...totals(p), estTurns: p.estTurns, ...money(p) })).sort((x, y) => y.turns - x.turns),
   };
 }

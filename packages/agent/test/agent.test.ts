@@ -13,10 +13,10 @@ describe("claude stream parsing", () => {
     expect(parseClaudeLine(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "hi" }, { type: "tool_use", name: "Read", input: {} }] } })))
       .toEqual([{ type: "text", text: "hi" }, { type: "tool", name: "Read", summary: "", input: "{}" }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: false, session_id: "abc-123", usage: { input_tokens: 3, output_tokens: 4 } })))
-      .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, outputTokens: 4 }]);
-    // Cached tokens (the re-sent system prompt and transcript) fold into the input at a discount, not full price.
+      .toEqual([{ type: "session", id: "abc-123" }, { type: "usage", inputTokens: 3, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 4 }]);
+    // #374: cache writes and reads are reported as their own buckets, not folded into inputTokens.
     expect(parseClaudeLine(JSON.stringify({ type: "result", usage: { input_tokens: 3, cache_creation_input_tokens: 2, cache_read_input_tokens: 10, output_tokens: 4 } })))
-      .toEqual([{ type: "usage", inputTokens: 6, outputTokens: 4 }]);
+      .toEqual([{ type: "usage", inputTokens: 3, cacheWriteTokens: 2, cacheReadTokens: 10, outputTokens: 4 }]);
     expect(parseClaudeLine(JSON.stringify({ type: "result", is_error: true, result: "bad login" }))).toEqual([{ type: "error", message: "bad login" }]);
   });
   it("ignores junk and unsafe session ids", () => {

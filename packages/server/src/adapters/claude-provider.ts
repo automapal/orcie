@@ -266,7 +266,11 @@ export function runContainerTurn(t: ContainerTurnDeps, input: TurnInput): Return
             ? l["errorSummary"].slice(0, 200) : undefined;
           yield { type: "tool_end", id: l["id"], ok: l["ok"], ...(!l["ok"] && reason ? { reason } : {}), ...(output !== undefined ? { output } : {}), ...(signal !== undefined ? { signal } : {}), ...(signal === undefined && exitCode !== undefined ? { exitCode } : {}), ...(errorSummary !== undefined ? { errorSummary } : {}) };
         }
-        else if (l.type === "usage") yield { type: "usage", inputTokens: Number(l["inputTokens"]) || 0, outputTokens: Number(l["outputTokens"]) || 0 };
+        else if (l.type === "usage") {
+          // #374: read the four buckets (older images send only input/output; missing buckets are 0) and keep an estimated flag.
+          const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+          yield { type: "usage", inputTokens: n(l["inputTokens"]), cacheWriteTokens: n(l["cacheWriteTokens"]), cacheReadTokens: n(l["cacheReadTokens"]), outputTokens: n(l["outputTokens"]), ...(l["estimated"] === true ? { estimated: true } : {}) };
+        }
         else if (l.type === "model_request" && typeof l["id"] === "string" && typeof l["path"] === "string" && typeof l["method"] === "string") runModel(l);
         else if (l.type === "model_cancel" && typeof l["id"] === "string") modelCalls.get(l["id"])?.abort();
         else if (l.type === "decide" && typeof l["id"] === "string" && l["id"].length <= 64 && typeof l["tool"] === "string" && l["tool"].length <= 200) answerDecision(l["id"], l["tool"], l["input"]);
