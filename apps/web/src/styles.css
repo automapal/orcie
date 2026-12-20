@@ -1669,16 +1669,24 @@ select:disabled { opacity: .55; cursor: default; }
 .usage-range { margin: 4px 0 8px; }
 .usage-block h3 { font-size: 14px; margin: 16px 0 6px; }
 .usage-table { width: 100%; max-width: 760px; border-collapse: collapse; font-size: 14px; }
-/* By person and By agent are two tables: fixed columns line their Turns, Tokens and Cost up with each other (desktop sweep). */
+/* By person and By agent are two tables: fixed columns line their Turns, Legacy-style, Priced and Cost up with each other (desktop sweep). */
 .usage-table { table-layout: fixed; }
-.usage-table thead th:nth-child(1) { width: 34%; } .usage-table thead th:nth-child(2) { width: 12%; }
-.usage-table thead th:nth-child(3) { width: 30%; } .usage-table thead th:nth-child(4) { width: 24%; }
+.usage-table thead th:nth-child(1) { width: 28%; } .usage-table thead th:nth-child(2) { width: 10%; }
+.usage-table thead th:nth-child(3) { width: 19%; } .usage-table thead th:nth-child(4) { width: 19%; }
+.usage-table thead th:nth-child(5) { width: 24%; }
 .usage-table th, .usage-table td { overflow-wrap: anywhere; }
 .usage-table th, .usage-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .usage-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
-.usage-table td:nth-child(2), .usage-table thead th:nth-child(2) { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-table td:nth-child(2), .usage-table thead th:nth-child(2), .usage-table td:nth-child(3), .usage-table thead th:nth-child(3),
+.usage-table td:nth-child(4), .usage-table thead th:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; }
 .usage-table .usage-detail th, .usage-table .usage-detail td { color: var(--muted); font-weight: 400; }
 .usage-table .usage-detail th { padding-left: 24px; }
+/* #375: the four token buckets under an open detail row. */
+.usage-table .usage-buckets td { padding: 2px 8px 8px 24px; font-size: 13px; }
+.usage-bucket-list { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; }
+.usage-bucket-list > div { display: flex; gap: 6px; align-items: baseline; }
+.usage-bucket-list dt { color: var(--muted); }
+.usage-bucket-list dd { margin: 0; font-variant-numeric: tabular-nums; }
 .usage-open { text-align: left; font-weight: 600; overflow-wrap: anywhere; background: none; border: 0; padding: 0; }
 /* The global button hover (line 6) would paint a grey box behind the name, and a phone tap leaves :hover stuck (commander on d43bb5eb). */
 .usage-open:hover:not(:disabled) { background: none; text-decoration-thickness: 2px; }
@@ -1691,6 +1699,8 @@ select:disabled { opacity: .55; cursor: default; }
   .usage-table th, .usage-table td { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 0; padding: 4px 0; text-align: right; }
   .usage-table th::before, .usage-table td::before { content: attr(data-label); color: var(--muted); font-weight: 400; text-align: left; flex: 0 0 auto; }
   .usage-table .usage-detail th { padding-left: 0; }
+  .usage-table .usage-buckets td { display: block; padding: 4px 0; text-align: left; }
+  .usage-table .usage-buckets td::before { content: none; }
   .usage-open { min-height: 44px; text-align: right; }
 }
 

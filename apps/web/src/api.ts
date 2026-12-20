@@ -243,14 +243,27 @@ const INVITE_CODES = ["name_invalid", "name_unknown", "self_invite", "already_op
 
 const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", "instructions", "skills", "startingMemory"];
 
-/** D120: the usage view as the page may trust it. */
-export interface UsageLine { readonly key: string; readonly name: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
-export interface UsagePair { readonly person: string; readonly agent: string; readonly turns: number; readonly inputTokens: number; readonly outputTokens: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+/** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
+ * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
+export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
+export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
 const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
-const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+const whole = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
+const count = (v: unknown) => whole(v) ?? 0;
 const money = (o: Record<string, unknown>) => ({ ...("costUsd" in o ? { costUsd: typeof o["costUsd"] === "number" && Number.isFinite(o["costUsd"]) && o["costUsd"] >= 0 ? o["costUsd"] : null } : {}), ...(o["included"] === true ? { included: true } : {}) });
-const nums = (o: Record<string, unknown>) => ({ turns: count(o["turns"]), inputTokens: count(o["inputTokens"]), outputTokens: count(o["outputTokens"]), estTurns: count(o["estTurns"]) });
+/** #375: an older server sends only inputTokens/outputTokens (cache folded into inputTokens at a discount), so the cache
+ * buckets are 0 and both totals fall back to inputTokens + outputTokens. */
+const nums = (o: Record<string, unknown>) => {
+  const inputTokens = count(o["inputTokens"]), cacheWriteTokens = count(o["cacheWriteTokens"]), cacheReadTokens = count(o["cacheReadTokens"]), outputTokens = count(o["outputTokens"]);
+  return {
+    turns: count(o["turns"]), inputTokens, cacheWriteTokens, cacheReadTokens, outputTokens,
+    legacyTokens: whole(o["legacyTokens"]) ?? inputTokens + cacheWriteTokens + outputTokens,
+    pricedTokens: whole(o["pricedTokens"]) ?? inputTokens + outputTokens + Math.round(1.25 * cacheWriteTokens + 0.1 * cacheReadTokens),
+    estTurns: count(o["estTurns"]),
+  };
+};
 export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : []).filter((r): r is Record<string, unknown> => !!r && typeof r === "object");

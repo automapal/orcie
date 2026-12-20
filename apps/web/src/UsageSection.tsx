@@ -1,6 +1,7 @@
 // D120: Settings → Usage, owners only. Who used which agent: turns, tokens and an estimated cost per person and per agent, for
-// today, 7 days or 30 days (UTC days). Each row opens the other split (a person's agents, an agent's people). Counts only:
-// the server keeps no text for this. Phones show the tables as cards.
+// today, 7 days or 30 days (UTC days). Each row opens the other split (a person's agents, an agent's people).
+// #375: both token totals are shown (Legacy-style and Priced) and each open detail row shows the four buckets (uncached input,
+// cache write, cache read, output). Counts only: the server keeps no text for this. Phones show the tables as cards.
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { SignedOutError, type Api, type UsageLine, type UsagePair, type UsageReport } from "./api";
 import { USAGE_RANGES, type UsageRange } from "./contract";
@@ -18,7 +19,16 @@ export const USAGE_TEXT = {
   get person() { return t("settings.usage.person"); },
   get agent() { return t("settings.usage.agent"); },
   get turns() { return t("settings.usage.turns"); },
-  get tokens() { return t("settings.usage.tokens"); },
+  get legacy() { return t("settings.usage.legacy"); },
+  get priced() { return t("settings.usage.priced"); },
+  get formula() { return t("settings.usage.formula"); },
+  get legacyHint() { return t("settings.usage.legacyHint"); },
+  get pricedHint() { return t("settings.usage.pricedHint"); },
+  get uncachedInput() { return t("settings.usage.uncachedInput"); },
+  get cacheWrite() { return t("settings.usage.cacheWrite"); },
+  get cacheRead() { return t("settings.usage.cacheRead"); },
+  get output() { return t("settings.usage.output"); },
+  buckets: (name: string) => t("settings.usage.buckets", { name }),
   get cost() { return t("settings.usage.cost"); },
 };
 
@@ -28,8 +38,9 @@ export function compact(n: number): string {
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
   return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, "")}M`;
 }
-export function tokensText(l: { inputTokens: number; outputTokens: number; estTurns: number }): string {
-  return t("settings.usage.tokensText", { in: compact(l.inputTokens), out: compact(l.outputTokens) }) + (l.estTurns > 0 ? t("settings.usage.est") : "");
+/** #375: a token total, marked "est." when some turns were estimated from text length. */
+export function totalTokensText(n: number, estTurns: number): string {
+  return compact(n) + (estTurns > 0 ? t("settings.usage.est") : "");
 }
 /** D120: a cost from estimated tokens is marked "est." too. */
 export function costText(l: { costUsd?: number | null; included?: boolean; estTurns?: number }): string {
@@ -69,6 +80,7 @@ export function UsageSection({ api, onSignedOut }: { api: Api; onSignedOut: () =
             {report.since ? <p className="admin-sub" data-testid="usage-since">{USAGE_TEXT.since(report.since)}</p> : null}
             {report.people.length === 0 && report.agents.length === 0 ? <p className="admin-sub" data-testid="usage-empty">{USAGE_TEXT.empty}</p> : (
               <>
+                <p className="admin-sub usage-formula" id="usage-formulas" data-testid="usage-formulas">{USAGE_TEXT.formula}</p>
                 <UsageTable title={tr("settings.usage.byPerson")} testId="usage-people" first={USAGE_TEXT.person} rows={report.people} open={open} prefix="p:" setOpen={setOpen}
                   detail={(key) => report.pairs.filter((x) => x.person === key)} detailName={(p) => names(report.agents).get(p.agent) ?? p.agent} />
                 <UsageTable title={tr("settings.usage.byAgent")} testId="usage-agents" first={USAGE_TEXT.agent} rows={report.agents} open={open} prefix="a:" setOpen={setOpen}
@@ -90,7 +102,12 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
     <div className="usage-block">
       <h3>{title}</h3>
       <table className="usage-table" data-testid={testId}>
-        <thead><tr><th scope="col">{first}</th><th scope="col">{USAGE_TEXT.turns}</th><th scope="col">{USAGE_TEXT.tokens}</th><th scope="col">{USAGE_TEXT.cost}</th></tr></thead>
+        <thead><tr>
+          <th scope="col">{first}</th><th scope="col">{USAGE_TEXT.turns}</th>
+          <th scope="col" title={USAGE_TEXT.legacyHint} aria-describedby="usage-formulas">{USAGE_TEXT.legacy}</th>
+          <th scope="col" title={USAGE_TEXT.pricedHint} aria-describedby="usage-formulas">{USAGE_TEXT.priced}</th>
+          <th scope="col">{USAGE_TEXT.cost}</th>
+        </tr></thead>
         <tbody>
           {rows.map((r) => {
             const id = prefix + r.key, isOpen = open === id;
@@ -101,16 +118,30 @@ function UsageTable({ title, testId, first, rows, open, prefix, setOpen, detail,
                     <button type="button" className="link usage-open" aria-expanded={isOpen} data-testid={`${testId}-open`} onClick={() => setOpen(isOpen ? undefined : id)}>{r.name}</button>
                   </th>
                   <td data-label={USAGE_TEXT.turns}>{r.turns}</td>
-                  <td data-label={USAGE_TEXT.tokens}>{tokensText(r)}</td>
+                  <td data-label={USAGE_TEXT.legacy}>{totalTokensText(r.legacyTokens, r.estTurns)}</td>
+                  <td data-label={USAGE_TEXT.priced}>{totalTokensText(r.pricedTokens, r.estTurns)}</td>
                   <td data-label={USAGE_TEXT.cost}>{costText(r)}</td>
                 </tr>
                 {isOpen ? detail(r.key).map((p) => (
-                  <tr key={`${p.person}/${p.agent}`} className="usage-detail" data-testid={`${testId}-detail`}>
-                    <th scope="row" data-label={first === USAGE_TEXT.person ? USAGE_TEXT.agent : USAGE_TEXT.person}>{detailName(p)}</th>
-                    <td data-label={USAGE_TEXT.turns}>{p.turns}</td>
-                    <td data-label={USAGE_TEXT.tokens}>{tokensText(p)}</td>
-                    <td data-label={USAGE_TEXT.cost}>{costText(p)}</td>
-                  </tr>
+                  <Fragment key={`${p.person}/${p.agent}`}>
+                    <tr className="usage-detail" data-testid={`${testId}-detail`}>
+                      <th scope="row" data-label={first === USAGE_TEXT.person ? USAGE_TEXT.agent : USAGE_TEXT.person}>{detailName(p)}</th>
+                      <td data-label={USAGE_TEXT.turns}>{p.turns}</td>
+                      <td data-label={USAGE_TEXT.legacy}>{totalTokensText(p.legacyTokens, p.estTurns)}</td>
+                      <td data-label={USAGE_TEXT.priced}>{totalTokensText(p.pricedTokens, p.estTurns)}</td>
+                      <td data-label={USAGE_TEXT.cost}>{costText(p)}</td>
+                    </tr>
+                    <tr className="usage-detail usage-buckets" data-testid={`${testId}-buckets`}>
+                      <td colSpan={5}>
+                        <dl className="usage-bucket-list" aria-label={USAGE_TEXT.buckets(detailName(p))}>
+                          <div><dt>{USAGE_TEXT.uncachedInput}</dt><dd>{compact(p.inputTokens)}</dd></div>
+                          <div><dt>{USAGE_TEXT.cacheWrite}</dt><dd>{compact(p.cacheWriteTokens)}</dd></div>
+                          <div><dt>{USAGE_TEXT.cacheRead}</dt><dd>{compact(p.cacheReadTokens)}</dd></div>
+                          <div><dt>{USAGE_TEXT.output}</dt><dd>{compact(p.outputTokens)}</dd></div>
+                        </dl>
+                      </td>
+                    </tr>
+                  </Fragment>
                 )) : null}
               </Fragment>
             );

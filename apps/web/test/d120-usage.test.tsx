@@ -1,23 +1,30 @@
 // D120: Settings → Usage. The numbers in words, the range switch, a row opening the other split, the empty and failed states,
 // and the client reading the answer strictly (bad keys dropped, numbers whole and not negative).
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+// #375: both token totals (Legacy-style and Priced) in the tables, the four buckets in an open detail row, the formula note
+// (with the column headers described by it), and the old-server fallback when the four buckets are absent.
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { UsageSection, compact, costText, tokensText, USAGE_TEXT } from "../src/UsageSection";
+import { UsageSection, compact, costText, totalTokensText, USAGE_TEXT } from "../src/UsageSection";
 import { usageReportOf, type UsageReport } from "../src/api";
 
 const report: UsageReport = {
   range: "today", since: "2026-12-14", pricesDate: "2026-12-14",
-  people: [{ key: "p_mia", name: "Mia (member)", turns: 3, inputTokens: 12_500, outputTokens: 900, estTurns: 1, costUsd: 0.42, included: true },
-    { key: "system", name: "Agents and reminders", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 0, included: true }],
-  agents: [{ key: "ada", name: "Ada", turns: 4, inputTokens: 12_510, outputTokens: 910, estTurns: 1, costUsd: 0.42, included: true }],
-  pairs: [{ person: "p_mia", agent: "ada", turns: 3, inputTokens: 12_500, outputTokens: 900, estTurns: 1, costUsd: 0.42 }, { person: "system", agent: "ada", turns: 1, inputTokens: 10, outputTokens: 10, estTurns: 0, included: true }],
+  people: [
+    { key: "p_mia", name: "Mia (member)", turns: 3, inputTokens: 10_000, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 900, legacyTokens: 12_900, pricedTokens: 13_800, estTurns: 1, costUsd: 0.42, included: true },
+    { key: "system", name: "Agents and reminders", turns: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10, legacyTokens: 20, pricedTokens: 20, estTurns: 0, included: true },
+  ],
+  agents: [{ key: "ada", name: "Ada", turns: 4, inputTokens: 10_010, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 910, legacyTokens: 12_920, pricedTokens: 13_820, estTurns: 1, costUsd: 0.42, included: true }],
+  pairs: [
+    { person: "p_mia", agent: "ada", turns: 3, inputTokens: 10_000, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 900, legacyTokens: 12_900, pricedTokens: 13_800, estTurns: 1, costUsd: 0.42 },
+    { person: "system", agent: "ada", turns: 1, inputTokens: 10, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 10, legacyTokens: 20, pricedTokens: 20, estTurns: 0, included: true },
+  ],
 };
 
 describe("D120 words", () => {
   it("tokens, estimates and costs", () => {
     expect(compact(999)).toBe("999"); expect(compact(1234)).toBe("1.2k"); expect(compact(12_500)).toBe("13k"); expect(compact(2_500_000)).toBe("2.5M");
-    expect(tokensText({ inputTokens: 12_500, outputTokens: 900, estTurns: 0 })).toBe("13k in · 900 out");
-    expect(tokensText({ inputTokens: 1, outputTokens: 2, estTurns: 1 })).toBe("1 in · 2 out (est.)");
+    expect(totalTokensText(12_500, 0)).toBe("13k");
+    expect(totalTokensText(1, 1)).toBe("1 (est.)");
     expect(costText({ included: true })).toBe("included");
     expect(costText({ costUsd: 1.234 })).toBe("$1.23");
     expect(costText({ costUsd: 0.001 })).toBe("under $0.01");
@@ -37,13 +44,28 @@ describe("D120 section", () => {
     expect(usage).toHaveBeenCalledWith("today");
     expect(screen.getByTestId("usage-range-today")).toHaveAttribute("aria-checked", "true");
     const rows = screen.getAllByTestId("usage-people-row");
-    expect(rows[0]).toHaveTextContent("Mia (member)313k in · 900 out (est.)$0.42 (est.) + included");
+    expect(rows[0]).toHaveTextContent("Mia (member)313k (est.)14k (est.)$0.42 (est.) + included");
     expect(screen.getByTestId("usage-agents-row")).toHaveTextContent("Ada4");
+    // #375: the formula note explains both totals in one line, and both token headers are described by it.
+    expect(screen.getByTestId("usage-formulas")).toHaveTextContent(USAGE_TEXT.formula);
+    for (const label of [USAGE_TEXT.legacy, USAGE_TEXT.priced]) {
+      const th = screen.getAllByRole("columnheader", { name: label })[0]!;
+      expect(th).toHaveAttribute("aria-describedby", "usage-formulas");
+      expect(th).toHaveAttribute("title");
+    }
     fireEvent.click(screen.getAllByTestId("usage-people-open")[0]!);
     expect(screen.getAllByTestId("usage-people-open")[0]).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("usage-people-detail")).toHaveTextContent("Ada313k in · 900 out (est.)$0.42 (est.)");
+    expect(screen.getByTestId("usage-people-detail")).toHaveTextContent("Ada313k (est.)14k (est.)$0.42 (est.)");
+    // #375: the open detail row shows the four buckets for that pair.
+    const buckets = screen.getByTestId("usage-people-buckets");
+    expect(buckets).toHaveTextContent("Uncached input10kCache write2kCache read4kOutput900");
+    expect(buckets.querySelector("dl")).toHaveAttribute("aria-label", USAGE_TEXT.buckets("Ada"));
+    expect(within(buckets).getAllByRole("term").map((d) => d.textContent)).toEqual(["Uncached input", "Cache write", "Cache read", "Output"]);
+    expect(within(buckets).getAllByRole("definition").map((d) => d.textContent)).toEqual(["10k", "2k", "4k", "900"]);
     fireEvent.click(screen.getByTestId("usage-agents-open"));
     expect(screen.getAllByTestId("usage-agents-detail").map((r) => r.querySelector("th")!.textContent)).toEqual(["Mia (member)", "Agents and reminders"]);
+    expect(screen.getAllByTestId("usage-agents-buckets")).toHaveLength(2);
+    expect(screen.getAllByTestId("usage-agents-buckets")[1]).toHaveTextContent("Uncached input10Cache write0Cache read0Output10");
     fireEvent.click(screen.getByTestId("usage-range-30d"));
     await waitFor(() => expect(usage).toHaveBeenLastCalledWith("30d"));
     expect(screen.getByTestId("usage-note")).toHaveTextContent("providers' published prices on 2026-12-14");
@@ -66,9 +88,23 @@ describe("D120 api reading", () => {
       agents: [{ key: "ada", name: "Ada", turns: 1, inputTokens: 1, outputTokens: 1, estTurns: 0, costUsd: -1, included: true }],
       pairs: [{ person: "p_mia", agent: "ada", turns: 1 }, { person: "bad\nkey", agent: "ada" }] }, "7d");
     expect(r.since).toBeUndefined();
-    expect(r.people).toEqual([{ key: "p_mia", name: "Mia", turns: 2, inputTokens: 0, outputTokens: 0, estTurns: 1, costUsd: null }]);
+    expect(r.people).toEqual([{ key: "p_mia", name: "Mia", turns: 2, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, legacyTokens: 0, pricedTokens: 0, estTurns: 1, costUsd: null }]);
     expect(r.agents[0]).toMatchObject({ costUsd: null, included: true });
     expect(r.pairs).toHaveLength(1);
     expect(usageReportOf(null, "today")).toEqual({ range: "today", people: [], agents: [], pairs: [], pricesDate: "" });
+  });
+  it("#375 keeps the four buckets and both totals, derives them on an old server, and drops bad bucket values", () => {
+    const r = usageReportOf({ people: [
+      { key: "p_new", name: "New", turns: 2, inputTokens: 1000, cacheWriteTokens: 200, cacheReadTokens: 3000, outputTokens: 100, legacyTokens: 1300, pricedTokens: 1650, estTurns: 1 },
+      { key: "p_derived", name: "Derived", turns: 1, inputTokens: 1000, cacheWriteTokens: 200, cacheReadTokens: 3000, outputTokens: 100, estTurns: 0 },
+      { key: "p_old", name: "Old server", turns: 1, inputTokens: 500, outputTokens: 50, estTurns: 0 },
+      { key: "p_bad", name: "Bad buckets", turns: 1, inputTokens: 40, cacheWriteTokens: "x", cacheReadTokens: -1, outputTokens: 2, legacyTokens: -5, pricedTokens: "x", estTurns: 0 },
+    ] }, "today");
+    expect(r.people[0]).toMatchObject({ inputTokens: 1000, cacheWriteTokens: 200, cacheReadTokens: 3000, outputTokens: 100, legacyTokens: 1300, pricedTokens: 1650 });
+    // The server's two totals are used when sent; without them the page derives both from the buckets.
+    expect(r.people[1]).toMatchObject({ legacyTokens: 1300, pricedTokens: 1650 });
+    // An old server has no cache buckets: both totals fall back to input + output.
+    expect(r.people[2]).toMatchObject({ inputTokens: 500, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 50, legacyTokens: 550, pricedTokens: 550 });
+    expect(r.people[3]).toMatchObject({ inputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 2, legacyTokens: 42, pricedTokens: 42 });
   });
 });

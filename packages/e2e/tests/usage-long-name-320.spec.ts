@@ -78,8 +78,12 @@ test.describe("Settings → Usage with a long agent name at 320 px", () => {
     const personDetail = sec.getByTestId("usage-people-detail");
     await expect(personDetail).toHaveCount(1);
     await expect(personDetail).toContainText(LONG);
+    // #375: the open detail row also shows the four token buckets, and they fit inside the card too.
+    const personBuckets = sec.getByTestId("usage-people-buckets");
+    await expect(personBuckets).toHaveCount(1);
+    await expect(personBuckets).toContainText("Uncached input");
     await noOverflow(page, "by-person detail open");
-    await insideViewport(page, ["usage-people-row", "usage-people-detail", "usage-agents-row"]);
+    await insideViewport(page, ["usage-people-row", "usage-people-detail", "usage-people-buckets", "usage-agents-row"]);
     await sec.screenshot({ path: test.info().outputPath("usage-long-name-320-person-open.png") });
 
     // By-agent split: the long name is the row button (it wraps); its detail row names the person.
@@ -88,8 +92,11 @@ test.describe("Settings → Usage with a long agent name at 320 px", () => {
     const agentDetail = sec.getByTestId("usage-agents-detail");
     await expect(agentDetail).toHaveCount(1);
     await expect(agentDetail).toContainText("Owner");
+    const agentBuckets = sec.getByTestId("usage-agents-buckets");
+    await expect(agentBuckets).toHaveCount(1);
+    await expect(agentBuckets).toContainText("Output");
     await noOverflow(page, "by-agent detail open");
-    await insideViewport(page, ["usage-agents-row", "usage-agents-detail", "usage-people-row"]);
+    await insideViewport(page, ["usage-agents-row", "usage-agents-detail", "usage-agents-buckets", "usage-people-row"]);
     await sec.screenshot({ path: test.info().outputPath("usage-long-name-320-agent-open.png") });
 
     // The long row button still wraps inside its card instead of pushing the card out.

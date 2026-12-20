@@ -5,14 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type UsageReport } from "../src/api";
 import { setLocale } from "../src/i18n";
 import { ProvidersSection, providerSignInErrorText } from "../src/Providers";
-import { UsageSection, USAGE_TEXT, costText, tokensText } from "../src/UsageSection";
+import { UsageSection, USAGE_TEXT, costText, totalTokensText } from "../src/UsageSection";
 
 afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
 const report: UsageReport = {
   range: "today", since: "2026-12-14", pricesDate: "2026-12-14",
-  people: [{ key: "p_mia", name: "Mia", turns: 3, inputTokens: 12_500, outputTokens: 900, estTurns: 1, costUsd: 0.42, included: true }],
-  agents: [{ key: "ada", name: "Ada", turns: 3, inputTokens: 12_500, outputTokens: 900, estTurns: 0, costUsd: null }],
-  pairs: [],
+  people: [{ key: "p_mia", name: "Mia", turns: 3, inputTokens: 10_000, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 900, legacyTokens: 12_900, pricedTokens: 13_800, estTurns: 1, costUsd: 0.42, included: true }],
+  agents: [{ key: "ada", name: "Ada", turns: 3, inputTokens: 10_000, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 900, legacyTokens: 12_900, pricedTokens: 13_800, estTurns: 0, costUsd: null }],
+  pairs: [{ person: "p_mia", agent: "ada", turns: 3, inputTokens: 10_000, cacheWriteTokens: 2_000, cacheReadTokens: 4_000, outputTokens: 900, legacyTokens: 12_900, pricedTokens: 13_800, estTurns: 1, costUsd: 0.42 }],
 };
 
 describe("D140 Settings in zh-CN", () => {
@@ -23,14 +23,22 @@ describe("D140 Settings in zh-CN", () => {
     expect(screen.getByRole("heading", { level: 2 })).toHaveTextContent("用量");
     expect(screen.getByTestId("usage-range-7d")).toHaveTextContent("7 天");
     expect(screen.getByTestId("usage-people")).toHaveTextContent("成员");
-    expect(screen.getByTestId("usage-people")).toHaveTextContent("输入 13k · 输出 900（估）");
+    expect(screen.getByTestId("usage-people")).toHaveTextContent("旧版统计");
+    expect(screen.getByTestId("usage-people")).toHaveTextContent("13k（估）");
+    expect(screen.getByTestId("usage-people")).toHaveTextContent("14k（估）");
     expect(screen.getByTestId("usage-agents")).toHaveTextContent("无价格");
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["按成员", "按智能体"]);
+    // #375: the formula note and the open detail row's four buckets are in Chinese too.
+    expect(screen.getByTestId("usage-formulas")).toHaveTextContent("旧版统计 = 未缓存输入 + 缓存写入 + 输出 · 计价统计 = 未缓存输入 + 输出 + 1.25 × 缓存写入 + 0.1 × 缓存读取。");
+    fireEvent.click(screen.getByTestId("usage-people-open"));
+    const buckets = screen.getByTestId("usage-people-buckets");
+    expect(buckets).toHaveTextContent("未缓存输入10k缓存写入2k缓存读取4k输出900");
+    expect(buckets.querySelector("dl")).toHaveAttribute("aria-label", "Ada 的令牌明细");
     // USAGE_TEXT is read through getters: each word follows the language (the guard doesn't scan this object)
-    expect([USAGE_TEXT.title, USAGE_TEXT.empty, USAGE_TEXT.failed, USAGE_TEXT.person, USAGE_TEXT.agent, USAGE_TEXT.turns, USAGE_TEXT.tokens, USAGE_TEXT.cost, USAGE_TEXT.ranges.today])
-      .toEqual(["用量", "这段时间还没有用量。", "无法加载用量，请重试。", "成员", "智能体", "轮数", "令牌", "费用", "今天"]);
+    expect([USAGE_TEXT.title, USAGE_TEXT.empty, USAGE_TEXT.failed, USAGE_TEXT.person, USAGE_TEXT.agent, USAGE_TEXT.turns, USAGE_TEXT.legacy, USAGE_TEXT.priced, USAGE_TEXT.uncachedInput, USAGE_TEXT.cacheWrite, USAGE_TEXT.cacheRead, USAGE_TEXT.output, USAGE_TEXT.cost, USAGE_TEXT.ranges.today])
+      .toEqual(["用量", "这段时间还没有用量。", "无法加载用量，请重试。", "成员", "智能体", "轮数", "旧版统计", "计价统计", "未缓存输入", "缓存写入", "缓存读取", "输出", "费用", "今天"]);
     expect(screen.getByTestId("usage-note")).toHaveTextContent("各服务商公开价格");
-    expect(tokensText({ inputTokens: 1, outputTokens: 2, estTurns: 0 })).toBe("输入 1 · 输出 2");
+    expect(totalTokensText(1, 1)).toBe("1（估）");
     expect(costText({ costUsd: 0.001 })).toBe("不到 $0.01");
     expect(costText({ included: true })).toBe("已包含");
   });
