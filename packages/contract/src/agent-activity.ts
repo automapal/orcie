@@ -15,6 +15,15 @@ export interface AgentActivityRow {
   readonly actions: number;
   /** Tasks it finished as done. */
   readonly tasksDone: number;
+  /** #407: turns that ended in NO_REPLY (or a dropped acknowledgement) out of replyTurns, counted since the server started (in memory). */
+  readonly noReplyTurns: number;
+  readonly replyTurns: number;
+  /** #407: NO_REPLY share of replyTurns, 0 to 1; null before any turn was counted. */
+  readonly noReplyRate: number | null;
+  /** #407: runs of agent-only messages (4 or more with no person between) the agent took part in. */
+  readonly agentOnlyRuns: number;
+  /** #407: chats the agent was in that were paused at the 30-message backstop. */
+  readonly chatsPaused: number;
   /** Distinct pull requests it linked (opened, reviewed or mentioned; the code host is not asked who authored them): links ending /pull/<n> in its posts or task evidence. null when it has no code-host link. */
   readonly prsLinked: number | null;
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addressing, wakeTargets } from "../src/domain/addressing.js";
 import { createScheduler } from "../src/domain/scheduler.js";
-import { IMITATION_PLACEHOLDER, messageLine, replyToPost, wakeNote } from "../src/domain/turns.js";
+import { IMITATION_PLACEHOLDER, classifyAsk, messageLine, nameOnly, replyToPost, wakeNote } from "../src/domain/turns.js";
 import { createRouter, type Router } from "../src/domain/conversation-router.js";
 import { platformRules } from "../src/domain/profile.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
@@ -110,7 +110,7 @@ describe("turn text", () => {
   it("says why the agent was woken and where the answer goes", () => {
     expect(platformRules("Ada")).toContain("one post per result, at most 5 lines");
     expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).not.toContain("one post per result");
-    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain('You were asked something in the room "Team"');
+    expect(wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: true })).toContain('You were asked a question in the room "Team"');
     const n = wakeNote({ agentName: "Ada", conversationTitle: "Team", kind: "room", asked: false });
     expect(n).toContain("nobody asked you directly"); expect(n).toContain("NO_REPLY");
   });
@@ -238,7 +238,7 @@ describe("rooms", () => {
     expect(bo.prompt).toContain("#1 user: Ada, status?");   // saw the earlier message now
     expect(bo.prompt).toContain("#2 Ada: ada here");        // and Ada's reply, tagged with her name
     expect(bo.prompt).toContain("#3 user: Bo, and you?");
-    expect(bo.prompt).toContain("You were asked something");
+    expect(bo.prompt).toContain("You were asked a question");
   });
   it("D106: an owner message naming nobody wakes only the owner-facing agent (the earliest-joined, unset); everyone/@here wake all in parallel", async () => {
     const { room } = world();
@@ -480,14 +480,14 @@ describe("scenario 4: messages sent while a turn runs", () => {
 });
 
 describe("no loop guard (owner decision 2026-12-18)", () => {
-  it("agents keep waking each other in a room past 12 messages in a row, with no paused notice", async () => {
+  it("agents keep waking each other past 12 messages in a row, up to the 30-message backstop (one paused notice)", async () => {
     const { room } = world();
     let n = 0;
     script = ({ agentId }) => (++n > 40 ? "NO_REPLY" : agentId === "ada" ? "@Bo your turn" : "@Ada your turn");
     owner(room.id, "Ada, start"); await router.idle();
     const agentMsgs = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent");
-    expect(agentMsgs).toHaveLength(40);
-    expect(texts(room.id).filter((t) => t.startsWith("System: Automatic replies are paused"))).toEqual([]);
+    expect(agentMsgs).toHaveLength(30);
+    expect(texts(room.id).filter((t) => t.startsWith("System: Paused agent-to-agent chat"))).toHaveLength(1);
   });
   it("an owner DM takes more than 25 agent messages in a row without a paused notice", async () => {
     const { ada } = world();
@@ -831,8 +831,8 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     const { ada } = world(); withPairs();
     script = ({ agentId, prompt }) => agentId === "ada" && prompt.includes("start")
       ? { text: "asked Bo", tools: [["send_message", { to: "Bo", text: "colour?" }]] }
-      : agentId === "bo" && prompt.includes("colour?") && prompt.includes("You were asked something") ? "teal"
-      : agentId === "ada" && prompt.includes("teal") && prompt.includes("You were asked something")
+      : agentId === "bo" && prompt.includes("colour?") && prompt.includes("You were asked a question") ? "teal"
+      : agentId === "ada" && prompt.includes("teal") && prompt.includes("You are shown a result you asked for")
         ? { text: "thanks!", tools: [["send_message", { to: "owner", text: "Bo says teal" }]] }
       : prompt.includes("nobody asked you directly") ? "NO_REPLY" : "chatter";
     owner(ada.dmId, "start"); await router.idle();
@@ -840,7 +840,7 @@ describe("agent-to-agent DM (send_message {to}, spec 01)", () => {
     expect(texts(id)).toEqual(["Ada: colour?", "Bo: teal", "Ada: thanks!"]); // Bo was woken by "thanks!" unasked and stayed quiet
     expect(texts(ada.dmId)).toContain("Ada: Bo says teal"); // the answer reached the owner
     const pairTurns = calls.filter((c) => c.prompt.includes("your chat with another agent"));
-    expect(pairTurns.map((c) => [c.agentId, c.prompt.includes("You were asked something")])).toEqual([["bo", true], ["ada", true], ["bo", false]]);
+    expect(pairTurns.map((c) => [c.agentId, !c.prompt.includes("nobody asked you directly")])).toEqual([["bo", true], ["ada", true], ["bo", false]]);
     expect(pairTurns[0]!.prompt).toContain("use send_message with to \"owner\"");
   });
   it("a ping-pong in an agent pair runs past 10 with no paused notice (it ends when an agent stops)", async () => {
@@ -1521,8 +1521,8 @@ describe("#373 prompt efficiency: legacy-shaped per-turn prompt and session kept
     const c = calls.find((x) => x.agentId === "ada")!;
     for (const s of ["Every owner is your boss", "write @name", "A thread reply wakes only", "Reply as a normal chat message", "one post per result, at most 5 lines"]) expect(c.system, s).toContain(s);
     for (const s of ["Every owner is your boss", "write @name", "A thread reply wakes only", "one post per result, at most 5 lines"]) expect(c.prompt, s).not.toContain(s);
-    expect(c.prompt).toContain('You were asked something in the room "Team". Your reply is posted there.');
-    expect(c.prompt).toMatch(/^\[platform note for Ada\] You were asked something/);
+    expect(c.prompt).toContain('You were asked a question in the room "Team". Answer it in one or two lines first. Your reply is posted there.');
+    expect(c.prompt).toMatch(/^\[platform note for Ada\] You were asked a question/);
   });
   it("roster and rooms blocks are sent on a new session or when they changed, not on every turn", async () => {
     const { ada, room } = world();
@@ -2356,5 +2356,67 @@ describe("signed work, but not in chat (owner, 2026-12-09: the room already show
     expect(t).toContain("outside this chat");
     expect(t).toContain("Chat messages need no signature");
     expect(t).not.toMatch(/\(messages,/);
+  });
+});
+
+describe("#407 agents with sense", () => {
+  const pings = () => { let n = 0; return ({ agentId }: { agentId: string }) => (++n > 60 ? "NO_REPLY" : agentId === "ada" ? "@Bo" : "@Ada"); };
+  it("wake texts per reason (snapshot)", () => {
+    const base = { agentName: "Ada", conversationTitle: "Team", kind: "room" as const };
+    const out = {
+      task: wakeNote({ ...base, asked: true, reason: "task" }),
+      question: wakeNote({ ...base, asked: true, reason: "question" }),
+      result: wakeNote({ ...base, asked: true, reason: "result" }),
+      fyi: wakeNote({ ...base, asked: false, reason: "fyi" }),
+      run: wakeNote({ ...base, asked: false, reason: "fyi", agentRun: { count: 6, since: "2026-12-20 10:00 UTC" } }),
+    };
+    expect(out).toMatchInlineSnapshot(`
+      {
+        "fyi": "[platform note for Ada] New messages arrived in the room "Team"; nobody asked you directly. Thanks, acknowledgements and updates need no reply: reply with exactly NO_REPLY, and never acknowledge an acknowledgement. Post only a new result or a blocking question. Your reply is posted there.",
+        "question": "[platform note for Ada] You were asked a question in the room "Team". Answer it in one or two lines first. Your reply is posted there.",
+        "result": "[platform note for Ada] You are shown a result you asked for in the room "Team". Continue your work; don't comment on the result. Your reply is posted there. If there is nothing more to do, reply with exactly NO_REPLY.",
+        "run": "[platform note for Ada] New messages arrived in the room "Team"; nobody asked you directly. Thanks, acknowledgements and updates need no reply: reply with exactly NO_REPLY, and never acknowledge an acknowledgement. Post only a new result or a blocking question. Your reply is posted there. The last 6 messages were between agents, and no person has spoken since 2026-12-20 10:00 UTC; post only if you have a new result or a blocking question.",
+        "task": "[platform note for Ada] You were given work in the room "Team". Do it and post only the result (a link, a number, what changed), not a plan or an acknowledgement. Your reply is posted there.",
+      }
+    `);
+  });
+  it("classifyAsk and nameOnly", () => {
+    expect(classifyAsk("Ada, status?")).toBe("question");
+    expect(classifyAsk("Ada, ship the fix")).toBe("task");
+    expect(nameOnly("@Bo", ["Bo"])).toBe(true);
+    expect(nameOnly("Thanks Bo!", ["Bo"])).toBe(true);
+    expect(nameOnly("@Bo, can you check?", ["Bo"])).toBe(false);
+    expect(nameOnly("@Bo deployed v2, 3 tests green", ["Bo"])).toBe(false);
+  });
+  it("name-only replies stop waking as asked once agents have talked past the sense threshold, and the backstop pauses at 30 with one notice", async () => {
+    const { room } = world();
+    script = pings();
+    owner(room.id, "Ada, start"); await router.idle();
+    const agentMsgs = (store.messages(room.id, {}) ?? []).filter((m) => m.senderRole === "agent");
+    expect(agentMsgs).toHaveLength(30);
+    expect(texts(room.id).filter((t) => t.startsWith("System: Paused agent-to-agent chat"))).toHaveLength(1);
+    const late = calls.filter((c) => c.prompt.includes("were between agents"));
+    expect(late.length).toBeGreaterThan(0);
+    expect(late.every((c) => c.prompt.includes("nobody asked you directly"))).toBe(true);
+    expect(late[0]!.prompt).toContain("post only if you have a new result or a blocking question");
+    const st = router.replyStats("2000-01-01");
+    expect((st.get("ada")?.paused ?? 0) + (st.get("bo")?.paused ?? 0)).toBeGreaterThan(0);
+    expect((st.get("ada")?.runs ?? 0) + (st.get("bo")?.runs ?? 0)).toBeGreaterThan(0);
+  });
+  it("a person's post clears the pause, a question still gets an answer, and an assigned task still gets a result post", async () => {
+    const { room } = world();
+    script = pings();
+    owner(room.id, "Ada, start"); await router.idle();
+    const before = (store.messages(room.id, {}) ?? []).length;
+    calls.length = 0;
+    script = ({ agentId }) => (agentId === "ada" ? "teal" : "NO_REPLY");
+    owner(room.id, "Ada, what colour?"); await router.idle();
+    expect(calls.some((c) => c.agentId === "ada" && c.prompt.includes("You were asked a question"))).toBe(true);
+    expect(texts(room.id).slice(before)).toContain("Ada: teal");
+    calls.length = 0;
+    script = ({ agentId }) => (agentId === "ada" ? "done: PR #9" : "NO_REPLY");
+    owner(room.id, "Ada, fix the build"); await router.idle();
+    expect(calls.some((c) => c.agentId === "ada" && c.prompt.includes("You were given work"))).toBe(true);
+    expect(texts(room.id)).toContain("Ada: done: PR #9");
   });
 });
