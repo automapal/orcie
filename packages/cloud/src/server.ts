@@ -222,7 +222,7 @@ export function createCloudServer(o: CloudServerOptions): { server: Server; byte
         let ids: unknown;
         try { ids = (JSON.parse(raw.toString("utf8")) as { ids?: unknown }).ids; } catch { return json(res, 400, { error: "bad_body" }); }
         if (!Array.isArray(ids) || ids.length > 1000) return json(res, 400, { error: "bad_body" });
-        for (const id of ids) if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)) { try { o.activity.note(id, "tunnel"); } catch { /* counting never fails the relay */ } }
+        for (const id of ids) if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)) { try { o.activity.note(id, "tunnel"); o.registry?.touch(id, "tunnel"); } catch { /* counting never fails the relay */ } }
         res.writeHead(204).end();
         return;
       }

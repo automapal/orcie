@@ -276,17 +276,47 @@ export class Names {
   }
 
   /** Giving the name up: it goes on hold for 30 days. Returns the name released, if there was one. */
-  release(instanceId: string): string | undefined {
+  release(instanceId: string, holdOwner?: string): string | undefined {
     const have = this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(instanceId) as { name: string } | undefined;
     if (!have) return undefined;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until) VALUES (?, ?, ?)").run(have.name, instanceId, this.nowS() + HOLD_S);
+      this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(have.name, instanceId, this.nowS() + HOLD_S, holdOwner ?? null);
       this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(instanceId);
       this.db.exec("COMMIT");
     } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
     this.gone(have.name);
     return have.name;
+  }
+
+  /**
+   * #387: the signed-in account releases the name of one of its own instances (held 30 days for the same key, and not for another account).
+   * `not_found` for an instance that isn't this account's (the same answer as an unknown one), `no_name` if it holds none.
+   */
+  releaseFor(owner: string, instanceId: string): { ok: true; name: string } | { ok: false; code: "not_found" | "no_name" } {
+    const inst = this.o.registry.instanceAny(instanceId);
+    if (!inst || inst.revoked || inst.owner !== owner) return { ok: false, code: "not_found" };
+    const name = this.release(instanceId, owner);
+    return name ? { ok: true, name } : { ok: false, code: "no_name" };
+  }
+
+  /** #387: the signed-in account unlinks one of its own instances: the same end state as the instance's signed Disconnect. */
+  unlinkFor(owner: string, instanceId: string): { ok: true; name?: string } | { ok: false; code: "not_found" } {
+    const inst = this.o.registry.instanceAny(instanceId);
+    if (!inst || inst.revoked || inst.owner !== owner) return { ok: false, code: "not_found" };
+    this.db.exec("BEGIN IMMEDIATE");
+    let gone: string | undefined;
+    try {
+      gone = (this.db.prepare("SELECT name FROM names WHERE instance_id = ?").get(instanceId) as { name: string } | undefined)?.name;
+      this.db.prepare("DELETE FROM names WHERE instance_id = ?").run(instanceId);
+      this.db.prepare("DELETE FROM name_holds WHERE instance_id = ?").run(instanceId);
+      if (gone) this.db.prepare("INSERT OR REPLACE INTO name_holds (name, instance_id, until, owner) VALUES (?, ?, ?, ?)").run(gone, `key:${inst.publicKey}`, this.nowS() + DISCONNECT_HOLD_S, owner);
+      this.db.prepare("DELETE FROM name_claims WHERE instance_id = ?").run(instanceId);
+      this.db.exec("COMMIT");
+    } catch (e) { try { this.db.exec("ROLLBACK"); } catch { /* ended */ } throw e; }
+    this.o.registry.remove(instanceId);
+    if (gone) this.gone(gone);
+    return gone ? { ok: true, name: gone } : { ok: true };
   }
 
   /**

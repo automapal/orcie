@@ -81,6 +81,32 @@ export class Registry {
     if (!cols.has("last_poll")) this.db.exec("ALTER TABLE registrations ADD COLUMN last_poll INTEGER");
     // D84: every signed start, kept an hour: the per-address hourly cap, and each nonce used once even after its request is gone.
     this.db.exec("CREATE TABLE IF NOT EXISTS d84_starts (nonce TEXT PRIMARY KEY, client TEXT NOT NULL, at INTEGER NOT NULL)");
+    // #387: when an instance last checked in (a signed call) and when the relay last reported its tunnel open, and its version.
+    this.db.exec("CREATE TABLE IF NOT EXISTS instance_status (instance_id TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, tunnel_seen INTEGER, version TEXT NOT NULL DEFAULT '')");
+  }
+  private readonly touched = new Map<string, number>();
+
+  /**
+   * #387: an authenticated check-in (`poll`) or the relay's report of an open tunnel (`tunnel`). Written at most once a minute per
+   * instance and kind (a poll costs a map lookup). Unknown or revoked ids are ignored. `version` is only kept if it is well formed.
+   */
+  touch(instanceId: string, via: "poll" | "tunnel", version?: string): void {
+    const now = this.nowS(), k = `${instanceId}|${via}`;
+    if (now - (this.touched.get(k) ?? -Infinity) < 60) return;
+    if (!this.instance(instanceId)) return;
+    const v = typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}(-[a-z0-9.]{1,16})?$/.test(version) ? version : "";
+    this.db.prepare(`INSERT INTO instance_status (instance_id, last_seen, tunnel_seen, version) VALUES (?, ?, ?, ?)
+      ON CONFLICT(instance_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen), tunnel_seen = COALESCE(excluded.tunnel_seen, tunnel_seen), version = CASE WHEN excluded.version <> '' THEN excluded.version ELSE version END`)
+      .run(instanceId, now, via === "tunnel" ? now : null, v);
+    if (this.touched.size > 100_000) this.touched.clear();
+    this.touched.set(k, now);
+  }
+
+  /** #387: this account's active instances, oldest first. Only rows whose owner is exactly `owner`. */
+  listOwned(owner: string): Array<{ instanceId: string; created: number; lastSeen: number | null; tunnelSeen: number | null; version: string }> {
+    const rows = this.db.prepare(`SELECT i.instance_id, i.created, s.last_seen, s.tunnel_seen, s.version FROM instances i LEFT JOIN instance_status s ON s.instance_id = i.instance_id
+      WHERE i.owner = ? AND i.revoked = 0 ORDER BY i.created, i.instance_id`).all(owner) as Array<{ instance_id: string; created: number; last_seen: number | null; tunnel_seen: number | null; version: string | null }>;
+    return rows.map((r) => ({ instanceId: r.instance_id, created: r.created, lastSeen: r.last_seen, tunnelSeen: r.tunnel_seen, version: r.version ?? "" }));
   }
   private readonly nowMs: () => number;
 
@@ -283,6 +309,7 @@ export class Registry {
   /** Disconnect (the instance's own signed request): the instance and its registration rows are gone, so the same key can register again. */
   remove(instanceId: string): boolean {
     this.db.prepare("DELETE FROM registrations WHERE instance_id = ?").run(instanceId);
+    this.db.prepare("DELETE FROM instance_status WHERE instance_id = ?").run(instanceId);
     return this.db.prepare("DELETE FROM instances WHERE instance_id = ?").run(instanceId).changes > 0;
   }
 
