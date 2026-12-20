@@ -326,6 +326,17 @@ describe("#187 setup --server ends with the service answering and one home-netwo
     expect(out).toMatch(/Not linked: the link below is plain http\. `sudo orcie connect` adds https later\./);
     expect(out).not.toMatch(/2fa enroll|no link until|\.\/orcie |this machine only/);
   });
+  it("#180: option 2 with the device code expired, or with the link skipped, says the two-step line zero times (it is optional since #187), the connect hint once, and ends on the Next line", async () => {
+    const expired = world({ fail: (c, a) => c === "runuser" && a.includes("connect") }); // connect-core's "The code ran out" path exits 1
+    const skipped = world({});
+    for (const [w, flags] of [[expired, { name: "alice" }], [skipped, { yes: true }]] as const) {
+      expect(await serverSetup(w.io, flags)).toBe(0);
+      const out = w.out.join("\n");
+      expect(out.split("Two-step sign-in is needed").length - 1).toBe(0);
+      expect(out.split("sudo orcie connect").length - 1).toBe(1);
+      expect(w.out.at(-1)).toMatch(/^Next: sign in to an AI provider/);
+    }
+  });
   it("linked: the https <name>.lan link, and no 'connect' upgrade offered", async () => {
     const w = world({ lanLink: "https://alice.lan.orcie.automapal.com:7787/api/local-signin?token=abc" });
     expect(await serverSetup(w.io, { name: "alice" })).toBe(0);
