@@ -8,7 +8,7 @@ import { startServer, type RunningServer } from "../src/adapters/http/server.js"
 import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
-import { createHostSessions, createTmuxBridge, isClaudeCommand, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
+import { createHostSessions, createTmuxBridge, runHostTurn, isClaudeCommand, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
 import { ownerSession } from "./browser-auth.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
@@ -55,6 +55,19 @@ describe("#195 link a tmux session: domain", () => {
     const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work", readyMs: 50 });
     expect(await bridge.type("ag", "hello")).toBe(false);
     expect(f.calls.flat().some((x) => x === "load-buffer" || x === "paste-buffer")).toBe(false);
+  });
+  it("a turn on a pane where claude has quit is refused with nothing sent, and the agent is flagged and audited", async () => {
+    const f = fakeTmux(["work"]); f.cmd.v = "zsh";
+    const bridge = createTmuxBridge({ runner: f.runner, tempFile, sleep: async () => undefined, sessionOf: () => "work" });
+    const r = await runHostTurn({ bridge, transcript: () => ({ path: "", text: "" }), now: () => 0, sleep: async () => undefined }, "ag", "rm -rf ~", 1000);
+    expect(r).toEqual({ ok: false, reason: "not_claude" });
+    expect(f.calls.flat().some((x) => ["load-buffer", "paste-buffer", "send-keys"].includes(x))).toBe(false);
+    const audits: string[] = [];
+    const s = createHostSessions({ bridge, linked: () => true, launch: () => undefined, audit: (k) => audits.push(k) });
+    s.flagAttention!("ag"); s.flagAttention!("ag");
+    expect([s.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude"]]);
+    s.clearAttention!("ag");
+    expect(s.attention!("ag")).toBeUndefined();
   });
   const mk = (live: string[]) => {
     const f = fakeTmux(live); const audits: string[] = [];
@@ -118,8 +131,9 @@ describe("#195 link a tmux session: HTTP", () => {
     expect(await g.code(await g.call("POST", "/api/host/links", { session: "nope", name: "Mac" }))).toEqual([409, "tmux_session_gone"]);
     const r = await g.call("POST", "/api/host/links", { session: "work", name: "Mac" });
     expect(r.status).toBe(201);
-    const a = await r.json() as { id: string; host?: { tmuxSession?: string; folder: string } };
+    const a = await r.json() as { id: string; host?: { tmuxSession?: string; noHook?: boolean; folder: string } };
     expect(a.host?.tmuxSession).toBe("work");
+    expect(a.host?.noHook).toBe(true);
     expect(await g.code(await g.call("POST", "/api/host/links", { session: "work", name: "Mac2" }))).toEqual([409, "tmux_session_linked"]);
     const after = await (await g.call("GET", "/api/host/tmux-sessions")).json() as { sessions: Array<{ name: string; linkedTo?: string }> };
     expect(after.sessions[0]?.linkedTo).toBe(a.id);
