@@ -141,6 +141,8 @@ export interface OwnActivity {
   toolEnded(conversationId: string, agentId: string, itemId: string): void;
   /** The room, mirror or membership changed: forget what was sent, so the next state change tells the new targets. */
   forget(conversationId: string, agentId?: string): void;
+  /** Tell every target again about each agent still working: the other side's state falls back to idle after its TTL, so a long tool call needs this heartbeat. */
+  refresh(): void;
 }
 
 export function createOwnActivity(d: OwnActivityDeps): OwnActivity {
@@ -200,6 +202,14 @@ export function createOwnActivity(d: OwnActivityDeps): OwnActivity {
       if (!s) return;
       s.open.delete(itemId);
       publish(conversationId, agentId, s);
+    },
+    refresh() {
+      for (const [k, s] of states) {
+        if (!s.working) continue;
+        const [conversationId, agentId] = k.split("\u0000") as [string, string];
+        s.sent.clear(); // the next publish treats every target as untold and sends the current state again
+        publish(conversationId, agentId, s);
+      }
     },
     forget(conversationId, agentId) {
       if (agentId !== undefined) { states.delete(sk(conversationId, agentId)); return; }
