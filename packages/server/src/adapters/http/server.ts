@@ -821,15 +821,16 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const c4Peer = (id: string) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; };
   const c4Send = (peerId: string, type: string, body: Record<string, unknown>) => peers?.sendFrame(peerId, type, body) ?? false;
   const c4Audit = (kind: string, detail: string) => audit.record({ kind, detail }, clock.now());
+  const roomChanged = (conversationId: string) => store.publishEvent({ type: "room_changed", conversationId });
   const roomHost = createRoomHost({
-    store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity,
+    changed: roomChanged, store: netRooms, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity,
     room: (cid) => { const c = store.conversation(cid); return c && c.kind === "room" && !mirrors.byConversation(cid) ? { name: c.title, archived: c.archived === true } : undefined; },
   });
   const lastRetry = new Map<string, number>(); // D128: when each failed post was last retried (conversation + seq), at most one Retry every few seconds
   /** D128: the id of one room.post, derived from the owner's client message id (so a Retry and every resend are the same post). */
   const mirrorPostId = (conversationId: string, clientMessageId: string) => `p${createHash("sha256").update(`${conversationId}\u0000${clientMessageId}`).digest("base64url").slice(0, 32)}`;
   const roomGuest = createRoomGuest({
-    store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
+    changed: roomChanged, store: mirrors, peer: c4Peer, send: c4Send, audit: c4Audit, now: () => clock.now(), activity: roomActivity, ...(opts.roomPostTimeoutMs ? { postTimeoutMs: opts.roomPostTimeoutMs } : {}), ...(opts.roomPostResendMs ? { resendAfterMs: opts.roomPostResendMs } : {}),
     // D128: the stored delivery state of the owner's posts; a missing line is a deleted one.
     delivery: { get: (cid, seq) => { const m = store.messageBySeq?.(cid, seq); return m ? (m.delivery ? { delivery: m.delivery, ...(m.deliveryFailure ? { failure: m.deliveryFailure } : {}) } : { delivery: "delivered" as const }) : "deleted"; }, set: (cid, seq, st) => { store.setDelivery?.(cid, seq, st); } },
     ownAgent: (aid) => { const a = store.agents().find((x) => x.id === aid); return a ? { name: a.name } : undefined; },
@@ -6254,7 +6255,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { const cutRooms = netRooms.roomIdsOfPeer(id); roomLink?.peerCut(id); for (const rid of cutRooms) roomChanged(rid); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); for (const cid of peerDms?.drop(id) ?? []) { const aid = store.peerDmOf(cid)?.agentId; if (aid) cancelPeerTurn(aid, cid, `pairing ${id} cut`); } for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6328,6 +6329,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       roomLink!.sendRoster(j.peerId, { roomId: j.roomId, roster: roomRosterOf(j.roomId) }); // #357: on join/accept
     }, left: (l) => {
       audit.record({ kind: "room.agent_left", detail: `pairing ${l.peerId}: an agent left a shared room` }, clock.now());
+      roomChanged(l.roomId);
       roomLine(l.roomId, `${l.name} (${l.org}) left the room.`, ["room.guest_left", { name: l.name, org: l.org }], true);
       // #357: a room.agents change; the peer still in the room gets the host's roster again (a whole Orcie leaving is not in it).
       if (netRooms.sharedWith(l.roomId, clock.now()).includes(l.peerId)) roomLink!.sendRoster(l.peerId, { roomId: l.roomId, roster: roomRosterOf(l.roomId) });

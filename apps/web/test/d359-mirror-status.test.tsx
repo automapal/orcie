@@ -119,6 +119,17 @@ describe("#359 mirror host activity: the guest's mirror view", () => {
     expect(screen.getByTestId("mirror-line")).toHaveTextContent("Your agents here: Mina");
   }, 30_000);
 
+  it("refetches the room list on a room_changed event (a guest left, the host cut) without a reload", async () => {
+    window.history.replaceState({}, "", "/c/m1");
+    const api = fakeApi(mirrorRoom(), [{ id: "a1", name: "Mina", status: "idle" }]);
+    render(<App api={api} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);
+    await waitFor(() => expect(FakeES.last).toBeDefined(), { timeout: 10_000 });
+    await waitFor(() => expect(api.conversations).toHaveBeenCalled(), { timeout: 10_000 });
+    const before = (api.conversations as ReturnType<typeof vi.fn>).mock.calls.length;
+    await act(async () => { FakeES.last!.emit({ id: 1, type: "room_changed", conversationId: "m1" }); });
+    await waitFor(() => expect((api.conversations as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before), { timeout: 10_000 });
+  }, 30_000);
+
   it("follows live room_activity events: idle drops the tool label, a new host agent appears named, a busy one updates", async () => {
     window.history.replaceState({}, "", "/c/m1");
     render(<App api={fakeApi(mirrorRoom(), [{ id: "a1", name: "Mina", status: "idle" }])} EventSourceImpl={FakeES as never} pollMs={0} versionPollMs={0} isOwner canSend />);

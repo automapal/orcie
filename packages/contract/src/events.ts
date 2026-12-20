@@ -190,6 +190,11 @@ export type StreamEvent =
    * Live only, never replayed.
    */
   | (Base & { readonly type: "room_activity"; readonly conversationId: string; readonly agentId: string; readonly name: string; readonly state: RoomActivityState; readonly tool?: string })
+  /**
+   * C4: a shared room changed on this instance (a guest left, the host cut the pairing or removed a peer or agent). `conversationId` is the
+   * room on the host, the mirror on the guest. The open room page and the guest's mirror refetch; nothing else travels. Owner only, live only.
+   */
+  | (Base & { readonly type: "room_changed"; readonly conversationId: string })
   /** The session was revoked or the person disabled; the server closes the stream next. */
   | (Base & { readonly type: "session-revoked" })
   /** Last-Event-ID is older than the replay window: refetch lists and message tails. */
@@ -233,7 +238,7 @@ export interface ActivityUpdate {
 }
 
 /** Events only the owner's stream carries; a member's stream must drop them. */
-export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated", "room_activity"];
+export const OWNER_ONLY_EVENT_TYPES: readonly StreamEventType[] = ["activity", "pause", "request", "browser", "hire_plan", "access", "notices", "invites", "remotedm.updated", "room_activity", "room_changed"];
 
 /**
  * `provider_signed_out` (P0, lead's ruling): the agent's AI provider isn't signed in on this server, so it can't answer. Set when

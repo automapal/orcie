@@ -63,6 +63,7 @@ describe("stream events", () => {
         case "invites": return `invites ${ev.waiting}`;
         case "remotedm.updated": return `remotedm ${ev.dmId}`;
         case "room_activity": return `activity ${ev.agentId} ${ev.state}`;
+        case "room_changed": return `room ${ev.conversationId}`;
         default: return assertNever(ev);
       }
     };

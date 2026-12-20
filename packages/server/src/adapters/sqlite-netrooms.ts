@@ -38,6 +38,8 @@ export interface NetRoomStore {
   /** A cut pairing: every membership and invite of the peer goes. Left pairs stay (they only ever refuse). */
   removePeer(peerId: string): number;
   roomsOfPeer(peerId: string): number;
+  /** The rooms this peer has members or an invite in. */
+  roomIdsOfPeer(peerId: string): string[];
 }
 
 export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoomStore & { close(): void } {
@@ -115,6 +117,7 @@ export function openSqliteNetRooms(dataDir: string, workspaceId: string): NetRoo
       q("DELETE FROM net_invites WHERE workspace_id=? AND peer_id=?").run(workspaceId, peerId);
       return Number(a.changes);
     },
+    roomIdsOfPeer(peerId) { return (q("SELECT room_id FROM net_members WHERE workspace_id=? AND peer_id=? UNION SELECT room_id FROM net_invites WHERE workspace_id=? AND peer_id=?").all(workspaceId, peerId, workspaceId, peerId) as { room_id: string }[]).map((r) => r.room_id); },
     roomsOfPeer(peerId) { return num(q("SELECT COUNT(DISTINCT room_id) AS n FROM net_members WHERE workspace_id=? AND peer_id=?").get(workspaceId, peerId)); },
     close() { db.close(); },
   };

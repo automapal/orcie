@@ -235,6 +235,9 @@ function apply(state: StreamState, ev: WebStreamEvent): StreamState {
       const entry: RemoteActivity = { state: st, ...(tool ? { tool } : {}), ...(name ? { name } : {}) };
       return { ...base, roomActivity: { ...state.roomActivity, [cid]: { ...(state.roomActivity?.[cid] ?? {}), [aid]: entry } } };
     }
+    case "room_changed":
+      // C4: a shared room changed; App refetches the room list, so the state itself has nothing to keep.
+      return base;
     case "provider-setup": {
       // #385: a provider's build/bootstrap progress changed. The provider id is validated; a malformed event is dropped.
       const raw = ev as unknown as { providerId?: unknown; id?: unknown; state?: unknown; steps?: unknown; step?: unknown; percent?: unknown; error?: unknown };

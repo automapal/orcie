@@ -16,6 +16,8 @@ export interface RoomHostDeps {
   peer(id: string): { state: string; name: string } | undefined;
   send(peerId: string, type: string, body: Record<string, unknown>): boolean;
   audit(kind: string, detail: string): void;
+  /** The room changed (a peer or agent was removed); the owner's pages refetch. */
+  changed?(conversationId: string): void;
   now(): Date;
   /** C3 #359: received live states of the remote agents (in memory; expired or absent reads idle). */
   activity?: RoomActivityStore;
@@ -73,6 +75,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       d.activity?.forget("host", peerId, conversationId);
       d.send(peerId, "room.leave", { roomId: conversationId });
       d.audit("room.peer_removed", `room ${conversationId}: pairing ${peerId} removed`);
+      d.changed?.(conversationId);
       return { ok: true };
     },
     removeAgent(conversationId, peerId, agentId) {
@@ -81,6 +84,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
       d.activity?.forget("host", peerId, conversationId, agentId);
       d.send(peerId, "room.leave", { roomId: conversationId, agentId });
       d.audit("room.agent_removed", `room ${conversationId}: an agent of pairing ${peerId} removed`);
+      d.changed?.(conversationId);
       return { ok: true };
     },
     accepted(conversationId, peerId) {
