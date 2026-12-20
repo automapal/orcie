@@ -5023,7 +5023,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const names = usageStore.names();
           return send(res, 200, usageView(r, usageStore.rows(usageFromDay(r, clock.now())), usageStore.firstDay(),
             (id) => { const a = known.get(id); return a ? { name: a.name, providerId: a.providerId, model: a.model } : undefined; },
-            (key) => usagePersonName(key, usagePerson, names)));
+            (key) => usagePersonName(key, usagePerson, names), clock.now()));
         }
         case "PATCH /api/agents/:id": {
           const body = await readJson(req);

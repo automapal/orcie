@@ -60,6 +60,11 @@ export interface UsageTokens extends UsageBuckets {
 }
 export const withUsageTotals = (t: UsageBuckets): UsageTokens => ({ ...t, legacyTokens: usageLegacyTokens(t), pricedTokens: usagePricedTokens(t) });
 
+/** #393: one UTC day of an agent's priced tokens (sparkline). */
+export interface UsageDay { readonly day: string; readonly pricedTokens: number }
+/** An agent row; for the 7d and 30d ranges `daily` has one entry per UTC day, oldest first, gaps 0. */
+export interface UsageAgentView extends UsageLineView { readonly daily?: readonly UsageDay[] }
+
 /** One row of the person or agent table, or one (person, agent) pair. */
 export interface UsageLineView extends UsageTokens {
   /** A person's id, `system` (Agents and reminders) or `guest:<org>`; an agent's id in `agents`. */
@@ -80,7 +85,7 @@ export interface UsageView {
   readonly range: UsageRange;
   readonly since?: string;
   readonly people: readonly UsageLineView[];
-  readonly agents: readonly UsageLineView[];
+  readonly agents: readonly UsageAgentView[];
   readonly pairs: readonly UsagePairView[];
   readonly pricesDate: string;
 }

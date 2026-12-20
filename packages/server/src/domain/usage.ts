@@ -8,7 +8,7 @@
 //     (agent, conversation) in memory: a turn's own reply is exact; a line a tool posts elsewhere takes the agent's turn running
 //     there, else its latest running turn. After a restart an older chain counts to Agents and reminders (backend on d43bb5eb);
 //   - nothing but reminders or wakes: "system" (Agents and reminders).
-import { usageCost, usageLegacyTokens, usagePricedInputTokens, usagePricedTokens, type UsageBuckets, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageTokens, type UsageView } from "@orcie/contract";
+import { usageCost, usageLegacyTokens, usagePricedInputTokens, usagePricedTokens, type UsageAgentView, type UsageBuckets, type UsageLineView, type UsagePairView, type UsageRange, usageRangeDays, USAGE_PRICES_DATE, type UsageTokens, type UsageView } from "@orcie/contract";
 import { utcDay } from "./budget.js";
 
 export const USAGE_SYSTEM = "system";
@@ -133,7 +133,7 @@ export function usagePersonName(key: string, current: (key: string) => string | 
  * cost null.
  */
 export function usageView(range: UsageRange, rows: readonly UsageRow[], since: string | undefined,
-  agent: (id: string) => { name: string; providerId: string; model: string } | undefined, person: (key: string) => string): UsageView {
+  agent: (id: string) => { name: string; providerId: string; model: string } | undefined, person: (key: string) => string, now?: Date): UsageView {
   type Acc = { turns: number; inputTokens: number; cacheWriteTokens: number; cacheReadTokens: number; outputTokens: number; estTurns: number; cost: number; noPrice: boolean; included: boolean; billed: boolean };
   const zero = (): Acc => ({ turns: 0, inputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, estTurns: 0, cost: 0, noPrice: false, included: false, billed: false });
   const pairs = new Map<string, Acc & { person: string; agent: string }>();
@@ -157,11 +157,21 @@ export function usageView(range: UsageRange, rows: readonly UsageRow[], since: s
   const totals = (a: Acc): UsageTokens => ({ inputTokens: a.inputTokens, cacheWriteTokens: a.cacheWriteTokens, cacheReadTokens: a.cacheReadTokens, outputTokens: a.outputTokens, legacyTokens: usageLegacyTokens(a), pricedTokens: usagePricedTokens(a) });
   const money = (a: Acc) => ({ ...(a.billed ? { costUsd: a.noPrice ? null : Math.round(a.cost * 10_000) / 10_000 } : {}), ...(a.included ? { included: true } : {}) });
   const line = (key: string, name: string, a: Acc): UsageLineView => ({ key, name, turns: a.turns, ...totals(a), estTurns: a.estTurns, ...money(a) });
+  // #393: per-agent priced tokens per UTC day (7d and 30d only), oldest first, zero-filled.
+  const days: string[] = [];
+  if (now && range !== "today") for (let i = usageRangeDays(range) - 1; i >= 0; i--) days.push(utcDay(new Date(now.getTime() - i * 86_400_000)));
+  const perDay = new Map<string, Map<string, number>>();
+  if (days.length) for (const r of rows) {
+    const m = perDay.get(r.agentId) ?? (perDay.set(r.agentId, new Map()), perDay.get(r.agentId)!);
+    m.set(r.day, (m.get(r.day) ?? 0) + usagePricedTokens(r));
+  }
+  const agentLine = (k: string, a: Acc): UsageAgentView => ({ ...line(k, agent(k)?.name ?? "A laid-off agent", a),
+    ...(days.length ? { daily: days.map((day) => ({ day, pricedTokens: perDay.get(k)?.get(day) ?? 0 })) } : {}) });
   const order = (x: { turns: number; name?: string }, y: { turns: number; name?: string }) => y.turns - x.turns || (x.name ?? "").localeCompare(y.name ?? "");
   return {
     range, ...(since ? { since } : {}), pricesDate: USAGE_PRICES_DATE,
     people: [...byPerson].map(([k, a]) => line(k, person(k), a)).sort(order),
-    agents: [...byAgent].map(([k, a]) => line(k, agent(k)?.name ?? "A laid-off agent", a)).sort(order),
+    agents: [...byAgent].map(([k, a]) => agentLine(k, a)).sort(order),
     pairs: [...pairs.values()].map((p): UsagePairView => ({ person: p.person, agent: p.agent, turns: p.turns, ...totals(p), estTurns: p.estTurns, ...money(p) })).sort((x, y) => y.turns - x.turns),
   };
 }
