@@ -108,6 +108,7 @@ describe("Orcie's own VM: browser profile and host-gateway block (docs/design/vm
     const fresh = join(root, "stack-trial", "nested");
     writeConsent(fresh, "default", true);
     expect(readConsent(fresh)).toEqual({ default: true });
+    expect(statSync(fresh).mode & 0o777).toBe(0o700);
   });
 
   it("a shared VM with a yes still refuses a profile file that differs from the shipped one", async () => {

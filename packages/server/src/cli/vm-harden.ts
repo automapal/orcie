@@ -87,7 +87,7 @@ export function readConsent(dataDir: string): Record<string, boolean> {
   } catch { return {}; }
 }
 export function writeConsent(dataDir: string, profile: string, allowed: boolean) {
-  mkdirSync(dataDir, { recursive: true }); // a fresh --stack has no data folder yet
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 }); // a fresh --stack has no data folder yet
   writeFileSync(consentFile(dataDir), JSON.stringify({ ...readConsent(dataDir), [profile]: allowed }), { mode: 0o600 });
 }
 export const consentQuestion = (profile: string) =>
