@@ -81,6 +81,8 @@ export function ChatHeader({ conversation, agent, working, workingNames = [], re
     // (a member's roster has no dot: they are told who answers them, not how each one is doing)
     // No dot for an empty room: green would say "all fine" when nobody is there to answer.
     if (isRoom && n === 0 && !working) noDot = true;
+    // An ended shared room has nothing live to show: a green dot would say the room is up.
+    if (conversation.mirror?.state === "ended" && !working) noDot = true;
   } else if (dot === "browsing") {
     line = tr("header.browsing"); // D62: working, out on the web in its browser
   } else if (working) {
