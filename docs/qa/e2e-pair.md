@@ -125,8 +125,19 @@ What it showed (web checked with Playwright at 1280 and 390 on both sides, no ho
 | `cut` (fresh room; a cut after a leave is 404) | room stays, "1 member" | `ended: "removed"`; "Removed by Alpha" line, box says "The host removed your Orcie from this shared room..." |
 
 The old messages stay readable on B after either end. Bug found: the ended header kept the green idle dot; fixed in the same PR
-(`ChatHeader.tsx`, test in `c4-room-page.test.tsx`). Not walked: the host removing one remote agent
-(`DELETE /api/conversations/<id>/remote-members/<peerId>/<agentId>`), `room_ended`, `pairing_cut`, and the roster/mention/owner-name checks (#357/#358).
+(`ChatHeader.tsx`, test in `c4-room-page.test.tsx`). Walked later for #359 (live status, 8 shots each: en/zh-CN, light/dark, 1280/390, all opened, no overflow, [automapal-orcie-frontend]):
+
+| Step | Result |
+| --- | --- |
+| A holds a `Bash` turn over 3 min | B keeps "working / Bash" until the turn ends (heartbeat, #435) |
+| B's agent working, seen on A | host header names it ("echo working"); at 390 the subtitle is the only indicator (avatar stack hidden), shots in `docs/screenshots/359-remote-subtitle/` |
+| turn ends | both sides back to idle, no stale label |
+| host removes one remote agent (`DELETE .../remote-members/<peerId>/<agentId>`) | `remoteMembers` empties, label gone on both sides |
+| `pairing_cut` (`DELETE /api/peers/<id>`) | B: "Shared from Alpha (ended)", "Ended: pairing cut", host activity cleared; A: "1 member" |
+| B-side browsing | not reachable by design: a guest's agents cannot use tools in another Orcie's shared room |
+| `room_ended` | pending: the server does not emit it yet (host archive/delete of a shared room) |
+
+Not walked: the roster/mention/owner-name checks (#357/#358).
 A room containing an agent set to "Don't add to shared rooms" is refused with 409.
 
 Reset by stopping both servers and deleting the two data dirs.
