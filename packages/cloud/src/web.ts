@@ -21,6 +21,7 @@
 // The code always goes to the redirect address stored with the flow, never to anything from the form. Loopback goes straight on.
 import { createHash, createHmac, randomBytes, sign, timingSafeEqual, verify } from "node:crypto";
 import { GOOGLE_G, pageHtml } from "./pageLook.js";
+import { ACCOUNT_CSP, accountHtml } from "./account-page.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ed25519FromRaw, type Registry } from "./registry.js";
 import type { Names } from "./names.js";
@@ -469,6 +470,13 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       page(res, 200, "Sign in", signinChoice(res), { "set-cookie": setCookie(id, FLOW_TTL_MS / 1000) });
       return true;
     }
+    if (path === "/account") {
+      if (m !== "GET" && m !== "HEAD") return ok(405, { error: "method" });
+      if (!acctOf(req)) { res.writeHead(302, { location: "/account/signin", "content-length": 0, ...acctHeaders }); res.end(); return true; }
+      const body = accountHtml(lang(res), esc(L(res, "Your Orcies")), esc(L(res, "Sign out")));
+      h.send(res, 200, m === "HEAD" ? "" : body, "text/html; charset=utf-8", { ...acctHeaders, vary: "accept-language", "content-security-policy": ACCOUNT_CSP });
+      return true;
+    }
     if (!path.startsWith("/api/account/")) return false;
     const me = acctOf(req);
     if (path === "/api/account/instances" && m === "GET") {
@@ -529,7 +537,7 @@ export function createWeb(o: WebOptions, h: WebHelpers) {
       langs.set(res, langOf(req.headers["accept-language"]));
       const q = (k: string): string | undefined => { const v = url.searchParams.getAll(k); return v.length === 1 ? v[0] : undefined; };
 
-      if (path === "/account/signin" || path.startsWith("/api/account/")) return account(req, res, path, m);
+      if (path === "/account" || path === "/account/signin" || path.startsWith("/api/account/")) return account(req, res, path, m);
       if (path === "/admin" || path === "/admin/signin" || path === "/admin/data.json") {
         // D135: nothing here unless the owner's `sub` is configured, and a stranger gets the same 404 as any unknown path.
         if (!o.admin || m !== "GET") { notFound(res); return true; }

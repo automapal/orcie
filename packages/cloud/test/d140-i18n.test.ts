@@ -1,7 +1,7 @@
 // D140: the cloud pages' language choice and their translations. Author: automapal-backend-dev.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { EMAIL_MESSAGES, langOf, tr, ZH } from "../src/i18n.js";
+import { ACCOUNT_MESSAGES, EMAIL_MESSAGES, langOf, tr, ZH } from "../src/i18n.js";
 
 describe("D140 cloud page language", () => {
   it("langOf follows the browser's order and q values; any zh tag gets Simplified Chinese, as in the web app", () => {
@@ -40,5 +40,7 @@ describe("D140 cloud page language", () => {
     expect(missing).toEqual([]);
     for (const [en, zh] of Object.entries(ZH)) expect(slots(zh), en).toEqual(slots(en));
     expect(Object.keys(EMAIL_MESSAGES["zh-CN"]).sort()).toEqual(Object.keys(EMAIL_MESSAGES.en).sort());
+    expect(Object.keys(ACCOUNT_MESSAGES["zh-CN"]).sort()).toEqual(Object.keys(ACCOUNT_MESSAGES.en).sort());
+    for (const k of Object.keys(ACCOUNT_MESSAGES.en)) expect(slots(ACCOUNT_MESSAGES["zh-CN"][k]!), k).toEqual(slots(ACCOUNT_MESSAGES.en[k]!));
   });
 });
