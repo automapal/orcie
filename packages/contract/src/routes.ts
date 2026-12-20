@@ -63,6 +63,8 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "POST", pattern: "/api/notices/:id/dismiss", access: "owner" },
   /** C1: claim or change this instance's name ({name}.user.orcie.automapal.com); the owner approves it at the cloud. Owner, 2FA. */
   { method: "POST", pattern: "/api/cloud/name", access: "owner" },
+  /** #388: the switch for the cloud address (Settings). Owner; home network only. */
+  { method: "PUT", pattern: "/api/cloud/access", access: "owner" },
   { method: "DELETE", pattern: "/api/cloud", access: "owner" },
   /** Link the owner's Google account: starts the flow for this session only; unlink removes it. Owner, 2FA. */
   { method: "GET", pattern: "/api/auth/google/link", access: "owner" },

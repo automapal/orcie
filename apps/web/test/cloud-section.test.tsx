@@ -441,4 +441,20 @@ describe("the cloud address wraps at a dot on a phone", () => {
     expect(first.previousSibling?.textContent).toBe("https://qa-cloud");
     expect(first.nextSibling?.textContent).toBe(".user");
   });
+  it("#388: the cloud-address switch shows off, turns on through the API, and says a refusal from the cloud side", async () => {
+    const base = { offered: true, registered: true, signInReady: true, nameState: "active", name: "ann", address: ADDR, tunnel: "on" } as const;
+    const set = vi.fn(async (_on: boolean) => true);
+    const api = { ...fake([{ ...base, cloudAccess: false }, { ...base, cloudAccess: true }]), cloudSetAccess: set };
+    render(<CloudSection api={api} onSignedOut={() => undefined} pollMs={0} />);
+    const box = await screen.findByTestId("cloud-access");
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    await waitFor(() => expect(set).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(screen.getByTestId("cloud-access")).toBeChecked());
+    cleanup();
+    const api2 = { ...fake([{ ...base, cloudAccess: true }]), cloudSetAccess: vi.fn(async () => { throw new ApiError(403, "local_only"); }) };
+    render(<CloudSection api={api2} onSignedOut={() => undefined} pollMs={0} />);
+    fireEvent.click(await screen.findByTestId("cloud-access"));
+    expect(await screen.findByTestId("cloud-error")).toBeInTheDocument();
+  });
 });

@@ -63,6 +63,7 @@ function refusal(e: unknown): string {
     if (e.code === "already_registered") return t("settings.cloud.err.alreadyRegistered");
     if (e.code === "disconnect_pending") return t("settings.cloud.err.disconnectPending");
     if (e.code === "not_registered") return t("settings.cloud.err.notRegistered");
+    if (e.code === "local_only") return t("settings.cloud.err.localOnly");
     if (e.code === "public_fixed") return t("settings.cloud.err.publicFixed");
     if (e.code === "cloud_unavailable") return t("settings.cloud.err.unavailable");
     if (e.code === "cloud_refused" || e.status === 409) return t("settings.cloud.err.refused");
@@ -160,7 +161,7 @@ function tunnelText(s: CloudStatus): string {
   return t("settings.cloud.tunnel.notYet");
 }
 
-export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
+export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = false }: { api: Pick<Api, "cloudStatus" | "cloudRegister" | "cloudClaimName"> & Partial<Pick<Api, "cloudSetAccess" | "cloudDisconnect" | "nameAvailability">>; onSignedOut: () => void; pollMs?: number;
   /** D99: the Google account this Orcie is linked to (from the session), shown masked. */
   account?: string | undefined;
   /** D136: the page came in on the home-network listener, which refuses linking (lan_owner_power): say so before the click. */
@@ -229,6 +230,13 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
     }
     finally { setBusy(false); }
   }
+  async function setAccess(on: boolean) {
+    if (!api.cloudSetAccess) return;
+    setBusy(true); setError(undefined);
+    try { await api.cloudSetAccess(on); await load(); }
+    catch (e) { fail(e); }
+    finally { setBusy(false); }
+  }
   async function disconnect() {
     if (!api.cloudDisconnect) return;
     setBusy(true); setError(undefined);
@@ -267,6 +275,12 @@ export function CloudSection({ api, onSignedOut, pollMs = 3000, account, lan = f
                 : <code data-testid="cloud-address">{breakAtDots(`https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}</code> })}
                 {" "}<button type="button" data-testid="cloud-address-copy" onClick={() => void copy(s.address ?? `https://${s.name}.${s.nameDomain ?? NAME_DOMAIN}`)}>{tr(copied ? "common.copied" : "common.copy")}</button></p>
               <p className={s.tunnel === "error" ? "error" : "admin-sub"} role="status" data-testid="cloud-tunnel">{tunnelText(s)}</p>
+              {api.cloudSetAccess ? (
+                <div className="row" data-testid="cloud-access-row">
+                  <label><input type="checkbox" data-testid="cloud-access" checked={s.cloudAccess !== false} disabled={busy} onChange={(e) => void setAccess(e.target.checked)} /> {tr("settings.cloud.access.label")}</label>
+                  <p className="admin-sub" data-testid="cloud-access-hint">{tr(s.cloudAccess === false ? "settings.cloud.access.off" : "settings.cloud.access.on")}</p>
+                </div>
+              ) : null}
               {/* D97(a) slice 3: one line for this Orcie's own certificate; none without one or without an active name. */}
               {s.nameState !== "pending" && certText(s.cert) ? (
                 <p className="admin-sub cloud-cert" data-testid="cloud-cert" data-state={s.cert!.state}>{certText(s.cert)}

@@ -164,6 +164,8 @@ export interface CloudStatus {
   offered: boolean; registered: boolean; signInReady: boolean; instanceId?: string; approveUrl?: string;
   nameDomain?: string; nameState?: CloudNameState; name?: string; address?: string; pendingName?: string; nameApproveUrl?: string; nameError?: string;
   tunnel?: CloudTunnel; tunnelError?: string;
+  /** #388: the owner's switch for the cloud address; off shows visitors one plain page. Absent on older servers (treated as on). */
+  cloudAccess?: boolean;
   /** The start of this Orcie's public key, which the cloud's approve page shows too: exactly 8 (0.0.98) or 16 base64url characters. */
   keyPrefix?: string;
   /** Disconnected here, but the cloud hasn't confirmed the delete yet (Orcie keeps trying; Connect waits), and why. */
@@ -1488,6 +1490,11 @@ export class Api {
       ...(nameState ? { nameState } : {}), ...(name ? { name } : {}), ...(address ? { address } : {}), ...(pendingName ? { pendingName } : {}),
       ...(nameApproveUrl ? { nameApproveUrl } : {}), ...(nameError ? { nameError } : {}), ...(connectError ? { connectError } : {}), ...(tunnel ? { tunnel } : {}), ...(tunnelError ? { tunnelError } : {}), ...(keyPrefix ? { keyPrefix } : {}), ...(cert ? { cert } : {}),
       ...(r.disconnectPending === true ? { disconnectPending: true, ...(disconnectReason(r.disconnectReason) ? { disconnectReason: disconnectReason(r.disconnectReason)! } : {}) } : {}) };
+  }
+  /** #388: turn the cloud address on or off. Only from this computer or the home network; the cloud's own address refuses with `local_only`. */
+  async cloudSetAccess(on: boolean): Promise<boolean> {
+    const r = await this.call<Record<string, unknown>>("PUT", "/api/cloud/access", { on });
+    return r?.access === true;
   }
   /** C1: disconnect from the cloud (owner, two-step). The address stops working at once; `pending` while the cloud hasn't confirmed.
    * Throws ApiError with 2fa_required, not_registered or public_fixed. */

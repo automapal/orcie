@@ -3685,6 +3685,19 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           ...c1View(),
           });
         }
+        case "PUT /api/cloud/access": {
+          // #388: only from this computer or the home network, never through the cloud (or Tailscale): a request that came in
+          // over the public address can't turn cloud access on or off.
+          if (isTs(req) || (isPub(req) && !isLanTls(req))) { req.resume(); return send(res, 403, { error: "change this on your own network", code: "local_only" }); }
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> : undefined;
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "on" || typeof b["on"] !== "boolean") return send(res, 400, { error: "bad request", code: "bad_request" });
+          const was = cloudStore.cloudAccess();
+          cloudStore.setCloudAccess(b["on"]);
+          if (was !== b["on"]) audit.record({ kind: b["on"] ? "cloud.access_on" : "cloud.access_off", detail: `from ${viaOf(req)}` }, clock.now());
+          void c1Connect(); // the tunnel stays up either way: with access off it answers the address with the plain page
+          return send(res, 200, { access: b["on"] });
+        }
         case "DELETE /api/cloud": {
           // D99 Unlink. Owner only, CSRF and the second factor are the owner-route gates above; the unlink is a sensitive action.
           req.resume();
@@ -6000,7 +6013,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const t = openTunnel({
       relay: relay.url, ...(relay.tunnelHost ? { tunnelHost: relay.tunnelHost } : {}), ...(relay.ca ? { ca: relay.ca } : {}),
       name, instanceId: cloud.instanceId()!, key: createPrivateKey(loadPeerIdentity(opts.dataDir).keyPem),
-      target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name), passthrough: c1Cert, limits: c1Limits,
+      target: { host: "127.0.0.1", port }, publicHost: c1PublicHost(name), passthrough: c1Cert, limits: c1Limits, enabled: () => cloudStore.cloudAccess(),
       onState: (st) => {
         if (c1Stopped) return; // a state change arriving after stop() must not write to a closed audit database
         if (st.kind === "ready") { c1Tunnel_state = "ready"; c1Backoff = 1000; c1Why = ""; audit.record({ kind: "cloud.tunnel_up", detail: name }, clock.now()); }
@@ -6129,6 +6142,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       nameDomain,
       ...(st.active ? { name: st.active, address: `https://${c1PublicHost(st.active)}` } : {}),
       nameState: state,
+      cloudAccess: cloudStore.cloudAccess(),
       ...(state === "pending" ? { pendingName: st.pending!.name, nameApproveUrl: st.pending!.approveUrl } : {}),
       ...(st.error && state !== "pending" ? { nameError: st.error } : {}),
       tunnel: relay && st.active ? c1Tunnel_state : "off",
