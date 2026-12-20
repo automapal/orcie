@@ -11,15 +11,17 @@ import { ActivityRow } from "../src/ActivityRow";
 import { MessageText } from "../src/MessageText";
 import { setLocale } from "../src/i18n";
 
-afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+afterEach(() => { vi.useRealTimers(); act(() => setLocale("en")); localStorage.clear(); });
 const items = [
   { key: "r1", kind: "room" as const, label: "launch", run: () => undefined },
   { key: "a1", kind: "agent" as const, label: "Ada", sub: "Writer", run: () => undefined },
 ];
 const T0 = "2026-12-05T10:00:00.000Z";
+// A fixed "now" for the running clock, so a slow machine can't push the elapsed time past the expected minute/seconds.
+const NOW = Date.parse("2026-12-05T10:02:00.000Z");
 const working = [{ agentId: "ada", name: "Ada", calls: [
   { id: "c1", tool: "Bash", summary: "ls", startedAt: T0, endedAt: "2026-12-05T10:00:02.000Z", done: true, ok: false, reason: "refused" as const },
-  { id: "c2", tool: "WebSearch", summary: "grinder", startedAt: T0, done: false, seenAt: Date.now() - 65_000 },
+  { id: "c2", tool: "WebSearch", summary: "grinder", startedAt: T0, done: false, seenAt: NOW - 65_000 },
 ] }];
 const noticeApi = () => ({
   notices: vi.fn(async () => [{ id: 1, action: "room_granted", room: "launch", roomId: "r1", person: "Bo", device: "Firefox on Linux", deviceId: "sess_abcdefghijklmnop", createdAt: T0 }]),
@@ -67,10 +69,11 @@ describe("D140 small screens in zh-CN", () => {
   });
 
   it("the activity row: running, the clock, the count and each call's end are in Chinese; tool names stay", () => {
+    vi.useFakeTimers({ now: NOW });
     act(() => setLocale("zh-CN"));
     render(<ActivityRow working={working} tickMs={60_000} />);
     expect(screen.getByTestId("activity-row")).toHaveTextContent("Ada WebSearch");
-    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent(/^深入探索 1分0[45]秒…$/);
+    expect(screen.getByTestId("activity-elapsed")).toHaveTextContent("深入探索 1分05秒…");
     expect(screen.getByTestId("activity-turn")).toHaveTextContent(/^2 次工具调用 · 1 次失败/);
     expect(screen.getByTestId("activity-turn")).toHaveAttribute("title", "显示每次工具调用");
     expect(screen.getAllByTestId("activity-call")[0]).toHaveTextContent("Bash ls · 被拒绝：这个智能体不允许使用 · 2.0 秒");
