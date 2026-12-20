@@ -65,7 +65,7 @@ import { SEARCH_LIMITS, FILE_LIMITS, FILE_NAME_HEADER, fileUrl, type UploadedFil
 import { DiskTooSmall } from "../agent-disks.js";
 import { DiskBusy } from "../../domain/agent-containers.js";
 import { cpus, homedir, totalmem } from "node:os";
-import { expandHome, hostFolderRefusal, type FolderRefusal } from "../../domain/host-agents.js";
+import { expandHome, hostFolderRefusal, isClaudeCommand, linkableName, type FolderRefusal } from "../../domain/host-agents.js";
 import { HOST_FOLDER_UNSAFE, HOST_PROVIDER } from "../host-provider.js";
 import { hostModelCall, type HostTunnelDeps } from "../host-tunnel.js";
 import { hostHookDecide } from "../host-hook.js";
@@ -296,6 +296,8 @@ export interface ServerOptions {
   readonly notSetUp?: readonly string[];
   /** D114: the host agents' tmux sessions (main.ts, on a Mac with tmux). Turning the switch off stops each of them. */
   readonly hostSessions?: import("../../domain/host-agents.js").HostSessions;
+  /** #195: lists the owner's tmux sessions (tests inject a fake; main.ts uses the host wiring's). */
+  readonly hostTmux?: { list(): Promise<import("../../domain/host-agents.js").TmuxSessionInfo[]> };
   /** D114: host agents on this Mac (main.ts sets it where tmux and Claude Code are found); builds the sessions, provider and tunnel. */
   readonly hostAgents?: import("../host-wiring.js").HostAgentsConfig;
   /** D114: the host agents' model tunnel (at HOST_TUNNEL_PREFIX on loopback); unset, the prefix is 404. */
@@ -621,8 +623,10 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     folderRefusal: (folder) => hostFolderRefusal(folder, { home: opts.hostHome ?? homedir(), dataDir: opts.dataDir, realpath: hostRealDir }),
     hookUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_HOOK_PATH),
     mcpUrl: () => hostTunnelBase.replace(new RegExp(`${HOST_TUNNEL_PREFIX}$`), HOST_MCP_PATH),
+    linked: (id) => control.hostLink?.(id),
     audit: (kind, agentId, detail) => audit.record({ kind, agentId, detail: detail ?? "" }, clock.now()),
   }) : undefined;
+  const hostTmux = opts.hostTmux ?? hostWiring?.tmux;
   if (hostWiring) providers.register(hostWiring.provider);
   const hostSessions = opts.hostSessions ?? hostWiring?.sessions;
   const hostTunnel = opts.hostTunnel ?? hostWiring?.tunnel;
@@ -1704,6 +1708,64 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     audit.record({ kind: "agent.hired_host", agentId: created.id, detail: "a host agent (Run on this Mac)" }, clock.now());
     return send(res, 201, agentView(created));
   };
+  /**
+   * #195: link an agent to a tmux session already running on the owner's Mac. Same gates as a host hire; the session must exist now
+   * and not be linked yet; its folder is the pane's path and obeys the folder rule. Orcie never starts, restarts or ends it.
+   */
+  const gateHost = async (res: ServerResponse): Promise<boolean> => {
+    if (opts.serverMode || onWindows) { send(res, 409, HOST_UNAVAILABLE); return false; }
+    if (!control.hostAgentsSince?.() || !control.setHostLink || !hostTmux) { send(res, 409, { error: "host agents are turned off in Settings → Safety", code: "host_agents_off" }); return false; }
+    return true;
+  };
+  const listHostTmux = async (res: ServerResponse) => {
+    if (!(await gateHost(res))) return;
+    const sessions = await hostTmux!.list();
+    return send(res, 200, { sessions: sessions.map((s) => { const to = control.hostLinkedAgent?.(s.name); return { ...s, ...(to ? { linkedTo: to } : {}) }; }) });
+  };
+  const linkHostAgent = async (res: ServerResponse, b: unknown) => {
+    const v = (typeof b === "object" && b !== null && !Array.isArray(b) ? b : {}) as Record<string, unknown>;
+    const session = v["session"], name = v["name"], wantModel = v["model"];
+    if (typeof session !== "string" || !linkableName(session)) return send(res, 400, { error: "that is not a tmux session name Orcie can link", code: "bad_session" });
+    if (typeof name !== "string" || !name.trim() || name.length > 64) return send(res, 400, { error: "name is required", code: "bad_name" });
+    if (wantModel !== undefined && typeof wantModel !== "string") return send(res, 400, { error: "model must be text", code: "bad_body" });
+    if (!(await gateHost(res))) return;
+    if (control.hostLinkedAgent?.(session)) return send(res, 409, { error: `the tmux session "${session}" is already linked to an agent`, code: "tmux_session_linked" });
+    const all = await hostTmux!.list();
+    const found = all.find((s) => s.name === session);
+    if (!found) return send(res, 409, { error: `there is no tmux session "${session}" running on this Mac`, code: "tmux_session_gone" });
+    // Chat text is pasted into the pane: only Claude Code may be there, never a shell.
+    if (!isClaudeCommand(found.command)) return send(res, 409, { error: `the tmux session "${session}" is not running Claude Code (it runs ${found.command || "something else"})`, code: "tmux_not_claude" });
+    // The transcript folder holds every Claude session started there, so a second session in the same folder would mix in.
+    if (all.some((s) => s.name !== session && s.folder === found.folder && isClaudeCommand(s.command))) return send(res, 409, { error: "another tmux session runs Claude Code in the same folder, so this session's transcript can't be told apart", code: "tmux_folder_shared" });
+    const home = opts.hostHome ?? homedir();
+    const why = hostFolderRefusal(found.folder, { home, dataDir: opts.dataDir, realpath: hostRealDir });
+    if (why) return send(res, 400, { error: HOST_FOLDER_TEXT[why], code: why });
+    const offered = await providers.models("claude");
+    const model = (wantModel as string | undefined) ?? offered[0] ?? defaultModel("claude") ?? "sonnet";
+    const wrongModel = checkModelFor("claude", model, listsWith("claude", offered));
+    if (wrongModel) return send(res, 400, wrongModel);
+    if (!(await providerSignedIn("claude"))) return send(res, 400, providerNotSignedIn("claude"));
+    if (store.agents().some((a) => agentNameKey(a.name) === agentNameKey(name))) return send(res, 409, { error: "an agent with that name exists", code: "name_taken" });
+    const capped = hireCapHit(store, clock.now(), opts.hireCaps);
+    if (capped) { audit.record({ kind: "hire.refused", detail: capped.reason }, clock.now()); return send(res, capped.cap === "total" ? 409 : 429, { error: capped.reason, code: capped.cap === "total" ? "agent_limit" : "hire_rate" }); }
+    const created = store.createAgent({ name, providerId: HOST_PROVIDER, model, web: false, browser: false });
+    control.setHostFolder?.(created.id, hostRealDir(found.folder) ?? found.folder);
+    control.setHostLink!(created.id, session);
+    audit.record({ kind: "agent.hired_host", agentId: created.id, detail: "a host agent (linked tmux session)" }, clock.now());
+    audit.record({ kind: "host.linked", agentId: created.id, detail: session }, clock.now());
+    return send(res, 201, agentView(created));
+  };
+  const unlinkHostAgent = async (res: ServerResponse, id: string) => {
+    const a = store.agents().find((x) => x.id === id);
+    if (!a) return notFound(res);
+    const session = control.hostLink?.(id);
+    if (a.providerId !== HOST_PROVIDER || !session) return send(res, 409, { error: "that agent is not linked to a tmux session", code: "not_linked" });
+    router.stop(a.id);
+    await hostSessions?.stop(a.id).catch(() => undefined); // a linked session is only let go; it keeps running
+    control.setHostLink!(a.id, undefined);
+    audit.record({ kind: "host.unlinked", agentId: a.id, detail: session }, clock.now());
+    return send(res, 200, { unlinked: true, session });
+  };
   const agentView = (a: AgentRow): AgentView => {
     const level = control.autonomy(a.id);
     const stop = router.blocked(a.id);
@@ -1711,7 +1773,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const base0 = agentViewOf(a, browserAvailable, router.status(a.id), store.lastReplyAt(a.id), router.workingIn(a.id));
     const hostFolder = a.providerId === HOST_PROVIDER ? control.hostFolder?.(a.id) : undefined;
     // D114: a host agent shows its folder and session; greyed out (off) while the switch is off.
-    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
+    const view0: AgentView = a.providerId === HOST_PROVIDER ? { ...base0, host: { folder: hostFolder ?? "", ...(control.hostLink?.(a.id) ? { tmuxSession: control.hostLink(a.id)!, noHook: true as const, ...(hostSessions?.attention?.(a.id) ? { attention: "not_claude" as const } : {}) } : {}), state: hostSessions?.state(a.id) ?? "stopped", ...(control.hostAgentsSince?.() ? {} : { off: true as const }) } } : base0;
     // D115: a co-owner's request sees their own direct message with the agent, not the first owner's.
     const actor = auditActor.getStore();
     const view = actor ? { ...view0, dmId: store.ensureCoOwnerDm(a.id, actor.id) ?? view0.dmId } : view0;
@@ -4529,6 +4591,12 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
         }
         // D114 host agents (owner, 2026-12-13; off by default): agents that run Claude Code in a tmux session on this Mac, outside
         // any container. On needs a passed two-step sign-in; on and off are audited; off ends every host session.
+        case "GET /api/host/tmux-sessions": return listHostTmux(res);
+        case "POST /api/host/links": {
+          const body = await readJson(req);
+          if (!body.ok) return send(res, body.status, { error: "bad_body" });
+          return linkHostAgent(res, body.value);
+        }
         case "GET /api/safety/host-agents": { if (onWindows) return send(res, 200, { on: false, unavailable: true, platform: "win32" }); if (opts.serverMode) return send(res, 200, { on: false, unavailable: true }); const since = control.hostAgentsSince?.(); return send(res, 200, since ? { on: true, since } : { on: false }); }
         case "PUT /api/safety/host-agents": {
           const body = await readJson(req);
@@ -5335,6 +5403,11 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           }
           return notFound(res);
         }
+        case "POST /api/agents/:id/host-unlink": {
+          const body = await readJson(req);
+          if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
+          return unlinkHostAgent(res, id ?? "");
+        }
         case "POST /api/agents/:id/restart": {
           const body = await readJson(req);
           if (!body.ok || typeof body.value !== "object" || body.value === null || Array.isArray(body.value) || Object.keys(body.value).length > 0) return send(res, 400, { error: "the body must be {}" });
@@ -5380,6 +5453,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             for (let i = 0; i < 100 && router.status(a.id) !== "idle"; i++) await new Promise((r) => setTimeout(r, 50));
             // D114: laying off a host agent ends its tmux session and leaves its folder (the owner's own files) as it is.
             if (a.providerId === HOST_PROVIDER) await hostSessions?.stop(a.id).catch(() => undefined);
+            if (a.providerId === HOST_PROVIDER && control.hostLink?.(a.id)) { audit.record({ kind: "host.unlinked", agentId: a.id, detail: control.hostLink(a.id)! }, clock.now()); control.setHostLink?.(a.id, undefined); } // lay-off lets the owner's session go and frees its name
             let archive: string | undefined;
             if (b["archive"] === true && a.providerId !== EXTERNAL_PROVIDER && a.providerId !== HOST_PROVIDER) { // an external agent has nothing to archive
               // Packed on the host from the agent's own storage: no container, no root, no network. tar gets an argument list,

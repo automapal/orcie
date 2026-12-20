@@ -48,6 +48,19 @@ describe("D114 host tmux adapter", () => {
     utimesSync(old, new Date(1000), new Date(1000));
     expect(readTranscript(cfg)).toEqual({ path: neu, text: "new\n" });
   });
+  it("#195 a linked session reads only its own folder's transcripts, with or without macOS's /private", () => {
+    const cfg = join(tmp(), "claude");
+    const put = (proj: string, name: string, text: string, at: number) => {
+      mkdirSync(join(cfg, "projects", proj), { recursive: true });
+      const f = join(cfg, "projects", proj, name); writeFileSync(f, text); utimesSync(f, new Date(at), new Date(at)); return f;
+    };
+    const mine = put("-private-tmp-site", "a.jsonl", "mine\n", 1000);
+    put("-Users-o-other", "b.jsonl", "other\n", 9000);
+    expect(readTranscript(cfg).text).toBe("other\n");
+    expect(readTranscript(cfg, "/tmp/site")).toEqual({ path: mine, text: "mine\n" });
+    expect(readTranscript(cfg, "/private/tmp/site").path).toBe(mine);
+    expect(readTranscript(cfg, "/Users/o/none")).toEqual({ path: "", text: "" });
+  });
   it("the launch line uses the agent's own config and the tunnel's session key, never a key of the owner's", () => {
     const l = hostLaunch({ claude: "/bin/claude", dir: "/d/host-agents/a-1", settingsPath: "/d/host-agents/a-1/settings.json", baseUrl: "http://127.0.0.1:9/host/a-1", sessionKey: "hk_x" });
     expect(l.command).toEqual(["/bin/claude", "--settings", "/d/host-agents/a-1/settings.json", "--setting-sources", "user", "--strict-mcp-config", "--permission-mode", "dontAsk"]);

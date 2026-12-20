@@ -78,12 +78,16 @@ export function writeHostMcpConfig(dir: string, o: { url: string; sessionKey: st
  * (both "" when none yet). Each new session writes a new file, so a turn keys its offset to the path (commander's walk on eb578929).
  * Only the agent's own config folder is looked at.
  */
-export function readTranscript(configDir: string): HostTranscript {
+export function readTranscript(configDir: string, onlyFolder?: string): HostTranscript {
   const projects = join(configDir, "projects");
+  // #195: with a folder, only that folder's transcripts (Claude Code names the project folder after the path, every other character a dash).
+  // The stored folder is a realpath; on macOS /tmp is /private/tmp, and Claude may have named the folder either way, so both match.
+  const dash = (f: string) => f.replace(/[^A-Za-z0-9]/g, "-");
+  const only = onlyFolder === undefined ? undefined : new Set([dash(onlyFolder), dash(onlyFolder.replace(/^\/private(?=\/)/, "")), dash(`/private${onlyFolder.replace(/^\/private(?=\/)/, "")}`)]);
   if (!existsSync(projects)) return { path: "", text: "" };
   let best: { path: string; at: number } | undefined;
   for (const proj of readdirSync(projects, { withFileTypes: true })) {
-    if (!proj.isDirectory()) continue;
+    if (!proj.isDirectory() || (only !== undefined && !only.has(proj.name))) continue;
     const pd = join(projects, proj.name);
     for (const f of readdirSync(pd, { withFileTypes: true })) {
       if (!f.isFile() || !f.name.endsWith(".jsonl")) continue;

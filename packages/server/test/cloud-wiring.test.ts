@@ -57,6 +57,7 @@ const UNSET_IN_PRODUCTION: Record<string, string> = {
   passwordSecondFactor: "D109 option B: a password-only member needs no second factor, so production leaves it off; D115 co-owners will switch it on",
   defaultAgent: "HR comes from hrProviderId (ORCIE_HR=1, set by `orcie up`); this older way to seed an agent is for tests",
   vaultFill: "tests only: vault_fill on or off, whatever VAULT_FILL_ENABLED says (stays off until QA's four rules are in)",
+  hostTmux: "tests only: a fake tmux session list for the link endpoints; main uses the host wiring's own tmux",
   hostResources: "defaults to this machine's own CPUs and memory",
   sessionIdleMs: "defaults to 14 days (spec 04)",
   sessionMaxMs: "defaults to 30 days (spec 04)",

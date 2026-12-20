@@ -26,7 +26,7 @@ function fakeClaudeTmux(o: { answer?: (s: { env: Record<string, string>; command
   const killed: string[] = []; const buffers = new Map<string, string>();
   const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" }), no = { code: 1, stdout: "", stderr: "" };
   const runner: HostRunner = {
-    async run(_cmd, args) {
+    async run(_cmd, args0) { const args = args0[0] === "-u" ? args0.slice(1) : args0;
       const a = [...args]; const flag = (f: string) => a[a.indexOf(f) + 1]!;
       const sess = (t: string) => t.replace(/^=/, "").replace(/:$/, "");
       switch (a[0]) {

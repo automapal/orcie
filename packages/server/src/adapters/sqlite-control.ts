@@ -22,6 +22,7 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     CREATE TABLE IF NOT EXISTS relaxed_mode (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_agents_on (workspace_id TEXT PRIMARY KEY, since TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS host_agent_folders (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, folder TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id));
+    CREATE TABLE IF NOT EXISTS host_agent_links (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY (workspace_id, agent_id), UNIQUE (workspace_id, session));
     CREATE TABLE IF NOT EXISTS room_name (workspace_id TEXT PRIMARY KEY, name TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS agent_usage (workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, actions INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace_id, agent_id, day));
   `);
@@ -39,6 +40,12 @@ export function openSqliteControl(dataDir: string, workspaceId: string): Control
     hostAgentsSince: () => hostSince,
     hostFolder: (agentId) => (q("SELECT folder FROM host_agent_folders WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { folder: string } | undefined)?.folder,
     setHostFolder(agentId, folder) { q("INSERT OR REPLACE INTO host_agent_folders (workspace_id, agent_id, folder) VALUES (?,?,?)").run(workspaceId, agentId, folder); },
+    hostLink: (agentId) => (q("SELECT session FROM host_agent_links WHERE workspace_id=? AND agent_id=?").get(workspaceId, agentId) as { session: string } | undefined)?.session,
+    hostLinkedAgent: (session) => (q("SELECT agent_id FROM host_agent_links WHERE workspace_id=? AND session=?").get(workspaceId, session) as { agent_id: string } | undefined)?.agent_id,
+    setHostLink(agentId, session) {
+      if (session === undefined) q("DELETE FROM host_agent_links WHERE workspace_id=? AND agent_id=?").run(workspaceId, agentId);
+      else q("INSERT OR REPLACE INTO host_agent_links (workspace_id, agent_id, session) VALUES (?,?,?)").run(workspaceId, agentId, session);
+    },
     setHostAgents(on, now) {
       if (on === (hostSince !== undefined)) return false;
       if (on) { hostSince = now.toISOString(); q("INSERT OR REPLACE INTO host_agents_on (workspace_id, since) VALUES (?,?)").run(workspaceId, hostSince); }
