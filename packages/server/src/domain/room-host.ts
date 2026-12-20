@@ -99,6 +99,7 @@ export function createRoomHost(d: RoomHostDeps): RoomHost {
         d.send(peerId, "room.leave", { roomId: conversationId, ended: true });
         d.audit("room.ended", `room ${conversationId}: ended for pairing ${peerId} (archived)`);
       }
+      d.changed?.(conversationId);
     },
     accepted(conversationId, peerId) {
       const now = d.now();

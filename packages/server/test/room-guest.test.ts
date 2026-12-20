@@ -264,10 +264,12 @@ describe("C4 host: share and remove", () => {
   });
 
   it("room_ended: archiving tells every paired guest the room ended (final there), with an audit entry each", () => {
-    const h = host();
+    const changed: string[] = [];
+    const h = createRoomHost({ ...deps(), store: net!, room: (id) => rooms[id], changed: (c) => { changed.push(c); } });
     h.share("r1", "pH"); h.share("r1", "pX");
-    sent = [];
+    sent = []; changed.length = 0;
     h.endRoom("r1");
+    expect(changed.length).toBeGreaterThan(0); expect(new Set(changed)).toEqual(new Set(["r1"])); // the host's own pages refresh
     expect(sent).toEqual([
       { peerId: "pH", type: "room.leave", body: { roomId: "r1", ended: true } },
       { peerId: "pX", type: "room.leave", body: { roomId: "r1", ended: true } },
