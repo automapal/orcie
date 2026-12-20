@@ -1,0 +1,112 @@
+// #393: the Agents overview. Rows (active first, then retired with usage), the inline model switch (same payloads, confirmation
+// and errors as the settings), usage for today / 7d / 30d with a sparkline, and the placeholder for Work done; en and zh-CN.
+// Author: automapal-orcie-frontend.
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, usageReportOf, type ProviderModels, type UsageLine, type UsageReport } from "../src/api";
+import { AgentsOverview, overviewRows, Sparkline, type OverviewAgent } from "../src/AgentsOverview";
+import { setLocale } from "../src/i18n";
+import { parseLocation, formatLocation } from "../src/routes";
+
+afterEach(() => { act(() => setLocale("en")); localStorage.clear(); });
+const line = (key: string, name: string, priced: number, daily?: UsageLine["daily"]): UsageLine => ({ key, name, turns: 2, estTurns: 0, inputTokens: priced, cacheWriteTokens: 0, cacheReadTokens: 0, outputTokens: 0, legacyTokens: priced, pricedTokens: priced, ...(daily ? { daily } : {}) });
+const report = (range: UsageReport["range"], agents: UsageLine[]): UsageReport => ({ range, people: [], agents, pairs: [], pricesDate: "2026-12-01" });
+const PROVIDERS: ProviderModels[] = [
+  { id: "claude", name: "Claude", signedIn: false, models: ["sonnet"], defaultModel: "sonnet" },
+  { id: "deepseek", name: "DeepSeek", signedIn: true, models: ["deepseek-chat", "deepseek-r"], defaultModel: "deepseek-chat" },
+  { id: "openai", name: "OpenAI", signedIn: true, models: ["gpt-5.5"], defaultModel: "gpt-5.5" },
+];
+const AGENTS: OverviewAgent[] = [
+  { id: "a1", name: "Ada", providerId: "deepseek", model: "deepseek-chat" },
+  { id: "a2", name: "Bo", providerId: "openai", model: "gpt-5.5", paused: true },
+];
+const days = ["2026-12-14", "2026-12-15", "2026-12-16"].map((day, i) => ({ day, pricedTokens: i * 1000 }));
+function setup(onSet = vi.fn(async () => undefined), agents = AGENTS) {
+  const api = {
+    usage: vi.fn(async (r: UsageReport["range"]) => report(r, r === "30d" ? [line("a1", "Ada", 9000), line("a2", "Bo", 100), line("gone", "Old", 50)] : r === "7d" ? [line("a1", "Ada", 3000, days)] : [])),
+    modelsByProvider: vi.fn(async () => PROVIDERS),
+  };
+  const onSignedOut = vi.fn();
+  render(<AgentsOverview api={api as never} agents={agents} onSet={onSet} onSignedOut={onSignedOut} />);
+  return { api, onSet, onSignedOut };
+}
+
+describe("overviewRows", () => {
+  it("active agents first, then retired ones, each by 30-day use", () => {
+    const rows = overviewRows(AGENTS, { "30d": report("30d", [line("a1", "Ada", 5), line("a2", "Bo", 50), line("x", "Old", 999), line("y", "Older", 10)]) });
+    expect(rows.map((r) => r.key)).toEqual(["a2", "a1", "x", "y"]);
+    expect(rows[2]!.agent).toBeUndefined();
+  });
+});
+
+describe("the page", () => {
+  it("shows a row per agent with usage, state, and the Work done placeholder; retired with usage only", async () => {
+    setup();
+    expect(await screen.findByTestId("overview-row-a1")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-state-a1")).toHaveTextContent("Running");
+    expect(screen.getByTestId("overview-state-a2")).toHaveTextContent("Paused");
+    expect(screen.getByTestId("overview-usage-a1-30d")).toHaveTextContent("9");
+    expect(screen.getByTestId("overview-usage-a2-today")).toHaveTextContent("—");
+    expect(screen.getByTestId("overview-row-gone")).toBeInTheDocument();
+    expect(screen.getByTestId("overview-state-gone")).toHaveTextContent("Laid off");
+    expect(screen.getByTestId("overview-work-a1")).toBeInTheDocument();
+    expect(within(screen.getByTestId("overview-row-a1")).getAllByTestId("overview-spark")).toHaveLength(1);
+    expect(within(screen.getByTestId("overview-row-a2")).queryByTestId("overview-spark")).toBeNull();
+  });
+  it("a model in the same provider saves {model} after Save", async () => {
+    const { onSet } = setup();
+    const pick = await screen.findByTestId("overview-model-a1");
+    fireEvent.change(pick, { target: { value: "deepseek/deepseek-r" } });
+    expect(onSet).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("overview-save-a1"));
+    await waitFor(() => expect(onSet).toHaveBeenCalledWith("a1", { model: "deepseek-r" }));
+  });
+  it("another provider says what happens first and saves {providerId, model}; Claude (not signed in) is disabled", async () => {
+    const { onSet } = setup();
+    const pick = (await screen.findByTestId("overview-model-a1")) as HTMLSelectElement;
+    expect([...pick.options].find((o) => o.value === "claude/sonnet")!.disabled).toBe(true);
+    fireEvent.change(pick, { target: { value: "openai/gpt-5.5" } });
+    expect(screen.getByTestId("overview-confirm-a1")).toHaveTextContent("Saving restarts Ada on OpenAI");
+    fireEvent.click(screen.getByTestId("overview-save-a1"));
+    await waitFor(() => expect(onSet).toHaveBeenCalledWith("a1", { providerId: "openai", model: "gpt-5.5" }));
+  });
+  it("a failed save shows the settings' error text and puts the model back", async () => {
+    setup(vi.fn(async () => { throw new ApiError(409, "provider_signed_out"); }));
+    const pick = (await screen.findByTestId("overview-model-a1")) as HTMLSelectElement;
+    fireEvent.change(pick, { target: { value: "deepseek/deepseek-r" } });
+    fireEvent.click(screen.getByTestId("overview-save-a1"));
+    expect(await screen.findByTestId("overview-error-a1")).toHaveAttribute("role", "alert");
+    await waitFor(() => expect(pick.value).toBe("deepseek/deepseek-chat"));
+  });
+  it("reads in Chinese", async () => {
+    act(() => setLocale("zh-CN"));
+    setup();
+    expect(await screen.findByTestId("overview-state-a2")).toHaveTextContent(/[一-鿿]/);
+    expect(screen.getByTestId("overview-state-gone")).toHaveTextContent("已解雇");
+    expect(screen.getByTestId("overview-work-a1")).toHaveTextContent(/[一-鿿]/);
+  });
+  it("a usage failure says so", async () => {
+    const api = { usage: vi.fn(async () => { throw new Error("x"); }), modelsByProvider: vi.fn(async () => PROVIDERS) };
+    render(<AgentsOverview api={api as never} agents={AGENTS} onSet={vi.fn()} onSignedOut={vi.fn()} />);
+    expect(await screen.findByTestId("overview-failed")).toBeInTheDocument();
+  });
+});
+
+describe("pieces", () => {
+  it("the sparkline draws a bar a day and nothing without a series", () => {
+    const { container, rerender } = render(<Sparkline days={days} label="Ada" />);
+    expect(container.querySelectorAll("rect")).toHaveLength(3);
+    expect(screen.getByRole("img", { name: "Ada" })).toBeInTheDocument();
+    rerender(<Sparkline days={undefined} label="Ada" />);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+  it("usageReportOf keeps a valid daily series and drops bad days", () => {
+    const r = usageReportOf({ agents: [{ key: "a", name: "A", daily: [{ day: "2026-12-01", pricedTokens: 5 }, { day: "bad", pricedTokens: 1 }] }, { key: "b", name: "B" }] }, "7d");
+    expect(r.agents[0]!.daily).toEqual([{ day: "2026-12-01", pricedTokens: 5 }]);
+    expect(r.agents[1]).not.toHaveProperty("daily");
+  });
+  it("/agents is a page of its own", () => {
+    expect(parseLocation("/agents")).toEqual({ kind: "agents" });
+    expect(formatLocation({ kind: "agents" })).toBe("/agents");
+  });
+});

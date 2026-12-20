@@ -123,7 +123,7 @@ function pinFirst(items: readonly ConversationView[], id: string | undefined): r
 export const memberDmOwnersLine = (owners: unknown, coOwners?: unknown): string =>
   coOwners === true || (typeof owners === "number" && Number.isInteger(owners) && owners >= 2) ? t("side.memberDm.owners") : t("side.memberDm.owner");
 
-export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
+export function Sidebar({ agentsLoaded = false, version, onReload, conversations, selectedId, onSelect, onNewAgent, onNewRoom, hrDmId, agents = [], workingIn = new Set<string>(), helpAgents = new Set<string>(), live = true, onSetUpTwoFactor, onOpenPage, page, onSignOut, onOpenOrg, orgOpen, onOpenAudit, auditOpen, onOpenReminders, remindersOpen, onOpenTasks, tasksOpen, onOpenAgents, agentsOpen, onOpenPasswords, passwordsOpen, pauseControl, phoneNotice, onQuickSwitch, onOpenNeeds, needsOpen, needsCount = 0, onAddExternal, onOpenHome, homeOpen, getStarted, memberView = false, me, switcher, onChangePassword }: {
   /** D94: who is signed in, shown at the top of the account menu. */
   me?: AccountView["me"];
   conversations: readonly ConversationView[]; selectedId: string | undefined; onSelect: (c: ConversationView) => void;
@@ -146,6 +146,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
   onOpenReminders?: (() => void) | undefined; remindersOpen?: boolean;
   /** Owner only: the task queue. */
   onOpenTasks?: (() => void) | undefined; tasksOpen?: boolean;
+  onOpenAgents?: (() => void) | undefined; agentsOpen?: boolean;
   /** Owner only: Pause all (U8), first in the footer tools. */
   pauseControl?: ReactElement | undefined;
   /** A notice for phones, where Home is the sidebar alone (the Claude banner, D59). Hidden on wider screens: the page shows it. */
@@ -265,6 +266,7 @@ export function Sidebar({ agentsLoaded = false, version, onReload, conversations
               badge={needsCount > 0 ? <span className="badge alert" data-testid="needs-count">{needsCount > 99 ? "99+" : needsCount}</span> : undefined} />
           ) : null}
           {onOpenReminders ? <NavRow icon="clock" label={tr("side.reminders")} testId="open-reminders" current={!!remindersOpen} onClick={onOpenReminders} ariaLabel={tr("agent.menu.reminders")} hint={tr("side.reminders.hint")} /> : null}
+          {onOpenAgents ? <NavRow icon="people" label={tr("side.agents")} testId="open-agents" current={!!agentsOpen} onClick={onOpenAgents} hint={tr("side.agents.hint")} /> : null}
           {onOpenTasks ? <NavRow icon="list" label={tr("side.tasks")} testId="open-tasks" current={!!tasksOpen} onClick={onOpenTasks} hint={tr("side.tasks.hint")} /> : null}
           {onOpenOrg ? <NavRow icon="org" label={tr("side.org")} testId="open-org" current={!!orgOpen} onClick={onOpenOrg} hint={tr("side.org.hint")} /> : null}
           {onOpenPasswords ? <NavRow icon="key" label={tr("side.passwords")} testId="open-passwords" current={!!passwordsOpen} onClick={onOpenPasswords} hint={tr("side.passwords.hint")} /> : null}

@@ -248,7 +248,9 @@ const PROFILE_FIELDS: readonly (keyof AgentProfile)[] = ["role", "description", 
 /** D120/#375: the usage view as the page may trust it. inputTokens is uncached input; legacyTokens = input + output + cacheWrite,
  * pricedTokens = input + output + 1.25*cacheWrite + 0.1*cacheRead. */
 export interface UsageTokens { readonly inputTokens: number; readonly cacheWriteTokens: number; readonly cacheReadTokens: number; readonly outputTokens: number; readonly legacyTokens: number; readonly pricedTokens: number }
-export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
+/** #393: one UTC day of an agent's usage (pricedTokens), oldest first; absent from an older server. */
+export interface UsageDay { readonly day: string; readonly pricedTokens: number }
+export interface UsageLine extends UsageTokens { readonly key: string; readonly name: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean; readonly daily?: readonly UsageDay[] }
 export interface UsagePair extends UsageTokens { readonly person: string; readonly agent: string; readonly turns: number; readonly estTurns: number; readonly costUsd?: number | null; readonly included?: boolean }
 export interface UsageReport { readonly range: UsageRange; readonly since?: string; readonly people: readonly UsageLine[]; readonly agents: readonly UsageLine[]; readonly pairs: readonly UsagePair[]; readonly pricesDate: string }
 const KEY = /^[^\u0000-\u001f<>]{1,120}$/; // person ids, `system`, `guest:<org>` (an org's name may be any text), agent ids
@@ -269,7 +271,11 @@ const nums = (o: Record<string, unknown>) => {
 export function usageReportOf(v: unknown, range: UsageRange): UsageReport {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const list = (x: unknown) => (Array.isArray(x) ? x.slice(0, 500) : []).filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
-  const line = (r: Record<string, unknown>): UsageLine[] => typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r) }] : [];
+  const dayOf = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
+  const daily = (x: unknown): UsageDay[] | undefined => Array.isArray(x)
+    ? x.slice(0, 31).flatMap((d): UsageDay[] => { const r = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; const day = dayOf(r["day"]); return day ? [{ day, pricedTokens: count(r["pricedTokens"]) }] : []; })
+    : undefined;
+  const line = (r: Record<string, unknown>): UsageLine[] => { const d = daily(r["daily"]); return typeof r["key"] === "string" && KEY.test(r["key"]) && typeof r["name"] === "string" ? [{ key: r["key"], name: r["name"].slice(0, 80), ...nums(r), ...money(r), ...(d ? { daily: d } : {}) }] : []; };
   const pair = (r: Record<string, unknown>): UsagePair[] => typeof r["person"] === "string" && KEY.test(r["person"]) && typeof r["agent"] === "string" && KEY.test(r["agent"]) ? [{ person: r["person"], agent: r["agent"], ...nums(r), ...money(r) }] : [];
   const day = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
   const since = day(o["since"]);
