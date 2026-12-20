@@ -296,7 +296,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
             // Cut while it was away: tell it, so it marks the pairing cut and stops dialing; audit at most once an hour.
             send(c, { t: "refused", reason: "cut" });
             const last = cutNoticeAt.get(gone.id) ?? 0;
-            if (Date.now() - last > 3_600_000) { cutNoticeAt.set(gone.id, Date.now()); audit("peer.refused", `pairing ${gone.id} was cut; the other instance was told`); }
+            if (now().getTime() - last > 3_600_000) { cutNoticeAt.set(gone.id, now().getTime()); audit("peer.refused", `pairing ${gone.id} was cut; the other instance was told`); }
           } else audit("peer.refused", "a connection with a key that is not paired");
           socket.end(); setTimeout(() => socket.destroy(), 500).unref(); return;
         }
@@ -589,7 +589,7 @@ export function createPeerLink(d: PeerLinkDeps): PeerLink {
       return ok;
     },
     async accept(raw) {
-      const t = Date.now();
+      const t = now().getTime();
       while (acceptTimes.length && acceptTimes[0]! <= t - 60_000) acceptTimes.shift();
       if (acceptTimes.length >= PEER_LIMITS.acceptsPerMinute) { audit("peer.accept_refused", "too many pairing attempts this minute"); return fail(429, "too_many", "too many pairing attempts; wait a minute"); }
       acceptTimes.push(t);

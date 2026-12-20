@@ -6268,7 +6268,6 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     agentOf: (peerId, ref) => { const sh = sharedAgents.byRef(peerId, ref); const a = sh ? store.agent(sh.agentId) : undefined; return a && a.providerId !== EXTERNAL_PROVIDER && a.role !== "hr" ? a.id : undefined; },
     available: (agentId, peerId) => {
       if (control.paused() || control.agentPausedSince(agentId) !== undefined) return false;
-      if (!limitsOn) return true; // no daily budget is enforced: nothing to take a share of (#421)
       const day = utcDay(clock.now()), lim = effectiveLimits(control.agentLimits(agentId));
       const capped = (used: { tokens: number; actions: number }, pct: number) => used.tokens >= lim.tokens * pct / 100 || used.actions >= lim.actions * pct / 100;
       const pairing = sharedAgents.share(peerId, agentId)?.budgetPct ?? SHARED_AGENT_LIMITS.peerBudgetPctDefault;

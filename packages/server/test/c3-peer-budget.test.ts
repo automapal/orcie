@@ -107,11 +107,22 @@ describe("C3 part 3c: peer budget caps", () => {
     expect((await a.audit("peer.budget_cap")).join(" ")).toContain("total");
   });
 
-  it("an agent with no daily budget (limits not enforced) never refuses, however much peers used", async () => {
-    const { ada, aToB, dm, answer, seed } = await setup(false);
+  it("the caps apply even while daily limits are off (#421): the default budget is what they are a share of", async () => {
+    const { a, ada, aToB, dm, answer, seed } = await setup(false);
     expect(ada).toBeTruthy();
     seed(aToB, 50_000_000, 100_000);
-    expect(await answer(dm("still here"))).toMatchObject({ t: "agent.reply" });
+    expect(await answer(dm("over the share"))).toMatchObject({ t: "agent.refused", reason: "unavailable" });
+    expect((await a.audit("peer.budget_cap")).length).toBe(1);
+  });
+
+  it("the owner's own turn still runs after a peer cap is hit", async () => {
+    const { a, ada, aToB, dm, answer, seed, limit } = await setup();
+    await limit({ dailyActions: 100 });
+    seed(aToB, 0, 25);
+    expect(await answer(dm("capped"))).toMatchObject({ reason: "unavailable" });
+    const rr = await a.call("POST", "/api/rooms", { title: "own", agentIds: [ada] }); const rj = await j(rr); const room = rj.id as string;
+    expect((await a.call("POST", `/api/conversations/${room}/messages`, { text: "ada: hello from the owner", clientMessageId: "o1" })).status).toBeLessThan(300);
+    await until(async () => (await msgs(a, room)).some((m) => m.senderId === ada));
   });
 
   it("a peer turn's own cost is counted against its pairing", async () => {
