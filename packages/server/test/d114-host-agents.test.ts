@@ -135,6 +135,8 @@ describe("D114 tmux bridge (ported from the legacy tmux-bridge.ts)", () => {
     expect(firstRunDialog(dialog)).toBe(true);
     expect(readyPrompt(dialog)).toBe(false); // its "\u276f 1. Yes" is a choice, not the empty prompt
     expect(readyPrompt(pane("\u276f 1. Yes"))).toBe(false);
+    expect(readyPrompt(pane("\u276f Try \"how do I log an error?\""))).toBe(true); // an owner-started session's placeholder hint
+    expect(readyPrompt(pane("\u276f Try \"how do I log an error?\" and then"))).toBe(false);
     // QA on 0553373d: a rule in the transcript above the box; only the last two rules frame the input
     expect(holdsPaste(pane("\u276f\u00a0", [rule, "\u276f [Pasted text #2 +3 lines]", rule.slice(0, 50), "\u23fa ok"]))).toBe(false);
     expect(holdsPaste(pane("\u276f [Pasted text #3 +9 lines]", [rule, "\u276f\u00a0"]))).toBe(true);

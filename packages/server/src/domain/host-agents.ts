@@ -61,6 +61,8 @@ const defaultPidAlive = (pid: number) => { try { process.kill(pid, 0); return tr
 const RULE = /^\s*\u2500{10,}\s*$/;
 /** An empty input line: the prompt and nothing after it (a dialog's "\u276f 1. Yes" choice is not one). */
 const EMPTY_PROMPT = /^[\s\u2502|]*[>\u276f]\s*$/;
+/** An owner-started session shows a placeholder hint on its empty input line: ❯ Try "how do I log an error?". It is empty. */
+const HINT_PROMPT = /^[\s\u2502|]*[>\u276f]\s+Try "[^"]*"\s*[\s\u2502|]*$/;
 export function inputLines(screen: string): string[] {
   const lines = screen.split("\n");
   const rules = lines.map((l, i) => (RULE.test(l) ? i : -1)).filter((i) => i >= 0);
@@ -71,7 +73,7 @@ export function inputLines(screen: string): string[] {
  * QA on 7a229137: the prompt counts only in the input box, not a "> " quoted in the agent's output above it. Ready means the input
  * line is the bare prompt (commander: "\u276f" and whitespace), so a first-run dialog's "\u276f 1. Yes" choice never counts.
  */
-export const readyPrompt = (screen: string) => inputLines(screen).some((l) => EMPTY_PROMPT.test(l));
+export const readyPrompt = (screen: string) => inputLines(screen).some((l) => EMPTY_PROMPT.test(l) || HINT_PROMPT.test(l));
 /**
  * QA on 1b7c2b1f: a first-run dialog on screen, never the transcript. With an input box (two rules) only what is below the last
  * rule is looked at; the transcript is above the box, so a reply that talks about "use this API key" never counts. A fresh
