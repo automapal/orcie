@@ -473,8 +473,8 @@ export function openSqliteStore(dataDir: string, clock: Clock, workspaceId: stri
       return c ? { peerId: c.peer_id, agentId: c.dm_agent } : undefined;
     },
     peerDmsOfAgent(agentId) {
-      return (q(`SELECT c.id, c.peer_id FROM conversations c WHERE c.workspace_id=? AND c.kind='peerdm' AND c.dm_agent=?
-        ORDER BY (SELECT MAX(m.created_at) FROM messages m WHERE m.workspace_id=c.workspace_id AND m.conversation_id=c.id) DESC, c.id`).all(workspaceId, agentId) as Array<{ id: string; peer_id: string }>).map((r) => ({ conversationId: r.id, peerId: r.peer_id }));
+      return (q(`SELECT c.id, c.peer_id, (SELECT MAX(m.created_at) FROM messages m WHERE m.workspace_id=c.workspace_id AND m.conversation_id=c.id) AS last_at FROM conversations c WHERE c.workspace_id=? AND c.kind='peerdm' AND c.dm_agent=?
+        ORDER BY last_at DESC, c.id`).all(workspaceId, agentId) as Array<{ id: string; peer_id: string; last_at: string | null }>).map((r) => ({ conversationId: r.id, peerId: r.peer_id, lastAt: r.last_at ?? "" }));
     },
     relaxedMode(cid) {
       const r = q("SELECT relaxed FROM conversations WHERE workspace_id=? AND id=?").get(workspaceId, cid) as { relaxed: string } | undefined;

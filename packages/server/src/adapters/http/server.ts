@@ -27,7 +27,7 @@ import { trackStarts } from "../../domain/start-tracking.js";
 import type { AddressInfo } from "node:net";
 import { maxVmSize, recommendedVmSize, type VmAlsoStops, type VmResizeAccepted, type VmRuntime, type VmSize, type VmState, type VmStatus, type VmWarning } from "@orcie/contract";
 import { BUNDLE_MAX_BYTES, USAGE_RANGES, type UsageRange } from "@orcie/contract";
-import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
+import { DELIVERY_LIMITS, SHARED_AGENT_LIMITS, SHARED_AGENTS_FEATURE, REMOTE_DM_EVENT, isSharedAgentRef, parseSharedAgentFrame, type RemoteDmView, type PeerConversationsView, ROOM_LIMITS, retriable, deliveryVisible, AUTONOMY_LEVELS, TASK_LIMITS, type AutonomyLevel, M1_ROUTES, isValidId, isValidSeq, type AgentView, type ProviderSwitchView, type AgentLimitsView, type RoutePolicy, type SessionBody, type RequestView, type RoomRosterEntry } from "@orcie/contract";
 import { createRouteRegistry, isLocalRequest } from "../../route-registry.js";
 import { openSqliteStore } from "../sqlite-store.js";
 import { FakeProvider, type ScriptedReply } from "../fake-provider.js";
@@ -76,6 +76,7 @@ import { Readable } from "node:stream";
 import { checkResourceChange, hostView, type HostResources } from "../../domain/resources.js";
 import { openSqliteExternal } from "../sqlite-external.js";
 import { openSqlitePeers } from "../sqlite-peers.js";
+import { openSqliteRemoteDms } from "../sqlite-remote-dms.js";
 import { pairedPeerRefusal, addPairedPeer } from "../paired-peer.js";
 import { openSqlitePairing } from "../sqlite-pairing.js";
 import { cloudClockMs } from "../cloud-time.js";
@@ -318,6 +319,8 @@ export interface ServerOptions {
   readonly roomPostAnswerDelayMs?: number;
   /** C3 tests: how long GET /api/peers/:id/agents waits for the pairing to answer (default 3 s). */
   readonly sharedAgentAnswerWaitMs?: number;
+  /** C3 (D82): serves the asker-side DM routes and reports features.sharedAgents. Off unless true (or ORCIE_SHARED_AGENTS=1). */
+  readonly sharedAgents?: boolean;
   /** The name this instance shows to paired instances. Defaults to "Orcie". */
   readonly instanceName?: string;
   /** Background dialing and pings for peer links (default on). */
@@ -798,6 +801,8 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const mirrors = openSqliteMirrors(opts.dataDir, workspaceId);
   // C3 (D82): which own agents are shared with which pairing. A cut pairing loses its shares (onCut below).
   const sharedAgents = openSqliteSharedAgents(opts.dataDir, workspaceId);
+  const remoteDms = openSqliteRemoteDms(opts.dataDir, workspaceId); // C3 part 3b: what this owner sent to other Orcies' shared agents
+  const sharedAgentsOn = opts.sharedAgents === true || process.env["ORCIE_SHARED_AGENTS"] === "1";
   let sharedAgentLink: SharedAgentLink | undefined; // C3: set right after the peer link is built
   let peerDms: PeerDmDesk | undefined; // C3 part 3: the owner side of a pairing's DMs with our shared agents
   // C3 #359: the other Orcie's agents' live states in shared rooms and mirrors (memory only, 2-minute TTL). A change tells the
@@ -3916,7 +3921,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
             ...(!isOwner && status === "approved" ? { canSend: me.role === "member" && me.canSend } : {}),
             ...(deniedUntil ? { retryAfter: Math.max(1, Math.ceil((deniedUntil - clock.now().getTime()) / 1000)) } : {}),
             // Route groups served here. The page calls one only when its flag is on (no 501s at start-up).
-            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
+            features: { requests: true, files: true, browser: browserAvailable && !!opts.containers, vault: VAULT_ENABLED, vm: isOwner && await vmRuntime() === "colima", invites: isOwner && !!pairingStore, exports: isOwner, ...(isOwner && sharedAgentsOn ? { [SHARED_AGENTS_FEATURE]: true } : {}), ...(isOwner && lanManager ? { lan: true } : {}), ...(isOwner && tsName ? { tailscale: true } : {}) }, // the same pair the browser routes check; D98: invites only once the pairing record is wired
             // The page asks for a lighter live browser stream here (bundle ruling, 2026-12-06).
             publicAddress: isPub(req),
             via: viaOf(req),
@@ -4804,6 +4809,33 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           const peer = peerStore.peer(id!);
           if (!peer || peer.state === "cut") return send(res, 404, { error: "no such pairing", code: "not_found" });
           return send(res, 200, await sharedAgentLink!.list(peer.id));
+        }
+        // C3 part 3b (shared-agents.ts): the asker side of a pairing's DM. Served only with features.sharedAgents.
+        case "GET /api/peers/:id/agents/:ref/messages":
+        case "POST /api/peers/:id/agents/:ref/messages": {
+          if (!sharedAgentsOn) { req.resume(); return notFound(res); }
+          const peer = peerStore.peer(id!), ref = hit.params["ref"];
+          if (!peer || peer.state === "cut" || !isSharedAgentRef(ref)) { req.resume(); return send(res, 404, { error: "no such pairing", code: "not_found" }); }
+          if (key.startsWith("GET")) return send(res, 200, { messages: remoteDms.messages(peer.id, ref) } satisfies RemoteDmView);
+          const body = await readJson(req);
+          const b = body.ok ? body.value as Record<string, unknown> | null : null;
+          const text = b?.["text"];
+          if (!b || typeof b !== "object" || Array.isArray(b) || Object.keys(b).join() !== "text" || typeof text !== "string" || text.trim() === "") return send(res, 400, { error: "send {text}", code: "bad_body" });
+          if (Buffer.byteLength(text) > SHARED_AGENT_LIMITS.textMaxBytes) return send(res, 413, { error: `a message is at most ${SHARED_AGENT_LIMITS.textMaxBytes} bytes`, code: "too_big" });
+          if (peer.state !== "active") return send(res, 409, { error: "the pairing is not confirmed on both sides yet", code: "peer_not_active" });
+          const now = clock.now();
+          if (remoteDms.sentSince(peer.id, new Date(now.getTime() - 60_000).toISOString()) >= SHARED_AGENT_LIMITS.dmPerMinutePerPeer) return send(res, 429, { error: "slow down", code: "slow_down" });
+          const dmId = randomUUID();
+          if (!peers!.sendFrame(peer.id, "agent.dm", { ref, dmId, text })) return send(res, 409, { error: "the other Orcie is not reachable right now", code: "peer_offline" });
+          remoteDms.add({ dmId, peerId: peer.id, ref, text, at: now.toISOString() });
+          audit.record({ kind: "peer.dm_sent", detail: `pairing ${peer.id}: a message sent to a shared agent` }, now);
+          return send(res, 202, { dmId });
+        }
+        case "GET /api/agents/:id/peer-conversations": {
+          const agent = store.agent(id!);
+          if (!sharedAgentsOn || !agent) return notFound(res);
+          const conversations = store.peerDmsOfAgent(agent.id).flatMap((c) => { const p = peerStore.peer(c.peerId); return p ? [{ conversationId: c.conversationId, peerId: c.peerId, peerName: cleanPeerName(p.name).slice(0, 60) || "Another Orcie", lastAt: c.lastAt }] : []; });
+          return send(res, 200, { conversations } satisfies PeerConversationsView);
         }
         case "GET /api/agents/:id/peer-budget":
         case "PUT /api/agents/:id/peer-budget": {
@@ -6188,7 +6220,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   peers = createPeerLink({ identity: loadPeerIdentity(opts.dataDir), name: pairingName(), store: peerStore, audit, clock,
     ...(opts.peer ? { listen: opts.peer } : {}), uiPort, ...(opts.peerTimers === false ? { timers: false } : {}),
     ...(wiring.relay ? { relay: { name: () => (c1Tunnel_state === "ready" ? cloudStore.nameState().active : undefined), open: (name: string, auth: string) => openPeerRelay(wiring.relay!, name, auth, nameDomain) } } : {}),
-    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); peerDms?.drop(id); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
+    onCut: (id) => { roomLink?.peerCut(id); roomGuest.peerCut(id); sharedAgentLink?.peerCut(id); peerDms?.drop(id); for (const m of remoteDms.endPending(id, clock.now().toISOString())) store.publishEvent({ type: REMOTE_DM_EVENT, peerId: id, ref: m.ref, dmId: m.dmId }); const n = sharedAgents.dropPeer(id); if (n) audit.record({ kind: "peer.unshare", detail: `pairing ${id} cut: ${n} shared agent(s) no longer shared` }, clock.now()); } });
   // C4: the room frames. The host's own rooms are shared with a pairing by the owner (routes); every message of a shared room goes to that
   // pairing as a room.msg. Guest hooks and the mirror lookup belong to the guest routes; until they are set no room here is a mirror.
   // Tests may swap a hook on this object (roomsForTest.guest); the link always calls through it.
@@ -6218,6 +6250,21 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     },
     audit: (kind, detail) => audit.record({ kind, detail }, clock.now()), now: () => clock.now().getTime(),
   });
+  // C3 part 3b: the answer to a message we sent. Only the pairing the message went to may answer it, once; anything else is dropped.
+  const remoteAnswer = (type: "agent.reply" | "agent.refused") => (ctx: { peerId: string; frame: Record<string, unknown> }) => {
+    const f = parseSharedAgentFrame(ctx.frame);
+    if (!f || f.t !== type) { audit.record({ kind: "peer.refused", detail: `pairing ${ctx.peerId}: ${type} refused: bad_frame` }, clock.now()); return; }
+    if (peerStore.peer(ctx.peerId)?.state !== "active") return;
+    const dmId = f.t === "agent.reply" || f.t === "agent.refused" ? f.dmId : "";
+    const hit = remoteDms.pending(ctx.peerId, dmId);
+    if (!hit) return;
+    const at = clock.now().toISOString();
+    if (f.t === "agent.reply") remoteDms.answer(dmId, f.text, at);
+    else if (f.t === "agent.refused") remoteDms.refuse(dmId, f.reason, at);
+    store.publishEvent({ type: REMOTE_DM_EVENT, peerId: ctx.peerId, ref: hit.ref, dmId });
+  };
+  if (sharedAgentsOn) peers!.register("agent.reply", remoteAnswer("agent.reply"));
+  if (sharedAgentsOn) peers!.register("agent.refused", remoteAnswer("agent.refused"));
   roomLink = createRoomLink({
     ...(opts.roomPostAnswerDelayMs ? { answerDelayMs: opts.roomPostAnswerDelayMs } : {}),
     peers: peers, store: netRooms, activity: roomActivity, peer: (id) => { const p = peerStore.peer(id); return p ? { state: p.state, name: p.name } : undefined; },
@@ -6363,7 +6410,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
       clearInterval(streamCheck); clearInterval(browserPoll); clearInterval(sidecarSweep); clearInterval(providerPoll); clearInterval(cloudRefresh); clearInterval(activitySweep); cloudStore.close(); for (const v of liveViews.values()) { v.ws.close(1001); v.stop(); };
       clearInterval(reminderTimer); clearInterval(fileSweep);
       await peers?.stop();
-      offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); usageStore.close();
+      offRoomEvents(); offOwnActivity(); offInvites(); netRooms.close(); mirrors.close(); sharedAgents.close(); remoteDms.close(); usageStore.close();
       peerStore.close();
       await externalSync.catch(() => undefined);
       await externalApi?.stop();

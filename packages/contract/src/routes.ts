@@ -199,6 +199,9 @@ export const M1_ROUTES: readonly RoutePolicy[] = [
   { method: "PUT", pattern: "/api/peers/:id/shared-agents/:agentId", access: "owner" },
   { method: "DELETE", pattern: "/api/peers/:id/shared-agents/:agentId", access: "owner" },
   { method: "GET", pattern: "/api/peers/:id/agents", access: "owner" },
+  { method: "GET", pattern: "/api/peers/:id/agents/:ref/messages", access: "owner" },
+  { method: "POST", pattern: "/api/peers/:id/agents/:ref/messages", access: "owner" },
+  { method: "GET", pattern: "/api/agents/:id/peer-conversations", access: "owner" },
   { method: "GET", pattern: "/api/agents/:id/peer-budget", access: "owner" },
   { method: "PUT", pattern: "/api/agents/:id/peer-budget", access: "owner" },
   /** C4 release 1 (room-views.ts): owner only; the handler also needs 2FA turned on. */
