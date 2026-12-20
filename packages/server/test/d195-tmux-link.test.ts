@@ -76,7 +76,9 @@ describe("#195 link a tmux session: domain", () => {
     const audits: string[] = [];
     const s = createHostSessions({ bridge, linked: () => true, launch: () => undefined, audit: (k) => audits.push(k) });
     s.flagAttention!("ag"); s.flagAttention!("ag");
-    expect([s.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude"]]);
+    expect([s.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude", "host.not_claude"]]); // every refusal is audited
+    await s.stop("ag");
+    expect(s.attention!("ag")).toBeUndefined(); // an unlink or relink clears it
     s.clearAttention!("ag");
     expect(s.attention!("ag")).toBeUndefined();
   });
