@@ -7,6 +7,7 @@ export const MIN_MEMORY_MB = 256;
 /** One agent may take at most this share of the host's memory, so a hire cannot starve the machine. */
 export const MAX_MEMORY_SHARE = 0.75;
 
+const MIN_ENGINE_MB = 1024;
 export interface HostResources { readonly cpus: number; readonly memoryMb: number }
 export type Checked = { ok: true; value: AgentResources } | { ok: false; error: string };
 
@@ -14,10 +15,14 @@ const PRESETS = [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium",
 
 /** GET /api/resources (R): the engine's totals, what one agent may be given after hire, and the presets that fit. */
 export function hostView(engine: HostResources): ResourceHostView {
-  const cpusMax = Math.max(1, Math.floor(engine.cpus));
-  const memoryMaxMb = Math.max(1024, Math.floor((engine.memoryMb * MAX_MEMORY_SHARE) / 1024) * 1024);
+  // #176: a size that reads as 0 or NaN (os.cpus() is empty on some Linux hosts) must not reach the page, which refuses a
+  // whole answer with a field that isn't a positive whole number, and shows "The limits could not be read".
+  const cpus = Number.isFinite(engine.cpus) ? Math.max(1, Math.floor(engine.cpus)) : 1;
+  const memoryMb = Number.isFinite(engine.memoryMb) ? Math.max(MIN_ENGINE_MB, Math.floor(engine.memoryMb)) : MIN_ENGINE_MB;
+  const cpusMax = cpus;
+  const memoryMaxMb = Math.max(1024, Math.floor((memoryMb * MAX_MEMORY_SHARE) / 1024) * 1024);
   return {
-    cpus: Math.floor(engine.cpus), memoryMb: Math.floor(engine.memoryMb), cpusMin: 1, cpusMax, memoryMinMb: 1024, memoryMaxMb,
+    cpus, memoryMb, cpusMin: 1, cpusMax, memoryMinMb: 1024, memoryMaxMb,
     presets: PRESETS.filter((p) => p.cpus <= cpusMax && p.memoryMb <= memoryMaxMb),
   };
 }

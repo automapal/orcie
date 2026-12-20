@@ -33,6 +33,14 @@ import { checkResourceChange, hostView } from "../src/domain/resources.js";
 import { createDockerRuntime } from "../src/adapters/docker-runtime.js";
 
 describe("R bounds", () => {
+  it("#176: a size read as 0 or NaN still gives an answer the page accepts (whole positive numbers, min <= max)", () => {
+    for (const e of [{ cpus: 0, memoryMb: 0 }, { cpus: Number.NaN, memoryMb: Number.NaN }, { cpus: 0.5, memoryMb: 100.5 }]) {
+      const h = hostView(e);
+      for (const k of ["cpus", "memoryMb", "cpusMin", "cpusMax", "memoryMinMb", "memoryMaxMb"] as const) { expect(Number.isInteger(h[k]) && h[k] > 0).toBe(true); }
+      expect(h.cpusMin).toBeLessThanOrEqual(h.cpusMax);
+      expect(h.memoryMinMb).toBeLessThanOrEqual(h.memoryMaxMb);
+    }
+  });
   it("whole CPUs and whole GB, three quarters of the engine's memory, presets that fit", () => {
     expect(hostView({ cpus: 4, memoryMb: 7900 })).toEqual({ cpus: 4, memoryMb: 7900, cpusMin: 1, cpusMax: 4, memoryMinMb: 1024, memoryMaxMb: 5120,
       presets: [{ label: "Small", cpus: 1, memoryMb: 2048 }, { label: "Medium", cpus: 2, memoryMb: 4096 }] });
