@@ -11,6 +11,7 @@ import { AccessRequests } from "./AccessRequests";
 import { SecurityNotices } from "./SecurityNotices";
 import { UpdateNotice } from "./UpdateNotice";
 import { IncomingInvites } from "./PeerInvites";
+import { PendingRoomRequests } from "./RoomApply";
 import { t, useT, type TKey } from "./i18n";
 
 export type NeedsTab = "open" | "snoozed" | "fyi" | "history";
@@ -112,6 +113,7 @@ export function NeedsPage({ api, agents, rooms = [], changes, accessChanges = 0,
         ))}
       </div>
       {tab === "open" && onInvitesCount ? <IncomingInvites api={api} publicAddress={api.publicAddress} changes={invitesChanges} onCount={reportInvites} onSignedOut={onSignedOut} /> : null}
+      {tab === "open" && onInvitesCount ? <PendingRoomRequests api={api} changes={invitesChanges} onSignedOut={onSignedOut} /> : null}
       {tab === "open" && onAccessCount ? <AccessRequests api={api} rooms={rooms} changes={accessChanges} onCount={(n) => { setWaiting(n); onAccessCount(n); }} onSignedOut={onSignedOut} /> : null}
       {/* D121: shown with the owner's other notices; not counted in the badge, since nothing is waiting on an answer. */}
       {tab === "open" && onNoticesCount ? <UpdateNotice api={api} onSignedOut={onSignedOut} /> : null}

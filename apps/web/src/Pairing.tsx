@@ -3,6 +3,7 @@
 // only when both said it matches. The code is a secret: it lives only in this component's state, never in storage or the URL,
 // and is forgotten when its panel closes. Every text shown for a refusal is written here; the server's words are never shown.
 import { InviteSection } from "./PeerInvites";
+import { RoomApplyForm } from "./RoomApply";
 import { copyText } from "./copyText";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, SignedOutError, type Api } from "./api";
@@ -338,6 +339,7 @@ export function PairingSection({ api, onSignedOut, pollMs = 2000, invites = fals
       {/* D98/D101: invite by cloud name first; the code and fingerprint pairing below stays as the option without the cloud. */}
       {panel.kind === "none" && invites ? <InviteSection api={api} publicAddress={api.publicAddress} changes={invitesChanges} onPaired={reload}
         liveRelayNames={peers.map((p) => parseRelayAddress(p.address)).filter((n): n is string => n !== undefined)} onSignedOut={onSignedOut} pollMs={pollMs > 0 ? Math.max(pollMs, 5000) : 0} /> : null}
+      {panel.kind === "none" && invites ? <RoomApplyForm api={api} onSignedOut={onSignedOut} /> : null}
       {panel.kind === "none" ? (
         <div className="pair-start">
           <label className="pair-label">{tr("settings.pairing.label")}
