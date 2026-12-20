@@ -2252,7 +2252,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
   const roomRosterOf = (roomId: string): RoomRosterEntry[] => {
     const org = selfOrgLabel();
     const owner = people.get(OWNER_ID);
-    const out: RoomRosterEntry[] = owner ? [{ org, kind: "person", name: ownerRoomLabel(owner) }] : [];
+    const out: RoomRosterEntry[] = owner ? [{ org, kind: "person", name: control.roomName() ?? ownerRoomLabel(owner) }] : [];
     for (const a of localAgentsOf(roomId).slice(0, ROOM_LIMITS.agentsPerFrame)) out.push({ org, kind: "agent", name: roomLabel(a.name, "Agent") });
     return out;
   };
@@ -2261,6 +2261,9 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
     const roster = roomRosterOf(roomId);
     for (const peerId of netRooms.sharedWith(roomId, clock.now())) roomLink?.sendRoster(peerId, { roomId, roster });
   };
+  /** #358: the owner's name was set or changed (first Google sign-in, or the shared-room name changed): every room of ours shared out gets the new roster, so a
+   *  guest stops showing the host owner as "Owner". Rooms shared with nobody send nothing. */
+  const pushRosterAll = () => { for (const c of store.conversations()) if (c.kind === "room") pushRoster(c.id); };
   const viewerFor = (p: Person | undefined): Viewer => {
     if (!p) return NOBODY;
     if (p.role === "owner") return { role: "owner", hides: (cid) => dmHiddenFrom(p, cid), named: ownerNamed };
@@ -3304,6 +3307,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
               const bindSub = flow.via === "cloud" ? cloudToken!.sub : claims.sub;
               if (people.bySub(bindSub)) return fail("another Google account with the owner's email", claims.email);
               people.setSub(OWNER_ID, bindSub, claims.email, claims.name);
+              pushRosterAll();
               audit.record({ kind: "google.owner_bound", detail: "by the configured owner email" }, clock.now());
               person = people.get(OWNER_ID)!;
             } else {
@@ -4494,6 +4498,7 @@ export async function startServer(given: ServerOptions): Promise<RunningServer> 
           // Not an email address, nor the owner's own address before the "@": the name goes to other organizations.
           if (raw !== "" && revealsEmail(raw, [session!.person.email, cloudStore.accountEmail()])) return send(res, 400, { error: "a name that is not an email address", code: "bad_name" });
           control.setRoomName(raw === "" ? undefined : raw.normalize("NFC"));
+          pushRosterAll(); // #358: the roster carries this name, so the guests see the change now
           audit.record({ kind: raw === "" ? "settings.room_name_cleared" : "settings.room_name_set", detail: "by owner" }, clock.now());
           return send(res, 200, { name: control.roomName() ?? null });
         }
