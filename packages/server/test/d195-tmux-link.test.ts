@@ -9,6 +9,7 @@ import { FakeProvider } from "../src/adapters/fake-provider.js";
 import { openFileCredentials } from "../src/adapters/file-credentials.js";
 import { createProviderRegistry } from "../src/domain/provider-registry.js";
 import { createHostSessions, createTmuxBridge, runHostTurn, isClaudeCommand, linkableName, listTmuxSessions, type HostRunner, type HostSessions, type TmuxSessionInfo } from "../src/domain/host-agents.js";
+import { createHostWiring } from "../src/adapters/host-wiring.js";
 import { ownerSession } from "./browser-auth.js";
 
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
@@ -76,7 +77,9 @@ describe("#195 link a tmux session: domain", () => {
     const audits: string[] = [];
     const s = createHostSessions({ bridge, linked: () => true, launch: () => undefined, audit: (k) => audits.push(k) });
     s.flagAttention!("ag"); s.flagAttention!("ag");
-    expect([s.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude"]]);
+    expect([s.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude", "host.not_claude"]]); // every refusal is audited
+    await s.stop("ag");
+    expect(s.attention!("ag")).toBeUndefined(); // an unlink or relink clears it
     s.clearAttention!("ag");
     expect(s.attention!("ag")).toBeUndefined();
   });
@@ -151,5 +154,21 @@ describe("#195 link a tmux session: HTTP", () => {
     expect((await g.call("POST", `/api/agents/${a.id}/host-unlink`, {})).status).toBe(200);
     expect(await g.code(await g.call("POST", `/api/agents/${a.id}/host-unlink`, {}))).toEqual([409, "not_linked"]);
     expect(((await (await g.call("GET", "/api/audit?kind=host.unlinked")).json()) as { entries: unknown[] }).entries).toHaveLength(1);
+  });
+});
+
+describe("#195 the real wiring passes the attention calls through (commander's walk: no host.not_claude row)", () => {
+  it("createHostWiring's sessions flag, report and clear attention, and every flag is audited", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orcie-wiring-"));
+    try {
+      const audits: string[] = [];
+      const w = createHostWiring({ dataDir: dir, cfg: { claude: "/c", node: "/n", runner: fakeTmux(["work"]).runner }, enabled: () => true,
+        agent: () => ({ folder: "/f", model: "m", webAllowed: false }), credential: () => undefined, baseUrl: () => "", hookUrl: () => "",
+        linked: () => "work", audit: (kind) => { audits.push(kind); } });
+      w.sessions.flagAttention!("ag"); w.sessions.flagAttention!("ag");
+      expect([w.sessions.attention!("ag"), audits]).toEqual(["not_claude", ["host.not_claude", "host.not_claude"]]);
+      w.sessions.clearAttention!("ag");
+      expect(w.sessions.attention!("ag")).toBeUndefined();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
