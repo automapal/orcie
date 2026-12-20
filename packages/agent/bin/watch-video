@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # watch-video <video-file> [--fps N] [--max N] [--no-audio]
-# Turns a video into still frames (and a transcript when the image has a speech model), for an agent that cannot read video.
-# Output goes to <file>.watch/: frames/f001.jpg ..., audio.wav, transcript.txt, ffmpeg.log. Caps: at most 1 frame/s, 24 frames,
+# Turns a video into still frames and a transcript of its speech, for an agent that cannot read video.
+# Output goes to <file>.watch/: frames/f001.jpg ..., audio.wav, transcript.txt, ffmpeg.log, whisper.log. Caps: at most 1 frame/s, 24 frames,
 # WATCH_VIDEO_MAX_BYTES of input (default 500 MB). Frames are spread over the whole clip, not just its start.
 set -u
 fps=1; max=24; audio=1; file=""
@@ -26,12 +26,16 @@ fps=$(awk -v a="$fps" -v b="$HARD_FPS" 'BEGIN{ if (a+0 > b) a=b; if (a+0 <= 0) a
 [ "$max" -lt 1 ] && max=1
 size=$(wc -c <"$file" | tr -d ' ')
 [ "$size" -le "$MAX_BYTES" ] || die "file is $size bytes; the limit is $MAX_BYTES"
-command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || die "ffmpeg is not installed in this image"
+command -v ffmpeg >/dev/null || die "ffmpeg is not installed in this image"
 out="$file.watch"; rm -rf "$out"; mkdir -p "$out/frames" || die "cannot write $out"
 log="$out/ffmpeg.log"
-dur=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>>"$log")
+# The image ships ffmpeg only (no ffprobe, which would double its size): the duration and the audio track come from ffmpeg's own
+# report of the input (`ffmpeg -i` with no output exits 1 after printing it).
+info=$(ffmpeg -nostdin -hide_banner -i "$file" 2>&1 </dev/null || true)
+printf '%s\n' "$info" >>"$log"
+dur=$(printf '%s\n' "$info" | sed -n 's/^ *Duration: \([0-9][0-9]*\):\([0-9][0-9]\):\([0-9][0-9.]*\).*/\1 \2 \3/p' | head -1 | awk '{ printf "%.3f", $1*3600 + $2*60 + $3 }')
 [[ "$dur" =~ ^[0-9]*\.?[0-9]+$ ]] && awk -v d="$dur" 'BEGIN{exit !(d>0)}' || die "ffmpeg cannot read $file (see $log)"
-has_audio=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$file" 2>>"$log" | head -1)
+has_audio=$(printf '%s\n' "$info" | grep -m1 -E '^ *Stream #[0-9:]+.*: Audio:' || true)
 # Rate: at most fps per second, lowered so that max frames cover the whole clip.
 rate=$(awk -v f="$fps" -v m="$max" -v d="$dur" 'BEGIN{ r=m/d; if (f<r) r=f; printf "%.6f", r }')
 ffmpeg -nostdin -v error -y -i "$file" -vf "fps=$rate,scale='min(1280,iw)':-2" -frames:v "$max" -q:v 3 "$out/frames/f%03d.jpg" 2>>"$log" \
@@ -44,24 +48,42 @@ printf 'duration: %.1f s\nframes: %s in %s/frames (about 1 every %s s)\n' "$dur"
 if [ "$audio" = 0 ]; then echo "transcript: off (--no-audio)"; exit 0; fi
 if [ -z "$has_audio" ]; then echo "transcript: none (the video has no audio track)"; exit 0; fi
 ffmpeg -nostdin -v error -y -i "$file" -vn -ac 1 -ar 16000 "$out/audio.wav" 2>>"$log" || { echo "transcript: failed (could not extract audio, see $log)"; exit 0; }
-model_dir="${WHISPER_MODEL_DIR:-/opt/whisper}"
-if [ -d "$model_dir" ] && python3 -c "import faster_whisper" 2>/dev/null; then
-  if python3 - "$out/audio.wav" "$out/transcript.txt" "$model_dir" 2>"$out/whisper.log" <<'PY'
-import sys
-from faster_whisper import WhisperModel
-wav, dst, model = sys.argv[1:4]
-segs, _ = WhisperModel(model, device="cpu", compute_type="int8", local_files_only=True).transcribe(wav, vad_filter=True)
-with open(dst, "w") as f:
-    for s in segs:
-        t = int(s.start)
-        f.write(f"[{t // 60:02d}:{t % 60:02d}] {s.text.strip()}\n")
-PY
-  then
-    echo "transcript: $out/transcript.txt"; head -c 4000 "$out/transcript.txt"
-  else
-    echo "transcript: failed (see $out/whisper.log); audio kept at $out/audio.wav"
-  fi
+# The transcript (#196): whisper.cpp's whisper-cli, built into the image, with a speech model downloaded once into the agent's
+# own storage. The pins (file name, size, SHA-256) and the download address are root-owned files of the image. The model sits
+# where the agent can write, so its size and SHA-256 are checked every time, right before it is used, not only after the
+# download. A file that doesn't match is fetched again. The installed script reads only the image's own files; a copy anywhere
+# else (the tests) may point at others.
+pins=/usr/local/share/orcie/versions.env; base_file=/usr/local/share/orcie/whisper-base; whisper=/usr/local/bin/whisper-cli
+if [ "$(readlink -f "$0" 2>/dev/null)" != /usr/local/bin/watch-video ]; then
+  pins="${WATCH_VIDEO_PINS:-$pins}"; base_file="${WATCH_VIDEO_BASE_FILE:-$base_file}"; whisper="${WATCH_VIDEO_WHISPER:-$whisper}"
+fi
+off() { echo "transcript: off ($1); audio kept at $out/audio.wav"; exit 0; }
+[ -x "$whisper" ] && [ -f "$pins" ] || off "no speech-to-text in this image"
+pin() { sed -n "s/^$1=\([A-Za-z0-9._-]*\)\$/\1/p" "$pins" | head -n 1; }
+m_file=$(pin WHISPER_MODEL_FILE); m_size=$(pin WHISPER_MODEL_SIZE); m_sha=$(pin WHISPER_MODEL_SHA256)
+[ -n "$m_file" ] && [ -n "$m_size" ] && [ -n "$m_sha" ] || off "no speech model pinned in this image"
+# ORCIE_WHISPER_BASE (D139(c)), set at image build: a mirror of the model's folder. The pins still decide what is used.
+base=$(sed -n 's/^WHISPER_BASE=\(https\{0,1\}:\/\/[A-Za-z0-9.:\/_~%+-]*\)$/\1/p' "$base_file" 2>/dev/null | head -n 1)
+base="${base:-https://huggingface.co/ggerganov/whisper.cpp/resolve/main}"
+cache="${HOME:-/data}/.cache/orcie-whisper"; model="$cache/$m_file"
+matches() { [ -f "$1" ] && [ "$(wc -c <"$1" | tr -d ' ')" = "$m_size" ] && [ "$( (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1)" = "$m_sha" ]; }
+if ! matches "$model"; then
+  mkdir -p "$cache" || off "cannot write $cache"
+  part=$(mktemp "$cache/.$m_file.XXXXXX") || off "cannot write $cache"
+  echo "watch-video: downloading the speech model ($((m_size / 1000000)) MB, once)" >&2
+  if ! curl -fsSL --max-time 600 -o "$part" "${base%/}/$m_file" 2>>"$out/whisper.log"; then rm -f "$part"; off "the speech model could not be downloaded; see $out/whisper.log"; fi
+  matches "$part" || { rm -f "$part"; off "the downloaded speech model doesn't match its pin, so it isn't used"; }
+  mv -f "$part" "$model" || { rm -f "$part"; off "cannot write $cache"; }
+fi
+# Checked again right before the run, whatever happened above.
+matches "$model" || off "the speech model doesn't match its pin, so it isn't used"
+threads=$(nproc 2>/dev/null || echo 2); [ "$threads" -gt 4 ] && threads=4
+# whisper-cli prints "[00:01:02.000 --> 00:01:05.000]  text"; the transcript keeps "[00:01:02] text".
+if "$whisper" -m "$model" -f "$out/audio.wav" -l auto -t "$threads" -np 2>>"$out/whisper.log" \
+    | sed -n 's/^\[\([0-9][0-9]*:[0-9][0-9]:[0-9][0-9]\)\.[0-9]* --> [^]]*\] *\(.*[^ ]\) *$/[\1] \2/p' > "$out/transcript.txt" \
+    && [ -s "$out/transcript.txt" ]; then
+  echo "transcript: $out/transcript.txt"; head -c 4000 "$out/transcript.txt"
 else
-  echo "transcript: off (no speech model in this image); audio kept at $out/audio.wav"
+  echo "transcript: failed or empty (see $out/whisper.log); audio kept at $out/audio.wav"
 fi
 exit 0

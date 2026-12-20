@@ -43,7 +43,8 @@ These apply to every commit to github.com/automapal/orcie, whoever or whatever m
 
 ## Tools in an agent container
 
-`git`, `gh`, `curl`, `unzip`, `jq`, `protoc`, `make`, `gcc` and `python3` are on PATH. With a code-host grant (D66), `git push` and `gh issue list/view/comment` or
+`git`, `gh`, `curl`, `unzip`, `jq`, `protoc`, `make`, `gcc`, `python3` and `ffmpeg` are on PATH; `watch-video <file>` turns a video into
+still frames and a timed transcript of its speech under `<file>.watch/` (the first transcript downloads a 60 MB speech model once). With a code-host grant (D66), `git push` and `gh issue list/view/comment` or
 `gh pr create/view` (e.g. `gh issue list -R automapal/orcie`) work with no login step: `gh` is Orcie's wrapper, which gets the token for that one call
 only. Commands that would show or save the token (`gh auth token`, `gh auth login`, `gh auth status -t`, extensions, `alias set`, `config set`) are
 refused. Without a grant, `gh` says `no code-host grant for github.com`; ask the owner for one. Never print or copy the token. [automapal-orcie-be-4]
